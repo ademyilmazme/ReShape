@@ -170,7 +170,7 @@ was installed [L8 §4, as of 2026-12-14].
 
 | Software | Licence (verified) | Python 3.14 | Verdict | Reason |
 |---|---|---|---|---|
-| **rtree** (bundles libspatialindex) | MIT | pure-Python wheels including win_amd64 | **candidate dependency, low risk** | unlocks trimesh proximity, signed distance, ICP and curvature measures that fail in the probe |
+| **rtree** 1.4.1 + libspatialindex 2.1.0 | MIT (both, conda-forge metadata) | conda-forge: `rtree` noarch, `libspatialindex` win-64; dry-run solve adds only these two packages (348 KB) and changes nothing else | **recommended for Phase 2, not installed** | unlocks trimesh proximity, signed distance, ray queries, `contains`, ICP / non-rigid ICP and the mean-curvature measure (§6.3) |
 | **planegcs** (derived from FreeCAD PlaneGCS) | LGPL-2.1-or-later | cp312–cp314 wheels including win_amd64 | **candidate dependency** for 2D sketch constraint solving (later phases) | the only solver found with Windows 3.14 wheels and a permissive-enough licence; young project |
 | **pycatia** | MIT | pure Python (COM) | **candidate** for the CATIA V5 adapter | wraps CATIA Automation; needs a CATIA licence on Windows |
 | libigl | core MPL-2.0; some modules GPL/LGPL/AGPL | cp312-abi3 wheels (untested on 3.14) | optional, not needed now | curvature, geodesics, harmonic maps; all implementable with SciPy |
@@ -200,11 +200,51 @@ ComplexGen) [L8 §4].
 
 ### 6.2 Recommendation
 
-- **rtree**: add in the architecture phase if proximity queries through trimesh are
-  preferred over a custom `cKDTree` implementation (low risk, MIT).
+- **rtree**: add at the start of Phase 2 (benchmarks need point-to-mesh distances and
+  registration); assessment in §6.3. Not installed in Phase 1B.
 - **planegcs**: evaluate when sketch constraints are implemented (feature phase).
 - **pycatia**: evaluate for the CATIA adapter; NX Open is provided by the NX installation.
 - Everything else: study as reference, do not depend on.
+
+### 6.3 `rtree` assessment (Phase 1B)
+
+**What it enables in trimesh 5.2.5** (source read in the project environment): the
+triangle R-tree `Trimesh.triangles_tree` and `util.bounds_tree` back
+`proximity.nearby_faces`, `closest_point`, `signed_distance`, `ProximityQuery`,
+`thickness`, the pure-Python ray intersector (`ray.intersects_*`, hence `contains` and
+`sample.volume_mesh`), `registration.icp` and `nricp_*` (through `closest_point`),
+voxelisation of surfaces, and `curvature.discrete_mean_curvature_measure` (through
+`face_adjacency_tree`; the code uses the batch query `intersection_v`, which its comment
+says works from rtree 1.4.1). `discrete_gaussian_curvature_measure` uses SciPy's
+`cKDTree` and works without `rtree`.
+
+**Compatibility.** `conda install --dry-run` against `.venv` with conda-forge only: adds
+`rtree` 1.4.1 (noarch, Python >= 3.9) and `libspatialindex` 2.1.0 (win-64, MSVC runtime
+already present); no other package is added, upgraded or downgraded. Licences: MIT for
+both (conda-forge metadata).
+
+**Where ReShape needs it.** Not in the reconstruction core: fitting evaluates distances
+to its own analytic or B-spline surfaces (NumPy, 02), and segmentation works on mesh
+adjacency. It is needed for **validation and benchmarks** (mesh-to-CAD and CAD-to-mesh
+distances, Hausdorff, two-sided deviation reports), for **S2 registration** (ICP,
+non-rigid ICP), and for face-label transfer.
+
+**Alternatives.**
+
+| Alternative | Works for | Weakness |
+|---|---|---|
+| SciPy `cKDTree` on triangle centroids + exact point–triangle distance (`trimesh.triangles.closest_point` is vectorised and needs no `rtree`) | closest point, ICP | the candidate radius must include the largest triangle circumradius; CAD tessellations have needle triangles (longest-edge-to-height ratio up to 584, 02 §9.4), so candidate sets grow large; correctness needs care |
+| SciPy `cKDTree` on densely sampled surface points | approximate distances | error bounded by sampling density only |
+| OpenCascade `BRepExtrema_DistShapeShape`, `GeomAPI_ProjectPointOnSurf` | distances to B-Rep faces | about 180–215 µs per point through the Python binding (probe); per-triangle faces are impractical for meshes |
+
+**Performance.** Not measured (it would require installing `rtree`). An AABB R-tree is the
+appropriate index for needle triangles because each triangle enters once with its own box;
+a centroid KD-tree needs a global search radius. A timing comparison is a Phase 2 item.
+
+**Recommendation.** Add `rtree` at the start of Phase 2, before benchmark metrics and S2
+registration are implemented. It is small, MIT-licensed, conda-forge-native and changes no
+other package. It is not needed to start implementing the reconstruction stages
+themselves.
 
 ## 7. OpenCascade robustness notes
 

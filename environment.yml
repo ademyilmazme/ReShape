@@ -1,0 +1,25 @@
+# ReShape development environment (portable specification).
+#
+# Create the project-local environment from the repository root:
+#   conda env create -p ./.venv -f environment.yml
+#
+# Direct dependencies only; the solver resolves the rest. Versions are pinned
+# to the minor release that was verified (conda "=X.Y" matches X.Y.*).
+# For an exact, byte-for-byte rebuild on Windows use conda-win-64.lock.
+#
+# pythonocc-core uses the "novtk" build variant: it links OpenCascade's native
+# OpenGL visualization (V3d/AIS) without pulling VTK into the environment.
+name: reshape
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.14
+  - pythonocc-core=8.0.1.2=novtk*
+  - numpy=2.5
+  - scipy=1.18
+  - trimesh=5.2
+  - pyside6=6.12
+  - pytest=9.2
+  - pytest-cov=7.1
+  - ruff=0.17

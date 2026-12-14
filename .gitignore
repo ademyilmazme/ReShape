@@ -1,0 +1,112 @@
+# ---------------------------------------------------------------------------
+# Project-local Conda environment (recreate from environment.yml / lock file)
+# ---------------------------------------------------------------------------
+.venv/
+
+# ---------------------------------------------------------------------------
+# Python and tooling caches
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# ---------------------------------------------------------------------------
+# Temporary and generated outputs
+# ---------------------------------------------------------------------------
+tmp/
+temp/
+out/
+output/
+outputs/
+*.log
+
+# ---------------------------------------------------------------------------
+# Generated geometry files
+# (to commit a deliberate test fixture, whitelist it with a "!path" rule)
+# ---------------------------------------------------------------------------
+*.step
+*.stp
+*.iges
+*.igs
+*.brep
+*.stl
+*.obj
+*.ply
+*.off
+*.3mf
+*.gltf
+*.glb
+*.vtk
+*.vtu
+*.sat
+*.jt
+*.x_t
+*.x_b
+*.prt
+*.CATPart
+*.CATProduct
+*.npy
+*.npz
+
+# ---------------------------------------------------------------------------
+# Research materials: papers and benchmark datasets (ABC, Fusion 360 Gallery)
+# are kept locally and never committed.
+# ---------------------------------------------------------------------------
+/references/
+
+# ---------------------------------------------------------------------------
+# Downloaded archives
+# ---------------------------------------------------------------------------
+*.7z
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.tar.xz
+*.rar
+
+# ---------------------------------------------------------------------------
+# Incomplete or in-progress downloads
+# ---------------------------------------------------------------------------
+*.part
+*.partial
+*.crdownload
+*.download
+*.opdownload
+*.aria2
+*.!ut
+*.!qb
+*.tmp
+
+# ---------------------------------------------------------------------------
+# Secrets and credentials (safety net)
+# ---------------------------------------------------------------------------
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+credentials*.json
+secrets.*
+
+# ---------------------------------------------------------------------------
+# Local tool state
+# ---------------------------------------------------------------------------
+.claude/settings.local.json
+
+# ---------------------------------------------------------------------------
+# Editor / OS files (.vscode/settings.json is intentionally tracked)
+# ---------------------------------------------------------------------------
+.vscode/*
+!.vscode/settings.json
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

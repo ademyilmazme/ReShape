@@ -1,0 +1,582 @@
+{
+ "created_utc": "2026-12-14T23:10:02Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "experiment": "E9 closest-point queries: trimesh+rtree vs cKDTree centroid candidates",
+ "notes": [
+  "distances in mm; times are wall clock of build + query on this machine",
+  "reference = brute force over all triangles on a random subset of the queries",
+  "tracemalloc excludes OCC/rtree native memory; working set is process-wide"
+ ],
+ "quick": false,
+ "n_queries": 5000,
+ "results": [
+  {
+   "mesh": "regular_icosphere_sub5",
+   "kind": "regular",
+   "queries": "uniform_bbox",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 2.6282516999635845,
+   "n_triangles": 20480,
+   "aspect_max": 1.452752905098728,
+   "aspect_median": 1.3410090737001177,
+   "aspect_p99": 1.451283542008607,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 0.4133725597395905,
+   "r_max_mm": 0.23866075864125733,
+   "r_median_mm": 0.22431272466006502,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 3.5273004999617115,
+     "us_per_query": 705.4600999923423,
+     "tracemalloc_peak_mb_1000_queries": 192.800386428833,
+     "peak_working_set_mb": 1094.36328125,
+     "working_set_before_mb": 158.79296875,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 0.8904655000660568,
+     "us_per_query": 178.09310001321137,
+     "tracemalloc_peak_mb_1000_queries": 32.99929141998291,
+     "peak_working_set_mb": 292.34765625,
+     "working_set_before_mb": 173.30078125,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 1.7763568394002505e-15
+  },
+  {
+   "mesh": "regular_icosphere_sub5",
+   "kind": "regular",
+   "queries": "near_surface",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 2.3356190000195056,
+   "n_triangles": 20480,
+   "aspect_max": 1.452752905098728,
+   "aspect_median": 1.3410090737001177,
+   "aspect_p99": 1.451283542008607,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 0.4133725597395905,
+   "r_max_mm": 0.23866075864125733,
+   "r_median_mm": 0.22431272466006502,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 0.47060900006908923,
+     "us_per_query": 94.12180001381785,
+     "tracemalloc_peak_mb_1000_queries": 6.6019287109375,
+     "peak_working_set_mb": 191.1953125,
+     "working_set_before_mb": 165.34765625,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 0.15847439994104207,
+     "us_per_query": 31.694879988208413,
+     "tracemalloc_peak_mb_1000_queries": 5.740683555603027,
+     "peak_working_set_mb": 188.2109375,
+     "working_set_before_mb": 171.359375,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 0.0
+  },
+  {
+   "mesh": "regular_height_field_150",
+   "kind": "regular",
+   "queries": "uniform_bbox",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 4.800403300090693,
+   "n_triangles": 44402,
+   "aspect_max": 2.0272792766045513,
+   "aspect_median": 2.0003306247661383,
+   "aspect_p99": 2.02620765811007,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 0.9666083657890694,
+   "r_max_mm": 0.5148957641588705,
+   "r_median_mm": 0.5052198154440275,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 3.803134100046009,
+     "us_per_query": 760.6268200092018,
+     "tracemalloc_peak_mb_1000_queries": 254.45074558258057,
+     "peak_working_set_mb": 1369.75,
+     "working_set_before_mb": 175.97265625,
+     "max_abs_diff_to_brute_force_mm": 3.552713678800501e-15
+    },
+    "kdtree_centroid": {
+     "time_s": 0.5430742999305949,
+     "us_per_query": 108.61485998611897,
+     "tracemalloc_peak_mb_1000_queries": 35.950554847717285,
+     "peak_working_set_mb": 296.375,
+     "working_set_before_mb": 195.421875,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 3.218616484446102e-10
+  },
+  {
+   "mesh": "regular_height_field_150",
+   "kind": "regular",
+   "queries": "near_surface",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 4.213077099993825,
+   "n_triangles": 44402,
+   "aspect_max": 2.0272792766045513,
+   "aspect_median": 2.0003306247661383,
+   "aspect_p99": 2.02620765811007,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 0.9666083657890694,
+   "r_max_mm": 0.5148957641588705,
+   "r_median_mm": 0.5052198154440275,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 0.708835200057365,
+     "us_per_query": 141.767040011473,
+     "tracemalloc_peak_mb_1000_queries": 14.82011890411377,
+     "peak_working_set_mb": 241.140625,
+     "working_set_before_mb": 173.328125,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 0.194945800001733,
+     "us_per_query": 38.9891600003466,
+     "tracemalloc_peak_mb_1000_queries": 12.198841094970703,
+     "peak_working_set_mb": 210.99609375,
+     "working_set_before_mb": 176.93359375,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 3.496291034466026e-09
+  },
+  {
+   "mesh": "cad_cylinder_L200_R2_coarse",
+   "kind": "cad_needle",
+   "queries": "uniform_bbox",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.019239900051616132,
+   "n_triangles": 100,
+   "aspect_max": 414.8139012615433,
+   "aspect_median": 414.81390126153985,
+   "aspect_p99": 414.8139012615433,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.0005811628071,
+   "r_max_mm": 133.33343019390674,
+   "r_median_mm": 133.3334301939067,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 0.38041960005648434,
+     "us_per_query": 76.08392001129687,
+     "tracemalloc_peak_mb_1000_queries": 25.67812728881836,
+     "peak_working_set_mb": 306.6328125,
+     "working_set_before_mb": 177.625,
+     "max_abs_diff_to_brute_force_mm": 3.552713678800501e-15
+    },
+    "kdtree_centroid": {
+     "time_s": 0.31322980008553714,
+     "us_per_query": 62.64596001710743,
+     "tracemalloc_peak_mb_1000_queries": 29.585822105407715,
+     "peak_working_set_mb": 300.8046875,
+     "working_set_before_mb": 176.5625,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 3.552713678800501e-15
+  },
+  {
+   "mesh": "cad_cylinder_L200_R2_coarse",
+   "kind": "cad_needle",
+   "queries": "near_surface",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.013634699978865683,
+   "n_triangles": 100,
+   "aspect_max": 414.8139012615433,
+   "aspect_median": 414.81390126153985,
+   "aspect_p99": 414.8139012615433,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.0005811628071,
+   "r_max_mm": 133.33343019390674,
+   "r_median_mm": 133.3334301939067,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 0.34307170007377863,
+     "us_per_query": 68.61434001475573,
+     "tracemalloc_peak_mb_1000_queries": 26.586036682128906,
+     "peak_working_set_mb": 308.15625,
+     "working_set_before_mb": 177.91796875,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 0.3108439000789076,
+     "us_per_query": 62.16878001578152,
+     "tracemalloc_peak_mb_1000_queries": 29.46899127960205,
+     "peak_working_set_mb": 300.328125,
+     "working_set_before_mb": 177.0546875,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 5.551115123125783e-17
+  },
+  {
+   "mesh": "cad_cylinder_L200_R2_fine",
+   "kind": "cad_needle",
+   "queries": "uniform_bbox",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.06659750000108033,
+   "n_triangles": 500,
+   "aspect_max": 2005.5605739349053,
+   "aspect_median": 2005.5605739342589,
+   "aspect_p99": 2005.5605739342734,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.00002486157408,
+   "r_max_mm": 133.33333747692922,
+   "r_median_mm": 133.3333374769292,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 1.4171843000221997,
+     "us_per_query": 283.43686000443995,
+     "tracemalloc_peak_mb_1000_queries": 125.1782112121582,
+     "peak_working_set_mb": 794.57421875,
+     "working_set_before_mb": 178.34765625,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 1.7020186999579892,
+     "us_per_query": 340.40373999159783,
+     "tracemalloc_peak_mb_1000_queries": 151.720383644104,
+     "peak_working_set_mb": 349.94921875,
+     "working_set_before_mb": 180.90625,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 3.552713678800501e-15
+  },
+  {
+   "mesh": "cad_cylinder_L200_R2_fine",
+   "kind": "cad_needle",
+   "queries": "near_surface",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.2564693000167608,
+   "n_triangles": 500,
+   "aspect_max": 2005.5605739349053,
+   "aspect_median": 2005.5605739342589,
+   "aspect_p99": 2005.5605739342734,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.00002486157408,
+   "r_max_mm": 133.33333747692922,
+   "r_median_mm": 133.3333374769292,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 1.5410773999756202,
+     "us_per_query": 308.21547999512404,
+     "tracemalloc_peak_mb_1000_queries": 129.02513313293457,
+     "peak_working_set_mb": 819.68359375,
+     "working_set_before_mb": 181.78515625,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 1.73618190002162,
+     "us_per_query": 347.236380004324,
+     "tracemalloc_peak_mb_1000_queries": 150.27883338928223,
+     "peak_working_set_mb": 349.609375,
+     "working_set_before_mb": 182.63671875,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 2.589173542233425e-09
+  },
+  {
+   "mesh": "cad_cylinder_L200_R2_very_fine",
+   "kind": "cad_needle",
+   "queries": "uniform_bbox",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.5076522000599653,
+   "n_triangles": 5024,
+   "aspect_max": 20005.797224388185,
+   "aspect_median": 20005.79722396832,
+   "aspect_p99": 20005.797223970716,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.00000024985513,
+   "r_max_mm": 133.33333337497587,
+   "r_median_mm": 133.33333337497584,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 13.420640000025742,
+     "us_per_query": 2684.1280000051484,
+     "tracemalloc_peak_mb_1000_queries": 1247.8680458068848,
+     "peak_working_set_mb": 6374.9609375,
+     "working_set_before_mb": 178.32421875,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 21.381421700003557,
+     "us_per_query": 4276.284340000711,
+     "tracemalloc_peak_mb_1000_queries": 187.67039012908936,
+     "peak_working_set_mb": 381.6484375,
+     "working_set_before_mb": 181.2890625,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 3.552713678800501e-15
+  },
+  {
+   "mesh": "cad_cylinder_L200_R2_very_fine",
+   "kind": "cad_needle",
+   "queries": "near_surface",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.5139366999501362,
+   "n_triangles": 5024,
+   "aspect_max": 20005.797224388185,
+   "aspect_median": 20005.79722396832,
+   "aspect_p99": 20005.797223970716,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.00000024985513,
+   "r_max_mm": 133.33333337497587,
+   "r_median_mm": 133.33333337497584,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 14.097626300062984,
+     "us_per_query": 2819.525260012597,
+     "tracemalloc_peak_mb_1000_queries": 1280.369239807129,
+     "peak_working_set_mb": 6582.41015625,
+     "working_set_before_mb": 186.3359375,
+     "max_abs_diff_to_brute_force_mm": 1.3066084880719586e-09
+    },
+    "kdtree_centroid": {
+     "time_s": 21.669002800015733,
+     "us_per_query": 4333.8005600031465,
+     "tracemalloc_peak_mb_1000_queries": 189.30244827270508,
+     "peak_working_set_mb": 394.5078125,
+     "working_set_before_mb": 204.0390625,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 5.478958194082839e-08
+  },
+  {
+   "mesh": "cad_filleted_bar_200x20x20_coarse",
+   "kind": "cad_needle",
+   "queries": "uniform_bbox",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.017962300102226436,
+   "n_triangles": 124,
+   "aspect_max": 446.5724528085483,
+   "aspect_median": 17.750490949939458,
+   "aspect_p99": 446.5724528085483,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.63897926375125,
+   "r_max_mm": 133.43995736743258,
+   "r_median_mm": 133.3334169069332,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 0.363644800032489,
+     "us_per_query": 72.7289600064978,
+     "tracemalloc_peak_mb_1000_queries": 25.98665714263916,
+     "peak_working_set_mb": 323.21875,
+     "working_set_before_mb": 195.75390625,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 0.35738399997353554,
+     "us_per_query": 71.47679999470711,
+     "tracemalloc_peak_mb_1000_queries": 36.08651256561279,
+     "peak_working_set_mb": 345.4453125,
+     "working_set_before_mb": 208.07421875,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 3.552713678800501e-15
+  },
+  {
+   "mesh": "cad_filleted_bar_200x20x20_coarse",
+   "kind": "cad_needle",
+   "queries": "near_surface",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.012063100002706051,
+   "n_triangles": 124,
+   "aspect_max": 446.5724528085483,
+   "aspect_median": 17.750490949939458,
+   "aspect_p99": 446.5724528085483,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.63897926375125,
+   "r_max_mm": 133.43995736743258,
+   "r_median_mm": 133.3334169069332,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 0.34782779996749014,
+     "us_per_query": 69.56555999349803,
+     "tracemalloc_peak_mb_1000_queries": 28.605408668518066,
+     "peak_working_set_mb": 349.953125,
+     "working_set_before_mb": 217.69921875,
+     "max_abs_diff_to_brute_force_mm": 3.885780586188048e-16
+    },
+    "kdtree_centroid": {
+     "time_s": 0.35658519994467497,
+     "us_per_query": 71.317039988935,
+     "tracemalloc_peak_mb_1000_queries": 35.96742630004883,
+     "peak_working_set_mb": 351.921875,
+     "working_set_before_mb": 217.96484375,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 8.881784197001252e-16
+  },
+  {
+   "mesh": "cad_filleted_bar_200x20x20_fine",
+   "kind": "cad_needle",
+   "queries": "uniform_bbox",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.040036599966697395,
+   "n_triangles": 524,
+   "aspect_max": 2037.3883075477731,
+   "aspect_median": 81.47096774419384,
+   "aspect_p99": 2037.3883075477665,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.63897926375125,
+   "r_max_mm": 133.43995736743258,
+   "r_median_mm": 133.33333734847923,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 1.1120079000247642,
+     "us_per_query": 222.40158000495285,
+     "tracemalloc_peak_mb_1000_queries": 106.73129653930664,
+     "peak_working_set_mb": 734.03515625,
+     "working_set_before_mb": 218.21875,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 1.528354899957776,
+     "us_per_query": 305.6709799915552,
+     "tracemalloc_peak_mb_1000_queries": 158.20827102661133,
+     "peak_working_set_mb": 380.90234375,
+     "working_set_before_mb": 216.234375,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 3.552713678800501e-15
+  },
+  {
+   "mesh": "cad_filleted_bar_200x20x20_fine",
+   "kind": "cad_needle",
+   "queries": "near_surface",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.07781470008194447,
+   "n_triangles": 524,
+   "aspect_max": 2037.3883075477731,
+   "aspect_median": 81.47096774419384,
+   "aspect_p99": 2037.3883075477665,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.63897926375125,
+   "r_max_mm": 133.43995736743258,
+   "r_median_mm": 133.33333734847923,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 1.2441558999707922,
+     "us_per_query": 248.83117999415845,
+     "tracemalloc_peak_mb_1000_queries": 118.41531753540039,
+     "peak_working_set_mb": 799.25,
+     "working_set_before_mb": 216.66796875,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 1.4018790000118315,
+     "us_per_query": 280.3758000023663,
+     "tracemalloc_peak_mb_1000_queries": 157.53710651397705,
+     "peak_working_set_mb": 379.9609375,
+     "working_set_before_mb": 216.10546875,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 2.422749187380724e-08
+  },
+  {
+   "mesh": "cad_filleted_bar_200x20x20_very_fine",
+   "kind": "cad_needle",
+   "queries": "uniform_bbox",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.4555998999858275,
+   "n_triangles": 5052,
+   "aspect_max": 20053.54365743931,
+   "aspect_median": 802.139251040895,
+   "aspect_p99": 20053.54365719381,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.63897926375125,
+   "r_max_mm": 133.43995736743258,
+   "r_median_mm": 133.33333337477777,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 9.248098300071433,
+     "us_per_query": 1849.6196600142866,
+     "tracemalloc_peak_mb_1000_queries": 1015.3597660064697,
+     "peak_working_set_mb": 5224.26953125,
+     "working_set_before_mb": 217.74609375,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 18.440746799926274,
+     "us_per_query": 3688.1493599852547,
+     "tracemalloc_peak_mb_1000_queries": 188.50086498260498,
+     "peak_working_set_mb": 400.4140625,
+     "working_set_before_mb": 205.78125,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 3.552713678800501e-15
+  },
+  {
+   "mesh": "cad_filleted_bar_200x20x20_very_fine",
+   "kind": "cad_needle",
+   "queries": "near_surface",
+   "n_queries": 5000,
+   "n_reference": 200,
+   "reference_time_s": 0.45244550006464124,
+   "n_triangles": 5052,
+   "aspect_max": 20053.54365743931,
+   "aspect_median": 802.139251040895,
+   "aspect_p99": 20053.54365719381,
+   "degenerate_triangles": 0,
+   "longest_edge_max_mm": 200.63897926375125,
+   "r_max_mm": 133.43995736743258,
+   "r_median_mm": 133.33333337477777,
+   "methods": {
+    "trimesh_rtree": {
+     "time_s": 10.849994099931791,
+     "us_per_query": 2169.9988199863583,
+     "tracemalloc_peak_mb_1000_queries": 1136.696068763733,
+     "peak_working_set_mb": 5867.85546875,
+     "working_set_before_mb": 237.375,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    },
+    "kdtree_centroid": {
+     "time_s": 19.247222799924202,
+     "us_per_query": 3849.4445599848405,
+     "tracemalloc_peak_mb_1000_queries": 186.75243663787842,
+     "peak_working_set_mb": 413.33203125,
+     "working_set_before_mb": 232.40234375,
+     "max_abs_diff_to_brute_force_mm": 0.0
+    }
+   },
+   "max_abs_diff_between_methods_mm": 4.0481888424759305e-08
+  }
+ ]
+}

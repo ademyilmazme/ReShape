@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReShape BenchmarkRecord",
+  "description": "One benchmark result row. Units: millimetres. Provenance is git independent.",
+  "type": "object",
+  "required": [
+    "schema_version", "case_id", "mode", "intent", "dataset", "split",
+    "tolerance_target", "metrics", "verdicts", "runtime_s", "memory",
+    "environment", "provenance", "created_utc"
+  ],
+  "properties": {
+    "schema_version": {"type": "string"},
+    "case_id": {"type": "string"},
+    "mode": {"type": "string", "enum": ["mode1", "mode2", "mode3", "component"]},
+    "intent": {"type": "string", "enum": ["design_intent", "as_is", "both", "not_applicable"]},
+    "dataset": {"type": "string"},
+    "split": {"type": "string", "enum": ["dev", "val", "test", "none"]},
+    "tolerance_target": {
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"},
+        "absolute_mm": {"type": ["number", "null"]},
+        "relative": {"type": ["number", "null"]}
+      }
+    },
+    "metrics": {"type": "object"},
+    "verdicts": {
+      "type": "object",
+      "description": "Free-form; values are 'pass' / 'fail' / 'not_resolvable' strings or nested tier reports."
+    },
+    "runtime_s": {"type": ["number", "null"]},
+    "memory": {
+      "type": "object",
+      "properties": {
+        "tracemalloc_peak_bytes": {"type": "integer"},
+        "peak_working_set_bytes": {"type": "integer"},
+        "working_set_before_bytes": {"type": "integer"},
+        "process_peak_working_set_bytes": {"type": "integer"}
+      }
+    },
+    "environment": {"type": "object"},
+    "provenance": {
+      "type": "object",
+      "description": "Input checksums, generator seed and parameters, tool versions; no repository state."
+    },
+    "created_utc": {"type": "string"}
+  }
+}

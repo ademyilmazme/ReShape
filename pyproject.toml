@@ -4,6 +4,7 @@
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests"]
+pythonpath = ["benchmarks", "research/prototypes"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 markers = [
     "gui: needs an interactive desktop session with OpenGL (native OCCT viewer in a PySide6 window)",

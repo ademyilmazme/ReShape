@@ -18,6 +18,7 @@ are no reconstruction algorithms and no application GUI yet.
 | NumPy | 2.5.5 (MKL BLAS) | conda-forge |
 | SciPy | 1.18.1 | conda-forge |
 | trimesh | 5.2.5 | conda-forge |
+| rtree / libspatialindex | 1.4.1 / 2.1.0 (added in Phase 2) | conda-forge |
 | PySide6 / Qt | 6.12.1 | conda-forge |
 | pytest / pytest-cov | 9.2.0 / 7.1.0 | conda-forge |
 | Ruff | 0.17.7 | conda-forge |

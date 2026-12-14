@@ -19,6 +19,7 @@ dependencies:
   - numpy=2.5
   - scipy=1.18
   - trimesh=5.2
+  - rtree=1.4           # spatial index for trimesh proximity, ray, ICP and curvature queries (Phase 2)
   - pyside6=6.12
   - pytest=9.2
   - pytest-cov=7.1

@@ -1,0 +1,2402 @@
+{
+ "created_utc": "2026-12-14T23:20:24Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "generator_version": "1.0",
+ "per_family": 3,
+ "base_seed": 0,
+ "families": [
+  "prim_box",
+  "prim_cyl_cone",
+  "prim_sph_torus",
+  "block_features",
+  "block_fillets",
+  "shaft",
+  "flange",
+  "disk",
+  "cover_plate",
+  "bspline_solid",
+  "aerofoil",
+  "bracket"
+ ],
+ "variants": {
+  "coarse": [
+   0.1,
+   0.5,
+   false
+  ],
+  "medium": [
+   0.02,
+   0.3,
+   false
+  ],
+  "fine": [
+   0.005,
+   0.1,
+   false
+  ],
+  "rel_medium": [
+   0.001,
+   0.3,
+   true
+  ]
+ },
+ "far_offset_mm": 10000.0,
+ "n_parts": 36,
+ "failures": [],
+ "timings_s": {
+  "prim_box": 0.73,
+  "prim_cyl_cone": 0.8,
+  "prim_sph_torus": 6.84,
+  "block_features": 0.83,
+  "block_fillets": 0.9,
+  "shaft": 1.51,
+  "flange": 1.38,
+  "disk": 3.02,
+  "cover_plate": 3.12,
+  "bspline_solid": 2.89,
+  "aerofoil": 24.49,
+  "bracket": 14.68
+ },
+ "parts": [
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "prim_box_000_s96570160",
+   "family": "prim_box",
+   "params": {
+    "a": 61.236,
+    "b": 46.826,
+    "c": 62.431
+   },
+   "seed": 96570160,
+   "split": "dev",
+   "n_faces": 6,
+   "n_edges": 12,
+   "volume_mm3": 179016.955351416,
+   "area_mm2": 19227.711315999997,
+   "expected_volume_mm3": 179016.955351416,
+   "step_sha256": "077fcb1cc2727be439c2a9cee5750143d3eec2b316b4487c980c571eaab52475",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 12
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 12
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 12
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 12
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "prim_box_001_s1176873078",
+   "family": "prim_box",
+   "params": {
+    "a": 14.667,
+    "b": 22.164,
+    "c": 79.449
+   },
+   "seed": 1176873078,
+   "split": "dev",
+   "n_faces": 6,
+   "n_edges": 12,
+   "volume_mm3": 25827.232297212,
+   "area_mm2": 6502.531014,
+   "expected_volume_mm3": 25827.232297212,
+   "step_sha256": "9bd557a7adaea4d06427160705dc4db04946154df344eb25e441e7c9105202fb",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 12
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 12
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 12
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 12
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "prim_box_002_s147345470",
+   "family": "prim_box",
+   "params": {
+    "a": 77.195,
+    "b": 21.125,
+    "c": 23.279
+   },
+   "seed": 147345470,
+   "split": "dev",
+   "n_faces": 6,
+   "n_edges": 12,
+   "volume_mm3": 37962.09830562499,
+   "area_mm2": 7839.0713099999975,
+   "expected_volume_mm3": 37962.098305625,
+   "step_sha256": "8d041b39ea4035414355a8768d1f46378066d877aa102f3cf661f8ce7087171a",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 12
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 12
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 12
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 12
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "prim_cyl_cone_000_s769374472",
+   "family": "prim_cyl_cone",
+   "params": {
+    "kind": "cylinder",
+    "r": 16.643,
+    "h": 67.21
+   },
+   "seed": 769374472,
+   "split": "dev",
+   "n_faces": 3,
+   "n_edges": 3,
+   "volume_mm3": 58485.33669652012,
+   "area_mm2": 8768.59651285984,
+   "expected_volume_mm3": 58485.33669652013,
+   "step_sha256": "786371ea1016b795aafe97bf369527c853336a7a3cbbf479987c94736edc5447",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 160
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 360
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 724
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 276
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "prim_cyl_cone_001_s675742667",
+   "family": "prim_cyl_cone",
+   "params": {
+    "kind": "cone",
+    "r1": 18.048,
+    "r2": 4.061,
+    "h": 31.279
+   },
+   "seed": 675742667,
+   "split": "dev",
+   "n_faces": 3,
+   "n_edges": 3,
+   "volume_mm3": 13610.313700595789,
+   "area_mm2": 3455.003202102997,
+   "expected_volume_mm3": 13610.313700595785,
+   "step_sha256": "0f8a07f4ad0be889086e333b62a087d192856ac2a281feca6f3ee5e485de8c16",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 434
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 1348
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 3842
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 1432
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "prim_cyl_cone_002_s930367590",
+   "family": "prim_cyl_cone",
+   "params": {
+    "kind": "cone_shallow",
+    "half_angle_deg": 4.431278960662747,
+    "half_angle_requested_deg": 4.431,
+    "r1": 14.356,
+    "r2": 10.958,
+    "h": 43.848
+   },
+   "seed": 930367590,
+   "split": "test",
+   "n_faces": 3,
+   "n_edges": 3,
+   "volume_mm3": 22200.45646175049,
+   "area_mm2": 4522.224371136446,
+   "expected_volume_mm3": 22200.456461750495,
+   "step_sha256": "befcdab4167dbe7dc32d754373bda22f3712cf4006c1003d6bf1c1bfc8b67a1b",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 462
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 1514
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 4710
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 1440
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "prim_sph_torus_000_s604450936",
+   "family": "prim_sph_torus",
+   "params": {
+    "kind": "sphere",
+    "r": 37.662
+   },
+   "seed": 604450936,
+   "split": "dev",
+   "n_faces": 1,
+   "n_edges": 3,
+   "volume_mm3": 223768.39476351492,
+   "area_mm2": 17824.469871237452,
+   "expected_volume_mm3": 223768.39476351495,
+   "step_sha256": "aa6ac9d9b7cf6bd82a0ea055d3fbd8621484e04b9f363db2c6a0534656091736",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 3752
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 18838
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 75654
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 10108
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "prim_sph_torus_001_s1612685557",
+   "family": "prim_sph_torus",
+   "params": {
+    "kind": "torus_apple",
+    "major": 27.503,
+    "minor": 3.071
+   },
+   "seed": 1612685557,
+   "split": "dev",
+   "n_faces": 1,
+   "n_edges": 2,
+   "volume_mm3": 5119.9938906875395,
+   "area_mm2": 3334.4147773933837,
+   "expected_volume_mm3": 5119.993890687543,
+   "step_sha256": "cf59badbf92dd3dae2c8ecf21109de03917022cb8c90792fc9cad6bff294a29a",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 2860
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 10332
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 61992
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 9600
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "prim_sph_torus_002_s1534252838",
+   "family": "prim_sph_torus",
+   "params": {
+    "kind": "torus_lemon",
+    "major": 5.661,
+    "minor": 9.4
+   },
+   "seed": 1534252838,
+   "split": "dev",
+   "n_faces": 1,
+   "n_edges": 3,
+   "volume_mm3": 10249.213269403648,
+   "area_mm2": 2368.9942305842856,
+   "expected_volume_mm3": 10249.213269403646,
+   "step_sha256": "646a732003c95d38f34a7850d9954a9cf5f39b193fc15e8aa6958e5e9279ad32",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 1850
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 9506
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 37826
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 12542
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "block_features_000_s1673683666",
+   "family": "block_features",
+   "params": {
+    "block": [
+     64.0,
+     32.0,
+     15.129
+    ],
+    "features": [
+     {
+      "id": "through_hole_0",
+      "kind": "through_hole"
+     },
+     {
+      "id": "blind_hole_1",
+      "kind": "blind_hole"
+     }
+    ]
+   },
+   "seed": 1673683666,
+   "split": "dev",
+   "n_faces": 9,
+   "n_edges": 18,
+   "volume_mm3": 27514.809951230207,
+   "area_mm2": 7600.055625926442,
+   "expected_volume_mm3": 27514.809951230203,
+   "step_sha256": "5809422d7f1d3dd016393232ca5c9a86b0d4568f1115111ba254d818ed3767c6",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 232
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 484
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 1024
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 416
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "block_features_001_s187371792",
+   "family": "block_features",
+   "params": {
+    "block": [
+     64.0,
+     32.0,
+     16.863
+    ],
+    "features": [
+     {
+      "id": "counterbore_0",
+      "kind": "counterbore"
+     },
+     {
+      "id": "countersink_1",
+      "kind": "countersink"
+     }
+    ]
+   },
+   "seed": 187371792,
+   "split": "val",
+   "n_faces": 11,
+   "n_edges": 23,
+   "volume_mm3": 29646.48632957174,
+   "area_mm2": 8308.84462696727,
+   "expected_volume_mm3": 29646.486329571737,
+   "step_sha256": "c8bb3117cc8fcd0ab0428ba9ee6a41c258115144b9d8554e51f5be368e781e50",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 508
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 1072
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 3022
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 1074
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "block_features_002_s1569351000",
+   "family": "block_features",
+   "params": {
+    "block": [
+     96.0,
+     32.0,
+     14.23
+    ],
+    "features": [
+     {
+      "id": "slot_0",
+      "kind": "slot"
+     },
+     {
+      "id": "pocket_1",
+      "kind": "pocket"
+     },
+     {
+      "id": "through_hole_2",
+      "kind": "through_hole"
+     }
+    ]
+   },
+   "seed": 1569351000,
+   "split": "dev",
+   "n_faces": 22,
+   "n_edges": 47,
+   "volume_mm3": 37743.434858736604,
+   "area_mm2": 11199.04941830519,
+   "expected_volume_mm3": 37743.4348587366,
+   "step_sha256": "beb0db0b8e6eae11c262f67555a5863ca3c7ea830abbb8eb6054924263de5c32",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 306
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 536
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 1302
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 602
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "block_fillets_000_s735243550",
+   "family": "block_fillets",
+   "params": {
+    "variant": "vertical_fillets",
+    "block": [
+     48.035,
+     25.391,
+     20.945
+    ],
+    "radius": 5.527
+   },
+   "seed": 735243550,
+   "split": "dev",
+   "n_faces": 10,
+   "n_edges": 24,
+   "volume_mm3": 24996.481204264725,
+   "area_mm2": 5263.940074983313,
+   "expected_volume_mm3": 24996.481204264725,
+   "step_sha256": "68cb66846157785e64c804ba916ace112c9e43e0aeae0b05a4bf21ba42e6bab2",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 124
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 236
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 524
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 300
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "block_fillets_001_s360419717",
+   "family": "block_fillets",
+   "params": {
+    "variant": "top_loop_fillet",
+    "block": [
+     44.373,
+     47.089,
+     26.664
+    ],
+    "radius": 2.966
+   },
+   "seed": 360419717,
+   "split": "dev",
+   "n_faces": 10,
+   "n_edges": 20,
+   "volume_mm3": 55378.566278963524,
+   "area_mm2": 8818.597917263256,
+   "expected_volume_mm3": 55378.566279907594,
+   "step_sha256": "21a9a240b30bb35d147b13c304ea610a593b05e195146001640b48250c927ff1",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 84
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 124
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 340
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 172
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "block_fillets_002_s1719849216",
+   "family": "block_fillets",
+   "params": {
+    "variant": "all_edges_fillet",
+    "block": [
+     55.792,
+     31.179,
+     32.373
+    ],
+    "radius": 6.625
+   },
+   "seed": 1719849216,
+   "split": "test",
+   "n_faces": 26,
+   "n_edges": 56,
+   "volume_mm3": 52207.09619460914,
+   "area_mm2": 7702.978777371052,
+   "expected_volume_mm3": 52207.09619460914,
+   "step_sha256": "91a863e056c50b9af5a037641802e6d63eb991c376c0a9706dab5a191ab592e2",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 964
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 3972
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 14308
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 7428
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "shaft_000_s807460389",
+   "family": "shaft",
+   "params": {
+    "radii": [
+     15.083,
+     19.083,
+     12.439,
+     16.439
+    ],
+    "lengths": [
+     24.445,
+     24.538,
+     32.961,
+     21.118
+    ],
+    "end_chamfer": 2.0,
+    "groove": {
+     "segment": 2,
+     "width": 4.944,
+     "depth": 2.488
+    },
+    "fillets": []
+   },
+   "seed": 807460389,
+   "split": "test",
+   "n_faces": 15,
+   "n_edges": 22,
+   "volume_mm3": 78249.94646166195,
+   "area_mm2": 13060.320918694773,
+   "expected_volume_mm3": 78249.94646166195,
+   "step_sha256": "0911400a2fc79831ed52fac488600266c067a6a3d335dcaf30aa0b7f4a1b0816",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 1056
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 2598
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 5676
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 1706
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "shaft_001_s1526791694",
+   "family": "shaft",
+   "params": {
+    "radii": [
+     7.064,
+     18.22,
+     10.89,
+     14.89
+    ],
+    "lengths": [
+     18.984,
+     25.05,
+     32.604,
+     15.505
+    ],
+    "end_chamfer": 1.766,
+    "groove": {
+     "segment": 2,
+     "width": 4.891,
+     "depth": 2.178
+    },
+    "fillets": [
+     {
+      "radius": 4.0,
+      "small_radius": 7.064
+     },
+     {
+      "radius": 3.665,
+      "small_radius": 10.89
+     },
+     {
+      "radius": 2.0,
+      "small_radius": 10.89
+     }
+    ]
+   },
+   "seed": 1526791694,
+   "split": "dev",
+   "n_faces": 18,
+   "n_edges": 28,
+   "volume_mm3": 51633.13240999371,
+   "area_mm2": 9948.341066823836,
+   "expected_volume_mm3": 51633.13240999373,
+   "step_sha256": "43ae5e0c6244d388833f76a88f4e746a2acc96618d6560bd1a1ae9c36a957f06",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 3018
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 9770
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 47838
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 6376
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "shaft_002_s662697161",
+   "family": "shaft",
+   "params": {
+    "radii": [
+     14.885,
+     9.337,
+     13.337
+    ],
+    "lengths": [
+     24.981,
+     19.859,
+     29.541
+    ],
+    "end_chamfer": 2.0,
+    "groove": {
+     "segment": 2,
+     "width": 4.431,
+     "depth": 2.667
+    },
+    "fillets": []
+   },
+   "seed": 662697161,
+   "split": "test",
+   "n_faces": 13,
+   "n_edges": 19,
+   "volume_mm3": 38106.05908833065,
+   "area_mm2": 8048.769288462816,
+   "expected_volume_mm3": 38106.05908833065,
+   "step_sha256": "b6b5babc691bb20f9ae1e9755c3b0deade94f7bf474b414dcb4c163f3201a5b0",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 844
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 2108
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 4684
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 1606
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "flange_000_s721875753",
+   "family": "flange",
+   "params": {
+    "outer_radius": 60.693,
+    "thickness": 13.375,
+    "hub_radius": 23.798,
+    "hub_height": 18.189,
+    "bore_radius": 15.375,
+    "chamfer": 1.74,
+    "n_holes": 5,
+    "hole_radius": 4.734,
+    "bolt_circle_radius": 41.376,
+    "phase_deg": 40.182
+   },
+   "seed": 721875753,
+   "split": "dev",
+   "n_faces": 12,
+   "n_edges": 26,
+   "volume_mm3": 158423.55215889908,
+   "area_mm2": 33421.64367680065,
+   "expected_volume_mm3": 158423.55215889908,
+   "step_sha256": "dc0ecc350794e890f5bcad0ab3bdf75ae87253543d6e6c4c3352a36173092a77",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 1358
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 2826
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 6670
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 2068
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "flange_001_s1181052647",
+   "family": "flange",
+   "params": {
+    "outer_radius": 67.899,
+    "thickness": 12.7,
+    "hub_radius": 24.065,
+    "hub_height": 18.645,
+    "bore_radius": 15.013,
+    "chamfer": 1.514,
+    "n_holes": 5,
+    "hole_radius": 3.253,
+    "bolt_circle_radius": 45.225,
+    "phase_deg": 4.958
+   },
+   "seed": 1181052647,
+   "split": "dev",
+   "n_faces": 12,
+   "n_edges": 26,
+   "volume_mm3": 193072.7343235757,
+   "area_mm2": 39329.209861054565,
+   "expected_volume_mm3": 193072.73432357577,
+   "step_sha256": "cf85b2998904da7d805fbea4c3eef12934e2cd22d05a6cec02384cdcdafbd496",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 1382
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 2742
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 6814
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 2058
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "flange_002_s628554580",
+   "family": "flange",
+   "params": {
+    "outer_radius": 48.991,
+    "thickness": 9.034,
+    "hub_radius": 18.612,
+    "hub_height": 20.803,
+    "bore_radius": 11.109,
+    "chamfer": 1.76,
+    "n_holes": 8,
+    "hole_radius": 4.14,
+    "bolt_circle_radius": 32.921,
+    "phase_deg": 15.604
+   },
+   "seed": 628554580,
+   "split": "dev",
+   "n_faces": 15,
+   "n_edges": 35,
+   "volume_mm3": 74826.86545055402,
+   "area_mm2": 22298.247836774503,
+   "expected_volume_mm3": 74826.86545055402,
+   "step_sha256": "0e162c03c6a7e52133d3fe57e64c5d4179078acb40197cc9a648d8e37bff8f8e",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 1590
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 3118
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 7724
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 2676
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "disk_000_s1202409645",
+   "family": "disk",
+   "params": {
+    "bore_radius": 16.19,
+    "hub_radius": 37.189,
+    "web_radius": 69.123,
+    "outer_radius": 85.194,
+    "hub_half_width": 19.884,
+    "web_half_width": 6.026,
+    "rim_half_width": 13.968,
+    "ramp": 10.578,
+    "rim_chamfer": 1.828,
+    "n_balance_holes": 12,
+    "balance_hole_radius": 2.317,
+    "balance_circle_radius": 53.156
+   },
+   "seed": 1202409645,
+   "split": "dev",
+   "n_faces": 26,
+   "n_edges": 58,
+   "volume_mm3": 554149.2362440141,
+   "area_mm2": 69286.38831745154,
+   "expected_volume_mm3": 554149.2362440142,
+   "step_sha256": "aba6bc8870937ee9cc82545938d86a461f9aeeed5c4fb2c0cd263eb2d1bc210f",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 3976
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 8996
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 24948
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 5788
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "disk_001_s2080721508",
+   "family": "disk",
+   "params": {
+    "bore_radius": 18.195,
+    "hub_radius": 38.851,
+    "web_radius": 80.948,
+    "outer_radius": 94.942,
+    "hub_half_width": 14.727,
+    "web_half_width": 4.796,
+    "rim_half_width": 9.711,
+    "ramp": 12.629,
+    "rim_chamfer": 1.151,
+    "n_balance_holes": 7,
+    "balance_hole_radius": 2.967,
+    "balance_circle_radius": 59.899
+   },
+   "seed": 2080721508,
+   "split": "dev",
+   "n_faces": 21,
+   "n_edges": 43,
+   "volume_mm3": 472409.4324007421,
+   "area_mm2": 72382.42602424462,
+   "expected_volume_mm3": 472409.43240074196,
+   "step_sha256": "a680c6df4dd1b33e5651884394336d83c378530806df6dd8368a4c6d56feff92",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 3596
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 8540
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 22276
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 4496
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "disk_002_s178727751",
+   "family": "disk",
+   "params": {
+    "bore_radius": 17.076,
+    "hub_radius": 42.067,
+    "web_radius": 78.077,
+    "outer_radius": 95.903,
+    "hub_half_width": 15.559,
+    "web_half_width": 3.153,
+    "rim_half_width": 11.659,
+    "ramp": 13.204,
+    "rim_chamfer": 1.252,
+    "n_balance_holes": 9,
+    "balance_hole_radius": 2.857,
+    "balance_circle_radius": 60.072
+   },
+   "seed": 178727751,
+   "split": "val",
+   "n_faces": 23,
+   "n_edges": 49,
+   "volume_mm3": 554818.9475507655,
+   "area_mm2": 78268.65549455986,
+   "expected_volume_mm3": 554818.9475507657,
+   "step_sha256": "6d94bb255a3a2a652f445f4799be7e978234188f6da22b8b942270d528b16991",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 3828
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 8920
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 24508
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 5192
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "cover_plate_000_s1210806410",
+   "family": "cover_plate",
+   "params": {
+    "plate": [
+     117.026,
+     87.775,
+     13.994
+    ],
+    "corner_radius": 6.399,
+    "pockets": [
+     {
+      "size": [
+       32.513,
+       43.775
+      ],
+      "depth": 5.097,
+      "corner_radius": 2.088
+     },
+     {
+      "size": [
+       32.513,
+       43.775
+      ],
+      "depth": 5.784,
+      "corner_radius": 3.434
+     }
+    ],
+    "hole_radius": 3.285
+   },
+   "seed": 1210806410,
+   "split": "dev",
+   "n_faces": 32,
+   "n_edges": 84,
+   "volume_mm3": 125947.37992409835,
+   "area_mm2": 28543.804004211877,
+   "expected_volume_mm3": 125947.37992409838,
+   "step_sha256": "83d7f413c71a201dc474b8215dee1e006cb2173dc1a9e2669696b2ec7db37fc8",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 812
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 1324
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 3612
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 1724
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "cover_plate_001_s886399729",
+   "family": "cover_plate",
+   "params": {
+    "plate": [
+     125.688,
+     76.048,
+     13.947
+    ],
+    "corner_radius": 9.761,
+    "pockets": [
+     {
+      "size": [
+       21.896,
+       32.048
+      ],
+      "depth": 3.405,
+      "corner_radius": 2.577
+     },
+     {
+      "size": [
+       21.896,
+       32.048
+      ],
+      "depth": 6.551,
+      "corner_radius": 3.936
+     },
+     {
+      "size": [
+       21.896,
+       32.048
+      ],
+      "depth": 3.433,
+      "corner_radius": 2.511
+     }
+    ],
+    "hole_radius": 4.151
+   },
+   "seed": 886399729,
+   "split": "dev",
+   "n_faces": 41,
+   "n_edges": 108,
+   "volume_mm3": 119879.04162812712,
+   "area_mm2": 26738.929939318477,
+   "expected_volume_mm3": 119879.0416281271,
+   "step_sha256": "72ab1bc81a98a35051be1940d6aeca38b14e1a71cd0e7671abd8ed2a48f0b747",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 956
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 1644
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 4188
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 2028
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "cover_plate_002_s1503860791",
+   "family": "cover_plate",
+   "params": {
+    "plate": [
+     112.404,
+     95.084,
+     10.585
+    ],
+    "corner_radius": 6.99,
+    "pockets": [
+     {
+      "size": [
+       30.202,
+       51.084
+      ],
+      "depth": 5.568,
+      "corner_radius": 2.047
+     },
+     {
+      "size": [
+       30.202,
+       51.084
+      ],
+      "depth": 5.123,
+      "corner_radius": 2.497
+     }
+    ],
+    "hole_radius": 3.259
+   },
+   "seed": 1503860791,
+   "split": "dev",
+   "n_faces": 32,
+   "n_edges": 84,
+   "volume_mm3": 94826.83244450428,
+   "area_mm2": 27853.838340633014,
+   "expected_volume_mm3": 94826.83244450425,
+   "step_sha256": "c5694afe4fc73cbeb03cc5fc1d3043e11f0e851171e39d0b9415bc99c003f9d7",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 812
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 1324
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 3612
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 1724
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "bspline_solid_000_s683876943",
+   "family": "bspline_solid",
+   "params": {
+    "variant": "untrimmed",
+    "surface": {
+     "w": 67.913,
+     "d": 47.997,
+     "degree": 3,
+     "n_poles": [
+      6,
+      5
+     ],
+     "heights": [
+      [
+       16.001,
+       18.691,
+       16.751,
+       19.079,
+       17.372
+      ],
+      [
+       16.996,
+       15.687,
+       18.585,
+       18.984,
+       17.714
+      ],
+      [
+       15.984,
+       17.582,
+       16.699,
+       15.591,
+       18.095
+      ],
+      [
+       18.123,
+       17.421,
+       19.227,
+       18.553,
+       16.45
+      ],
+      [
+       19.504,
+       16.658,
+       16.976,
+       16.864,
+       19.099
+      ],
+      [
+       19.632,
+       18.013,
+       15.975,
+       19.592,
+       17.258
+      ]
+     ]
+    }
+   },
+   "seed": 683876943,
+   "split": "dev",
+   "n_faces": 6,
+   "n_edges": 12,
+   "volume_mm3": 57196.18322161208,
+   "area_mm2": 10638.849504227363,
+   "expected_volume_mm3": 57196.1832216121,
+   "step_sha256": "9cfaa5b1c3d8109d2ac0b5b3d3e3292265ef5c04080a6aae80a168d8554f03dd",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 258
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 1292
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 4658
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 754
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "bspline_solid_001_s760723995",
+   "family": "bspline_solid",
+   "params": {
+    "variant": "inner_trim",
+    "surface": {
+     "w": 74.579,
+     "d": 56.452,
+     "degree": 3,
+     "n_poles": [
+      6,
+      5
+     ],
+     "heights": [
+      [
+       16.719,
+       17.807,
+       17.396,
+       18.764,
+       13.226
+      ],
+      [
+       19.113,
+       19.234,
+       13.639,
+       13.483,
+       16.646
+      ],
+      [
+       15.972,
+       18.443,
+       17.214,
+       15.978,
+       19.086
+      ],
+      [
+       19.276,
+       17.661,
+       15.69,
+       15.076,
+       13.839
+      ],
+      [
+       13.768,
+       18.097,
+       15.138,
+       17.056,
+       18.424
+      ],
+      [
+       14.854,
+       14.733,
+       12.746,
+       12.925,
+       13.623
+      ]
+     ]
+    },
+    "trim_hole_radius": 10.161
+   },
+   "seed": 760723995,
+   "split": "dev",
+   "n_faces": 7,
+   "n_edges": 16,
+   "volume_mm3": 63682.65212379807,
+   "area_mm2": 13090.301738133494,
+   "expected_volume_mm3": null,
+   "step_sha256": "6ae44811c7262c122160a4d176a1d54ad471fad8b62262a9bbb40d3a075d0a38",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 748
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 3188
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 12888
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 1746
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "bspline_solid_002_s638029417",
+   "family": "bspline_solid",
+   "params": {
+    "variant": "outer_trim",
+    "surface": {
+     "w": 63.397,
+     "d": 53.713,
+     "degree": 3,
+     "n_poles": [
+      6,
+      5
+     ],
+     "heights": [
+      [
+       21.68,
+       20.52,
+       19.041,
+       17.641,
+       21.183
+      ],
+      [
+       14.415,
+       14.256,
+       18.877,
+       18.795,
+       18.375
+      ],
+      [
+       14.118,
+       23.738,
+       15.794,
+       19.314,
+       17.735
+      ],
+      [
+       23.675,
+       21.526,
+       18.561,
+       15.283,
+       22.288
+      ],
+      [
+       23.56,
+       14.141,
+       19.678,
+       16.583,
+       23.892
+      ],
+      [
+       14.115,
+       22.63,
+       16.677,
+       18.057,
+       14.86
+      ]
+     ]
+    },
+    "trim_notch_radius": 16.114
+   },
+   "seed": 638029417,
+   "split": "val",
+   "n_faces": 7,
+   "n_edges": 15,
+   "volume_mm3": 59660.25320348067,
+   "area_mm2": 10834.342269801118,
+   "expected_volume_mm3": null,
+   "step_sha256": "2728038b04603665806bdb17ea62f922ca8b76bc91d30f1d7ab16790b7ade74a",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 726
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 3560
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 13854
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 2270
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "aerofoil_000_s811637165",
+   "family": "aerofoil",
+   "params": {
+    "naca": "2412",
+    "m": 0.02,
+    "p": 0.4,
+    "t": 0.12,
+    "chord_root": 44.992,
+    "taper": 0.801,
+    "twist_deg": 15.194,
+    "span": 111.902,
+    "sections": [
+     {
+      "chord": 44.992,
+      "twist_deg": 0.0,
+      "z": 0.0
+     },
+     {
+      "chord": 42.008,
+      "twist_deg": 5.065,
+      "z": 37.301
+     },
+     {
+      "chord": 39.023,
+      "twist_deg": 10.129,
+      "z": 74.601
+     },
+     {
+      "chord": 36.039,
+      "twist_deg": 15.194,
+      "z": 111.902
+     }
+    ]
+   },
+   "seed": 811637165,
+   "split": "dev",
+   "n_faces": 4,
+   "n_edges": 6,
+   "volume_mm3": 15082.54928723307,
+   "area_mm2": 9533.817808861464,
+   "expected_volume_mm3": null,
+   "step_sha256": "0b849a6db43875f1d86ba29b75afd1ae34625cbe3002f87055b0a5f185458c59",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 2284
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 9800
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 47780
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 3868
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "aerofoil_001_s125546653",
+   "family": "aerofoil",
+   "params": {
+    "naca": "4412",
+    "m": 0.04,
+    "p": 0.4,
+    "t": 0.12,
+    "chord_root": 42.896,
+    "taper": 0.857,
+    "twist_deg": 22.828,
+    "span": 86.707,
+    "sections": [
+     {
+      "chord": 42.896,
+      "twist_deg": 0.0,
+      "z": 0.0
+     },
+     {
+      "chord": 40.851,
+      "twist_deg": 7.609,
+      "z": 28.902
+     },
+     {
+      "chord": 38.807,
+      "twist_deg": 15.219,
+      "z": 57.805
+     },
+     {
+      "chord": 36.762,
+      "twist_deg": 22.828,
+      "z": 86.707
+     }
+    ]
+   },
+   "seed": 125546653,
+   "split": "dev",
+   "n_faces": 4,
+   "n_edges": 6,
+   "volume_mm3": 11300.00788330884,
+   "area_mm2": 7349.459861423494,
+   "expected_volume_mm3": null,
+   "step_sha256": "70c4eea155499d03751309d9bac487883bfcc809035780526fe85241b649e20c",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 2012
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 7970
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 41558
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 4528
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "aerofoil_002_s1958856511",
+   "family": "aerofoil",
+   "params": {
+    "naca": "0010",
+    "m": 0.0,
+    "p": 0.0,
+    "t": 0.1,
+    "chord_root": 51.653,
+    "taper": 0.877,
+    "twist_deg": 24.167,
+    "span": 113.017,
+    "sections": [
+     {
+      "chord": 51.653,
+      "twist_deg": 0.0,
+      "z": 0.0
+     },
+     {
+      "chord": 49.535,
+      "twist_deg": 8.056,
+      "z": 37.672
+     },
+     {
+      "chord": 47.417,
+      "twist_deg": 16.111,
+      "z": 75.345
+     },
+     {
+      "chord": 45.3,
+      "twist_deg": 24.167,
+      "z": 113.017
+     }
+    ]
+   },
+   "seed": 1958856511,
+   "split": "val",
+   "n_faces": 4,
+   "n_edges": 6,
+   "volume_mm3": 18109.30976352165,
+   "area_mm2": 11464.774738446189,
+   "expected_volume_mm3": null,
+   "step_sha256": "4e44771ffc6b19b314664748a414a5f6a70f141e74c6aeaffc02b66aa972b421",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 1690
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 9206
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 48638
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 4238
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "bracket_000_s1665945485",
+   "family": "bracket",
+   "params": "see gt.json",
+   "seed": 1665945485,
+   "split": "dev",
+   "n_faces": 19,
+   "n_edges": 45,
+   "volume_mm3": 30506.46871857635,
+   "area_mm2": 11390.076112402987,
+   "expected_volume_mm3": null,
+   "step_sha256": "c5bb77394205a6d244a868b87cd9841e3b1b2163dfe3563cec6afc520ac04f0b",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 782
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 2710
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 10426
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 2702
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "bracket_001_s882844033",
+   "family": "bracket",
+   "params": "see gt.json",
+   "seed": 882844033,
+   "split": "val",
+   "n_faces": 19,
+   "n_edges": 45,
+   "volume_mm3": 38278.67090586452,
+   "area_mm2": 12438.581631357114,
+   "expected_volume_mm3": null,
+   "step_sha256": "9ab834c7cb851fbfe2c7919efc30c0ba94f3254074a87282942e9b1a4b418614",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 1100
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 4180
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 17240
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 3764
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  },
+  {
+   "step_roundtrip_ok": true,
+   "part_id": "bracket_002_s1797007479",
+   "family": "bracket",
+   "params": "see gt.json",
+   "seed": 1797007479,
+   "split": "test",
+   "n_faces": 19,
+   "n_edges": 45,
+   "volume_mm3": 38556.446370379046,
+   "area_mm2": 12954.452939642364,
+   "expected_volume_mm3": null,
+   "step_sha256": "e2429742af3e3e20128c385ff4e52f5139160777a9856a769e7b15d471e81423",
+   "meshes": {
+    "coarse": {
+     "linear_deflection": 0.1,
+     "angular_deflection_rad": 0.5,
+     "relative": false,
+     "n_triangles": 916
+    },
+    "medium": {
+     "linear_deflection": 0.02,
+     "angular_deflection_rad": 0.3,
+     "relative": false,
+     "n_triangles": 3476
+    },
+    "fine": {
+     "linear_deflection": 0.005,
+     "angular_deflection_rad": 0.1,
+     "relative": false,
+     "n_triangles": 14568
+    },
+    "rel_medium": {
+     "linear_deflection": 0.001,
+     "angular_deflection_rad": 0.3,
+     "relative": true,
+     "n_triangles": 3192
+    },
+    "far": {
+     "offset_mm": [
+      10000.0,
+      10000.0,
+      10000.0
+     ],
+     "base": "medium"
+    }
+   }
+  }
+ ]
+}

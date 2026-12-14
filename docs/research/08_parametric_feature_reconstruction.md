@@ -47,7 +47,7 @@ pipeline, where the solid modeller creates them from an estimated radius [Benko2
 |---|---|---|
 | fillet candidates | cylindrical, toroidal or spherical faces tangent (G1) to both neighbours, small relative to local size, chained along tangent edges | rule-based [L5 §4.1] |
 | chamfer candidates | narrow planar faces meeting both neighbours at equal, non-tangent angles | rule-based |
-| radius estimation | constant-radius rolling ball: iterative spine or maximum ball [Kos2000, via Benko2001] | poorly conditioned when a fillet is one or two facets wide [L5 §2.8] |
+| radius estimation | per-vertex maximum ball against the fitted primaries [Kos2000, P19]; the spread of per-vertex radii as a quality indicator; Mesh2Brep Eq. 6 as a cheap cross-check [P22] | Phase 1B: with exact vertices and exact primaries the maximum ball is exact; an $n$-facet fillet has $n-1$ interior vertices, so a 1-facet fillet gives no radius from its own vertices (reviewer derivation, P19); in practice accuracy is limited by the fitted primaries; to measure in Phase 2 (E5) |
 | suppression | `BRepAlgoAPI_Defeaturing` removes the given faces by extending and re-trimming neighbours, with history | **performs no detection**; fails when adjacent faces are tangent or the extension does not cover the feature [OCCT Defeaturing guide, via L5]. ReShape probe: removing a fillet restored the sharp box volume exactly |
 | re-application | `BRepFilletAPI_MakeFillet`, `MakeChamfer` at the end of the tree; compare with the input | |
 
@@ -93,7 +93,8 @@ For each accepted extrusion, section the B-Rep with a plane normal to the direct
 [probe]. Infer sketch constraints within tolerance (coincident, horizontal, vertical,
 parallel, perpendicular, tangent, concentric, equal, symmetric) and keep a consistent,
 non-redundant subset by greedy selection with a degrees-of-freedom check [Langbein2004,
-acquisition request; Benko2002, P09]. For profiles reconstructed from the mesh before the
+P16; Benko2002, P09], preceded by ReShape's statistical acceptance test (Langbein's method
+has none, P16). For profiles reconstructed from the mesh before the
 B-Rep exists (swept regions in [05 §4](05_surface_fitting.md)), the tangent-constrained
 line-arc fit of Benkő et al. gives the sketch directly [Benko2001, P03]. Zhao's
 sketch-plus-path representation of extrusion, revolution, sweep and loft is the target data

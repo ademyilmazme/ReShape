@@ -18,17 +18,90 @@ zone graphs [Xu2021], and deformed-geometry handling from the CAD/CAE integratio
 literature [L6]. It adds ReShape's own tolerance model and experimental findings
 ([02 §9](02_mathematical_foundations.md)).
 
+## 0. Three reconstruction modes (Phase 1B)
+
+ReShape supports three modes, distinguished by their **inputs**. Phase 1 called them the
+nominal pipeline plus scenario S1, scenario S2 and scenario S3; the S-labels remain in the
+older text and map as follows.
+
+| Mode | Inputs | Output | Phase 1 label | Main documents |
+|---|---|---|---|---|
+| **1. Mesh Reconstruction** | STL only (CAD export, scan, or deformed mesh) | B-Rep; editable parametric features where feasible | nominal pipeline; S1 for deformed input | §§1–3 below; 03–08; [09 §10.3](09_deformed_geometry_reconstruction.md) |
+| **2. Reference-Assisted Reconstruction** | original CAD + deformed STL, no node correspondence | CAD with the reference topology and face identity, geometry fitted to the STL | S2 | [09 §10.2](09_deformed_geometry_reconstruction.md) |
+| **3. CAD Morphing** | original CAD + FE nodal coordinates + displacement vectors | deformed CAD: analytic surfaces updated, or B-spline/NURBS faces morphed [Gaun2014, P25] | S3 | [09 §10.1](09_deformed_geometry_reconstruction.md) |
+
+**Design Intent and As-Is are reconstruction *intents*, not modes.** Phase 1 called them
+"modes"; from Phase 1B the word *mode* means Modes 1–3. Design Intent idealises
+(constraints enforced, analytic types preferred, deformation removed and reported); As-Is
+preserves the measured or computed geometry. Mode 1 supports both intents; Modes 2 and 3
+are As-Is by nature, with an optional idealisation step that reports what it removes.
+
+### 0.1 Shared infrastructure
+
+All three modes use the same four layers; only the front end differs.
+
+| Layer | Content | Used by |
+|---|---|---|
+| geometry kernel | OpenCascade through pythonocc: analytic and B-spline geometry, intersection, face building, sewing, healing, validity, STEP I/O ([13](13_technology_compatibility.md)) | 1, 2, 3 |
+| surface fitting | analytic fits (closed-form starts, faithful and orthogonal-distance fits, [05](05_surface_fitting.md)); B-spline least squares, including the fixed-parameter control-point solve that is both the Mode 3 morph and the Mode 2 refinement ([06](06_freeform_reconstruction.md), [09 §10](09_deformed_geometry_reconstruction.md)) | 1, 2, 3 |
+| tolerance management | input quantisation and vertex tolerance, chord and angle limits, reconstruction tolerance $\tau_{\text{rec}}$, kernel tolerances per entity ([02 §9](02_mathematical_foundations.md), §6 below) | 1, 2, 3 |
+| validation | two-sided distances, lost deformation $\ell$ ([02 §9.5](02_mathematical_foundations.md)), edge gaps, normal-angle jumps, `BRepCheck` validity, volume/area/centroid against CAx-IF thresholds ([12](12_benchmark_and_validation_strategy.md)) | 1, 2, 3 |
+
+Mode-specific front ends: segmentation, recognition and topology reconstruction (Mode 1);
+registration and face-label transfer (Mode 2); node-to-face association and displacement
+interpolation (Mode 3).
+
+### 0.2 Hot-to-cold and cold-to-hot
+
+*Cold* is the unloaded manufacturing geometry, *hot* the geometry under operating loads
+(temperature, rotation, pressure). An FE analysis of an unloaded body with geometry $A$
+gives displacements $\mathbf u^A$; a point $\mathbf X$ of $A$ moves to
+$\mathbf X+\mathbf u^A(\mathbf X)$.
+
+- **Cold-to-hot** (forward): the CAD is the cold geometry and the field was computed on it.
+  Mode 3 applies $\mathbf x=\mathbf X+\mathbf u^{\text{cold}}(\mathbf X)$; this is a purely
+  geometric problem. Mode 2 is used when only a hot mesh is available.
+- **Hot-to-cold** (inverse): the CAD is the hot design and the cold geometry
+  $\mathbf X^*$ must satisfy $\mathbf X^*+\mathbf u^{\mathbf X^*}(\mathbf X^*)=\mathbf x_{\text{hot}}$.
+  The field depends on the unknown cold geometry (stiffness, centrifugal load, temperature
+  field, contact, material nonlinearity), so this is an **inverse thermo-mechanical
+  problem**, not a geometric one.
+
+**Geometric reconstruction is not inverse analysis.** ReShape morphs geometry with a field
+it is given; it does not solve the inverse problem. Three cases must be kept apart:
+
+| Field supplied to Mode 3 | What ReShape does | Correct? |
+|---|---|---|
+| forward field computed on the cold geometry (cold-to-hot) | morph cold CAD to hot | yes |
+| converged inverse field from the CAE side (iterative hot-to-cold loop [Holder2020, abstract only, via L6]; solver-based inverse solving [Ansys documentation, via L6]), i.e. hot nodes with displacements to their cold positions | morph hot CAD to cold; this is Gaun's use case [Gaun2014, P25 §1] | yes, as accurate as the CAE solution |
+| field from analysing the hot shape as if it were unloaded, reversed ($\mathbf X\approx\mathbf x_{\text{hot}}-\mathbf u^{\text{hot}}$) | can morph it, but **must flag it** as a first-order approximation | not in general |
+
+The naive reversal ignores that the field must be evaluated on the cold geometry. In closed-form
+idealisations ([support/hot_to_cold_inversion_report.md](support/hot_to_cold_inversion_report.md);
+titanium, 300 mm ring at 400 K and 1000 rad/s, blade-like untwist) its error is
+$4.2\times10^{-3}$ mm for free thermal expansion ($\varepsilon^2R/(1+\varepsilon)$),
+$1.1\times10^{-2}$ mm for the rotating ring, $3.1\times10^{-2}$ mm for both combined, and
+0.03, 0.12 and 0.76 mm for an untwist of 1°, 2° and 5° at 100 mm from the axis (second
+order in the angle). A fixed-point loop $\mathbf X_{k+1}=\mathbf x_{\text{hot}}-\mathbf
+u^{\mathbf X_k}(\mathbf X_k)$ with one analysis per iteration reaches $10^{-9}$ mm in 4–6
+analyses there; in real parts it needs a re-analysis each time, which only the CAE side can
+do. ReShape can serve as the geometry-update step inside such a loop (one Mode 3 morph per
+iteration), and it can invert a *given* map geometrically
+($\mathbf X=\mathbf x-\mathbf u(\mathbf X)$, convergent when the displacement gradient is
+small), but neither replaces the re-analysis. Each Mode 3 run therefore records the
+direction and the semantics of its field (forward, converged inverse, or naive reversal).
+
 ## 1. Inputs
 
 | Input | Required | Use |
 |---|---|---|
 | triangle mesh (STL; binary or ASCII) | yes | the geometry |
-| reconstruction mode: Design Intent or As-Is | yes | selects constraint enforcement, model selection and outputs |
+| mode (1, 2 or 3; §0) and intent (Design Intent or As-Is) | yes | selects the front end, constraint enforcement, model selection and outputs |
 | units and model scale | recommended | tolerances |
 | exporter tessellation settings (linear, angular deflection) | optional | edge classification bounds; otherwise estimated from the mesh |
-| As-Is tolerance and smallest deformation amplitude to preserve, $A_{\min}$ | As-Is | acceptance bound $\tau<\rho_mA_{\min}$ |
-| nominal CAD (STEP) | optional (S2, S3) | topology, face identity, nominal features |
-| undeformed mesh and nodal displacement field | optional (S3) | exact correspondence |
+| As-Is reconstruction accuracy $\tau_{\text{rec}}$ (or smallest deformation $A_{\min}$ to preserve and its relative accuracy $\eta$) | As-Is | acceptance $e_{\max}\le\tau_{\text{rec}}\le\eta A_{\min}$ ([02 §9.5](02_mathematical_foundations.md)) |
+| original CAD (STEP) | Modes 2 and 3 | topology, face identity, nominal features |
+| FE nodal coordinates and displacement vectors, with their direction and semantics (forward, converged inverse, naive reversal; §0.2) | Mode 3 | exact correspondence |
 | FE face or entity IDs | optional | free segmentation |
 
 ## 2. Overview
@@ -52,12 +125,12 @@ flowchart TD
     MODE -->|yes| FEAT[8. Features: defeature, zone-graph search, sketches, patterns; verify by replay]
     MODE -->|no| OUT2[As-Is B-Rep + deviation report]
     FEAT --> OUT1[B-Rep STEP + neutral feature script + report]
-    NOM[Nominal CAD + displacement field] -.->|S3: material-coordinate refit| BREP
-    NOM -.->|S2: registration then S3| BREP
+    NOM[Original CAD + FE field or deformed STL] -.->|Mode 3: CAD morphing| BREP
+    NOM -.->|Mode 2: registration, then morph and refit| BREP
 ```
 
-Scenarios S2 and S3 bypass segmentation and topology reconstruction: the nominal B-Rep
-supplies them, and only geometry is updated ([09 §10](09_deformed_geometry_reconstruction.md)).
+Modes 2 and 3 (Phase 1 scenarios S2 and S3) bypass segmentation and topology
+reconstruction: the original B-Rep supplies them, and only geometry is updated ([09 §10](09_deformed_geometry_reconstruction.md)).
 
 ## 3. Stages
 
@@ -168,12 +241,12 @@ loop runs until no split or merge is accepted (bounded number of passes).
 | As-Is | STEP AP242 B-Rep with analytic and freeform faces; per-face deviation statistics; detected (not enforced) relations; for deformed input with nominal data, per-face deviation from the nominal model |
 | always | validity report: closed solid, free edges, self-intersections, volume/area/centroid against CAx-IF thresholds, two-sided distance to the input, edge gaps, G1 angles across tangent edges, run times |
 
-## 4. Two modes, partially shared
+## 4. Two intents, partially shared (Mode 1)
 
 | Stage | Shared | Design Intent | As-Is |
 |---|---|---|---|
 | 1–3 | yes | — | deformation-aware tolerances when $A_{\min}$ is given |
-| 4 | fitting machinery shared | model selection favours simpler types (G-MDL) | analytic only within $\tau<\rho_mA_{\min}$, otherwise freeform |
+| 4 | fitting machinery shared | model selection favours simpler types (G-MDL) | analytic only if the free fit reproduces the deformed geometry within $\tau_{\text{rec}}$, otherwise freeform |
 | 5 | detection shared | enforce accepted constraints | report only |
 | 6–7 | yes | — | edges between freeform faces from shared boundary curves |
 | 8 | — | full | none (nominal tree carried as reference in S2/S3) |
@@ -196,7 +269,7 @@ explainable.
 flowchart LR
     Q[Quantisation of input<br/>2^-24 |x|] --> TV[Vertex tolerance tau_v]
     E[Exporter chord / angle limits] --> TH[Angular resolution theta-hat]
-    D[As-Is: A_min, rho_m] --> TA[As-Is bound tau < rho_m A_min]
+    D[As-Is: tau_rec or eta x A_min] --> TA[As-Is: free-fit error e_max <= tau_rec]
     TV --> F[Fit acceptance + facet check]
     TA --> F
     TH --> S[Edge classification]
@@ -248,7 +321,7 @@ deformed mesh.
 | FE node positions are exact for the discretised deformed model | assumption | 09; 12 (SimJEB) |
 | the tessellation-aware edge classifier separates sharp from smooth edges | proposal | 03 §7.3; 12 |
 | model selection by vertex tolerance is sharp on CAD exports | follows from vertex exactness; to validate | 04 §5; 12 |
-| the As-Is analytic bound $\tau<\rho_mA_{\min}$ protects deformation | derived from one cylinder experiment; to generalise | 02 §9.5; 09 §6 |
+| a free analytic fit with reconstruction error $\le\tau_{\text{rec}}$ loses at most $\tau_{\text{rec}}$ of normal deformation | first-order identity, confirmed for nine cylinder deformation modes; to confirm for other surface types and for SimJEB fields | 02 §9.5; 09 §6 |
 | topology of deformed parts equals the nominal topology (S2/S3) | literature assumption [Louhichi2015]; contact-induced changes untreated | 09 |
 
 ## 10. What this methodology does not decide

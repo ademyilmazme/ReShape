@@ -2,10 +2,19 @@
 
 Scope: reconstructing CAD geometry from shapes exported by finite element analysis
 after deformation. This is a major application area for ReShape and the least mapped
-part of the literature. It must serve two reconstruction modes:
+part of the literature. It must serve two reconstruction intents:
 
 - **Design Intent**: recover the idealised engineering geometry and its features.
 - **As-Is**: keep the actual physical shape, including the deformation.
+
+**Phase 1B terminology.** The scenarios of this document are ReShape's modes
+([11 §0](11_proposed_reconstruction_methodology.md)): **S1 = Mode 1** (Mesh Reconstruction
+of a deformed STL), **S2 = Mode 2** (Reference-Assisted Reconstruction: original CAD +
+deformed STL), **S3 = Mode 3** (CAD Morphing: original CAD + FE nodal coordinates and
+displacements; key reference [Gaun2014, P25]). Design Intent and As-Is are *intents*.
+Hot-to-cold and cold-to-hot workflows, and why reversing displacement vectors does not
+solve hot-to-cold in general, are treated in [11 §0.2](11_proposed_reconstruction_methodology.md)
+and §10.6 below.
 
 Sources: [L6](literature_notes/L6_deformed_geometry.md) (66 verified publications, 11
 vendor documentation pages), the local papers (none addresses deformation), and the
@@ -86,9 +95,15 @@ statement that all trimmed CAD data are inherently approximate [L6 §2.6].
 | Hube2023 | sensor box, max 6.59 mm | | mean $3.5\times10^{-3}$ / max $4.6\times10^{-2}$ mm to mean $7.1\times10^{-4}$ / max $1.0\times10^{-2}$ mm; degree reduction adds about $10^{-8}$ mm | pointwise at samples |
 | Lingbeek2005 | flange part, springback max 4.2 mm | | normal distance < 0.2 mm; two small gaps | CAD to modified mesh |
 | Baumgartner2017 | crane hook compliance optimisation | | compliance gain 24.00 % (mesh) vs 24.01 % (CAD); no geometric error | performance |
+| Gaun2014 (P25, read in Phase 1B) | compressor aerofoil faces (1502–1975 nodes per face) and exhaust mixer faces (2945–11285 nodes), max displacement about 3 mm | hot-to-cold FE field | max $1\times10^{-4}$ to $8\times10^{-3}$ mm, mean $6\times10^{-6}$ to $9\times10^{-5}$ mm (Tables 1–2) | residual at the fitted FE nodes (training error only) |
+| Baumgartner2020 (P24, read in Phase 1B) | flow channel (diameter $2\times10^{-2}$ units) | optimised shape update | max mapping error $1.23\times10^{-5}$; edge gap max $4.58\times10^{-6}$; normal-angle jump max $1.14\times10^{-2}$° with displacement and rotation coupling; without coupling 1.57° (Table 4.7) | mapping error, gap and rotation along coupled edges |
+| Baumgartner2020 | test plate, initial diameter 180 units | test fields | without coupling: gaps > 0.1 units (drawing tolerance 0.001), kinks up to almost 3° (Sec. 4.6.2); with coupling: max gap $1.68\times10^{-2}$ / $7.80\times10^{-3}$, max rotation $1.75\times10^{-2}$° / $1.10\times10^{-2}$° (Table 4.3) | same |
 
-All via L6 §2.3. The metrics differ (residuals at the fitted nodes are not independent
-errors between nodes), and **no paper reports edge gaps or G1 angles quantitatively**.
+Rows up to Baumgartner2017 via L6 §2.3. The metrics differ (residuals at the fitted nodes
+are not independent errors between nodes). *Phase 1B correction:* Phase 1 stated that no
+paper reports edge gaps or G1 angles quantitatively; the Baumgärtner thesis does (rows
+above), and shows that without explicit edge coupling the refit opens gaps and kinks far
+above drawing tolerances. Gaun 2014 reports no gap or G1 numbers [P25].
 
 ## 4. S2: nominal CAD and deformed STL
 
@@ -123,13 +138,20 @@ analytic types silently discards deformation [Lingbeek2005, via L6].
 No published, automatic, per-face criterion exists [L6 §6.1, item 4]. ReShape derives
 one from two pieces of evidence.
 
-**What the analytic fit absorbs** (ReShape experiment,
-[support/deformation_absorption_report.md](support/deformation_absorption_report.md)):
-after the best cylinder fit, uniform radial expansion leaves no residual (it changes the
-radius), ovalisation leaves its full amplitude, and parabolic bending leaves 0.66 of its
-amplitude. An analytic face accepted at tolerance $\tau$ therefore hides a deformation
-mode of amplitude $A$ whenever $\rho_mA<\tau$, with $\rho_m$ the residual fraction of the
-mode ([02 §9.5](02_mathematical_foundations.md)).
+**What an analytic face preserves** (ReShape experiment, corrected in Phase 1B:
+[support/deformation_preservation_report.md](support/deformation_preservation_report.md),
+[02 §9.5](02_mathematical_foundations.md)). Fit residual, reconstruction error against
+the deformed geometry, and deformation relative to the nominal geometry are different
+quantities. A *freely* fitted cylinder preserves rigid motion and uniform radial
+expansion exactly: its residual is zero because the deformation is carried by the fitted
+position and radius, not because it was lost. It loses the parts of a deformation that a
+cylinder cannot represent: all of an ovalisation, about 0.66 of the amplitude of a
+parabolic bending (the mean offset is kept as an axis shift), about 0.89 of a 5 mm wide
+bump. The lost amount equals the reconstruction error. A cylinder whose parameters are
+*constrained* to nominal values loses everything those parameters would have carried
+(uniform expansion is lost entirely with the radius fixed). Displacement tangential to
+the surface (axial elongation, sliding along the axis) is invisible to any surface fit and
+appears only in edge and trim positions.
 
 **What the data can resolve.** For node-based fitting, the noise floor is the float32
 quantisation of the coordinates ([02 §9.6](02_mathematical_foundations.md)); for samples
@@ -141,12 +163,12 @@ from discretisation.
 
 | Mode | Face stays analytic when | Otherwise |
 |---|---|---|
-| As-Is | max vertex residual of the best analytic fit $\le\tau$, with $\tau$ set below $\rho_mA_{\min}$ for the smallest deformation the user wants preserved (roughly $\tau\le A_{\min}/2$), and above the noise floor | B-spline face, optionally stored as analytic base surface + low-order normal deviation field over its $(u,v)$ [Samareh2004 template, via L6] |
+| As-Is | the *freely* fitted analytic surface (no parameter tied to a nominal value) has maximum reconstruction error against the deformed geometry $\le\tau_{\text{rec}}$. $\tau_{\text{rec}}$ is the use-case accuracy requirement (if the user names the smallest deformation $A_{\min}$ to keep, with relative accuracy $\eta$: $\tau_{\text{rec}}\le\eta A_{\min}$); it must lie above the noise floor. Because the lost deformation is bounded by the reconstruction error for every mode, no mode-specific factor is needed ([02 §9.5](02_mathematical_foundations.md)). Values of $\tau_{\text{rec}}$ and $\eta$ are user inputs to be calibrated in Phase 2 (Q27, Q32), not constants | B-spline face, optionally stored as analytic base surface + low-order normal deviation field over its $(u,v)$ [Samareh2004 template, via L6] |
 | Design Intent | analytic type accepted by the model-selection rule of [04 §5](04_segmentation_and_recognition.md) | — (the deformation is idealised away **and reported per face**) |
 
 "Same type, new parameters" (for example a uniformly expanded pressurised cylinder) is
-recognised as analytic in As-Is mode, provided no constraint snaps the parameter back to
-nominal. In As-Is mode, relations between faces are detected and reported, never enforced
+recognised as analytic under the As-Is intent, provided no constraint snaps the parameter back to
+nominal. Under the As-Is intent, relations between faces are detected and reported, never enforced
 ([05 §5.3](05_surface_fitting.md)), because GlobFit-style regularisation demonstrably
 erases real sub-millimetre differences [Li2011, P08].
 
@@ -192,35 +214,54 @@ robust for curved faces (reported, not verified).
 
 ## 10. Recommended approach
 
-### 10.1 S3 (CAD + mesh + displacement): material-coordinate refit with edges first
+### 10.1 Mode 3 / S3 (CAD + FE nodes + displacements): CAD morphing by material-coordinate refit
 
-Combining Louhichi2015, Gaun2014 and Baumgartner2017 [L6 §4.1]:
+*Updated in Phase 1B after reading Gaun 2014 [P25] and the Baumgärtner thesis [P24]. The
+core (least squares on control-point displacements at fixed material parameters) is
+confirmed by Gaun 2014, Eqs. 26–38; the edge treatment is reopened as a benchmark
+question.*
 
 1. Sample each nominal face on a $(u,v)$ grid inside its trimmed domain
-   (`BRepClass_FaceClassifier`), plus samples on every edge.
+   (`BRepClass_FaceClassifier`) and every edge at Gauss points.
 2. Evaluate the displacement at every sample by locating it on the undeformed FE surface
-   and interpolating with the element shape functions (barycentric for linear triangles;
-   quadratic shape functions if mid-side nodes exist). Fallback where the FE surface and
-   CAD do not coincide: `scipy.interpolate.RBFInterpolator` with a cubic kernel and a
-   degree-1 polynomial.
-3. Rebuild each edge first as a B-spline fitted to its displaced samples, keeping the
-   original edge parameter.
-4. Convert each face to B-spline (`BRepBuilderAPI_NurbsConvert`), refine knots so the net
-   can represent the field, and solve the family-B least-squares problem for
-   control-point displacements with $(u,v)$ fixed, a small smoothing term, and the
-   boundary constrained to the fitted edges (G0).
-5. Rebuild faces with the original pcurves, recompute pcurves where the error exceeds the
+   and interpolating with the element shape functions (this is the thesis' direction,
+   Algorithm 4.1: CAD samples projected onto the mesh). Gaun instead projects each FE node
+   once onto the nominal surface to get its $(u,v)$ (P25 §5); both keep parameters fixed.
+   Fallback where the FE surface and CAD do not coincide: `scipy.interpolate.RBFInterpolator`
+   (cubic kernel, degree-1 polynomial).
+3. **Analytic faces** (Phase 1B correction, [02 §9.5](02_mathematical_foundations.md)): refit
+   the analytic type freely to the displaced samples; keep it if the reconstruction error is
+   at most $\tau_{\text{rec}}$ (rigid motion and size changes are then preserved exactly in
+   the parameters). Otherwise convert the face to B-spline. Neither Gaun nor Baumgärtner keeps
+   analytic types: both work on B-splines only, which represent rigid and other affine
+   motions exactly (control points moved by an affine map; reviewer check in P24) but
+   lose the type.
+4. **B-spline faces**: `BRepBuilderAPI_NurbsConvert` where needed, knot refinement so the
+   net can follow the field (thesis rule: degree at least 3, element size between the
+   filter radius and twice it, Sec. 4.8), artificial displacement samples by barycentric
+   interpolation or extrapolation in empty or trimmed knot spans (Gaun Eqs. 39–55), and a
+   rank-revealing or damped solver (truncated SVD in Gaun; `scipy.sparse.linalg.lsmr`), not
+   normal equations.
+5. **Edges**, two variants to compare in Phase 2:
+   - *sequential* (Gaun): fit each shared edge once, then each face with its boundary
+     control points fixed; exact G0 where faces share a boundary curve; G1 restored by
+     correcting the second control-point row (Gaun Eqs. 73–75), applied to **both** faces
+     (correcting one face only leaves half the angle, reviewer check in P25);
+   - *joint penalty* (Baumgärtner Eqs. 4.29, 4.41, 4.55, 4.60): one system with
+     displacement and rotation coupling along edges; also works for trimmed, non-matching
+     edges; near-G0 and near-G1 only, penalty factors need a parameter study.
+6. Rebuild faces with the original pcurves, recompute pcurves where the error exceeds the
    tolerance (`ShapeConstruct_ProjectCurveOnSurface`), sew, heal, validate.
-6. Test each face for "same type, new parameters" with
-   `ShapeAnalysis_CanonicalRecognition` / `GeomConvert_SurfToAnaSurf` at the As-Is
-   tolerance; keep the analytic type where it holds.
-7. Report per-face maximum and RMS deviation to the deformed FE surface, edge gaps, and
-   the normal-angle jump across edges that were G1 in the nominal model.
+7. Try type recovery on converted faces (`ShapeAnalysis_CanonicalRecognition`,
+   `GeomConvert_SurfToAnaSurf`) at $\tau_{\text{rec}}$.
+8. Report per face: maximum and RMS distance to the deformed FE surface measured on
+   **held-out** nodes (Gaun reports only training residuals), edge gaps, and normal-angle
+   jumps across edges that are G1 in the nominal model.
 
 Topology and face identity are preserved, so the result maps one to one onto the nominal
 feature tree, which matters for the CAD adapters.
 
-### 10.2 S2 (CAD + deformed STL)
+### 10.2 Mode 2 / S2 (CAD + deformed STL): reference-assisted reconstruction
 
 1. Rigid alignment: Procrustes on landmarks if available, then point-to-plane ICP written
    with `cKDTree` (trimesh's ICP needs `rtree`).
@@ -232,12 +273,12 @@ feature tree, which matters for the CAD adapters.
 
 Risks: thin parts with large rotations, symmetric parts with ambiguous correspondence.
 
-### 10.3 S1 (deformed STL only)
+### 10.3 Mode 1 / S1 (deformed STL only)
 
 Run the standard pipeline ([11](11_proposed_reconstruction_methodology.md)) with the
-decision rule of Section 6: analytic faces only within the As-Is bound, B-spline faces
-otherwise ([06](06_freeform_reconstruction.md)); edges from exact intersections between
-analytic neighbours and from fitted boundary polylines elsewhere. In Design Intent mode,
+decision rule of Section 6: analytic faces only if their free fit reproduces the
+deformed geometry within $\tau_{\text{rec}}$, B-spline faces otherwise ([06](06_freeform_reconstruction.md)); edges from exact intersections between
+analytic neighbours and from fitted boundary polylines elsewhere. Under Design Intent,
 idealise and report the removed deviation per face.
 
 ### 10.4 Cross-cutting
@@ -259,11 +300,34 @@ idealise and report the removed deviation per face.
 - Modal or DCT deviation bases for compact As-Is representation [Samper2007;
   Huang2002, metadata].
 
+### 10.6 Hot-to-cold and cold-to-hot in Modes 2 and 3
+
+- **Cold-to-hot** (off-design or running geometry for analysis): Mode 3 with the forward
+  field computed on the cold CAD; Mode 2 when only the hot mesh exists. Both are geometric
+  problems; the methods of 10.1 and 10.2 apply directly.
+- **Hot-to-cold** (manufacturing geometry from a hot design): Mode 3 is correct only when
+  the CAE side supplies the converged inverse field (hot nodes with displacements to their
+  cold positions). Gaun 2014 morphs such a field once and does not iterate the physics
+  [P25 §1]. A field from analysing the hot shape as if it were unloaded, simply reversed,
+  is a first-order approximation whose error is second order in strain and rotation
+  (millimetre-scale for degrees of untwist, [11 §0.2](11_proposed_reconstruction_methodology.md),
+  [support/hot_to_cold_inversion_report.md](support/hot_to_cold_inversion_report.md)).
+  Mode 3 accepts it only with a flag and an error estimate.
+- Inside an iterative CAE loop (one analysis per iteration [Holder2020, abstract only]),
+  Mode 3 is the geometry update of each iteration. Because every iteration re-morphs the
+  same CAD, the morph must be repeatable and must not accumulate fitting error: morph from
+  the original CAD each time with the accumulated field, rather than chaining morphs
+  (ReShape recommendation, to test in E10).
+- Geometric inversion of a *given* map, $\mathbf X=\mathbf x-\mathbf u(\mathbf X)$ solved by
+  fixed point on the interpolated field, is within ReShape's scope; it removes the
+  evaluation-point error of naive reversal but not the physics error of a field computed on
+  the wrong geometry.
+
 ## 11. Differences from nominal reconstruction
 
 | Aspect | Nominal geometry | Deformed geometry |
 |---|---|---|
-| analytic faces | the norm; accepted at rounding-level residuals | the exception in As-Is mode; accepted only within the deformation bound |
+| analytic faces | the norm; accepted at rounding-level residuals | the exception under the As-Is intent; accepted only if the free fit reproduces the deformed geometry within $\tau_{\text{rec}}$ |
 | constraints and relations | enforced (Design Intent) | detected and reported (As-Is) |
 | topology | reconstructed from the mesh | known when nominal data exist; reconstructed otherwise |
 | correspondence | not needed | central (S2, S3) |

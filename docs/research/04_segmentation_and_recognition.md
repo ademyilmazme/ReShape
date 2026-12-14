@@ -151,7 +151,7 @@ systematic rather than Gaussian [L2 §2.4]. **ReShape decision rule (provisional
 |---|---|
 | CAD export (vertices exact) | accept the simplest type, in the order plane, sphere, cylinder, cone, torus, surface of revolution / extrusion, freeform, whose maximum area-weighted vertex residual is below $\tau_v$ and whose facets pass the sag check of [02 §9.3](02_mathematical_foundations.md). With exact vertices the true type fits to rounding level, so this test is sharp. |
 | Design Intent on imperfect data (scans, deformed parts) | G-MDL with $\sigma$ from the tolerance model; report the deviation introduced |
-| As-Is | G-AIC with $\sigma$ from the export tolerance, and the analytic face accepted only if its residual satisfies the deformation bound $\tau<\rho_mA_{\min}$ of [02 §9.5](02_mathematical_foundations.md); otherwise freeform |
+| As-Is | G-AIC with $\sigma$ from the export tolerance, and the analytic face accepted only if its free fit (no parameter tied to a nominal value) reproduces the deformed geometry within $\tau_{\text{rec}}$ ([02 §9.5](02_mathematical_foundations.md), corrected in Phase 1B); otherwise freeform |
 
 ## 6. Mesh-specific issues
 
@@ -221,6 +221,25 @@ This is deterministic and uses only NumPy, SciPy, trimesh and OpenCascade.
   [10_algorithm_comparison.md](10_algorithm_comparison.md).
 - Morse-based structure extraction for complex blend networks [Varady2007, acquisition
   request].
+
+### 7.1 Phase 1B additions
+
+- **Smooth-region splitting** without a dihedral angle: Benkő–Várady's direction, apex
+  and axis filters, applied after the sharp-edge partition, evaluated on facet normals with
+  tolerances from the chord model, not absolute values [BenkoVarady2004, P21].
+- **Outlier-resistant refit** (optional): Mesh2Brep's loop (σ from inlier residuals,
+  reject beyond 4σ, refit until stable) with a σ floor from the chord tolerance, because σ
+  tends to 0 on exact CAD data and the loop can then mask a contaminated first fit
+  (reviewer simulation) [Shen2025Mesh2Brep, P22].
+- **Candidate generators** to test in E3: Gauss-map axis proposals and a set-cover
+  selection with a weighted objective [LeDuan2017, P23]; do not adopt its tolerances
+  (0.5 % of the diagonal, 20°) for exact tessellations.
+- **Type order**: published orders differ (plane, sphere, cylinder, cone, torus
+  [Marshall2001, P20]; plane, cylinder, cone, sphere, torus [BenkoVarady2004, P21]).
+  ReShape orders the analytic types by parameter count, plane (3) < sphere (4) <
+  cylinder (5) < cone (6) < torus (7), which is the order of P20, followed by extrusion and
+  revolution surfaces and finally B-splines, and states the order in every report
+  (provisional; E3).
 
 ## 8. Deformed meshes
 

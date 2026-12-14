@@ -464,7 +464,7 @@ uses it for validation.
 | float32 rounding in binary STL | $\le 2^{-24}\lvert x\rvert$ per coordinate | vertices |
 | reader vertex welding | trimesh 5.2.5 rounds to `tol.merge` $=10^{-8}$ before merging [probe] | vertices |
 | scanner noise | instrument dependent | scans only |
-| physical deformation | the signal to keep in As-Is mode | FEA exports |
+| physical deformation | the signal to keep under the As-Is intent | FEA exports |
 
 The sagitta of a chord of length $c$ on a circle of radius $\rho$ is
 $\rho(1-\cos(c/2\rho))\approx c^2/(8\rho)$, and two facets spanning one chord each
@@ -519,23 +519,88 @@ The same study shows that finer CAD tessellation produces *more* elongated trian
 (median longest-edge-to-height ratio 16 at the coarsest and 77 at the finest setting,
 maximum 584), because circles are refined while straight edges are not.
 
-### 9.5 How much deformation an analytic face absorbs
+### 9.5 Deformation preservation by analytic faces (corrected in Phase 1B)
 
-Applying deformation modes of amplitude $A$ to exact cylinder vertices and refitting a
-cylinder ([support/deformation_absorption_report.md](support/deformation_absorption_report.md)):
+*Phase 1 called this section "how much deformation an analytic face absorbs". The word
+"absorbs" was wrong for modes that a fitted surface represents, and the threshold rule
+derived from it was inconsistent. The corrections are listed in
+[17 §3](17_supplementary_review_and_scientific_audit.md).*
 
-| Mode | max residual after the best cylinder fit | absorbed by |
+**Quantities.** A nominal surface $S_0$ with unit normal $\mathbf n_0$ is deformed by a
+displacement field $\mathbf u(\mathbf x_0)$ into $S_{\text{def}}=\{\mathbf x_0+\mathbf u\}$.
+A surface $S_{\text{rec}}$ is reconstructed from the deformed vertices. Five quantities must
+be kept apart:
+
+| Quantity | Definition | Reference |
 |---|---|---|
-| uniform radial expansion | $\approx 0$ | the radius parameter |
-| ovalisation $\cos2\theta$ | $1.00\,A$ | nothing |
-| parabolic bending of the axis | $0.66\,A$ | axis tilt and shift |
+| physical deformation | $\mathbf u$; normal part $u_n=\mathbf u\cdot\mathbf n_0$, tangential part $\mathbf u_t=\mathbf u-u_n\mathbf n_0$ | nominal geometry |
+| fit residual | distances from the fitting vertices to $S_{\text{rec}}$ | deformed vertices |
+| reconstruction error $e$ | distances from $S_{\text{def}}$ (dense samples) to $S_{\text{rec}}$ | deformed geometry |
+| represented deformation $d$ | offset of $S_{\text{rec}}$ from $S_0$ along $\mathbf n_0$ | nominal geometry |
+| lost deformation $\ell$ | $\ell=u_n-d$ | — |
 
-An analytic face accepted at vertex tolerance $\tau$ therefore represents a region as
-undeformed whenever $\rho_mA<\tau$, where $\rho_m$ is the residual fraction of the
-mode. Preserving a deformation of amplitude $A_{\min}$ requires
-$\tau<\min_m\rho_m A_{\min}$, roughly $\tau\le A_{\min}/2$ for bending, and requires
-that no constraint snaps absorbed parameters (such as the radius under uniform
-expansion) back to nominal values.
+To first order in $\lvert\mathbf u\rvert/R$, $\ell(\mathbf x_0)$ equals the signed
+reconstruction error at $\mathbf x_0+\mathbf u$ (ReShape derivation; confirmed numerically
+below). Hence $\max\lvert\ell\rvert\le\max e$ **for every deformation mode**: a small
+reconstruction error guarantees that the normal deformation is preserved, and a zero
+fit residual on exact data means the deformation is carried by the fitted parameters,
+not erased. The tangential part $\mathbf u_t$ does not change the surface and cannot be
+seen by any surface fit. It is recovered only through face boundaries (edges, trims)
+or through node correspondence (S3).
+
+**Experiment** ([support/deformation_preservation_report.md](support/deformation_preservation_report.md);
+cylinder $R_0=10$ mm, $L=60$ mm, amplitude $A=0.1$ mm, exact vertices). Three
+reconstruction strategies are compared: *free* (radius, axis direction and position
+fitted), *nominal-R* (radius fixed at $R_0$, axis fitted) and *nominal* (all parameters
+fixed). Preservation is $P=1-\max\lvert\ell\rvert/\max\lvert u_n\rvert$.
+
+| Mode | $\max\lvert u_n\rvert$ | $\max\lvert\mathbf u_t\rvert$ | free: $\max e$ | free $P$ | nominal-R $P$ | nominal $P$ |
+|---|---|---|---|---|---|---|
+| rigid translation normal to the axis | 0.112 | 0.112 | $2\times10^{-15}$ | 1.000 | 1.000 | 0 |
+| rigid translation along the axis | 0 | 0.100 | $2\times10^{-15}$ | n/a | n/a | n/a |
+| rigid rotation about a transverse axis | 0.100 | 0.100 | $5\times10^{-15}$ | 1.000 | 1.000 | 0 |
+| uniform radial expansion | 0.100 | 0 | $4\times10^{-15}$ | 1.000 | 0 | 0 |
+| axial elongation, Poisson 0.3 (ends move $\pm A$) | 0.010 | 0.100 | $4\times10^{-15}$ | 1.000 | 0 | 0 |
+| ovalisation $A\cos2\theta$ | 0.100 | 0 | 0.100 | 0 | 0 | 0 |
+| parabolic bending $A(2z/L)^2$ | 0.100 | 0.100 | 0.066 | 0.344 | 0.344 | 0 |
+| local bump, Gaussian, width 5 mm | 0.100 | 0 | 0.089 | 0.113 | 0.072 | 0 |
+| combined (rigid + expansion + $0.3A$ ovalisation + $0.5A$ bending + $0.5A$ bump) | 0.320 | 0.214 | 0.057 | 0.822 | 0.502 | 0 |
+
+The ratio $\max e/\max\lvert u_n\rvert$ of the free fit is independent of $A$ between 0.01
+and 1 mm (ovalisation 1.000, bending 0.656–0.658, bump 0.887, combined 0.178), so the
+results are in the linear regime.
+
+**Consequences.**
+
+1. A free analytic fit preserves exactly the deformation components in its parameter
+   space: rigid motion and changes of its size parameters (uniform expansion, Poisson
+   contraction). It loses the components outside the surface family (ovalisation, the
+   shape of bending, local bumps); the loss equals the reconstruction error.
+2. Constraining a parameter to a nominal or standard value removes the deformation
+   carried by that parameter (uniform expansion under *nominal-R*), with or without a
+   residual. Snapping is a deliberate idealisation (Design Intent), never a side effect
+   under the As-Is intent.
+3. Axial elongation leaves the lateral cylinder unchanged except for the Poisson radius;
+   the elongation itself ($\mathbf u_t$) appears only in the positions of the end faces
+   and edges.
+4. An aggregate preservation ratio can hide losses (combined: $P=0.82$ while 0.057 mm of
+   non-representable shape is lost). Loss must be judged in absolute terms against the
+   required accuracy.
+
+**Acceptance rule (replaces the Phase 1 rule).** Under the As-Is intent an analytic face is
+accepted only if its maximum reconstruction error against the deformed geometry is at
+most $\tau_{\text{rec}}$ **and** no parameter is constrained to a nominal value. Because
+$\max\lvert\ell\rvert\le\max e$, this bounds the lost deformation for every mode without
+mode-specific factors. $\tau_{\text{rec}}$ is a **requirement**, not a constant ReShape
+can derive: it is the accuracy with which the deformed geometry must be reproduced for
+the use case (for example the re-analysis requirement, Q32). If the user states the
+smallest deformation $A_{\min}$ to preserve and its required relative accuracy $\eta$, then
+$\tau_{\text{rec}}\le\eta A_{\min}$. It must stay above the data noise floor (§9.6;
+FE chord sag, [09 §6](09_deformed_geometry_reconstruction.md)). The mode-dependent
+residual fractions $\rho_m$ (0 for rigid motion and size changes, about 0.66 for parabolic
+bending, 1 for ovalisation, about 0.89 for the bump tested) explain *which* deformations
+force a freeform face; they do not set the tolerance. Which values of $\tau_{\text{rec}}$
+and $\eta$ suit which use case is a Phase 2 question (Q27, Q32).
 
 ### 9.6 Vertex tolerance
 

@@ -95,7 +95,7 @@ For CAD and FEA input the following are excluded [L1 §2.2]:
 - **Needle collapse and smooth hole filling**, which invent geometry.
 - **Welding with a tolerance near the feature size.**
 
-In As-Is mode the vertex positions *are* the measurement of the deformed shape;
+Under the As-Is intent the vertex positions *are* the measurement of the deformed shape;
 altering them changes the result.
 
 ## 5. Normals
@@ -160,8 +160,12 @@ exceeds a fixed threshold: a user value [Lavoue2005], 30° [Yan2012], 35–55°
 [GmshDoc] (all via L1). Noise-robust detectors (tensor voting, multiresolution
 extraction, integral invariants) target scans. The one paper aimed specifically at
 separating tangent ($C^1$) from sharp ($C^0$) transitions on triangle meshes
-[DiAngelo2010] could not be read in full and is a **critical acquisition request**
-([15](15_additional_papers_required.md)).
+[DiAngelo2010] was read in Phase 1B [P15]: it predicts the facet tilt expected from local
+curvature and flags vertices whose observed tilt exceeds it; thresholds still vary between
+meshes (index 0.02–0.25), it has no tangent class and was not tested on CAD-kernel
+tessellations. A reviewer proxy experiment found that a smoothness index of this type
+scores a coarse tangent junction above a 45° sharp edge, so it cannot replace edge-run
+logic (§7.3; [17](17_supplementary_review_and_scientific_audit.md)).
 
 ### 7.2 Why a single threshold fails on CAD tessellations
 
@@ -264,7 +268,9 @@ deformed FE geometry was found [L1 §6, item 8].
 
 ### 10.3 Future improvements
 
-- Di Angelo's sharpness indicator once acquired [DiAngelo2010].
+- Di Angelo's merit function as a ground-truth-free threshold calibrator, and its curvature-
+  predicted tilt as one feature of the edge classifier, to be tested in Phase 2 (E2)
+  [DiAngelo2010, P15].
 - Robust feature detectors (tensor voting, integral invariants) for scan input.
 
 ### 10.4 Validation needed

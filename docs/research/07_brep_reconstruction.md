@@ -204,6 +204,18 @@ Following L4's recommendation [L4 §4.1]:
 - Learned edge or face proposals only if an ML dependency is ever accepted; no published
   validity rates justify it now.
 
+### 7.1 Phase 1B additions
+
+- Topology first, smooth edges never by intersection: confirmed by Langbein 2004,
+  Várady 2007, Benkő–Várady 2004 and Mesh2Brep [P16, P18, P21, P22].
+- Vertices of valence ≥ 4: Mesh2Brep's auxiliary-point constraint forces the intersecting
+  primitives through one common point; one of the options of Q20, to test in E7 [P22].
+- Blend networks: Várady's vocabulary (profile and spring curves, setback vertex blends,
+  zero-length degeneration, loop merging) for the blend topology [P18].
+- Fillet geometry: radius by per-vertex maximum ball against the fitted primaries; contact
+  curves are not estimated by Kós et al. and must come from ReShape's own construction
+  [Kos2000, P19].
+
 ## 8. Open questions
 
 1. A numeric threshold for "sharp" at which intersection becomes safe (no source gives one).

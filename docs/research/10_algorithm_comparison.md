@@ -50,7 +50,7 @@ classification or segmentation proposals for scans, behind deterministic verific
 | per-vertex curvature thresholds | [Meyer2003; Rusinkiewicz2004; Lavoue2005] | discrete operators | mesh → curvature | no pointwise convergence guarantee [Hildebrandt2006]; unstable on strips and needles | O(V) | low | NumPy | CAD tessellations | no | dense FEA only | Alternative (dense FEA) |
 | feature-preserving denoising | [Sun2007; Zheng2011] | normal filtering + vertex update | mesh → mesh | standard for scans | O(V·it) | moderate | NumPy | moves exact vertices | no | no | Rejected for CAD/FEA; Alternative for scans |
 | remeshing / decimation | [Garland1997] | quadric error | mesh → mesh | removes exact samples | — | — | extra package | information loss | no | no | Rejected |
-| sharpness indicator for $C^1$ vs $C^0$ | [DiAngelo2010] | not read | — | not read | — | — | — | — | ? | ? | Future (critical acquisition) |
+| sharpness indicator for $C^1$ vs $C^0$ (SmI) | [DiAngelo2010, P15] | observed vs curvature-predicted facet tilt, per vertex | mesh → smoothness index | best of compared methods on scan meshes by tenths of a percent; no CAD tessellations, no tangent class | O(V) | low | NumPy | thresholds still mesh dependent; tangent junctions score like sharp edges (reviewer proxy) | partly | yes | Alternative feature; benchmark in E2 |
 
 ## 3. Segmentation ([04](04_segmentation_and_recognition.md))
 
@@ -97,7 +97,7 @@ classification or segmentation proposals for scans, behind deterministic verific
 | staged relation graphs + interior point | [Li2011] | orientation → placement → equality | erased a real 0.1 mm difference | over-regularisation | planar-dominated parts | no | Alternative |
 | three-stage datum regularisation (frame, positions, dimensions) | [Gauthier2018thesis, via L8] | area-weighted orientation graph, quantised angles | deterministic, explainable | angle quantisation | yes | no | Alternative |
 | penalty with increasing weights | [Werghi2002; Fisher2004] | penalties | 60 mm radius recovered as 59.54 mm with seven constraints | ill-conditioning | yes | no | Alternative |
-| integrated detection and enforcement for mesh RE | [Kovacs2015] | not read | — | — | ? | ? | Future (critical acquisition) |
+| integrated detection and enforcement for mesh RE | [Kovacs2015, P17] | hard tolerance gate + Benkő elimination + alignment, grid, symmetry | worked examples; deviation growth accepted without criterion | over-regularisation; no As-Is evidence | yes (Design Intent only) | no | Alternative (alignment step optional for Design Intent) |
 
 ## 7. Freeform surfaces ([06](06_freeform_reconstruction.md))
 
@@ -125,7 +125,7 @@ classification or segmentation proposals for scans, behind deterministic verific
 | learned chain complex (ComplexGen, Split-and-Fit) | [Guo2022; Liu2024SF] | networks + ILP | no kernel validity rates; contradictory benchmark numbers | ML, Gurobi | Rejected now |
 | faceted conversion + `UnifySameDomain` | [probe] | one face per triangle, coplanar merge | 126 faces for 126 triangles | no analytic faces | Baseline only |
 | smooth edges by surface intersection | [Benko2001; probe; Patrikalakis2004] | SSI | 0/1/2 curves within $10^{-6}$ | ill-posed | **Rejected** |
-| smooth edges by constrained fitting / rolling-ball / profile / polyline fit | [Benko2002; Kos2000; Benko2001; Park2019] | auxiliary objects, blend geometry | documented | radius estimation on narrow fillets | **Initial** |
+| smooth edges by constrained fitting / rolling-ball / profile / polyline fit | [Benko2002; Kos2000, P19; Benko2001; Park2019] | auxiliary objects, blend geometry | documented; maximum ball exact for exact data (P19) | 1-facet fillets; accuracy of fitted primaries | **Initial**, improved in Phase 1B |
 
 ## 9. Parametric features ([08](08_parametric_feature_reconstruction.md))
 
@@ -145,13 +145,13 @@ classification or segmentation proposals for scans, behind deterministic verific
 
 | Scenario | Candidate | References | Evidence | Failure modes | Status |
 |---|---|---|---|---|---|
-| S3 | material-coordinate refit: least squares on control-point displacements with fixed $(u,v)$, edges first | [Gaun2014; Baumgartner2017; Louhichi2015] | Louhichi: max 0.002–0.015 mm on 0.17–3 mm displacements (at fitting nodes) | singularities at trims; edge coupling | **Initial** |
+| S3 | material-coordinate refit: least squares on control-point displacements with fixed $(u,v)$; edges sequential (Gaun) or joint penalty (Baumgärtner) | [Gaun2014, P25; Baumgartner2020, P24; Louhichi2015] | Louhichi: max 0.002–0.015 mm on 0.17–3 mm; Gaun: max $10^{-4}$–$8\times10^{-3}$ mm (training residuals); Baumgärtner: gaps $4.6\times10^{-6}$ units, 0.011° with coupling | trims, empty knot spans, uncoupled edges open gaps; analytic types lost | **Confirmed core**, edge variant to benchmark (E8) |
 | S3 | per-face lattice refit | [Louhichi2009EJCM; Louhichi2015] | as above | separate edge fits | Alternative |
 | S3 | global composition with a Bézier volume | [Hube2023] | max 0.15 mm on 18.9 mm deflection (high degree) | degree growth to 24; single span; moderate deformations | Future |
 | S3 | control-point morphing + G0/G1 repair | [Gagliardi2019; Lingbeek2005] | < 0.2 mm on 4.2 mm springback; gaps | non-affine field ≠ surface map | Alternative (when only morphing tools exist) |
 | S2 | rigid + non-rigid registration (NICP), then S3 | [Amberg2007; Sabri2013] | no published accuracy for FEA meshes | thin parts, symmetry | **Initial** |
 | S2 | FE-based virtual fixtures (GNIF, IDI) | [RadvarEsfahlan2012; Abenhaim2011] | metrology practice | needs material data and boundary conditions | Rejected (out of scope for a geometry tool) |
-| S1 | standard pipeline + per-face analytic/freeform rule with the deformation bound | [09 §6; ReShape absorption study] | no published S1 accuracy | unvalidated rule | **Initial** |
+| S1 | standard pipeline + per-face analytic/freeform rule with the deformation bound | [09 §6; ReShape deformation-preservation study, 02 §9.5] | no published S1 accuracy | unvalidated rule | **Initial** |
 
 ## 11. Unresolved questions that affect selection
 
@@ -159,3 +159,32 @@ Listed with their consequences in [14](14_open_research_questions.md). The three
 affect the selections above are: the tessellation-aware edge classifier (unvalidated), model
 selection with systematic residuals (untested in the literature), and the analytic-versus-
 freeform rule for deformed faces (proposed, not published).
+
+## 12. Phase 1B reassessment of the selections
+
+Status of every Phase 1 selection after the eleven supplementary papers (P15–P25), the
+deformation-preservation correction and the three-mode structure
+([11 §0](11_proposed_reconstruction_methodology.md)). Classes: **Confirmed**,
+**Improved** (same method, evidence-based additions), **Replaced**, **Still provisional**
+(no decisive evidence), **Requires benchmark verification** (the decisive evidence can only
+come from a Phase 2 experiment, E1–E10 in [12 §8](12_benchmark_and_validation_strategy.md)).
+No method was replaced only because a newer paper proposes a different one. Details and
+evidence: [17](17_supplementary_review_and_scientific_audit.md) and section 14 of each review.
+
+| Stage | Phase 1 selection | Phase 1B status | Reason | Modes |
+|---|---|---|---|---|
+| preprocessing | weld, topology, validity only; vertices treated as exact | **Confirmed**; benchmark E1 for other exporters | no new source contradicts; Mesh2Brep's inputs are remeshed, not CAD tessellations [P22] | 1, 2, 3 |
+| edge classification | tessellation-aware run classifier ($\theta/2$ signature, Gauss-map circles) | **Still provisional; requires benchmark E2** | Di Angelo confirms that single thresholds fail and supports predicting facet tilt from curvature, but tests no CAD tessellation and has no tangent class; a reviewer proxy shows a vertex smoothness index scores a coarse tangent junction above a 45° sharp edge [P15]; Jiao & Bayyana 2008 requested (High) | 1 |
+| segmentation | sharp-edge partition + recognition + fit-while-grow + refinement + merge | **Improved; requires benchmark E3** | add Benkő–Várady direction, apex and axis filters to split smooth regions without a dihedral angle [P21]; optional Mesh2Brep σ-loop outlier removal with a σ floor from the chord tolerance (σ → 0 on exact data) [P22]; Gauss-map axis proposals and set-cover selection as candidates [P23]; Le & Duan's tolerances (0.5 % of the diagonal, 20°) are far too loose for CAD | 1 |
+| recognition and model selection | Gauss map + line-element / slippage; simplest type within vertex tolerance (CAD); G-MDL/G-AIC (imperfect data) | **Confirmed** (recognition), **Still provisional** (selection for imperfect data); E3 | Gauss-map classes confirmed [P21]; the literature uses different type orders (plane, sphere, cylinder, cone, torus [P20]; plane, cylinder, cone, sphere, torus [P21]), so ReShape must fix and state one; Mesh2Brep's lowest-σ choice without complexity penalty is unsuitable for nested types [P22] | 1; type recovery in 2, 3 |
+| analytic fitting | closed-form starts, faithful parametrisation + LM, orthogonal-distance final fit | **Confirmed**; E4 | Marshall 2001 printed formulas agree with the support script to $10^{-14}$; adds an explicit axis-from-normals initialiser (Eqs. 41–44; one of its two roots is spurious) and the sphere Jacobian; the Pratt claim and the torus singularity remain as in P07 [P20] | 1, 2, 3 |
+| constraints | detection + greedy selection with DOF check; Benkő sequential elimination; ReShape statistical acceptance | **Improved**; E6 | Langbein, Kovács and Mesh2Brep have no residual or statistical test and show over-regularisation (3° accepted, 11° imposed for 10° [P16]; deviation rising 0.996 → 1.132 called negligible [P17]); order: statistical acceptance first, DOF test as consistency filter; catalogue extended by Mesh2Brep's offset tangency, auxiliary-point common vertex and collinearity [P22]; Kovács alignment optional for Design Intent; never snap in As-Is | 1 (Design Intent); optional idealisation in 2 |
+| fillet radius | rolling ball (spine or maximum ball), flagged poorly conditioned | **Improved**; E5 | per-vertex maximum ball against fitted primaries is exact for exact data; an $n$-facet fillet has $n-1$ interior vertices, so 1-facet fillets need other evidence; curvature method rejected (8.5 % mean, 41.9 % max error on noisy data) [P19]; Mesh2Brep Eq. 6 as a cheap cross-check (+19 % at the smallest radius) [P22] | 1 |
+| freeform faces | per-face regularised LSQ + parameter correction + knot insertion | **Confirmed**; minor improvement | rank-revealing or damped solver (Gaun's truncated SVD, `lsmr`) instead of normal equations [P25] | 1, 2, 3 |
+| B-Rep topology | topology first; sharp edges by intersection; smooth edges constructed; ILP consistency repair | **Confirmed**, **Improved**; E7 | all new sources build topology first and avoid intersecting smooth edges [P16, P18, P21, P22]; add Mesh2Brep's auxiliary-point constraint for vertices of valence ≥ 4 and Várady's blend-network vocabulary [P22, P18] | 1 |
+| parametric features | blend removal + zone-graph search + revolves | **Still provisional** | no new evidence | 1 |
+| Mode 3 (S3) | material-coordinate refit, edges first | **Confirmed core, Improved**; edge treatment **requires benchmark E8** | Gaun Eqs. 26–38 are this method; add shared edges solved once, truncated SVD, artificial displacement nodes, G1 repair on both faces, held-out error [P25]; Baumgärtner's joint penalty coupling is a second edge variant (works for trimmed edges; gaps $4.6\times10^{-6}$ units and 0.011° with coupling, > 0.1 units and ~3° without) [P24]; analytic faces by free analytic refit within $\tau_{\text{rec}}$ (neither source keeps analytic types) | 3 |
+| Mode 2 (S2) | rigid + non-rigid registration, then the Mode 3 refit | **Still provisional**; E8 | no new source; Gaun gives no method without correspondence; projecting the deformed STL onto the original CAD and solving the Mode 3 system is a reviewer interpretation needing iteration and tests [P25] | 2 |
+| As-Is analytic-or-freeform rule | $\tau<\rho_mA_{\min}$ | **Replaced** (mathematical correction) | the free-fit reconstruction error bounds the lost normal deformation for every mode; the Phase 1 rule was unsatisfiable when representable modes were included ([02 §9.5](02_mathematical_foundations.md)) | 1, 2, 3 |
+| hot-to-cold | not addressed | **New** | geometric morphing vs inverse thermo-mechanical analysis; naive reversal flagged ([11 §0.2](11_proposed_reconstruction_methodology.md)); E10 | 2, 3 |
+| validation | two-sided distances, CAx-IF thresholds | **Improved** | add lost deformation $\ell$, held-out errors, edge gaps and normal-angle jumps (shown necessary by P24); ISO 10360-6 still missing (C12) | 1, 2, 3 |

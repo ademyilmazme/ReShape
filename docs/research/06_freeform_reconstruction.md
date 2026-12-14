@@ -1,7 +1,7 @@
 # 06 — Freeform surface reconstruction
 
 Scope: representing regions that no analytic surface explains, as B-spline (NURBS)
-faces. In Design Intent mode these are the genuinely sculpted faces. In As-Is mode they
+faces. Under Design Intent these are the genuinely sculpted faces. Under the As-Is intent they
 include every face whose deformation exceeds the analytic acceptance bound
 ([02 §9.5](02_mathematical_foundations.md)), so freeform fitting carries a large share of
 the deformed-geometry workload.
@@ -225,5 +225,5 @@ Following L3's recommendation [L3 §4.1], adapted to the vertex-exactness findin
 3. The accuracy cost of exact G1 versus G1 within tolerance between fitted patches.
 4. Which CAD systems read `locally_refined_spline_surface` from STEP.
 5. How much fairing erases real deformation on coarse FE meshes (As-Is); to be measured
-   with ReShape's own experiments, extending the absorption study of 02 §9.5 to freeform
+   with ReShape's own experiments, extending the deformation-preservation study of 02 §9.5 to freeform
    fits.

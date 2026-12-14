@@ -129,7 +129,7 @@ from the profile, never from surface intersection ([Benko2001]; see 07).
 | penalty with increasing weights | $\mathbf p^TH\mathbf p+\sum\lambda_kC_k(\mathbf p)^2$, $\lambda_k$ increased gradually | implicitly; Hessian ill-conditioned for large $\lambda$ | [Werghi2002; Fisher2004, via L2] |
 | staged hard constraints on relation graphs | detect relations with thresholds, reduce the graph (merge parallel nodes, limit orthogonal cliques, spanning forests for equalities), solve with an interior-point method | yes, by graph reduction | [Li2011, P08] |
 | detection and greedy selection (beautification) | cluster directions, axes and scalar values with automatically found tolerances; rank by accuracy, merit and frequency; add greedily while a degrees-of-freedom solvability test passes | yes | [Langbein2004SMI, via L2] |
-| integrated detection and enforcement for mesh-based reverse engineering | — | — | [Kovacs2015]: metadata only, **critical acquisition request** |
+| integrated detection and enforcement for mesh-based reverse engineering | detect with a hard gate $\lvert c(\mathbf x)\rvert<\varepsilon$ on the initial fit, enforce by Benkő's sequential elimination, plus best-aligned frame (Gauss map), grid snapping and symmetry planes; no residual or DOF test; average deviation rose 0.996 → 1.046 → 1.132 as constraints were added, called negligible without a criterion | yes | [Kovacs2015, P17] |
 | Lagrange multipliers / SQP | standard | poorly with dependent constraints [Benko2002] | SciPy `minimize` with `NonlinearConstraint` |
 
 ### 5.2 Evidence on benefit and harm
@@ -160,7 +160,7 @@ Contradictions are reported, never silently resolved.
 
 | Relation | Design Intent | As-Is |
 |---|---|---|
-| surface type (plane, cylinder, …) | enforced when accepted by 04 §5 | enforced only within the deformation bound $\tau<\rho_mA_{\min}$ |
+| surface type (plane, cylinder, …) | enforced when accepted by 04 §5 | accepted only if the free fit reproduces the deformed geometry within $\tau_{\text{rec}}$ ([02 §9.5](02_mathematical_foundations.md)); parameters never snapped to nominal values |
 | tangency at smooth edges | enforced (needed for valid smooth edges) | enforced only where the faces are still analytic and the residual allows |
 | parallel, perpendicular, coaxial, concentric, coplanar | enforced if accepted | **detected and reported, not enforced** |
 | equal radii, equal lengths, symmetry, patterns | enforced if accepted | reported |
@@ -214,6 +214,19 @@ OpenCascade's `ShapeAnalysis_CanonicalRecognition`
 - A global (non-greedy) constraint selection with a statistical criterion; none exists in
   the reviewed literature [L2 §6, item 7].
 
+### 7.1 Phase 1B additions
+
+- Constraint selection order: ReShape's statistical acceptance test first, then
+  Langbein's degrees-of-freedom test as a consistency filter, enforcement by Benkő's
+  sequential elimination. None of Langbein 2004, Kovács 2015 or Mesh2Brep has a residual
+  test, and their examples show over-regularisation [P16, P17, P22].
+- Catalogue additions from Mesh2Brep: plane–cylinder tangency with an offset term,
+  common intersection point through an auxiliary point, collinearity [P22]. Kovács'
+  best-aligned frame (Gauss-map clustering) is optional for Design Intent [P17].
+- Faithful fitting: the journal version confirms the formulas (agreement with the support
+  script to $10^{-14}$) and adds an axis-from-normals initialiser (Eqs. 41–44, one
+  spurious root) and the sphere Jacobian (Eqs. 18–21) [Marshall2001, P20].
+
 ## 8. Open questions
 
 1. Which disambiguation of the cone/cylinder degeneracy works best on narrow patches.
@@ -221,4 +234,4 @@ OpenCascade's `ShapeAnalysis_CanonicalRecognition`
    tori in 3D [L2 §6, item 1]; relevant to scans and deformed parts only.
 3. A principled, order-independent constraint selection.
 4. Quantified distortion of real deformation by constraint enforcement: no published
-   study; ReShape's absorption experiment (02 §9.5) is a first step.
+   study; ReShape's deformation-preservation experiment (02 §9.5, corrected in Phase 1B) is a first step.

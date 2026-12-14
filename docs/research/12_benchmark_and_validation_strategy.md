@@ -33,8 +33,8 @@ P13, P14, the ReShape experiments, and [02 §9](02_mathematical_foundations.md).
 | **Synthetic OpenCascade generator** (to be built) | parts built in OpenCascade, tessellated with `BRepMesh_IncrementalMesh` at controlled linear and angular deflections, each triangle tagged with its source face | every stage, with exact ground truth; tessellation sweeps; narrow fillets, partial arcs, small-angle cones, partial tori; deformation applied analytically | must cover realistic feature mixes; synthetic meshes are cleaner than exporters from other systems |
 | **ABC** [Koch2019, P13] | Onshape models: STEP B-Reps, Gmsh triangle meshes, per-patch surface and curve types, triangle-to-patch maps, sharp features | segmentation (face labels), type recognition, fitting accuracy against the STEP, B-Rep reconstruction | the paper does not state mesh format, meshing parameters, units or watertightness; label schema in a supplement not available locally; **check the files first** (benchmark phase); the STL archive is still downloading |
 | **Fusion 360 Gallery** [Willis2021, P14] | 8,625 sketch-and-extrude programs with constraints and dimensions, `.step`, per-face-triangulated `.obj` | sketch-extrude reconstruction (IoU = 1, conciseness), sketch constraints, face-to-feature labels | `.obj` meshes are not manifold (per-face triangulation); fillets suppressed; no revolve, sweep or freeform; no deformation |
-| **SimJEB** [Whalen2021SimJEB, via L7] | 381 brackets: cleaned STEP, FE model, tetrahedral and surface meshes, per-node displacements and stresses for four linear-static load cases | **deformed scenarios S1–S3** with exact undeformed CAD and real FE displacement fields | ODC-By licence; original CAD files licensed by GrabCAD for non-commercial use; deformed variants must be generated (the dataset does not offer them) |
-| Fit4CAD, SHREC 2022 [Romanengo2022Fit4CAD; Romanengo2022SHREC, via L2/L7] | point clouds of CAD models; pre-segmented single primitives with ten perturbation classes, including local Gaussian bumps | comparison with published primitive recognition and fitting | point clouds, not meshes; SHREC's A9 class is the only published deformed-primitive test |
+| **SimJEB** [Whalen2021SimJEB] (assessed in Phase 1B, §2.2) | 381 simulated brackets: cleaned STEP, Gmsh tetrahedral mesh (VTK), surface mesh (OBJ), OptiStruct deck (FEM), per-node displacements and von Mises stress for four linear-static load cases (CSV) | **deformed scenarios S1–S3** with exact undeformed CAD and real FE displacement fields; surface node order verified to match OBJ vertex order (sample model) | licence stated as ODC-By in README and paper but CC0 in the Dataverse metadata; original CAD licensed by GrabCAD for non-commercial use; linear small displacements (max 2.5 mm on a ~180 mm part in the sample); no CAD-face labels; one part family |
+| Fit4CAD, SHREC 2022 [Romanengo2022Fit4CAD; Romanengo2022SHREC, via L2/L7] | point clouds of CAD models; pre-segmented single primitives with ten perturbation classes, including local Gaussian bumps | comparison with published primitive recognition and fitting | point clouds, not meshes; SHREC's A9 class is the only published deformed-primitive test  Phase 1B: Fit4CAD (GPLv3 or commercial licence, research use free) is local; SHREC 2022 is **not kept locally** (its dataset checkout exceeds 50 GB of text point clouds; removed at the user's request), so comparisons with SHREC use the published numbers only. |
 | Thingi10K [Zhou2016Thingi10K, via L7] | 10,000 printing meshes with real defects | preprocessing robustness | no CAD ground truth; per-model licences |
 | CC3D [Cherenkova2020CC3D, via L7] | 50k+ CAD/scan-mesh pairs | scan use case (secondary) | licence and access not verified |
 
@@ -52,6 +52,95 @@ closest source and is the basis for the deformed-geometry benchmark [L7 §2.6, i
 | placement | parts at the origin and far from it (quantisation, 02 §9.6) |
 | deformation | analytic modes (uniform expansion, ovalisation, bending, torsion, local bumps) with known amplitude; SimJEB FE fields |
 | mesh origin emulation | float32 rounding; vertex welding; optional per-face triangulation (as in Fusion 360 `.obj`) |
+
+### 2.2 SimJEB assessment (Phase 1B)
+
+Sources: Harvard Dataverse, DOI 10.7910/DVN/XFUWJG, version 4.0 (landing page
+simjeb.github.io); the paper [Whalen2021SimJEB]; the dataset README; the sample model 148
+(inspected by streaming from the downloaded `SimJEB_sample_files.zip`, nothing extracted).
+
+| Item | Finding | Verified by |
+|---|---|---|
+| access | files unrestricted; no access request, terms of use or guestbook in the metadata | Dataverse API |
+| content | 635 raw CAD files → 514 cleaned → 411 meshed → 381 simulated (30 simulations failed) | paper, via dataset agent |
+| archives | STEP 208 MB, OBJ 441 MB, VTK 1.74 GB, FEM 2 × ~1.04 GB, CSV 1.68 + 1.63 GB, proprietary `.h3d` results 8 × ~2.6 GB, uncleaned CAD 732 MB; total 29.3 GB; MD5 per file published | Dataverse API |
+| units | mm, N; README labels stress "GPa (N/mm²)", but sample values up to 1719 are N/mm² (MPa) | README + sample |
+| load cases | four subcases in the FEM deck: vertical force (0, 0, 35585.77) N, horizontal (−37809.9, 0, 0) N, diagonal (−28276.2, 0, 31403.9) N, torsional moment 564924.2 N·mm about z, applied at one RBE3 node; four SPC bolt nodes | sample `148.fem` |
+| displacement data | CSV: one row per mesh node (129,260 in the sample, ids 1…n), columns `id, surf, x, y, z` then `xdisp, ydisp, zdisp, magdisp, stress` for each case `ver, hor, dia, tor` | sample `148field.csv` |
+| sample magnitudes | max \|u\| 2.49 / 1.89 / 0.87 / 0.28 mm (ver / hor / dia / tor); bounding box about 106 × 180 × 62 mm | sample |
+| mesh correspondence | OBJ vertex *i* = CSV node *i* for all 50,994 surface vertices (max coordinate difference 5×10⁻⁴ mm, the CSV's 7-digit rounding); surface nodes have `surf` = 1, 2 or 3, interior nodes 0; OBJ faces use only surface nodes | sample |
+| mesh–CAD correspondence | the tetrahedral mesh was generated by Gmsh from the CAD (VTK header); whether surface nodes lie on the STEP faces within the meshing tolerance is **not yet verified**; no triangle-to-CAD-face labels | sample header; paper |
+| deformed geometry | not provided; built as node + displacement per load case (linear small-displacement theory) | paper |
+| coordinates precision | OBJ stores float32-like values; CSV 7 significant digits | sample |
+
+**Suitability.** SimJEB supports benchmarks for S3 (nominal STEP + mesh + nodal
+displacement), S2 (nominal STEP + deformed OBJ, correspondence withheld from the method
+and used only for scoring) and S1 (deformed OBJ only). Deformation preservation can be
+scored directly, because the nominal geometry and the exact nodal displacements are both
+known (02 §9.5). Limits: (1) displacements are linear and small (≤ about 1.4 % of the part
+size in the sample), so large-rotation behaviour is not tested; (2) one part family
+(brackets with a fixed bolt pattern); (3) no face labels, so face-level ground truth must
+be derived by projecting nodes onto the STEP faces (Phase 2 task); (4) amplitudes can be
+scaled synthetically (u → s·u) to test the preservation rule at several amplitudes, but the
+scaled field is then not a physical solution; (5) the observations above come from one
+sample model and must be re-checked across the dataset.
+
+### 2.3 Local dataset inventory (Phase 1B, 2026-12-15)
+
+All data are under `references/datasets/` (Git-ignored), kept as downloaded archives; no
+archive was extracted except the Fit4CAD dataset folder. Free space on the data drive
+after the downloads: about 419 GB.
+
+| Dataset | File | Bytes | Integrity check |
+|---|---|---|---|
+| ABC | `abc_0000_feat_v00.7z` | 4,540,344,570 | OK (md5) |
+| ABC | `abc_0000_ofs_v00.7z` | 183,525,641 | OK (md5) |
+| ABC | `abc_0000_step_v00.7z` | 1,594,129,754 | OK (md5) |
+| ABC | `abc_0000_stl2_v00.7z` | 9,367,074,167 | OK (md5) |
+| Fit4CAD | `export_abe2693/` (909 files) | 225,641,589 | see notes |
+| Fusion360 | `r1.0.1.zip` | 2,103,449,157 | OK (size) |
+| Fusion360 | `r1.0.1_extrude_tools.zip` | 159,352,814 | OK (size) |
+| Fusion360 | `r1.0.1_regraph_05.zip` | 43,216,187 | OK (size) |
+| Fusion360 | `s2.0.1.zip` | 3,326,258,457 | OK (size) |
+| Fusion360 | `s2.0.1_extended_step.zip` | 506,333,119 | OK (size) |
+| SimJEB | `all_bracket_metadata.csv` | 149,888 | OK (md5) |
+| SimJEB | `README.txt` | 97,422 | OK (md5) |
+| SimJEB | `SimJEB_cad_(stp).zip` | 207,566,478 | OK (md5) |
+| SimJEB | `SimJEB_fea_(fem)_firsthalf.zip` | 1,051,947,428 | OK (md5) |
+| SimJEB | `SimJEB_fea_(fem)_secondhalf.zip` | 1,024,622,207 | OK (md5) |
+| SimJEB | `SimJEB_sample_files.zip` | 31,361,550 | OK (md5) |
+| SimJEB | `SimJEB_simresults_(csv)_firsthalf.zip` | 1,677,460,769 | OK (md5) |
+| SimJEB | `SimJEB_simresults_(csv)_secondhalf.zip` | 1,634,994,033 | OK (md5) |
+| SimJEB | `SimJEB_surfmesh_(obj).zip` | 440,764,780 | OK (md5) |
+| SimJEB | `SimJEB_volmesh_(vtk).zip` | 1,741,938,661 | OK (md5) |
+| Thingi10K | `Thingi10K.tar.gz` | 9,616,033,688 | OK (sha256) |
+
+Notes.
+
+- **ABC** chunk 0000 (v00): MD5 against the official `md5.yml`; sizes against `size.yml`
+  (https://deep-geometry.github.io/abc-dataset/). Licence: model copyright stays with the
+  creators under the Onshape terms. Only chunk 0000 is used; no further chunks are needed
+  for the planned benchmarks.
+- **Fusion 360 Gallery**: no checksums are published; sizes match the official S3 objects.
+  Licence: Autodesk Fusion 360 Gallery Dataset License (non-commercial research; no
+  redistribution of the whole dataset).
+- **SimJEB** (Dataverse DOI 10.7910/DVN/XFUWJG, v4.0): all ten files match the published MD5.
+  Downloaded: CAD (STEP), surface (OBJ) and volume (VTK) meshes, FE decks, CSV nodal
+  results, metadata (original CSV format), README and sample files; total 7.81 GB. Not
+  downloaded: the eight proprietary `.h3d` result archives (20.3 GB; same nodal results as
+  the CSV files) and the uncleaned raw CAD (0.73 GB). Licence: see §2.2.
+- **Thingi10K**: `Thingi10K.tar.gz` from the Hugging Face mirror named in the official
+  README; SHA-256 matches the published LFS object id. Per-object licences (CC BY,
+  CC BY-SA, CC BY-NC and others); code Apache-2.0.
+- **Fit4CAD**: dataset folder, `licence.txt` and `README.md` exported with `git archive`
+  from commit `abe2693789b0021f097aab210f354e8cf95a70c7` of
+  https://github.com/chiararomanengo/Fit4CAD (909 files, 226 MB). A normal checkout fails on
+  Windows because the repository contains a file named `MATLAB/Icon\r`; the MATLAB code was
+  not downloaded. Git verifies object hashes; no separate checksums are published.
+- **SHREC 2022**: removed at the user's request (see §2 table).
+- **CC3D**: not downloaded; access requires a licence agreement signed by the recipient and
+  the institution (request through the dataset page, https://cvi2.uni.lu/cc3d-dataset/,
+  which was unreachable during the check).
 
 ## 3. Metrics
 
@@ -129,8 +218,9 @@ Derived in [02 §9](02_mathematical_foundations.md); summary:
 2. **Facet check**: facet deviation within the chord bound $c^2/(8\rho)+\tau_v$.
 3. **Dihedral thresholds** from the mesh's own angular resolution, not fixed angles
    ([03 §7](03_mesh_preprocessing.md)).
-4. **As-Is bound**: analytic acceptance tolerance $\tau<\rho_mA_{\min}$ for the smallest
-   deformation $A_{\min}$ to preserve ([09 §6](09_deformed_geometry_reconstruction.md)).
+4. **As-Is acceptance**: an analytic face is accepted if its free fit reproduces the deformed
+   geometry within $\tau_{\text{rec}}$, a use-case requirement ($\tau_{\text{rec}}\le\eta A_{\min}$ when the
+   smallest deformation to preserve is given) ([02 §9.5](02_mathematical_foundations.md), [09 §6](09_deformed_geometry_reconstruction.md)).
 5. **Kernel tolerances** per entity from measured deviations ([07 §4](07_brep_reconstruction.md)).
 6. **Acceptance of results** against the CAx-IF thresholds for volume, area and centroid,
    and against $\tau_v$ for the two-sided distance.
@@ -173,3 +263,40 @@ automatic check whose failure triggers the recovery path described there:
 | B-Rep | `BRepCheck_Analyzer`, closed shell, self-intersection, volume and area against the mesh |
 | features | replayed solid equals the B-Rep within tolerance |
 | deformed (As-Is) | two-sided distance to the deformed mesh within tolerance; edge gaps; G1 angles |
+
+## 8. Prioritised Phase 2 experiments (Phase 1B, not implemented)
+
+The minimum experimental work that can validate or refute the proposed methodology
+([11](11_proposed_reconstruction_methodology.md)). Ordered by dependency and by the risk
+each one retires. Question numbers refer to [14](14_open_research_questions.md); the
+classification of all 37 questions is in [14 §10](14_open_research_questions.md).
+
+| # | Experiment | Data | Measures | Questions | Decides |
+|---|---|---|---|---|---|
+| E1 | **Data audit**: are mesh vertices on the STEP surfaces (distance distribution)? units, watertightness, label schema of ABC chunk 0000; SimJEB node order and mesh-to-STEP distances across all models; Fusion 360 per-face OBJ | ABC, SimJEB, Fusion 360 | vertex-to-surface distances, counts of defects | Q2, Q3, Q35 | whether the "exact vertices" premise holds beyond OpenCascade; which data are usable |
+| E2 | **Edge classification**: tessellation-aware run classifier vs single dihedral threshold vs Di Angelo's SmI ($h$ = 1, 2, 3) | synthetic generator (exact B-Rep labels: sharp, tangent, none), sweeps of deflection, facets across fillets 1–5, triangle aspect | per-edge precision and recall per class | Q1, Q4, Q19 | the edge-classification recommendation (currently unvalidated) |
+| E3 | **Segmentation and recognition**: proposed pipeline vs Mesh2Brep-style quadric VSA with σ-loop (with a σ floor) vs hierarchical fitting | synthetic, ABC face labels | face-level segmentation accuracy, type accuracy, over/under-segmentation | Q5, Q6, Q7, Q9 | segmentation and model-selection recommendations |
+| E4 | **Analytic fitting near degeneracy**: faithful LM vs orthogonal distance fitting; narrow patches, small cone angles, small torus $s$ | synthetic | parameter errors, convergence, type confusion | Q7, Q10 | fitting recommendation details |
+| E5 | **Fillet radius on 1–4 facets**: per-vertex maximum ball (Kós) vs Mesh2Brep Eq. 6 vs circle fit | synthetic fillets $R$ = 0.5–5 mm | radius error vs facets across the fillet | Q8 | fillet estimator |
+| E6 | **Constraint acceptance**: priority/DOF selection (Langbein, Benkő) with and without the statistical residual test, planted near-regularities (0.05–0.5 mm, 0.1–1°) | synthetic, ABC | true/false acceptance, erased real differences | Q12 | constraint policy |
+| E7 | **B-Rep assembly**: topology-first construction, sharp edges by intersection, smooth edges constructed, valence ≥ 4 vertices | synthetic, ABC | `BRepCheck` validity rate, sewing gaps, volume/area/centroid vs CAx-IF thresholds | Q19–Q22 | B-Rep stage |
+| E8 | **Deformed geometry and deformation preservation, per mode**: Mode 3 morph with sequential (Gaun) vs joint-penalty (Baumgärtner) edge coupling; Mode 2 with registration, then morph and refit; Mode 1 (As-Is) with the corrected analytic-or-freeform rule; analytic faces of all types under rigid, size, bending, ovalisation, local and combined modes | SimJEB (four load cases, optionally scaled; correspondence withheld for Mode 2 and used only for scoring), synthetic analytic deformations | held-out reconstruction error, lost deformation $\ell$ (02 §9.5), edge gaps, normal-angle jumps, validity | Q15, Q17, Q21, Q27–Q31 | deformed-geometry methodology for Modes 1–3 |
+| E10 | **Hot-to-cold and cold-to-hot**: (a) cold-to-hot Mode 3 morph and the inverse morph of the same field (round trip must return the original CAD within tolerance); (b) naive reversal vs geometric inversion of the given map vs exact, on analytic fields with known inverse (thermal expansion, rotating ring, untwist) and on SimJEB fields scaled to large rotation; (c) repeated morphing from the original CAD with accumulated fields, as inside a CAE loop | synthetic, SimJEB | round-trip error, inversion error, error growth over iterations | Q38–Q40 | Mode 3 hot/cold policy; what ReShape must flag |
+| E9 | **Proximity backend**: `rtree` vs SciPy `cKDTree` candidate search on needle-heavy CAD tessellations | ABC, synthetic | time, memory, exactness | — | `rtree` adoption (13 §6.3) |
+
+Priority: E1 first (it can invalidate premises); then E2, E3 and E8, the three that test
+the most consequential unvalidated choices; then E10 (cheap, analytic) and E5, E6, E4, E7;
+E9 when distance metrics are first needed. Each experiment needs the synthetic generator of
+§2.1 except E1 and E9.
+
+**Benchmarks per mode.** All modes share the metrics of §3 and the validation framework.
+
+| Mode | Data | Ground truth | Main experiments |
+|---|---|---|---|
+| 1. Mesh Reconstruction | synthetic generator, ABC (STEP + meshes), Fusion 360 (sketch-extrude), Thingi10K (defects only); SimJEB deformed OBJ for As-Is | exact B-Rep, face labels, feature sequences; SimJEB nominal STEP + exact nodal displacements | E1–E7, E8 (As-Is) |
+| 2. Reference-Assisted | SimJEB: STEP + deformed OBJ, correspondence withheld; synthetic deformations of generated parts | exact displacement per node (scoring only) | E8, E10 |
+| 3. CAD Morphing | SimJEB: STEP + nodes + displacements, four load cases; synthetic analytic fields | exact field; round-trip identity | E8, E10 |
+
+No public dataset provides hot-to-cold pairs with a converged inverse field; E10 therefore
+uses analytic fields and round trips, and a CAE partner dataset would be needed to test a
+real inverse workflow (recorded in [14](14_open_research_questions.md), Q38).

@@ -199,7 +199,7 @@ points with orientation) express constraints and yield smooth edges directly.
 fit residuals are not reported; some printed formulas appear to be wrong (review
 Sec. 13).
 
-**Use for ReShape:** the constrained refit of Design Intent mode and the source of
+**Use for ReShape:** the constrained refit under Design Intent and the source of
 smooth edges.
 
 ### P08 — Li et al. 2011 (GlobFit): discovering and enforcing global relations
@@ -213,7 +213,7 @@ equal but wrong lengths. It suggests representing shapes as deviations from regu
 configurations.
 
 **Use for ReShape:** relation detection and conflict resolution for Design Intent;
-detection without enforcement as a diagnostic in As-Is mode.
+detection without enforcement as a diagnostic under the As-Is intent.
 
 ### P05 — Schnabel, Wahl, Klein 2007: Efficient RANSAC
 
@@ -317,7 +317,7 @@ exactly, **using the exact B-Rep as input, not a mesh**. Fillets and chamfers we
 suppressed; revolves, freeform surfaces and deformation are absent.
 
 **Use for ReShape:** ground truth for sketch-extrude reconstruction and for sketch
-constraint inference; it cannot validate other features or As-Is mode.
+constraint inference; it cannot validate other features or As-Is intent.
 
 ## 4. Cross-cutting findings from the local papers
 

@@ -12,8 +12,45 @@ Priorities:
 - **High**: fills a documented gap in a recommended method.
 - **Medium / Low**: background, alternatives, or confirmation of secondary claims.
 
-Placing a PDF in `references/Papers/` is enough; it will be reviewed with the same
-template as the existing 14 papers.
+Placing a PDF in `references/Papers/` (or `references/Papers2/`) is enough; it will be
+reviewed with the same template as the existing papers.
+
+## 0. Status after Phase 1B (2026-12-15)
+
+Eleven of the twelve Critical items were obtained (`references/Papers2/`, identities
+checked against title, authors, year and DOI) and reviewed. Findings are integrated in
+[17](17_supplementary_review_and_scientific_audit.md).
+
+| # | Item | Status | Review |
+|---|---|---|---|
+| C1 | Di Angelo & Di Stefano 2010 | obtained, fully reviewed | [P15](papers/P15_diangelo2010.md) |
+| C2 | Langbein, Marshall, Martin 2004 | obtained (author manuscript), fully reviewed | [P16](papers/P16_langbein2004.md) |
+| C3 | Kovács, Várady, Salvi 2015 | obtained, fully reviewed | [P17](papers/P17_kovacs2015.md) |
+| C4 | Várady, Facello, Terék 2007 | obtained, fully reviewed | [P18](papers/P18_varady2007.md) |
+| C5 | Kós, Martin, Várady 2000 | obtained, fully reviewed | [P19](papers/P19_kos2000.md) |
+| C6 | Marshall, Lukács, Martin 2001 | obtained, fully reviewed | [P20](papers/P20_marshall2001.md) |
+| C7 | Benkő & Várady 2004 | obtained, fully reviewed | [P21](papers/P21_benkovarady2004.md) |
+| C8 | Shen et al. 2025 (Mesh2Brep) | obtained, fully reviewed (supplement not available) | [P22](papers/P22_shen2025_mesh2brep.md) |
+| C9 | Le & Duan 2017 | obtained (accepted manuscript), fully reviewed | [P23](papers/P23_leduan2017.md) |
+| C10 | Gaun, Bestle, Huppertz 2014 | obtained, fully reviewed | [P25](papers/P25_gaun2014.md) |
+| C11 | Baumgärtner 2020 (thesis) | obtained; relevant chapters read in full (Ch. 1, 4, 5, App. A.2), Ch. 2–3 scanned | [P24](papers/P24_baumgartner2020.md) |
+| C12 | ISO 10360-6:2001 | **still missing** (purchase from ISO) | — |
+
+New requests from Phase 1B (none is Critical):
+
+| Priority | Item | DOI | Why |
+|---|---|---|---|
+| High | Jiao, X.; Bayyana, N. R. "Identification of C1 and C2 discontinuities for surface meshes in CAD". *Computer-Aided Design* 40(2):160–175, 2008 | 10.1016/j.cad.2007.10.005 (Crossref-confirmed by the P15 reviewer) | designed for CAD meshes: labels edges and vertices with angle defect, turning angles and dihedral angle; the closest published relative of ReShape's tessellation-aware edge classifier (Q1); not in the Phase 1 notes |
+| Medium | Yi, B.; Liu, Z.; Tan, J.; Cheng, F.; Duan, G.; Liu, L. "Shape recognition of CAD models via iterative slippage analysis". *Computer-Aided Design* 55:13–25, 2014 | 10.1016/j.cad.2014.04.008 (Crossref-confirmed by the P23 reviewer) | slippage analysis on CAD models, cited by Le & Duan; candidate baseline for Q5 |
+| High | Supplementary material of Mesh2Brep [Shen2025Mesh2Brep] | — (IEEE TVCG supplement) | primitive parametrisations and SVD fitting formulas are deferred to it; needed to reproduce the method as a baseline |
+| Medium | Brujic, D.; Ristic, M.; Ainsworth, I. "Measurement-based modification of NURBS surfaces". *Computer-Aided Design* 34(3):173–183, 2002 | 10.1016/s0010-4485(01)00060-4 (Crossref-confirmed by the P24 reviewer) | origin of the control-point and distance regularisation terms used by Baumgärtner for the S3 refit; bears on Q15 |
+| Low | Yang, H.; Wang, W.; Sun, J. "Control point adjustment for B-spline curve approximation". *Computer-Aided Design* 36(7):639–652, 2004 | 10.1016/s0010-4485(03)00140-4 (Crossref-confirmed by the P25 reviewer) | source of the derivative simplification in Gaun 2014 Eq. (72), which the reviewer checked independently; optional |
+| Low | Edelsbrunner, Letscher, Zomorodian 2002 and Edelsbrunner et al. 2003 (persistence, Morse–Smale complexes), as cited by Várady 2007 | not confirmed | only if the persistence-based fallback segmentation for As-Is meshes (P18) is pursued |
+
+The literature search was not repeated. Pottmann & Randrup 1998, requested again by the
+P20/P21 reviewer for axis estimation, is already H9 below. The new reviews revealed no gap
+that requires a further Critical publication; the remaining Critical gaps are experimental (see
+[17 §6](17_supplementary_review_and_scientific_audit.md)).
 
 ## 1. Critical
 
@@ -26,7 +63,7 @@ template as the existing 14 papers.
 | C5 | Kós, G.; Martin, R. R.; Várady, T. "Methods to recover constant radius rolling ball blends in reverse engineering". *Computer Aided Geometric Design* 17(2):127–160, 2000 | [10.1016/s0167-8396(99)00043-6](https://doi.org/10.1016/s0167-8396(99)00043-6); author version on Cardiff ORCA: https://orca.cardiff.ac.uk/id/eprint/13565/ (blocked to automated fetch) | fillet radius estimation (iterative spine, maximum ball) and blend contact curves | fillets, smooth edges | smooth-edge construction, blend features ([07](07_brep_reconstruction.md), [08](08_parametric_feature_reconstruction.md)) |
 | C6 | Marshall, D.; Lukács, G.; Martin, R. "Robust segmentation of primitives from range data in the presence of geometric degeneracy". *IEEE TPAMI* 23(3):304–314, 2001 | [10.1109/34.910883](https://doi.org/10.1109/34.910883) | journal version of the faithful fitting method (P07) with degeneracy handling | analytic fitting near degeneracy | faithful parametrisation ([05](05_surface_fitting.md)) |
 | C7 | Benkő, P.; Várady, T. "Segmentation methods for smooth point regions of conventional engineering objects". *Computer-Aided Design* 36(6):511–523, 2004 | [10.1016/s0010-4485(03)00159-3](https://doi.org/10.1016/s0010-4485(03)00159-3) | tests for extrusion and revolution regions and hypothesis ordering in smooth regions (requested by five research topics) | segmentation of smooth multiple regions | segmentation ([04](04_segmentation_and_recognition.md)) |
-| C8 | Shen, Z.; Zhao, M.; Yan, D.-M.; Wang, W. "Mesh2Brep: B-Rep reconstruction via robust primitive fitting and intersection-aware constraints". *IEEE TVCG* 31(10):6661–6676, 2025 | [10.1109/TVCG.2025.3525844](https://doi.org/10.1109/TVCG.2025.3525844); no open copy found | recent mesh-input B-Rep reconstruction, the closest published system to ReShape's input | whole pipeline | benchmark comparison and methodology check ([11](11_proposed_reconstruction_methodology.md)) |
+| C8 | Shen, Z.; Zhao, M.; Yan, D.-M.; Wang, W. "Mesh2Brep: B-Rep reconstruction via robust primitive fitting and intersection-aware constraints". *IEEE TVCG* 31(10):6661–6676, 2025 | [10.1109/TVCG.2025.3525844](https://doi.org/10.1109/TVCG.2025.3525844); no open copy found | recent mesh-input B-Rep reconstruction, the closest published system to ReShape's functionality (Phase 1B: its inputs are reconstructed or remeshed meshes, not CAD tessellations, P22) | whole pipeline | benchmark comparison and methodology check ([11](11_proposed_reconstruction_methodology.md)) |
 | C9 | Le, T.; Duan, Y. "A primitive-based 3D segmentation algorithm for mechanical CAD models". *Computer Aided Geometric Design* 52–53:231–246, 2017 | [10.1016/j.cagd.2017.02.009](https://doi.org/10.1016/j.cagd.2017.02.009) | primitive segmentation of mechanical CAD meshes, reportedly compared with RANSAC and GlobFit (unverified) | segmentation | segmentation |
 | C10 | Gaun, L.; Bestle, D.; Huppertz, A. "Hot-to-cold CAD geometry transformation of aero engine parts based on B-spline morphing". ASME Turbo Expo 2014, GT2014-26683 | [10.1115/gt2014-26683](https://doi.org/10.1115/gt2014-26683) | per-face least squares on control-point displacements with edge treatment; the basis of the recommended S3 method | deformed geometry (S3) | material-coordinate refit ([09](09_deformed_geometry_reconstruction.md)) |
 | C11 | Baumgärtner, D. "On the grid-based shape optimization of structures with internal flow and the feedback of shape changes into a CAD model". PhD thesis, TU München, 2020 | DOI not confirmed; mediaTUM (bot-protected) | full treatment of isogeometric B-Rep mapping of FE shape changes to CAD | deformed geometry (S3) | S3 edge coupling ([09](09_deformed_geometry_reconstruction.md)) |

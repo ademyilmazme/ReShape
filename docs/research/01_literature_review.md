@@ -85,6 +85,26 @@ All 14 local papers: 235 pages, all fully read. None was inaccessible. Two paper
 defer material to supplements that are not in the local PDFs (P11, P13); those items
 are listed as acquisition requests.
 
+### 2.1b Supplementary papers (Phase 1B, `references/Papers2/`)
+
+Acquired after Phase 1 from the Critical list of [15](15_additional_papers_required.md);
+identities checked against title, authors, year and DOI. Reviews follow the same template
+plus a section 14 on their impact on the Phase 1 findings.
+
+| ID | Citation key | Paper | Pages read | Status | Review |
+|---|---|---|---|---|---|
+| P15 | DiAngelo2010 | Di Angelo, Di Stefano, C1 continuities detection in triangular meshes, CAD 42(9), 2010 | 12/12 | fully reviewed | [P15](papers/P15_diangelo2010.md) |
+| P16 | Langbein2004 | Langbein, Marshall, Martin, Choosing consistent constraints for beautification of reverse engineered geometric models, CAD 36(3), 2004 | 34/34 | fully reviewed (author manuscript) | [P16](papers/P16_langbein2004.md) |
+| P17 | Kovacs2015 | Kovács, Várady, Salvi, Applying geometric constraints for perfecting CAD models in reverse engineering, Graph. Models 82, 2015 | 14/14 | fully reviewed | [P17](papers/P17_kovacs2015.md) |
+| P18 | Varady2007 | Várady, Facello, Terék, Automatic extraction of surface structures in digital shape reconstruction, CAD 39(5), 2007 | 10/10 | fully reviewed | [P18](papers/P18_varady2007.md) |
+| P19 | Kos2000 | Kós, Martin, Várady, Methods to recover constant radius rolling ball blends in reverse engineering, CAGD 17(2), 2000 | 34/34 | fully reviewed | [P19](papers/P19_kos2000.md) |
+| P20 | Marshall2001 | Marshall, Lukács, Martin, Robust segmentation of primitives from range data in the presence of geometric degeneracy, IEEE TPAMI 23(3), 2001 | 11/11 | fully reviewed | [P20](papers/P20_marshall2001.md) |
+| P21 | BenkoVarady2004 | Benkő, Várady, Segmentation methods for smooth point regions of conventional engineering objects, CAD 36(6), 2004 | 13/13 | fully reviewed | [P21](papers/P21_benkovarady2004.md) |
+| P22 | Shen2025Mesh2Brep | Shen, Zhao, Yan, Wang, Mesh2Brep: B-Rep reconstruction via robust primitive fitting and intersection-aware constraints, IEEE TVCG 31(10), 2025 | 16/16 | fully reviewed (supplement not available) | [P22](papers/P22_shen2025_mesh2brep.md) |
+| P23 | LeDuan2017 | Le, Duan, A primitive-based 3D segmentation algorithm for mechanical CAD models, CAGD 52–53, 2017 | 17/17 | fully reviewed (accepted manuscript) | [P23](papers/P23_leduan2017.md) |
+| P24 | Baumgartner2020 | Baumgärtner, On the grid-based shape optimization of structures with internal flow and the feedback of shape changes into a CAD model, PhD thesis, TU München, 2020 | relevant chapters (1, 4, 5, App. A.2) in full; Ch. 2–3 scanned | partially reviewed (irrelevant chapters scanned) | [P24](papers/P24_baumgartner2020.md) |
+| P25 | Gaun2014 | Gaun, Bestle, Huppertz, Hot-to-cold CAD geometry transformation of aero engine parts based on B-spline morphing, ASME Turbo Expo 2014, GT2014-26683 | 12/12 | fully reviewed | [P25](papers/P25_gaun2014.md) |
+
 ### 2.2 Additional publications
 
 Summarised in Section 6; the per-publication records with access levels are in the

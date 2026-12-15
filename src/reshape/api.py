@@ -95,7 +95,8 @@ def morph_cad(
 
     ``semantics`` and ``direction`` are recorded labels; the field is applied as given and
     never reversed. ``tolerance`` is a ``ToleranceSpec`` or a tier name. Affine fields take the
-    exact transform path; other fields the B-spline morph (every face becomes a B-spline).
+    exact transform path; other fields the morph path (analytic faces are kept where the free
+    refit meets the target, the others become B-splines).
     """
     opts = _options(options, semantics, direction)
     job = Job(

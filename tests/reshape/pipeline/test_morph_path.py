@@ -25,27 +25,28 @@ def bent_run(part_step, part_bent, tmp_path_factory):
     return {"r": r, "out": out, "sha": sha, "step": part_step}
 
 
-def test_bending_case_succeeds_with_a_valid_bspline_solid(bent_run):
+def test_bending_case_succeeds_with_a_valid_mixed_solid(bent_run):
     r = bent_run["r"]
     assert r.status is Status.SUCCESS, [(i.code, i.message) for i in r.issues]
     v = r.validation.verdicts
     assert v["strict_predicate"] == "pass" and v["step_roundtrip"] == "pass"
     assert v["accuracy_target"] == "pass" and all(v[f"S{i}"] == "pass" for i in range(1, 7))
     names = [s["name"] for s in r.report.stages]
-    assert names[4:] == ["affine_test", "convert", "associate", "morph", "update",
+    assert names[4:] == ["affine_test", "convert", "associate", "plan", "morph", "update",
                          "strict_validation", "export", "deviation"]  # fmt: skip
     assert {"step", "brep"} <= set(r.outputs) and all(p.is_file() for p in r.outputs.values())
     res = read_brep(r.outputs["brep"])
     res = getattr(res, "handle", res)
-    assert set(res.index.surface_types) == {"bspline"}
+    assert "bspline" in set(res.index.surface_types)  # the sparse end faces are morphed
     assert read_step(r.outputs["step"]).handle.index.counts == res.index.counts
 
 
 def test_report_sections_of_the_morph(bent_run):
     sec = bent_run["r"].report.sections
     m = sec["morph"]
-    assert m["reference_unchanged"] and m["analytic_preservation"].startswith("not claimed")
-    assert all(p["kind"] == "bspline" for p in m["face_plans"])
+    assert m["reference_unchanged"] and m["analytic_preservation"].startswith("per face plan")
+    assert {p["kind"] for p in m["face_plans"]} <= {"keep_analytic", "morph_bspline"}
+    assert m["analytic_faces"]["kept"] >= 1  # the long planes and the hole follow the field
     assert m["association"]["n_unassociated"] == 0 and m["association"]["n_holdout"] > 0
     assert m["transfer"]["parameters"]["smoothing"] == 0.1
     assert m["update"]["face_tolerance_mm"] == 1e-7
@@ -54,7 +55,7 @@ def test_report_sections_of_the_morph(bent_run):
     dev = sec["deviation"]
     assert dev["nodal_misfit_training"]["basis"] == "exact"
     assert dev["nodal_misfit_heldout"]["n_samples"] > 0
-    assert dev["node_to_result_surface_distance"]["upper_mm"] < 1e-6
+    assert dev["node_to_result_surface_distance"]["upper_mm"] < 1e-4  # kept hole: refit residual
     cons = dev["consistency"]
     assert cons["edge_curve_to_face_distance"]["max_mm"] <= 0.25 * 0.01
     assert cons["g1_normal_jump"]["per_edge_deg"]  # the hole's seam is nominally G1
@@ -70,7 +71,7 @@ def test_reference_is_not_mutated_and_displacements_are_not_reversed(bent_run, p
     h = getattr(res, "handle", res)
     d_fwd = BRepDistance(h).distance(part_bent.X + part_bent.U).distance
     d_rev = BRepDistance(h).distance(part_bent.X - part_bent.U).distance
-    assert d_fwd.max() < 1e-6 and d_rev.max() > 10 * d_fwd.max() + 1e-3
+    assert d_fwd.max() < 1e-4 and d_rev.max() > 10 * d_fwd.max() + 1e-3  # kept hole: refit residual
 
 
 def test_markdown_report_has_the_deviation_section(bent_run):

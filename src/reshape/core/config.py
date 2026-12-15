@@ -131,7 +131,7 @@ class Mode3Options:
     coupling_weight_g0: float = 10.0  # joint edge coupling, position (E8 ``lam0``)
     coupling_weight_g1: float = 1.0  # joint edge coupling, tangent (E8 ``lam1``)
     keep_analytic: bool = True  # keep analytic faces where the target allows
-    preserve_parametrisation: bool = True  # fixed (u, v) per node in the morph solve
+    preserve_parametrisation: bool = False  # True forces B-spline everywhere (fixed (u, v) kept)
     require_certified_accuracy: bool = False  # INCONCLUSIVE counts as not successful
     unit_factor: float | None = None  # declared file-to-mm factor; None means 1 (mm)
     input_uncertainty_mm: float = 0.0  # stated precision of the nodal data

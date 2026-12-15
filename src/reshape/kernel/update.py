@@ -11,8 +11,16 @@ faces; degenerate edges keep their pcurves; tolerances are the measured deviatio
 (``ShapeAnalysis_Edge.CheckSameParameter`` at 23/47/101/257 points, vertex distances) times
 1.02; ``breptools.RemoveUnusedPCurves``.
 
-Changes: the analytic refit, snapping and pcurve re-derivation are not ported (VS3: the per-face
-plan of ``morph.transfer`` is the hook); the probe's ``settle_si`` step, which raised face
+VS3 adds kept analytic faces (``analytic``: face index -> ``AnalyticFace``): the face gets the
+refitted ``Geom_*`` surface; its material points are the refit at the nominal (u, v); the
+pcurves are re-derived in closed form from the final 3D edge curves (``kernel.analytic``);
+edges and vertices whose faces are all kept analytic are snapped to the intersection of the
+refitted surfaces (damped Gauss-Newton) if the move is within ``snap_tol_mm`` (plus the slip
+allowance ``slip_mm`` where only kept faces meet); poles and apexes
+are exact. Nothing is raised to make a check pass: the pipeline reverts a kept face whose
+adjacent edge or vertex measures above its share.
+
+Changes: the probe's ``settle_si`` step, which raised face
 tolerances for the kernel self-interference check, is **not** ported: no tolerance is ever
 raised to pass a check, faces keep ``Precision::Confusion``; failures raise ``KernelError``
 instead of a private exception; the fit tolerance of the edge curves is ``1e-3`` of the target
@@ -22,6 +30,7 @@ instead of a private exception; the fit tolerance of the edge curves is ``1e-3``
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -42,13 +51,15 @@ from OCC.Core.TopoDS import topods
 
 from ..core.errors import KernelError
 from ..geometry.bspline import Patch
+from ..geometry.primitives import AnalyticFace, pole_point, snap_to_primitives
+from .analytic import degenerate_pcurves, derive_pcurves, to_geom
 from .convert import NurbsModel, box_shift, patch_to_geom, stored_pcurves
 from .guard import check_done, occ_guard
 from .shapes import ShapeHandle
 
 MIN_TOL = 1e-7  # Precision::Confusion
 MARGIN = 1.02  # 2 % above the measured deviation (BRepCheck samples differently)
-N_FINE = 129  # samples per edge (material points)
+N_FINE = 257  # samples per edge (material points)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -56,6 +67,7 @@ class UpdateResult:
     handle: ShapeHandle
     edge_tolerance: dict[int, float]  # 0-based edge index -> measured tolerance set
     vertex_tolerance: np.ndarray
+    vertex_faces: tuple[frozenset[int], ...] = ()  # per vertex: 0-based faces meeting there
     report: dict[str, Any] = field(default_factory=dict)
 
 
@@ -107,11 +119,29 @@ class _Entry:
 
 
 def update_geometry(
-    model: NurbsModel, morphed: tuple[Patch, ...], *, fit_tol_mm: float
+    model: NurbsModel,
+    morphed: tuple[Patch, ...],
+    *,
+    fit_tol_mm: float,
+    analytic: Mapping[int, AnalyticFace] | None = None,
+    snap_tol_mm: float = 0.0,
+    slip_mm: Mapping[int, float] | None = None,
 ) -> UpdateResult:
-    """Replace every face surface of a copy of ``model.handle`` by ``morphed[k]`` and rebuild
-    edges and vertices consistently. Topology and entity order are unchanged."""
+    """Replace every face surface of a copy of ``model.handle`` by ``morphed[k]`` (or, for the
+    faces in ``analytic``, by the refitted analytic surface) and rebuild edges and vertices
+    consistently. Topology and entity order are unchanged. Raises ``AnalyticFaceError`` if a
+    kept face cannot be given consistent pcurves."""
     t0 = time.perf_counter()
+    A: Mapping[int, AnalyticFace] = analytic or {}
+
+    def cap(fks) -> float:
+        """Largest move accepted when snapping a point of these faces. On an edge or vertex of
+        kept faces only, the material points carry no tangential slip, so the allowance grows by
+        the slip evidence of those faces; next to a morphed face it is ``snap_tol_mm``."""
+        if slip_mm and set(fks) <= set(A):
+            return snap_tol_mm + max((slip_mm.get(k, 0.0) for k in fks), default=0.0)
+        return snap_tol_mm
+
     conv = model.handle
     with occ_guard("brep_update_copy"):
         cp = BRepBuilderAPI_Copy(conv.shape, True, False)
@@ -136,7 +166,10 @@ def update_geometry(
     vmap_index = idx._maps["V"]
     nv = len(idx.vertices)
     records = []
-    acc, cnt = np.zeros((nv, 3)), np.zeros(nv)
+    acc, cnt = np.zeros((nv, 3)), np.zeros(nv)  # morphed-face evaluations (all faces if none)
+    acc_a, cnt_a = np.zeros((nv, 3)), np.zeros(nv)  # kept-face evaluations
+    v_faces: list[set[int]] = [set() for _ in range(nv)]
+    v_pole: dict[int, int] = {}  # vertex -> kept analytic face with a degenerate edge there
     with occ_guard("brep_update_collect"):
         for e in range(len(idx.edges)):
             ef = topods.Edge(idx.edge(idx.edges[e]).Oriented(TopAbs_FORWARD))
@@ -161,23 +194,56 @@ def update_geometry(
                         uv = uv + shift
                     ent.pcs.append(pc)
                     ent.uv.append(uv)
-                    G = morphed[fk].evaluate(uv[:, 0], uv[:, 1])
+                    if fk in A:
+                        G = A[fk].map_points(model.patches[fk].evaluate(uv[:, 0], uv[:, 1]))
+                    else:
+                        G = morphed[fk].evaluate(uv[:, 0], uv[:, 1])
                     ent.G.append(G)
-                    acc[v0] += G[0]
-                    acc[v1] += G[-1]
-                    cnt[v0] += 1
-                    cnt[v1] += 1
+                    tgt, tc_ = (acc_a, cnt_a) if fk in A else (acc, cnt)
+                    tgt[v0] += G[0]
+                    tgt[v1] += G[-1]
+                    tc_[v0] += 1
+                    tc_[v1] += 1
+                for v in (v0, v1):
+                    v_faces[v].add(fk)
+                    if deg and fk in A:
+                        v_pole[v] = fk
                 entries.append(ent)
             records.append((e, ef, deg, a, b, v0, v1, T, entries))
-    if (cnt == 0).any():
+    if (cnt + cnt_a == 0).any():
         raise _fail("a vertex has no incident face evaluation")
-    V = acc / cnt[:, None]
+    V = np.where(
+        cnt[:, None] > 0, acc / np.maximum(cnt, 1)[:, None], acc_a / np.maximum(cnt_a, 1)[:, None]
+    )  # morphed faces carry the slip
+    n_snapped_v = 0
+    for v in range(nv):
+        fks = v_faces[v]
+        if v in v_pole:  # pole / apex of a kept face: the exact point of the refit
+            p = pole_point(A[v_pole[v]].kind, A[v_pole[v]].kernel_frame(), V[v])
+            if p is not None:
+                V[v] = p
+            continue
+        sv = [(A[k].kind, A[k].kernel_frame()) for k in sorted(fks) if k in A]
+        if sv:
+            S = snap_to_primitives(V[v][None], sv)[0]
+            if np.abs(S - V[v]).max() <= cap(fks):
+                V[v] = S
+                n_snapped_v += 1
     curves: dict[int, Any] = {}
     fit_dev: dict[int, float] = {}
+    n_snapped_e = 0
     for e, _ef, deg, _a, _b, v0, v1, T, entries in records:
         if deg:
             continue
-        Q = np.mean([G for ent in entries for G in ent.G], axis=0)
+        fks = {ent.fk for ent in entries}
+        free = [G for ent in entries if ent.fk not in A for G in ent.G]
+        Q = np.mean(free or [G for ent in entries for G in ent.G], axis=0)
+        if fks & set(A):
+            sv = [(A[k].kind, A[k].kernel_frame()) for k in sorted(fks & set(A))]
+            S = snap_to_primitives(Q, sv)
+            if np.abs(S - Q).max() <= cap(fks):  # shallow angles amplify the move
+                Q = S
+                n_snapped_e += 1
         m = len(Q)
         n_t = max(3, m // 10)
         w = np.zeros(m)
@@ -186,10 +252,37 @@ def update_geometry(
         Q = Q + w[:, None] * (V[v0] - Q[0]) + w2[:, None] * (V[v1] - Q[-1])
         with occ_guard("edge_curve", entities=(idx.edges[e],)):
             curves[e], fit_dev[e] = fit_edge_curve(T, Q, fit_tol_mm)
+    # pcurves of kept analytic faces from the final 3D edge curves
+    new_pcs: dict[tuple[int, int], list] = {}
+    corners: dict[int, list] = {}
+    tol_pc = fit_tol_mm  # pcurve evaluation agrees with the 3D samples within the edge fit tol
+    with occ_guard("analytic_pcurves"):
+        for e, _ef, deg, _a, _b, _v0, _v1, T, entries in records:
+            if deg:
+                continue
+            pts = np.array([curves[e].Value(float(t)).Coord() for t in T])
+            for ent in entries:
+                if ent.fk not in A:
+                    continue
+                pcs, uvs = derive_pcurves(ent.fk, A[ent.fk], T, pts, ent.uv, ent.pcs, tol_pc)
+                new_pcs[(e, ent.fk)] = pcs
+                for old, new in zip(ent.uv, uvs, strict=True):
+                    corners.setdefault(ent.fk, []).extend(
+                        [(old[0].copy(), new[0].copy()), (old[-1].copy(), new[-1].copy())]
+                    )
+        for e, _ef, deg, a, b, _v0, _v1, _T, entries in records:
+            if not deg:
+                continue
+            for ent in entries:
+                if ent.fk in A:
+                    ends = [np.array([uv[0], uv[-1]]) for uv in ent.uv]
+                    new_pcs[(e, ent.fk)] = degenerate_pcurves(
+                        ent.fk, A[ent.fk], a, b, ends, corners.get(ent.fk, [])
+                    )
     bld = BRep_Builder()
     loc = TopLoc_Location()
     with occ_guard("brep_update_mutate"):
-        surfaces = [patch_to_geom(p) for p in morphed]
+        surfaces = [to_geom(A[k]) if k in A else patch_to_geom(p) for k, p in enumerate(morphed)]
         for v in range(nv):
             bld.UpdateVertex(idx.vertex(idx.vertices[v]), gp_Pnt(*map(float, V[v])), MIN_TOL)
         for k in range(len(idx.faces)):
@@ -198,10 +291,11 @@ def update_geometry(
             if not deg:
                 bld.UpdateEdge(ef, curves[e], loc, MIN_TOL)
             for ent in entries:
-                if len(ent.pcs) == 2:
-                    bld.UpdateEdge(ef, ent.pcs[0], ent.pcs[1], surfaces[ent.fk], loc, MIN_TOL)
+                pcs = new_pcs.get((e, ent.fk), ent.pcs)
+                if len(pcs) == 2:
+                    bld.UpdateEdge(ef, pcs[0], pcs[1], surfaces[ent.fk], loc, MIN_TOL)
                 else:
-                    bld.UpdateEdge(ef, ent.pcs[0], surfaces[ent.fk], loc, MIN_TOL)
+                    bld.UpdateEdge(ef, pcs[0], surfaces[ent.fk], loc, MIN_TOL)
             bld.Range(ef, a, b)
             bld.SameRange(ef, True)
             bld.SameParameter(ef, True)
@@ -216,10 +310,15 @@ def update_geometry(
         "edge_tolerance_max_mm": max(edge_tol.values(), default=MIN_TOL),
         "vertex_tolerance_max_mm": float(v_tol.max()) if len(v_tol) else MIN_TOL,
         "face_tolerance_mm": MIN_TOL,
+        "analytic_faces_kept": sorted(k + 1 for k in A),
+        "snapped_edges": n_snapped_e,
+        "snapped_vertices": n_snapped_v,
+        "snap_tol_mm": snap_tol_mm,
+        "snap_slip_allowance_mm": {k + 1: v for k, v in (slip_mm or {}).items()},
         "margin": MARGIN,
         "seconds": time.perf_counter() - t0,
     }  # fmt: skip
-    return UpdateResult(result, edge_tol, v_tol, report)
+    return UpdateResult(result, edge_tol, v_tol, tuple(frozenset(f) for f in v_faces), report)
 
 
 def _set_tolerances(W: ShapeHandle, records, V: np.ndarray) -> tuple[dict[int, float], np.ndarray]:

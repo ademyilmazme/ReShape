@@ -13,12 +13,13 @@ with the fraction ``Mode3Options.holdout_fraction`` (VS1 ``split_holdout``).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
+from ..geometry.primitives import AnalyticFace
 from ..kernel import ShapeHandle
 from ..kernel.convert import NurbsModel
 from ..kernel.projection import FaceProjector, surface_points
@@ -85,15 +86,51 @@ def associate(
                        proj.nearest, len(X))  # fmt: skip
 
 
-def nodal_misfit(result: ShapeHandle, assoc: Association, target: np.ndarray) -> np.ndarray:
+def nodal_misfit(
+    result: ShapeHandle,
+    assoc: Association,
+    target: np.ndarray,
+    analytic: Mapping[int, AnalyticFace] | None = None,
+) -> np.ndarray:
     """Per node: max over its associated faces of ``|S_f(u, v) - (X + U)|`` on the result
-    faces at the fixed (u, v) (exact evaluation; NaN for an unassociated node)."""
+    faces at the fixed (u, v) (exact evaluation; NaN for an unassociated node).
+
+    Faces kept analytic (``analytic``, VS3) do not preserve the fixed (u, v) of the nodes (a
+    refit cannot follow a tangential displacement, e.g. torsion about a cylinder axis): for
+    them the misfit is the distance of the target to the refitted surface, and the fixed-(u, v)
+    slip is reported separately (``analytic_slip``)."""
     out = np.full(assoc.n_nodes, -np.inf)
     if len(assoc.node):
         p = surface_points(result, assoc.face, assoc.uv)
-        np.maximum.at(out, assoc.node, np.linalg.norm(p - target[assoc.node], axis=1))
+        d = np.linalg.norm(p - target[assoc.node], axis=1)
+        for k, af in (analytic or {}).items():
+            sel = assoc.face == k
+            if sel.any():
+                d[sel] = np.abs(af.distance(target[assoc.node[sel]]))
+        np.maximum.at(out, assoc.node, d)
     out[np.isneginf(out)] = np.nan
     return out
 
 
-__all__ = ["TIE_MM", "Association", "associate", "nodal_misfit"]
+def analytic_slip(
+    result: ShapeHandle, assoc: Association, target: np.ndarray, kept: Mapping[int, AnalyticFace]
+) -> dict[int, dict[str, float]]:
+    """Fixed-(u, v) distance of the result to the target on the kept analytic faces: the part of
+    the nodal displacement that a refit does not carry (training and held-out, max and rms)."""
+    out: dict[int, dict[str, float]] = {}
+    if not kept or not len(assoc.node):
+        return out
+    p = surface_points(result, assoc.face, assoc.uv)
+    d = np.linalg.norm(p - target[assoc.node], axis=1)
+    for k in kept:
+        row: dict[str, float] = {}
+        for name, hold in (("training", False), ("heldout", True)):
+            sel = (assoc.face == k) & (assoc.holdout[assoc.node] == hold)
+            if sel.any():
+                row[f"{name}_max_mm"] = float(d[sel].max())
+                row[f"{name}_rms_mm"] = float(np.sqrt(np.mean(d[sel] ** 2)))
+        out[k + 1] = row
+    return out
+
+
+__all__ = ["TIE_MM", "Association", "analytic_slip", "associate", "nodal_misfit"]

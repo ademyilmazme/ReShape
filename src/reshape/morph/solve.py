@@ -22,7 +22,7 @@ No displacement is ever negated or reversed: the data rows are the given ``U``.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,10 +33,13 @@ from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
 from scipy.sparse.linalg import splu
 
 from ..geometry.bspline import Patch, distinct_spans
+from ..geometry.primitives import AnalyticFace, primitive_project
 from ..kernel.convert import EdgeSamples
 
 RCOND = 1e-8  # TSVD cut relative to sigma_max (E8 tuned)
 RIDGE = 1e-6  # normal equations: ridge relative to the mean diagonal (E8 ``damp``)
+WEAK_TIE = 0.02  # weight of those ties: they fix the dofs the data leave free, nothing more
+SPARSE_FACTOR = 0.5  # a face with fewer training rows than this x its unknowns is data-starved
 TSVD_MAX_UNKNOWNS = 1200  # dense TSVD up to this many unknowns (per coordinate), else sparse
 
 
@@ -245,11 +248,22 @@ def solve_joint(
     smoothing: float,
     lam0: float,
     lam1: float,
+    anchored: Mapping[int, AnalyticFace] | None = None,
     cancel_check: Callable[[], None] | None = None,
 ) -> tuple[list[np.ndarray], dict[str, Any]]:
     """One least-squares problem for all faces: data and artificial rows (weight 1), smoothing
     rows, G0 rows on every shared edge and seam, G1 rows on nominally G1 edges. Returns the pole
-    displacements per problem, shape (nu, nv, 3), and solver information."""
+    displacements per problem, shape (nu, nv, 3), and solver information.
+
+    ``anchored`` (VS3) maps a face kept analytic to its refit. An edge between a morphed face
+    and an anchored face gets G0 rows that tie the morphed boundary samples to the refit (weight
+    ``lam0``, no G1 rows). A refit carries no tangential displacement, so tying to its *material
+    points* would fight the data; the target is the closest point on the refitted surface to the
+    boundary the morphed face reaches in a first solve. In that solve a face with little data
+    (fewer training rows than ``SPARSE_FACTOR`` x its unknowns) is only weakly tied (weight
+    ``WEAK_TIE``, 2 % of a data row) to the material points so that it stays determined; a face
+    the data determine is not tied (the tie would pin its tangential position to the material
+    point, including its slip). The second solve adds the ``lam0`` ties."""
     off, n_tot = {}, 0
     for pr in problems:
         off[pr.face] = n_tot
@@ -280,8 +294,17 @@ def solve_joint(
                 blocks_a.append(place(smoothing * s, pr.face))
                 blocks_b.append(np.zeros((s.shape[0], 3)))
                 n_rows["smoothing"] += s.shape[0]
+    anchored = anchored or {}
+    n_rows["g0_anchored"] = 0
+    anchor_edges: list[tuple[int, np.ndarray, int]] = []  # (morphed face, its uv, kept face)
     for e in edges:
-        if e.f0 not in by_face or e.f1 not in by_face:
+        in0, in1 = e.f0 in by_face, e.f1 in by_face
+        if in0 != in1:  # one side morphed, the other kept analytic (VS3)
+            fm, uvm, fa = (e.f0, e.uv0, e.f1) if in0 else (e.f1, e.uv1, e.f0)
+            if fa in anchored:
+                anchor_edges.append((fm, uvm, fa))
+            continue
+        if not in0:
             continue
         pa, pb = by_face[e.f0], by_face[e.f1]
         a0 = design(pa.patch, e.uv0) @ pa.tie
@@ -302,15 +325,45 @@ def solve_joint(
                 n_rows["g1"] += int(ok.sum())
     if not blocks_a:
         return [np.zeros_like(pr.patch.poles) for pr in problems], {"rows": n_rows, "n": n_tot}
-    A = sp.vstack(blocks_a, format="csr")
-    B = np.vstack(blocks_b)
-    if cancel_check is not None:
-        cancel_check()
-    if n_tot <= TSVD_MAX_UNKNOWNS and A.shape[0] * n_tot < 1e8:
-        x, info = lstsq_tsvd(A.toarray(), B)
-    else:
-        x, info = lstsq_normal(A, B)
+
+    def run(ba, bb):
+        A_, B_ = sp.vstack(ba, format="csr"), np.vstack(bb)
+        if cancel_check is not None:
+            cancel_check()
+        if n_tot <= TSVD_MAX_UNKNOWNS and A_.shape[0] * n_tot < 1e8:
+            x_, info_ = lstsq_tsvd(A_.toarray(), B_)
+        else:
+            x_, info_ = lstsq_normal(A_, B_)
+        return A_, B_, x_, info_
+
+    shifts: list[float] = []
+    shift_by_face: dict[int, float] = {}
+    if anchor_edges:
+        first_a, first_b = list(blocks_a), list(blocks_b)
+        for fm, uvm, fa in anchor_edges:  # weak ties to the material points, sparse faces only
+            pm = by_face[fm]
+            if len(pm.uv) >= SPARSE_FACTOR * pm.n_red:
+                continue  # the data determine this face; a tie would pin its tangential position
+            p0 = pm.patch.evaluate(uvm[:, 0], uvm[:, 1])
+            first_a.append(WEAK_TIE * place(design(pm.patch, uvm) @ pm.tie, fm))
+            first_b.append(WEAK_TIE * (anchored[fa].map_points(p0) - p0))
+        _, _, x1, _ = run(first_a, first_b)
+        for fm, uvm, fa in anchor_edges:
+            pm = by_face[fm]
+            a_m = design(pm.patch, uvm) @ pm.tie
+            p0 = pm.patch.evaluate(uvm[:, 0], uvm[:, 1])
+            reach = p0 + a_m @ x1[off[fm] : off[fm] + pm.n_red]
+            af = anchored[fa]
+            target = primitive_project(af.kind, af.refit, reach)
+            shifts.append(float(np.linalg.norm(target - reach, axis=1).max()))
+            shift_by_face[fa] = max(shift_by_face.get(fa, 0.0), shifts[-1])
+            blocks_a.append(lam0 * place(a_m, fm))
+            blocks_b.append(lam0 * (target - p0))
+            n_rows["g0_anchored"] += len(uvm)
+    A, B, x, info = run(blocks_a, blocks_b)
     res = A @ x - B
+    info["anchor_shift_max_mm"] = max(shifts, default=0.0)  # move of a boundary onto a refit
+    info["anchor_shift_by_face"] = shift_by_face  # per kept face (0-based): data vs refit gap
     info.update(rows=n_rows, n_unknowns=n_tot, n_equations=int(A.shape[0]),
                 residual_rms_mm=float(np.sqrt(np.mean(res**2))) if res.size else 0.0)  # fmt: skip
     out = []

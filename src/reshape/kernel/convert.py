@@ -21,6 +21,7 @@ and ``morph.py`` (conversion, ``_build_edges``), reviewed. Changes:
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -264,9 +265,12 @@ def pcurve_uv(model: NurbsModel, e: int, k: int, t: np.ndarray) -> list[np.ndarr
     return out
 
 
-def edge_samples(model: NurbsModel, n: int = 25) -> list[EdgeSamples]:
+def edge_samples(
+    model: NurbsModel, n: int = 25, n_of: Callable[[tuple[int, ...]], int] | None = None
+) -> list[EdgeSamples]:
     """Samples at ``n`` interior parameters of every shared edge and seam (degenerate and free
-    edges excluded)."""
+    edges excluded); ``n_of(faces)`` may give another count per edge (VS3: the G0 rows must be
+    denser than the poles along the edge, see ``morph.transfer``)."""
     idx = model.handle.index
     out: list[EdgeSamples] = []
     for e, faces in enumerate(idx.edge_faces):
@@ -278,6 +282,7 @@ def edge_samples(model: NurbsModel, n: int = 25) -> list[EdgeSamples]:
             f0, f1 = faces
         else:
             continue
+        n = n_of(tuple(sorted({f0, f1}))) if n_of is not None else n
         with occ_guard("edge_samples", entities=(idx.edges[e],)):
             c = BRepAdaptor_Curve(model.edge(e))
             a, b = c.FirstParameter(), c.LastParameter()

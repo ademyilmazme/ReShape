@@ -196,3 +196,128 @@ Reproducibility: two runs in one process make identical decisions (issues, verdi
 measured numbers agree to about 1e-14 relative only (threaded BLAS in the SVD), so the test
 compares them with a relative tolerance of 1e-9, and the report's worst-edge list is sorted by
 the value rounded to 1e-12 mm, then by id.
+
+## VS3
+
+Analytic surface preservation in the non-affine Mode 3 morph: `geometry.primitives` (closed-form
+plane, cylinder, cone, sphere, torus: distance, projection, (u, v) inversion, snapping, the free
+refit with an identifiability test), `kernel.analytic` (frame of a reference face, `Geom_*`
+surface, pcurve re-derivation), `morph.plan` (per-face `FacePlan`), the keep-analytic support of
+`kernel.update`, the anchored G0 rows of `morph.solve`, the revert loop in
+`pipeline.morph_path`, and `rsbench.mode3_vs2` extended with stages 4-5.
+
+### Rule and loop (resolves open question A12)
+
+A reference face that is analytic is planned `keep_analytic` iff, on its **training** nodes: (1)
+there are at least 2 x (number of parameters) nodes; (2) the free refit (centred, scaled solve)
+converged and is identifiable: the condition number of the Jacobian of the nodal residuals with
+respect to the gauge-free degrees of freedom of the primitive (tilts scaled to the node cloud
+size) is at most 1e4; (3) the maximum residual to the refit is at most `0.5 tau`; (4) the
+converted patch lies on the nominal primitive and the material map is well defined. Held-out
+nodes are reported (residual, slip) and never decide. After the update, a kept face with an
+adjacent edge or vertex above `0.25 tau` reverts to a B-spline and solve and update repeat; the
+loop is bounded (4 revert rounds, then every remaining kept face reverts) and each revert is
+recorded in the plan (`history`) and in `analytic_revert_rounds`. `preserve_parametrisation`
+forces B-spline everywhere, `keep_analytic=False` disables the plan.
+
+### Deviations
+
+| # | Document | Deviation | Reason |
+|---|---|---|---|
+| 1 | 03 section 8 (`Mode3Options`) | `preserve_parametrisation` default `True` -> `False` | the VS0 placeholder default would have disabled the increment's feature for every default run; 06 section 4 and 11 describe the option as the user's way to *force* B-spline morphing |
+| 2 | 14 (nodal misfit) | on a kept analytic face the per-node misfit is the distance of the target `X + U` to the refitted surface, not the distance at the fixed (u, v). The fixed-(u, v) distance (slip) is reported per face (`analytic_slip` in the report, `fixed_uv_slip_*` in the plan evidence, `correspondence_analytic` in the benchmark) | a refit carries only the normal part of the displacement: torsion about a cylinder axis moves material tangentially by up to 0.1 mm and the surface does not change. The exact node-to-result distance is unchanged and stays in the combined verdict |
+| 3 | 18 VS2 table #7 | `FacePlan` moved to `morph.plan` (kinds `keep_analytic`, `morph_bspline`, was `bspline`); new stage `plan`; report keys `analytic_faces`, `analytic_revert_rounds`, `analytic_slip`; `MORPH.TYPES_CONVERTED` states how many faces were kept | VS3 scope |
+| 4 | prototype `edge_keep` | snapping accepts a move of at most `0.5 tau` next to a morphed face and `0.5 tau` + the face's measured slip where only kept faces meet; the revert threshold is `0.25 tau` as specified | the material points of two refits carry no tangential displacement, so the start point of the Gauss-Newton snap can be as far from the intersection as the slip |
+| 5 | task text | a second revert trigger: a kept face is also reverted if the data-driven boundary of an adjacent morphed face lies more than `0.25 tau` from its refit (`anchor_shift_max_mm`) before the update | the nodes next to the edge contradict the refit, tying the neighbour to it would fight the data (measured: misfit 0.056 mm on a flange) |
+| 6 | VS2 solve | G0 rows between a morphed and a kept face tie the morphed boundary to the **closest point of the refitted surface**, in a second solve whose first pass leaves the boundary to the data (faces with fewer training rows than half their unknowns get weak, 2 %, ties to the material points so they stay determined). A tie to the material points was measured to pin the boundary to a position without the tangential displacement (misfit 0.03-0.08 mm) | see the table row of 5 |
+
+### Decisions that fill gaps
+
+- **Material points of a kept face.** The (u, v) of a converted rational patch are not the analytic
+  ones, so the refit is evaluated through the nominal 3D point: invert the local coordinates on the
+  nominal primitive, evaluate on the refit (`AnalyticFace.map_points`). The refit frame is the
+  nominal one rotated minimally with the origin tracked.
+- **Pcurves.** Closed-form (u, v) of the final 3D edge samples; the periodic branch is anchored on
+  the old in-box pcurve (drift above 3 rad is an error), the seam partner is shifted by the old
+  offset, degenerate edges are segments between the corner values of the neighbouring new pcurves
+  with the pole coordinate exact, the pcurve is interpolated through every 4th, 2nd, then every
+  sample until it agrees with the 3D samples within `1e-3 tau`. A failure raises
+  `AnalyticFaceError(face)` and the loop reverts that face.
+- **Vertices and edges.** The start point is the mean over the *morphed* faces (they carry the
+  tangential displacement), the kept faces only if there are none; kept faces then snap it (damped
+  Gauss-Newton, alternating projection as fallback). Poles and apexes are the exact points of the
+  refit.
+- **Tolerances** are measured exactly as in VS2 (`CheckSameParameter` at 23/47/101/257 points
+  x 1.02, vertex distances); nothing is raised, faces keep `1e-7` mm.
+
+### Gaps of VS2 (investigated)
+
+(a) **S6, disk edge tolerances 3.9-4.3e-3 mm (limit 2.5e-3): root cause found and fixed, independent of
+analytic preservation.** Two causes, both in sampling: the joint solve tied the faces at 25 G0 samples
+per edge while the refined faces have up to 43 poles along a circular edge, so the faces drifted
+apart between the samples (tolerance 2.77e-3 -> 2.55e-3 on a flange edge when the G0 samples follow
+the pole count, 3 per pole, cap 400), and the edge curve was interpolated through 129 samples
+although the converted rational patches have C0 knots (cubic with a triple knot after degree
+elevation) at which the edge-to-face distance peaks between samples (257 samples). Measured with
+the B-spline-only plan (`keep_analytic=False`) on the VS2 diagnostic parts: disks 0, 1, 2 edge
+tolerance 1.0e-4, 1.3e-4, 1.1e-4 mm (S6 pass), all with `0.25 tau` unchanged. The coupling weight
+`lam0` has no influence on it (10 to 300 gave the same tolerance).
+
+(b) **Shaft STEP round trip (30 edges instead of 28): located, not fixed for B-spline faces.**
+Reproduced with the B-spline-only plan on the diagnostic shaft. The two extra edges are zero-length
+(range 0) edges that the STEP re-import adds on the torus face `ref:F2` at the end vertex of its
+seam edge `ref:E4` (a quarter-turn fillet seam); every other edge matches. The cause inside the
+reader (ShapeFix on a closed B-spline face with a collapsing boundary) was not isolated and no
+writer setting was found in the time available. With analytic preservation `ref:F2` stays a torus
+and the round trip passes (diagnostic shaft: B-spline only `fail`, kept analytic `pass`; shaft
+benchmark cases: 0 round-trip failures, 2 `inconclusive` from S4 after the re-import).
+
+### Benchmark (stages 4-5 and regression, dev/val only; `benchmarks/manifests/p4_vs3_results.json`)
+
+42 cases (shaft, flange, disk, cover_plate: first dev part with rigid, uniform expansion, bending,
+torsion, local bump, combined at 0.1 mm and axial elongation; first val part with bending and
+combined; 6 regression cases of VS2), 2 workers, 300 s timeout: no timeout, no error, longest case
+51 s. All 42 results are valid closed solids with the reference topology. Verdicts: S1-S3, S5,
+S6 pass in all 42 (S6: worst edge tolerance 1.8e-3 mm); S4 inconclusive in 2 (shaft torsion and
+axial elongation, together with the round trip after re-import); accuracy fails in 4: regression
+`aerofoil_000` bending (held-out 0.0129 mm, identical to VS2), `cover_plate_000` local bump
+(training 0.0123 mm; the B-spline-only plan gives 0.0139), and two cases where analytic
+preservation is worse than B-spline only: `disk_002` bending (held-out 0.0104 vs 0.0058 mm)
+and the diagnostic `disk_001` combined (held-out 0.0108 mm, B-spline only passes). Affine cases
+(rigid, expansion, 8 of 8 on the exact path) keep every analytic face. Axial elongation (general
+affine) runs on the morph path: shaft keeps 18/18 (planes and coaxial cylinders, cones and
+tori), flange 3/12, disk 18/26, cover_plate 7/32 on the dev part (bending) to 24/32. Analytic faces kept / total (dev
++ val): shaft 162/162, flange 78/108, disk 173/228, cover_plate 175/306; regression 9/19 (VS2:
+0 kept). The regression cases make the same decisions as VS2 (same statuses, same misfits); the
+edge tolerances fall (aerofoil bending 0.1 mm: 1.76e-3 -> 3.1e-4).
+
+Independent measures: GT -> result distance (sampled lower bound, basis `estimated`): at most
+0.0092 mm (cover_plate). Correspondence at the Gauss-Legendre samples: B-spline faces at most
+0.0115 mm; analytic faces up to 0.19 mm, which is the tangential displacement a refit does not
+carry (deviation 2), not a distance error.
+
+### Findings in promoted code
+
+- `morphing.analytic.fit_primitive` returned `AnalyticFit` with a mutable `notes` list and no
+  identifiability; a plane through collinear nodes or a cone from a narrow band converged to a
+  residual-free but arbitrary solution. The condition number of the gauge-free Jacobian is added.
+- The prototype `_bad_face` parsed the face index out of an exception message; replaced by
+  `AnalyticFaceError.face`.
+- The prototype `_analytic_pcurves` compared the end of a pcurve with the reference end by `3.0`
+  in all coordinates, which for a plane (u, v in mm) is a threshold on length, not on a branch;
+  only periodic coordinates are compared now.
+
+### Gaps for VS4
+
+- Accuracy: analytic preservation costs held-out accuracy in 2 of 42 cases (a held-out node on a
+  B-spline face next to kept faces); a revert rule on held-out evidence is not allowed (held-out
+  nodes never decide), a data-density criterion for the neighbours is open.
+- STEP round trip of closed B-spline faces whose boundary collapses (gap b) is not fixed.
+- S4 is inconclusive on two all-analytic shaft cases after the round trip (independent check, not
+  geometry).
+- The independent evaluation has no result-to-ground-truth distance (only GT to result and the
+  material correspondence); the field is known only at points.
+- `ruff` is not installed in the environment: lint and format were not run (line lengths and
+  unused imports were checked by script).
+- Peak memory is a lifetime peak per CLI process (up to 570 MB), the worker runner of VS4 may make
+  it per stage.

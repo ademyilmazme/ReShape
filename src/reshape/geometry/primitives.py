@@ -1,0 +1,476 @@
+"""Closed-form analytic surfaces (plane, cylinder, cone, sphere, torus) and the free refit (VS3).
+
+Promoted from ``research/prototypes/morphing/analytic.py`` (free refit) and
+``research/prototypes/brep_update/primitives.py`` (distance, projection, (u, v) inversion,
+snapping), reviewed. Frames follow the OpenCascade convention: ``O`` origin, ``z`` axis, ``x``
+reference direction, ``y = z x x``, ``R`` (reference / major / sphere radius), ``r`` (minor
+radius), ``alpha`` (cone half angle). The (u, v) conventions are those of the ``Geom_*``
+surfaces, so a point inverted here evaluates identically in the kernel.
+
+Changes with respect to the prototypes:
+
+- the refit reports **identifiability**: the condition number of the Jacobian of the residuals
+  with respect to the gauge-free degrees of freedom of the primitive (tilts scaled to the node
+  cloud size, so every column is in mm). A refit whose nodes do not determine the parameters
+  (collinear nodes on a plane, a narrow band on a cone) is not trusted;
+- the fit also returns the residual of arbitrary nodes (held-out) and the per-node slip, the
+  part of the fixed-(u, v) misfit that is tangential and therefore invisible to a refit;
+- ``AnalyticFace`` bundles nominal and refitted frames and evaluates the refit at the nominal
+  (u, v) (material points carried along);
+- the damped Gauss-Newton snap is kept; its alternating-projection fallback is kept.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.optimize import least_squares
+
+KINDS = ("plane", "cylinder", "cone", "sphere", "torus")
+PERIODIC_U = {"plane": False, "cylinder": True, "cone": True, "sphere": True, "torus": True}
+PERIODIC_V = {"plane": False, "cylinder": False, "cone": False, "sphere": False, "torus": True}
+N_PARAMS = {"plane": 4, "sphere": 4, "cylinder": 7, "cone": 7, "torus": 8}
+N_DOF = {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}  # gauge-free
+COND_MAX = 1e4  # identifiability: largest accepted condition number of the dof Jacobian
+TWO_PI = 2.0 * np.pi
+
+
+def _y(prm: dict) -> np.ndarray:
+    return np.cross(prm["z"], prm["x"])
+
+
+def normalize_cone(prm: dict) -> dict:
+    """Same cone with a non-negative reference radius (``Geom_ConicalSurface`` needs R >= 0)."""
+    if prm["R"] >= 0:
+        return prm
+    h = (abs(prm["R"]) - prm["R"]) / np.tan(prm["alpha"])
+    out = dict(prm)
+    out["O"] = prm["O"] + h * prm["z"]
+    out["R"] = abs(prm["R"])
+    return out
+
+
+# -- evaluation, distance, projection, inversion ---------------------------------------------
+
+
+def eval_primitive(kind: str, prm: dict, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    org, z, x = prm["O"], prm["z"], prm["x"]
+    y = _y(prm)
+    cu, su = np.cos(u)[:, None], np.sin(u)[:, None]
+    radial = cu * x + su * y
+    if kind == "plane":
+        return org + u[:, None] * x + v[:, None] * y
+    if kind == "cylinder":
+        return org + prm["R"] * radial + v[:, None] * z
+    if kind == "cone":
+        a = prm["alpha"]
+        return org + (prm["R"] + v * np.sin(a))[:, None] * radial + (v * np.cos(a))[:, None] * z
+    if kind == "sphere":
+        return org + prm["R"] * (np.cos(v)[:, None] * radial + np.sin(v)[:, None] * z)
+    if kind == "torus":
+        return (
+            org
+            + (prm["R"] + prm["r"] * np.cos(v))[:, None] * radial
+            + (prm["r"] * np.sin(v))[:, None] * z
+        )
+    raise ValueError(kind)
+
+
+def _local(prm: dict, Y: np.ndarray):
+    d = Y - prm["O"]
+    return d, d @ prm["x"], d @ _y(prm), d @ prm["z"]
+
+
+def primitive_distance(kind: str, prm: dict, Y: np.ndarray) -> np.ndarray:
+    """Signed distance of points to the primitive (closed form, one sign convention)."""
+    d, dx, dy, dz = _local(prm, Y)
+    if kind == "plane":
+        return dz
+    rho = np.hypot(dx, dy)
+    if kind == "cylinder":
+        return rho - prm["R"]
+    if kind == "sphere":
+        return np.linalg.norm(d, axis=1) - prm["R"]
+    if kind == "cone":
+        a = prm["alpha"]
+        return (rho - prm["R"]) * np.cos(a) - dz * np.sin(a)
+    return np.hypot(rho - prm["R"], dz) - prm["r"]
+
+
+def primitive_project(kind: str, prm: dict, Y: np.ndarray) -> np.ndarray:
+    """Closest points on the primitive."""
+    d, dx, dy, dz = _local(prm, Y)
+    org, x, y, z = prm["O"], prm["x"], _y(prm), prm["z"]
+    rho = np.hypot(dx, dy)
+    safe = np.where(rho > 1e-12, rho, 1.0)
+    ex = np.where(rho > 1e-12, dx / safe, 1.0)
+    ey = np.where(rho > 1e-12, dy / safe, 0.0)
+    radial = ex[:, None] * x + ey[:, None] * y
+    if kind == "plane":
+        return Y - dz[:, None] * z
+    if kind == "cylinder":
+        return org + dz[:, None] * z + prm["R"] * radial
+    if kind == "sphere":
+        n = np.linalg.norm(d, axis=1, keepdims=True)
+        n = np.where(n > 1e-12, n, 1.0)
+        return org + prm["R"] * d / n
+    if kind == "cone":
+        a = prm["alpha"]
+        s = (rho - prm["R"]) * np.sin(a) + dz * np.cos(a)
+        return org + (prm["R"] + s * np.sin(a))[:, None] * radial + (s * np.cos(a))[:, None] * z
+    c = org + prm["R"] * radial
+    w = Y - c
+    n = np.linalg.norm(w, axis=1, keepdims=True)
+    n = np.where(n > 1e-12, n, 1.0)
+    return c + prm["r"] * w / n
+
+
+def primitive_uv(kind: str, prm: dict, Y: np.ndarray) -> np.ndarray:
+    """(u, v) of the closest point (kernel parameterisation); u is NaN on the axis / poles."""
+    d, dx, dy, dz = _local(prm, Y)
+    rho = np.hypot(dx, dy)
+    if kind == "plane":
+        return np.c_[dx, dy]
+    u = np.arctan2(dy, dx)
+    if kind == "cylinder":
+        v = dz
+    elif kind == "cone":
+        v = (rho - prm["R"]) * np.sin(prm["alpha"]) + dz * np.cos(prm["alpha"])
+    elif kind == "sphere":
+        v = np.arcsin(np.clip(dz / np.maximum(np.linalg.norm(d, axis=1), 1e-300), -1, 1))
+    else:
+        v = np.arctan2(dz, rho - prm["R"])
+    scale = max(abs(prm.get("R", 1.0)), abs(prm.get("r", 0.0)), 1.0)
+    return np.c_[np.where(rho > 1e-9 * scale, u, np.nan), v]
+
+
+def _grad(kind: str, prm: dict, Y: np.ndarray) -> np.ndarray:
+    h = 1e-6 * (1.0 + float(np.abs(Y).max()))
+    g = np.zeros_like(Y)
+    for k in range(3):
+        e = np.zeros(3)
+        e[k] = h
+        g[:, k] = (primitive_distance(kind, prm, Y + e) - primitive_distance(kind, prm, Y - e)) / (
+            2 * h
+        )
+    return g
+
+
+def snap_to_primitives(
+    Y: np.ndarray, surfaces: list[tuple[str, dict]], iters: int = 60, tol: float = 1e-12
+) -> np.ndarray:
+    """Points moved (minimally, Gauss-Newton with a small damping) onto the intersection of the
+    given primitives; alternating projection is the fallback if that diverges."""
+    Y0 = np.array(Y, float)
+    if not surfaces:
+        return Y0
+    if len(surfaces) == 1:
+        return primitive_project(surfaces[0][0], surfaces[0][1], Y0)
+    Y = Y0.copy()
+    m = len(surfaces)
+    for _ in range(iters):
+        f = np.stack([primitive_distance(k, p, Y) for k, p in surfaces], axis=1)
+        if np.abs(f).max() < tol:
+            break
+        J = np.stack([_grad(k, p, Y) for k, p in surfaces], axis=1)
+        A = J @ J.transpose(0, 2, 1) + 1e-10 * np.eye(m)
+        lam = np.linalg.solve(A, -f[:, :, None])[:, :, 0]
+        Y = Y + np.einsum("nm,nmk->nk", lam, J)
+    ok = (
+        np.abs(np.stack([primitive_distance(k, p, Y) for k, p in surfaces], axis=1)).max() < 1e-6
+        and np.abs(Y - Y0).max() < 1.0
+    )
+    if ok:
+        return Y
+    Y = Y0.copy()
+    for _ in range(200):
+        Yp = Y
+        for kind, prm in surfaces:
+            Y = primitive_project(kind, prm, Y)
+        if np.abs(Y - Yp).max() < tol:
+            break
+    return Y
+
+
+def pole_point(kind: str, prm: dict, p: np.ndarray) -> np.ndarray | None:
+    """Exact pole / apex of a sphere or cone nearest to ``p``, else ``None``."""
+    if kind == "sphere":
+        cands = [prm["O"] + prm["R"] * prm["z"], prm["O"] - prm["R"] * prm["z"]]
+    elif kind == "cone":
+        cands = [prm["O"] - (prm["R"] / np.tan(prm["alpha"])) * prm["z"]]
+    else:
+        return None
+    return min(cands, key=lambda c: float(np.linalg.norm(c - p)))
+
+
+# -- the free refit -------------------------------------------------------------------------------
+
+
+def invert_primitive(kind: str, prm: dict, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Local coordinates ``(u, v)`` of points ``X`` (closed form, nominal primitive)."""
+    d = X - prm["O"]
+    dx, dy, dz = d @ prm["x"], d @ _y(prm), d @ prm["z"]
+    if kind == "plane":
+        return dx, dy
+    u = np.arctan2(dy, dx)
+    if kind == "cylinder":
+        return u, dz
+    if kind == "cone":
+        return u, dz / np.cos(prm["alpha"])
+    if kind == "sphere":
+        rho = np.linalg.norm(d, axis=1)
+        return u, np.arcsin(np.clip(dz / np.maximum(rho, 1e-300), -1, 1))
+    return u, np.arctan2(dz, np.hypot(dx, dy) - prm["R"])
+
+
+def residual(kind: str, theta: dict, Y: np.ndarray) -> np.ndarray:
+    """Signed distance of points ``Y`` to the primitive described by ``theta`` (free form)."""
+    if kind == "plane":
+        n = theta["n"] / np.linalg.norm(theta["n"])
+        return Y @ n - theta["d"]
+    if kind == "sphere":
+        return np.linalg.norm(Y - theta["c"], axis=1) - theta["R"]
+    a = theta["a"] / np.linalg.norm(theta["a"])
+    d = Y - theta["c"]
+    z = d @ a
+    rho = np.linalg.norm(d - z[:, None] * a, axis=1)
+    if kind == "cylinder":
+        return rho - theta["R"]
+    if kind == "cone":
+        return rho * np.cos(theta["alpha"]) - z * np.sin(theta["alpha"])
+    return np.hypot(rho - theta["R"], z) - theta["r"]
+
+
+def _pack(kind: str, prm: dict) -> np.ndarray:
+    org, z = prm["O"], prm["z"]
+    if kind == "plane":
+        return np.r_[z, z @ org]
+    if kind == "sphere":
+        return np.r_[org, prm["R"]]
+    if kind == "cylinder":
+        return np.r_[org, z, prm["R"]]
+    if kind == "cone":
+        apex = org - (prm["R"] / np.tan(prm["alpha"])) * z
+        return np.r_[apex, z, prm["alpha"]]
+    return np.r_[org, z, prm["R"], prm["r"]]
+
+
+def _unpack(kind: str, p: np.ndarray) -> dict:
+    if kind == "plane":
+        return {"n": p[:3], "d": p[3]}
+    if kind == "sphere":
+        return {"c": p[:3], "R": p[3]}
+    if kind == "cylinder":
+        return {"c": p[:3], "a": p[3:6], "R": p[6]}
+    if kind == "cone":
+        return {"c": p[:3], "a": p[3:6], "alpha": p[6]}
+    return {"c": p[:3], "a": p[3:6], "R": p[6], "r": p[7]}
+
+
+def _rotation_between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
+    v = np.cross(a, b)
+    c = float(a @ b)
+    s = np.linalg.norm(v)
+    if s < 1e-14:
+        return np.eye(3)
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + K + K @ K * ((1 - c) / s**2)
+
+
+def _perp(a: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    t = np.eye(3)[int(np.argmin(np.abs(a)))]
+    e1 = np.cross(a, t)
+    e1 /= np.linalg.norm(e1)
+    return e1, np.cross(a, e1)
+
+
+def _perturbed(kind: str, th: dict, dof: np.ndarray, length: float) -> dict:
+    """``th`` (unit axis / normal) moved by gauge-free degrees of freedom (all in mm; tilts are
+    displacements at distance ``length`` from the axis origin)."""
+    s = dof / 1.0
+    if kind == "plane":
+        e1, e2 = _perp(th["n"])
+        return {"n": th["n"] + (s[0] * e1 + s[1] * e2) / length, "d": th["d"] + s[2]}
+    if kind == "sphere":
+        return {"c": th["c"] + s[:3], "R": th["R"] + s[3]}
+    e1, e2 = _perp(th["a"])
+    out = dict(th)
+    if kind == "cylinder":
+        out["c"] = th["c"] + s[0] * e1 + s[1] * e2
+        out["a"] = th["a"] + (s[2] * e1 + s[3] * e2) / length
+        out["R"] = th["R"] + s[4]
+    elif kind == "cone":
+        out["c"] = th["c"] + s[:3]
+        out["a"] = th["a"] + (s[3] * e1 + s[4] * e2) / length
+        out["alpha"] = th["alpha"] + s[5] / length
+    else:
+        out["c"] = th["c"] + s[:3]
+        out["a"] = th["a"] + (s[3] * e1 + s[4] * e2) / length
+        out["R"], out["r"] = th["R"] + s[5], th["r"] + s[6]
+    return out
+
+
+def identifiability(kind: str, th: dict, Y: np.ndarray, length: float) -> float:
+    """Condition number of the Jacobian of the nodal residuals with respect to the gauge-free
+    degrees of freedom of the fitted primitive (``inf`` if there are fewer nodes than dofs)."""
+    k = N_DOF[kind]
+    if len(Y) < k:
+        return float("inf")
+    th = dict(th)
+    if kind == "plane":
+        nn = np.linalg.norm(th["n"])
+        th["n"], th["d"] = th["n"] / nn, th["d"] / nn
+    elif kind != "sphere":
+        th["a"] = th["a"] / np.linalg.norm(th["a"])
+    h = 1e-6 * length
+    J = np.zeros((len(Y), k))
+    for j in range(k):
+        e = np.zeros(k)
+        e[j] = h
+        J[:, j] = (
+            residual(kind, _perturbed(kind, th, e, length), Y)
+            - residual(kind, _perturbed(kind, th, -e, length), Y)
+        ) / (2 * h)
+    s = np.linalg.svd(J, compute_uv=False)
+    return float(s[0] / s[-1]) if s[-1] > 0 else float("inf")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class AnalyticFit:
+    kind: str
+    nominal: dict
+    refit: dict  # OCC-style frame of the refitted primitive (cone possibly with R < 0)
+    max_error: float  # max |distance| of the displaced training nodes to the refit
+    rms_error: float
+    n_nodes: int
+    converged: bool
+    cond: float  # identifiability (condition number of the dof Jacobian)
+    length: float  # extent of the node cloud (mm)
+    notes: tuple[str, ...] = ()
+
+    def residual(self, Y: np.ndarray) -> np.ndarray:
+        """Signed distance of arbitrary displaced points to the refit."""
+        return primitive_distance(self.kind, self.refit, np.asarray(Y, float))
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class AnalyticFace:
+    """A face kept analytic: refitted frame, evaluated at the nominal (u, v)."""
+
+    kind: str
+    nominal: dict
+    refit: dict
+
+    def map_points(self, P0: np.ndarray) -> np.ndarray:
+        """Material points: nominal points of the face carried to the refit by keeping their
+        local coordinates on the primitive (the (u, v) of a converted rational patch are not
+        the analytic ones, so the map goes through the nominal 3D points)."""
+        u, v = invert_primitive(self.kind, self.nominal, np.asarray(P0, float))
+        return eval_primitive(self.kind, self.refit, u, v)
+
+    def kernel_frame(self) -> dict:
+        """Frame handed to the kernel (a cone gets a non-negative reference radius)."""
+        return normalize_cone(self.refit) if self.kind == "cone" else self.refit
+
+    def distance(self, Y: np.ndarray) -> np.ndarray:
+        return primitive_distance(self.kind, self.refit, Y)
+
+    def uv_of(self, Y: np.ndarray) -> np.ndarray:
+        """(u, v) of points on the kernel surface (cone: normalised frame)."""
+        return primitive_uv(self.kind, self.kernel_frame(), Y)
+
+
+def fit_primitive(kind: str, prm: dict, X: np.ndarray, U: np.ndarray) -> AnalyticFit | None:
+    """Free refit to ``Y = X + U`` starting from the nominal primitive (centred, scaled solve).
+    ``None`` if there are fewer nodes than parameters."""
+    Y = X + U
+    if len(Y) < max(N_PARAMS[kind], 3):
+        return None
+    p0 = _pack(kind, prm)
+    c0 = Y.mean(axis=0)
+    Yc = Y - c0
+    p0c = p0.copy()
+    if kind == "plane":
+        p0c[3] = p0[3] - p0[:3] @ c0
+    else:
+        p0c[:3] = p0[:3] - c0
+    length = max(float(np.ptp(Y, axis=0).max()), 1e-9)
+
+    def fun(p):
+        return residual(kind, _unpack(kind, p), Yc) / length
+
+    try:
+        sol = least_squares(fun, p0c, method="trf", x_scale="jac", xtol=1e-14, ftol=1e-14,
+                            gtol=1e-14)  # fmt: skip
+    except Exception as exc:  # noqa: BLE001 - degenerate data is reported, not raised
+        return AnalyticFit(kind, prm, prm, np.inf, np.inf, len(Y), False, np.inf, length,
+                           (f"solver failed: {exc}",))  # fmt: skip
+    p = sol.x.copy()
+    if kind == "plane":
+        p[3] = p[3] + p[:3] @ c0 / np.linalg.norm(p[:3])
+    else:
+        p[:3] = p[:3] + c0
+    th = _unpack(kind, p)
+    r = residual(kind, th, Y)
+    ok = bool(np.all(np.isfinite(r))) and sol.status > 0
+    notes: list[str] = []
+    if ok and kind in ("cylinder", "sphere", "torus") and th["R"] <= 0:
+        ok, notes = False, ["non-positive radius"]
+    if ok and kind == "torus" and th["r"] <= 0:
+        ok, notes = False, ["non-positive minor radius"]
+    if ok and kind == "cone" and not 1e-3 < abs(th["alpha"]) < np.pi / 2 - 1e-3:
+        ok, notes = False, ["degenerate half angle"]
+    new = _new_frame(kind, prm, th, U.mean(axis=0)) if ok else prm
+    cond = identifiability(kind, th, Y, length) if ok else float("inf")
+    return AnalyticFit(kind, prm, new, float(np.abs(r).max()), float(np.sqrt(np.mean(r**2))),
+                       len(Y), ok, cond, length, tuple(notes))  # fmt: skip
+
+
+def _new_frame(kind: str, prm: dict, th: dict, mean_u: np.ndarray) -> dict:
+    """OCC-style frame of the refit: minimal rotation of the old frame, origin tracked."""
+    org, z, x = prm["O"], prm["z"], prm["x"]
+    tracked = org + mean_u
+    if kind == "plane":
+        zn = th["n"] / np.linalg.norm(th["n"])
+        dn = th["d"]
+        if zn @ z < 0:
+            zn, dn = -zn, -dn
+        On = tracked - ((tracked @ zn) - dn) * zn
+        return {"O": On, "z": zn, "x": _rotation_between(z, zn) @ x}
+    if kind == "sphere":
+        return {"O": th["c"], "z": z, "x": x, "R": th["R"]}
+    a = th["a"] / np.linalg.norm(th["a"])
+    if a @ z < 0:
+        a = -a
+    xn = _rotation_between(z, a) @ x
+    if kind == "torus":
+        return {"O": th["c"], "z": a, "x": xn, "R": th["R"], "r": th["r"]}
+    On = th["c"] + ((tracked - th["c"]) @ a) * a
+    if kind == "cylinder":
+        return {"O": On, "z": a, "x": xn, "R": th["R"]}
+    zc = (On - th["c"]) @ a
+    return {"O": On, "z": a, "x": xn, "R": zc * np.tan(th["alpha"]), "alpha": th["alpha"]}
+
+
+__all__ = [
+    "COND_MAX",
+    "KINDS",
+    "N_PARAMS",
+    "PERIODIC_U",
+    "PERIODIC_V",
+    "AnalyticFace",
+    "AnalyticFit",
+    "eval_primitive",
+    "fit_primitive",
+    "identifiability",
+    "invert_primitive",
+    "normalize_cone",
+    "pole_point",
+    "primitive_distance",
+    "primitive_project",
+    "primitive_uv",
+    "residual",
+    "snap_to_primitives",
+]

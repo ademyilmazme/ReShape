@@ -36,6 +36,8 @@ ROW_KEYS = ("case_id", "split", "stage", "motion", "run_status", "strict_pass",
 MANIFEST = ROOT / "benchmarks" / "manifests" / "p4_vs1_results.json"
 ROWS_VS2 = OUT / "mode3_vs2.jsonl"
 MANIFEST_VS2 = ROOT / "benchmarks" / "manifests" / "p4_vs2_results.json"
+ROWS_VS3 = OUT / "mode3_vs3.jsonl"
+MANIFEST_VS3 = ROOT / "benchmarks" / "manifests" / "p4_vs3_results.json"
 
 
 def _worker(spec, timeout: float, tier: str, module: str = "rsbench.mode3_bench") -> dict:
@@ -200,12 +202,14 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=300.0)
     ap.add_argument("--budget-min", type=float, default=30.0)
     ap.add_argument("--tier", default="engineering")
-    ap.add_argument("--stage", choices=("vs1", "vs2"), default="vs1")
+    ap.add_argument("--stage", choices=("vs1", "vs2", "vs3"), default="vs1")
     ap.add_argument("--no-diag", action="store_true", help="vs2: skip the S4 diagnostic cases")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     if a.stage == "vs2":
         return _main_vs2(a)
+    if a.stage == "vs3":
+        return _main_vs3(a)
     done = (
         {json.loads(x)["case_id"] for x in ROWS.read_text().splitlines() if x}
         if ROWS.exists()
@@ -256,6 +260,165 @@ def _main_vs2(a) -> int:
         list(ex.map(job, todo))
     rows = [json.loads(x) for x in ROWS_VS2.read_text().splitlines() if x]
     write_manifest(MANIFEST_VS2, summarise_vs2(rows, skipped))
+    print(f"{len(rows)} rows, skipped by budget: {len(skipped)}")
+    return 0
+
+
+def summarise_vs3(rows: list[dict], skipped: list[str]) -> dict:
+    """Per split and family: strict pass / inconclusive / fail per criterion, analytic faces kept
+    over total, nodal misfit, independent measures with their basis, edge tolerance, runtime."""
+    import numpy as np
+
+    out: dict = {
+        "stages": "4 affine and mixed analytic/B-spline parts (shaft, flange, disk, cover_plate), "
+        "5 non-affine fields on them; regression = 6 VS2 cases (aerofoil, bspline_solid)",
+        "fields": "rigid, uniform expansion (exact affine path), bending, torsion, local bump, "
+        "combined at 0.1 mm, axial elongation (general affine, morph path); val: bending, combined",
+        "test_split_used": False,
+        "n_skipped_by_budget": len(skipped),
+        "skipped": skipped,
+        "rows_file": str(ROWS_VS3.relative_to(ROOT)).replace("\\", "/"),
+        "measures": {
+            "gt_to_pred": "sampled lower bound of the one-sided max GT->result (basis estimated, "
+            "no upper bound)",
+            "correspondence": "|S_res(u,v) - phi(S0(u,v))| at Gauss-Legendre samples, B-spline "
+            "result faces (exact at the samples, estimated); analytic result faces separately "
+            "(includes the tangential slip a refit cannot follow)",
+            "analytic_faces": "kept = reference analytic and result same type, read from the "
+            "result BREP",
+        },
+    }
+    groups = sorted({(r.get("split"), r.get("group"), r.get("family")) for r in rows},
+                    key=str)  # fmt: skip
+    for split, grp, fam in groups:
+        rs = [r for r in rows if (r.get("split"), r.get("group"), r.get("family"))
+              == (split, grp, fam)]  # fmt: skip
+        ev = [r["evaluation"] for r in rs if r.get("evaluation")]
+        crit = {}
+        for cid in ("S1", "S2", "S3", "S4", "S5", "S6", "step_roundtrip", "accuracy_target"):
+            vals = [r.get("verdicts", {}).get(cid) for r in rs if r.get("verdicts")]
+            crit[cid] = {v: vals.count(v) for v in sorted(set(map(str, vals)))}
+        kept = sum(e["analytic_faces"]["kept"] for e in ev)
+        tot = sum(e["analytic_faces"]["reference_analytic"] for e in ev)
+        out[f"{split}/{grp}/{fam}"] = {
+            "n_cases": len(rs),
+            "n_timeout": sum(r.get("status") == "timeout" for r in rs),
+            "n_error": sum(r.get("status") == "error" for r in rs),
+            "run_status": {
+                s: sum(r.get("run_status") == s for r in rs)
+                for s in sorted({str(r.get("run_status")) for r in rs})
+            },
+            "valid_closed_solid": sum(
+                bool(
+                    e["valid_brep"]
+                    and e["valid_step"] is not False
+                    and e["n_solids"] == 1
+                    and e["n_shells"] == 1
+                    and e["topology_counts_equal"]
+                )
+                for e in ev
+            ),
+            "criteria": crit,
+            "analytic_faces_kept": kept,
+            "analytic_faces_reference": tot,
+            "misfit_train_max_mm": max(
+                (r.get("product_misfit_train_mm") or 0 for r in rs), default=None
+            ),
+            "misfit_heldout_max_mm": max(
+                (r.get("product_misfit_heldout_mm") or 0 for r in rs), default=None
+            ),
+            "gt_to_pred_lower_max_mm": max((e["gt_to_pred"]["lower_mm"] for e in ev), default=None),
+            "correspondence_bspline_max_mm": max(
+                (e["correspondence"]["max_mm"] for e in ev), default=None
+            ),
+            "correspondence_analytic_max_mm": max(
+                (e["correspondence_analytic"]["max_mm"] for e in ev), default=None
+            ),
+            "edge_tolerance_max_mm": max(
+                (r.get("edge_curve_dev_max_mm") or 0 for r in rs), default=None
+            ),
+            "runtime_s_median": _pct([r.get("cli_wall_s") for r in rs], 50),
+            "runtime_s_max": max((r.get("cli_wall_s") or 0 for r in rs), default=None),
+            "peak_working_set_mb_max": max(
+                (r.get("peak_working_set_mb") or 0 for r in rs), default=None
+            ),
+        }
+    del np
+    out["rows"] = [
+        {
+            k: r.get(k)
+            for k in (
+                "case_id",
+                "split",
+                "group",
+                "family",
+                "field",
+                "amplitude_mm",
+                "path",
+                "run_status",
+                "status",
+                "cli_wall_s",
+                "peak_working_set_mb",
+                "product_misfit_train_mm",
+                "product_misfit_heldout_mm",
+                "edge_curve_dev_max_mm",
+                "g1_jump_max_deg",
+                "analytic_plan",
+                "analytic_slip_max_mm",
+                "verdicts",
+                "s4",
+            )
+        }
+        | {
+            "analytic_revert_rounds": [
+                {k: v for k, v in x.items() if k != "reasons"}
+                for x in (r.get("analytic_revert_rounds") or [])
+            ]
+        }
+        | {
+            "evaluation": {
+                k: v
+                for k, v in (r.get("evaluation") or {}).items()
+                if k not in ("gt_to_pred", "correspondence", "correspondence_analytic")
+            },
+            "gt_to_pred_lower_mm": (r.get("evaluation") or {})
+            .get("gt_to_pred", {})
+            .get("lower_mm"),
+            "correspondence_bspline_max_mm": (r.get("evaluation") or {})
+            .get("correspondence", {})
+            .get("max_mm"),
+            "correspondence_analytic_max_mm": (r.get("evaluation") or {})
+            .get("correspondence_analytic", {})
+            .get("max_mm"),
+        }
+        for r in rows
+    ]
+    return out
+
+
+def _main_vs3(a) -> int:
+    from rsbench.mode3_vs2 import build_vs3_cases
+
+    done = ({json.loads(x)["case_id"] for x in ROWS_VS3.read_text().splitlines() if x}
+            if ROWS_VS3.exists() else set())  # fmt: skip
+    todo = [c for c in build_vs3_cases() if c.case_id not in done]
+    t_end = time.perf_counter() + 60 * a.budget_min
+    skipped: list[str] = []
+
+    def job(c):
+        if time.perf_counter() > t_end:
+            skipped.append(c.case_id)
+            return None
+        row = _worker(c, a.timeout, a.tier, "rsbench.mode3_vs2")
+        with ROWS_VS3.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+        print(c.case_id, row.get("status"), row.get("run_status"), flush=True)
+        return row
+
+    with ThreadPoolExecutor(max(1, min(a.workers, 2))) as ex:
+        list(ex.map(job, todo))
+    rows = [json.loads(x) for x in ROWS_VS3.read_text().splitlines() if x]
+    write_manifest(MANIFEST_VS3, summarise_vs3(rows, skipped))
     print(f"{len(rows)} rows, skipped by budget: {len(skipped)}")
     return 0
 

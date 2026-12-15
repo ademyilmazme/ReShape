@@ -43,7 +43,10 @@ def test_morph_cad_end_to_end_on_a_bending_field(part_step, part_bent, tmp_path,
     assert result.status is api.Status.SUCCESS, [i.code for i in result.issues]
     assert _fatal(result) == []
     assert result.nodal is not None and result.nodal.passed
-    assert result.report.sections["morph"]["face_plans"][0]["kind"] == "bspline"
+    assert result.report.sections["morph"]["face_plans"][0]["kind"] in (
+        "morph_bspline",
+        "keep_analytic",
+    )
     assert (tmp_path / "out" / "report.json").is_file()
     section = result.report.sections["nodal_field"]
     assert section["semantics"] == "forward" and section["direction"] == "cold_to_hot"

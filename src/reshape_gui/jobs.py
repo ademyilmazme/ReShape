@@ -8,12 +8,13 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
-from reshape.api import CancelToken, Execution, morph_cad, morph_to_mesh
+from reshape.api import CancelToken, Execution, morph_cad, morph_to_mesh, reconstruct_mesh
 
 
 @dataclass(frozen=True, slots=True)
 class JobRequest:
-    """Everything one run needs. ``mode`` is 3 (nodal file) or 2 (STL mesh)."""
+    """Everything one run needs. ``mode`` is 3 (nodal file), 2 (reference + deformed STL) or
+    1 (closed STL only; ``reference`` is empty)."""
 
     mode: int
     reference: str
@@ -23,6 +24,7 @@ class JobRequest:
     semantics: str = "forward"
     direction: str = "unspecified"
     register: bool = False
+    design_intent: bool = False
     timeout_s: float | None = None
     grace_s: float = 5.0
 
@@ -69,7 +71,9 @@ class JobThread(QThread):
             "execution": Execution(mode="worker", timeout_s=r.timeout_s, grace_s=r.grace_s),
         }
         try:
-            if r.mode == 3:
+            if r.mode == 1:
+                result = reconstruct_mesh(r.data_file, design_intent=r.design_intent, **common)
+            elif r.mode == 3:
                 result = morph_cad(
                     r.reference, r.data_file, semantics=r.semantics, direction=r.direction, **common
                 )

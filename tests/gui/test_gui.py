@@ -48,7 +48,7 @@ def window(qapp):
 
 
 def test_window_builds(window):
-    assert window.tabs.count() == 2
+    assert window.tabs.count() == 3
     assert window.tier.count() == 5
     assert window.semantics.count() >= 4
     assert not window.run_button.isEnabled()
@@ -159,3 +159,22 @@ def test_summary_deciding_order_and_codes():
     assert best_tier(r) is None
     assert "best tier passed: none" in summary_lines(r)
     assert deciding_criterion(_result("cancelled")) == "other"
+
+
+def test_mode1_tab_validates_and_builds_a_mesh_only_request(qapp, tmp_path):
+    from reshape_gui.app import MainWindow
+
+    w = MainWindow()
+    w.tabs.setCurrentIndex(2)
+    assert w.mode == 1
+    assert not w.inputs_valid()
+    stl = tmp_path / "part.stl"
+    stl.write_bytes(b"solid x\nendsolid x\n")
+    w.mesh1.set_path(stl)
+    w.intent.setChecked(True)
+    assert w.inputs_valid()
+    req = w.build_request()
+    assert req.mode == 1
+    assert req.reference == ""
+    assert req.design_intent
+    w.close()

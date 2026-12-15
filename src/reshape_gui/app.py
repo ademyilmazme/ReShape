@@ -111,9 +111,17 @@ class MainWindow(QMainWindow):
         form2.addRow("Reference STEP", self.ref2)
         form2.addRow("Deformed mesh (STL)", self.mesh)
         form2.addRow("", self.register)
+        # Mode 1 tab
+        self.mesh1 = PathPicker("Closed mesh", "STL (*.stl);;All files (*)")
+        self.intent = QCheckBox("Design intent: relations, features, feature_graph.json")
+        tab1 = QWidget()
+        form1 = QFormLayout(tab1)
+        form1.addRow("Closed mesh (STL)", self.mesh1)
+        form1.addRow("", self.intent)
         self.tabs = QTabWidget()
         self.tabs.addTab(tab3, "Mode 3: CAD + nodal field")
         self.tabs.addTab(tab2, "Mode 2: CAD + deformed mesh")
+        self.tabs.addTab(tab1, "Mode 1: mesh to CAD")
         # common
         self.tier = QComboBox()
         self.tier.addItems(TIER_NAMES)
@@ -180,7 +188,7 @@ class MainWindow(QMainWindow):
         split.setStretchFactor(1, 1)
         self.setCentralWidget(split)
 
-        for picker in (self.ref3, self.nodal, self.ref2, self.mesh, self.out_dir):
+        for picker in (self.ref3, self.nodal, self.ref2, self.mesh, self.mesh1, self.out_dir):
             picker.changed.connect(self._update_state)
         self.tabs.currentChanged.connect(lambda _i: self._update_state())
         self.run_button.clicked.connect(self.start_run)
@@ -191,14 +199,16 @@ class MainWindow(QMainWindow):
     # ----- state --------------------------------------------------------------------------
     @property
     def mode(self) -> int:
-        return 3 if self.tabs.currentIndex() == 0 else 2
+        return (3, 2, 1)[self.tabs.currentIndex()]
 
     @property
     def running(self) -> bool:
         return self._thread is not None and self._thread.isRunning()
 
     def inputs_valid(self) -> bool:
-        pickers = (self.ref3, self.nodal) if self.mode == 3 else (self.ref2, self.mesh)
+        pickers = {3: (self.ref3, self.nodal), 2: (self.ref2, self.mesh), 1: (self.mesh1,)}[
+            self.mode
+        ]
         return all(p.path() and Path(p.path()).is_file() for p in pickers)
 
     def _update_state(self) -> None:
@@ -214,6 +224,15 @@ class MainWindow(QMainWindow):
         self.report_button.setEnabled(md is not None and md.is_file())
 
     def build_request(self) -> JobRequest:
+        if self.mode == 1:
+            return JobRequest(
+                mode=1,
+                reference="",
+                data_file=self.mesh1.path(),
+                tier=self.tier.currentText(),
+                output_dir=self.out_dir.path() or None,
+                design_intent=self.intent.isChecked(),
+            )
         if self.mode == 3:
             return JobRequest(
                 mode=3,
@@ -246,7 +265,8 @@ class MainWindow(QMainWindow):
         self.status_label.setText("Running...")
         self.viewer.clear("result")
         try:
-            self.viewer.show_step("reference", request.reference)
+            if request.reference:
+                self.viewer.show_step("reference", request.reference)
         except ValueError as exc:
             self._append_log(f"viewer: {exc}")
         thread = JobThread(request, self)

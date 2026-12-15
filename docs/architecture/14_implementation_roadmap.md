@@ -20,11 +20,18 @@ flowchart LR
 | Phase | Scope | Builds | Depends on |
 |---|---|---|---|
 | **4** | foundation and the Mode 3 vertical slice | `core`, `kernel` (io, topology index, convert, exact queries, validity, topology-preserving update), `geometry.bspline`, `fitting` (free analytic refit), `morph`, `validation`, `pipeline` (in-process and worker runners), `api`, `cli`, architecture tests | Phase 3 approval |
-| **5** | Mode 3 completion (industrial parts, SimJEB) and Mode 2 | `reference` (registration, observability, correspondence), Mode 2 pipeline, field composition utility, performance hardening | Phase 4 |
-| **6** | Mode 1 As-Is: valid B-Rep (R1) and analytic recovery (R2) | `mesh`, `recon` (edges, segmentation, tangent boundaries, recognition, topology, edge geometry), `kernel.build` (shared-topology builder), E7 | Phases 4–5 (kernel, validation) |
-| **7** | Mode 1 Design Intent: constraints and features (R3) | `fitting.constraints`, `features`, `ir.FeatureGraph`, replay verification | Phase 6 |
-| **8** | GUI | `reshape_gui` (PySide6 + OCC V3d/AIS) on `api` and the worker runner | Phase 4 (API); grows with each mode |
-| **9** | NX and CATIA adapters | `reshape_adapters.nx`, `.catia`, replay verification against STEP | Phase 7; vendor environments; Q25 |
+| **5** | Mode 3 completion (industrial parts, SimJEB) | relative S4, per-node floor, robustness of the update on real parts, console summary | Phase 4 |
+| **6** | Mode 2 (moved from Phase 5 by decision D3) | `reference` (registration, observability, correspondence, regularised field), Mode 2 pipeline on the Mode 3 tail | Phase 5 |
+| **7** | Mode 1 As-Is: valid B-Rep (R1) and analytic recovery (R2) | `mesh`, `recon` (edges, segmentation, tangent boundaries, recognition, topology, edge geometry), `kernel.build` (shared-topology builder), E7 | Phases 4–6 (kernel, validation) |
+| **8** | Mode 1 Design Intent: constraints and features (R3) | `fitting.constraints`, `features`, `ir.FeatureGraph`, replay verification | Phase 7 |
+| **9** | GUI | `reshape_gui` (PySide6 + OCC V3d/AIS) on `api` and the worker runner | Phase 4 (API); grows with each mode |
+| **10** | NX and CATIA adapters | `reshape_adapters.nx`, `.catia`, replay verification against STEP | Phase 8; vendor environments; Q25 |
+| **11** | release hardening | packaging, user documentation of the CLI/API/GUI, end-to-end tests on all modes, version 1.0 | Phases 5–10 |
+
+Renumbering (2026-12-15): Mode 2 moved to Phase 6 (decision D3), so Mode 1 As-Is, Design
+Intent, GUI and adapters moved by one; Phase 11 (release hardening) was added. Phases 6–11
+were approved in advance on 2026-12-15. The criteria below keep their original numbers (5.3–5.4
+are measured in Phase 6, 6.x in Phase 7, 7.x in Phase 8, "Phases 8–9" in Phases 9–10).
 
 ## 2. Acceptance criteria
 

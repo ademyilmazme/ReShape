@@ -5,16 +5,16 @@ reconstruction and deformed-geometry reconstruction, with planned Siemens NX and
 CATIA integrations. The geometry kernel is OpenCascade, used through
 `pythonocc-core`.
 
-**Status: Phase 4: Mode 3 vertical slice implemented (restricted scope), awaiting review.** Phases 0
-(environment), 1 and 1B (literature review, scientific audit), 2 (datasets, benchmark framework,
-experiments) and 3 (software architecture, [docs/architecture](docs/architecture/00_index.md))
-are complete. Phase 4 delivers the production package `src/reshape/` and the Mode 3 (CAD
-morphing) vertical slice: a reference STEP plus an externally computed nodal displacement field
-give a morphed B-Rep with the reference topology and entity ids, a strict validation report and
-STEP/BREP outputs. Scope, limits and open gaps: [docs/api/mode3.md](docs/api/mode3.md), the
-[Phase 4 report](docs/architecture/19_phase4_report.md) and the
-[implementation log](docs/architecture/18_phase4_implementation_log.md). Modes 1 and 2 and the GUI
-are not implemented yet. See [Roadmap](#roadmap).
+**Status: Phase 5 (Mode 3 on real FE fields) complete; acceptance targets not met** (see the
+[Phase 5 report](docs/architecture/21_phase5_report.md)). Phases 0 (environment), 1 and 1B
+(literature review, scientific audit), 2 (datasets, benchmark framework, experiments), 3
+(software architecture, [docs/architecture](docs/architecture/00_index.md)) and 4 (production
+foundation, Mode 3 slice, [report](docs/architecture/19_phase4_report.md)) are complete. Mode 3
+(CAD morphing) takes a reference STEP plus an externally computed nodal displacement field and
+gives a morphed B-Rep with the reference topology and entity ids, a strict validation report and
+STEP/BREP outputs. On real SimJEB parts it succeeds on 3 of 32 dev/val runs at 0.05 mm and 6 of
+32 at 0.10 mm; most others end `inconclusive` (self-interference undecided) with a valid STEP.
+Scope and limits: [docs/api/mode3.md](docs/api/mode3.md). See [Roadmap](#roadmap).
 
 ## Technology stack
 
@@ -254,7 +254,7 @@ fitting, tolerance and validation layer: Mode 1 Mesh Reconstruction (STL to
 B-Rep and, where feasible, editable features), Mode 2 Reference-Assisted
 Reconstruction (original CAD + deformed STL) and Mode 3 CAD Morphing (original
 CAD + externally computed nodal displacements). ReShape performs no FEM,
-thermal or structural analysis. Every phase is gated by review and approval.
+thermal or structural analysis. Phases 6–11 were approved in advance (2026-12-15).
 
 | Phase | Content | Status |
 |---|---|---|
@@ -263,11 +263,13 @@ thermal or structural analysis. Every phase is gated by review and approval.
 | 2 | datasets, benchmark framework, experiments E1-E10 | done |
 | 3 | software architecture and implementation plan | done |
 | 4 | foundation packages + Mode 3 vertical slice | Mode 3 slice implemented (restricted scope) |
-| 5 | Mode 3 completion, Mode 2 | planned |
-| 6 | Mode 1 As-Is (valid B-Rep, analytic recovery) | planned |
-| 7 | Mode 1 Design Intent (constraints, features) | planned |
-| 8 | GUI (PySide6 + OpenCascade viewer) | planned |
-| 9 | Siemens NX and CATIA adapters | planned |
+| 5 | Mode 3 on real FE fields (SimJEB) | done (targets not met, see report 21) |
+| 6 | Mode 2 (reference CAD + deformed STL) | approved |
+| 7 | Mode 1 As-Is (valid B-Rep, analytic recovery) | approved |
+| 8 | Mode 1 Design Intent (constraints, features) | approved |
+| 9 | GUI (PySide6 + OpenCascade viewer) | approved |
+| 10 | Siemens NX and CATIA adapters | approved |
+| 11 | release hardening (packaging, user guide, end-to-end tests) | approved |
 
 Details and acceptance criteria: [docs/architecture/14_implementation_roadmap.md](docs/architecture/14_implementation_roadmap.md).
 

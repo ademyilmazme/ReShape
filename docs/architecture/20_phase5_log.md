@@ -130,3 +130,17 @@ on 459/417/166/192/560/345; 417/166/192/560 S4 inconclusive; 345 S4 fail (faces 
 Coarse: 459, 576 success; 417 S4 inconclusive; 9 S1 + S6 0.0265; 560 timeout in export.
 Synthetic 17/18 success (was 15/18), none worse. Open: folds on tiny faces (345: 15 faces with
 L > 0.5, max 2.45), association time, 2D wire repair of analytic faces, median wall 262 s.
+
+## P5.3–P5.5 - per-node floor, console summary, final runs
+
+- **D1 per-node floor** (`validation/nodefloor.py`). Loose faces and edges (their tolerance
+  alone puts the floor above the target) are dropped from the floor. Nodes within their
+  tolerance (sampled edges, conservative) are excluded from accuracy and listed
+  (`TOLERANCE.NODES_NOT_RESOLVABLE`). More than 5 % keeps the run NOT_RESOLVABLE. Tiers finer
+  than the target keep the whole floor. 473: 0.94 % of nodes; 9: 3 nodes.
+- **Console summary** (`cli.py`). Deciding criterion, best tier passed (accuracy, S1-S5, round
+  trip, S6 ≤ 0.25 tier), suggested action.
+- **Not done (time box).** Recovery ladder, speed work, batch input: S4 and run time are the
+  open limitations (report 21).
+- **Final runs** (`p5_final.json`, frozen `64c4411`). Dev 2/27 at 0.05 mm, 5/27 at 0.10 mm;
+  val 1/5 and 1/5; test 1/2 and 1/2. Synthetic 17/18. Timings on a shared machine.

@@ -1,0 +1,570 @@
+{
+ "created_utc": "2026-12-15T23:28:30Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "increment": "P5.5 final runs",
+ "code": {
+  "git_head": {
+   "ref": "refs/heads/Development",
+   "commit": "64c4411a4186701a0ecf651bda5f37f7e5b582c5"
+  },
+  "src_tree_sha256": "96b6ad6d6b8cd1bc7ccbb51275db303ecff953ed515445016a1680583a62c7e0"
+ },
+ "splits": {
+  "dev": {
+   "standard_0.05": {
+    "success": 2,
+    "n": 27,
+    "n_excluding_floor": 25,
+    "rate_excluding_floor": 0.08
+   },
+   "coarse_0.10": {
+    "success": 5,
+    "n": 27,
+    "n_excluding_floor": 27,
+    "rate_excluding_floor": 0.18518518518518517
+   },
+   "deciding_at_coarse": {
+    "S1": 1,
+    "S2": 1,
+    "S3": 1,
+    "S4": 10,
+    "none": 5,
+    "other": 1,
+    "timeout": 8
+   },
+   "wall_s_median": 477.46586150000803,
+   "wall_s_max": 622.638293899945,
+   "peak_mib_max": 3039.10546875,
+   "cases": [
+    {
+     "case_id": "simjeb_148__ver",
+     "model": "148",
+     "status_standard": "inconclusive",
+     "deciding_standard": "S4",
+     "status_coarse": "failed",
+     "deciding_coarse": "timeout",
+     "wall_s": [
+      521.5591731000459,
+      622.638293899945
+     ],
+     "peak_mib": 1392.30859375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_166__ver",
+     "model": "166",
+     "status_standard": "inconclusive",
+     "deciding_standard": "S4",
+     "status_coarse": "inconclusive",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      246.44026509998366,
+      494.0503894999856
+     ],
+     "peak_mib": 785.14453125,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_169__ver",
+     "model": "169",
+     "status_standard": "failed",
+     "deciding_standard": "S4",
+     "status_coarse": "failed",
+     "deciding_coarse": "timeout",
+     "wall_s": [
+      426.5975774000399,
+      603.5263112999965
+     ],
+     "peak_mib": 1276.609375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_192__ver",
+     "model": "192",
+     "status_standard": "inconclusive",
+     "deciding_standard": "S4",
+     "status_coarse": "inconclusive",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      286.50556820002384,
+      535.8899525000015
+     ],
+     "peak_mib": 745.93359375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_205__ver",
+     "model": "205",
+     "status_standard": "success",
+     "deciding_standard": "none",
+     "status_coarse": "success",
+     "deciding_coarse": "none",
+     "wall_s": [
+      106.60491009999532
+     ],
+     "peak_mib": 340.74609375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_220__ver",
+     "model": "220",
+     "status_standard": "failed",
+     "deciding_standard": "timeout",
+     "status_coarse": "failed",
+     "deciding_coarse": "timeout",
+     "wall_s": [
+      601.627956100041,
+      605.083948399988
+     ],
+     "peak_mib": 1630.375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_22__ver",
+     "model": "22",
+     "status_standard": "inconclusive",
+     "deciding_standard": "S4",
+     "status_coarse": "inconclusive",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      328.4155301999999,
+      573.9489991000155
+     ],
+     "peak_mib": 763.88671875,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_248__ver",
+     "model": "248",
+     "status_standard": "failed",
+     "deciding_standard": "S3",
+     "status_coarse": "failed",
+     "deciding_coarse": "S3",
+     "wall_s": [
+      122.29242950002663,
+      159.4347597999731
+     ],
+     "peak_mib": 644.72265625,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_268__ver",
+     "model": "268",
+     "status_standard": "failed",
+     "deciding_standard": "S6",
+     "status_coarse": "success",
+     "deciding_coarse": "none",
+     "wall_s": [
+      215.10427640005946,
+      557.2442781000864
+     ],
+     "peak_mib": 1455.3125,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_270__ver",
+     "model": "270",
+     "status_standard": "failed",
+     "deciding_standard": "S1",
+     "status_coarse": "failed",
+     "deciding_coarse": "timeout",
+     "wall_s": [
+      497.77658559998963,
+      605.394621699932
+     ],
+     "peak_mib": 1451.57421875,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_275__ver",
+     "model": "275",
+     "status_standard": "failed",
+     "deciding_standard": "timeout",
+     "status_coarse": "failed",
+     "deciding_coarse": "timeout",
+     "wall_s": [
+      601.7378811000381,
+      615.4306055000052
+     ],
+     "peak_mib": 1060.6484375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_337__ver",
+     "model": "337",
+     "status_standard": "failed",
+     "deciding_standard": "timeout",
+     "status_coarse": "failed",
+     "deciding_coarse": "timeout",
+     "wall_s": [
+      601.7211526000174,
+      609.516201499966
+     ],
+     "peak_mib": 791.46484375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_345__ver",
+     "model": "345",
+     "status_standard": "failed",
+     "deciding_standard": "S4",
+     "status_coarse": "failed",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      228.85557760007214,
+      383.55792769999243
+     ],
+     "peak_mib": 844.375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_348__ver",
+     "model": "348",
+     "status_standard": "failed",
+     "deciding_standard": "accuracy",
+     "status_coarse": "success",
+     "deciding_coarse": "none",
+     "wall_s": [
+      255.84626669995487,
+      415.56550450006034
+     ],
+     "peak_mib": 1295.19921875,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_394__ver",
+     "model": "394",
+     "status_standard": "failed",
+     "deciding_standard": "timeout",
+     "status_coarse": "failed",
+     "deciding_coarse": "timeout",
+     "wall_s": [
+      604.4862364999717,
+      603.1855992000783
+     ],
+     "peak_mib": 3039.10546875,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_417__ver",
+     "model": "417",
+     "status_standard": "inconclusive",
+     "deciding_standard": "S4",
+     "status_coarse": "inconclusive",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      235.81569079996552,
+      323.9764763000421
+     ],
+     "peak_mib": 423.09375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_446__ver",
+     "model": "446",
+     "status_standard": "inconclusive",
+     "deciding_standard": "other",
+     "status_coarse": "failed",
+     "deciding_coarse": "other",
+     "wall_s": [
+      399.04852880002,
+      410.54811370000243
+     ],
+     "peak_mib": 610.51171875,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_459__ver",
+     "model": "459",
+     "status_standard": "failed",
+     "deciding_standard": "accuracy",
+     "status_coarse": "success",
+     "deciding_coarse": "none",
+     "wall_s": [
+      201.27354660001583,
+      233.396021499997
+     ],
+     "peak_mib": 413.77734375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_466__ver",
+     "model": "466",
+     "status_standard": "failed",
+     "deciding_standard": "floor",
+     "status_coarse": "failed",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      491.42536969995126,
+      512.4499237000709
+     ],
+     "peak_mib": 1530.52734375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_473__ver",
+     "model": "473",
+     "status_standard": "failed",
+     "deciding_standard": "S4",
+     "status_coarse": "inconclusive",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      324.20874929998536,
+      574.7171592001105
+     ],
+     "peak_mib": 1106.19921875,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_479__ver",
+     "model": "479",
+     "status_standard": "inconclusive",
+     "deciding_standard": "S4",
+     "status_coarse": "inconclusive",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      502.3524531000294,
+      477.46586150000803
+     ],
+     "peak_mib": 555.32421875,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_515__ver",
+     "model": "515",
+     "status_standard": "inconclusive",
+     "deciding_standard": "S4",
+     "status_coarse": "inconclusive",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      533.8674238000531,
+      494.2339236000553
+     ],
+     "peak_mib": 747.49609375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_55__ver",
+     "model": "55",
+     "status_standard": "inconclusive",
+     "deciding_standard": "S4",
+     "status_coarse": "inconclusive",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      177.7725034999894,
+      345.7918755999999
+     ],
+     "peak_mib": 317.7734375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_560__ver",
+     "model": "560",
+     "status_standard": "failed",
+     "deciding_standard": "timeout",
+     "status_coarse": "failed",
+     "deciding_coarse": "timeout",
+     "wall_s": [
+      609.7418074000161,
+      615.1321470999392
+     ],
+     "peak_mib": 1051.16796875,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_576__ver",
+     "model": "576",
+     "status_standard": "success",
+     "deciding_standard": "none",
+     "status_coarse": "success",
+     "deciding_coarse": "none",
+     "wall_s": [
+      213.98885670001619
+     ],
+     "peak_mib": 549.125,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_630__ver",
+     "model": "630",
+     "status_standard": "failed",
+     "deciding_standard": "floor",
+     "status_coarse": "failed",
+     "deciding_coarse": "S2",
+     "wall_s": [
+      355.64361680008005,
+      321.0124281999888
+     ],
+     "peak_mib": 2086.7265625,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_9__ver",
+     "model": "9",
+     "status_standard": "failed",
+     "deciding_standard": "S1",
+     "status_coarse": "failed",
+     "deciding_coarse": "S1",
+     "wall_s": [
+      202.15786130004562,
+      270.8201375999488
+     ],
+     "peak_mib": 666.90234375,
+     "node_floor": null
+    }
+   ]
+  },
+  "val": {
+   "standard_0.05": {
+    "success": 1,
+    "n": 5,
+    "n_excluding_floor": 5,
+    "rate_excluding_floor": 0.2
+   },
+   "coarse_0.10": {
+    "success": 1,
+    "n": 5,
+    "n_excluding_floor": 5,
+    "rate_excluding_floor": 0.2
+   },
+   "deciding_at_coarse": {
+    "S1": 1,
+    "S4": 2,
+    "none": 1,
+    "timeout": 1
+   },
+   "wall_s_median": 375.71492360008415,
+   "wall_s_max": 614.6979079999728,
+   "peak_mib_max": 1614.73828125,
+   "cases": [
+    {
+     "case_id": "simjeb_121__ver",
+     "model": "121",
+     "status_standard": "failed",
+     "deciding_standard": "S1",
+     "status_coarse": "failed",
+     "deciding_coarse": "S1",
+     "wall_s": [
+      132.62144000001717,
+      151.51561449992005
+     ],
+     "peak_mib": 449.82421875,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_183__ver",
+     "model": "183",
+     "status_standard": "failed",
+     "deciding_standard": "S4",
+     "status_coarse": "failed",
+     "deciding_coarse": "timeout",
+     "wall_s": [
+      492.2138897998957,
+      614.6979079999728
+     ],
+     "peak_mib": 1614.73828125,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_280__hor",
+     "model": "280",
+     "status_standard": "success",
+     "deciding_standard": "none",
+     "status_coarse": "success",
+     "deciding_coarse": "none",
+     "wall_s": [
+      197.9189435999142
+     ],
+     "peak_mib": 364.1328125,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_290__ver",
+     "model": "290",
+     "status_standard": "inconclusive",
+     "deciding_standard": "S4",
+     "status_coarse": "inconclusive",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      319.99325340008363,
+      379.01510089996736
+     ],
+     "peak_mib": 466.93359375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_518__ver",
+     "model": "518",
+     "status_standard": "failed",
+     "deciding_standard": "S4",
+     "status_coarse": "failed",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      375.71492360008415,
+      400.9230996000115
+     ],
+     "peak_mib": 408.37890625,
+     "node_floor": null
+    }
+   ]
+  },
+  "test": {
+   "standard_0.05": {
+    "success": 1,
+    "n": 2,
+    "n_excluding_floor": 2,
+    "rate_excluding_floor": 0.5
+   },
+   "coarse_0.10": {
+    "success": 1,
+    "n": 2,
+    "n_excluding_floor": 2,
+    "rate_excluding_floor": 0.5
+   },
+   "deciding_at_coarse": {
+    "S4": 1,
+    "none": 1
+   },
+   "wall_s_median": 388.7834439999424,
+   "wall_s_max": 472.732393699931,
+   "peak_mib_max": 589.828125,
+   "cases": [
+    {
+     "case_id": "simjeb_329__ver",
+     "model": "329",
+     "status_standard": "success",
+     "deciding_standard": "none",
+     "status_coarse": "success",
+     "deciding_coarse": "none",
+     "wall_s": [
+      239.82543329999316
+     ],
+     "peak_mib": 318.1484375,
+     "node_floor": null
+    },
+    {
+     "case_id": "simjeb_552__ver",
+     "model": "552",
+     "status_standard": "inconclusive",
+     "deciding_standard": "S4",
+     "status_coarse": "inconclusive",
+     "deciding_coarse": "S4",
+     "wall_s": [
+      472.732393699931,
+      388.7834439999424
+     ],
+     "peak_mib": 589.828125,
+     "node_floor": null
+    }
+   ]
+  }
+ }
+}

@@ -30,6 +30,8 @@ reported in [19](19_phase4_report.md).
 | [17 Phase 3 report](17_phase3_report.md) | decisions, justification, alternatives, risks, limitations, order, criteria, commits | completion report |
 | [18 Phase 4 implementation log](18_phase4_implementation_log.md) | per-increment record of VS0–VS5: deviations with reasons, decisions, findings, benchmarks | Phase 4 |
 | [19 Phase 4 report](19_phase4_report.md) | Mode 3 slice: functionality, results per split, accuracy, runtime, failures, risks, acceptance, commits | Phase 4 completion report |
+| [20 Phase 5 log](20_phase5_log.md) | per-increment record of P5.0–P5.2: S4 relative to the reference, update robustness on real parts | Phase 5 |
+| [21 Phase 5 report](21_phase5_report.md) | real FE fields (SimJEB): final runs, acceptance, limitations | Phase 5 completion report |
 
 Feasibility probes (isolated research code, `research/prototypes/`):
 

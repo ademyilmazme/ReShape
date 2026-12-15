@@ -91,6 +91,20 @@ iteration), and it can invert a *given* map geometrically
 small), but neither replaces the re-analysis. Each Mode 3 run therefore records the
 direction and the semantics of its field (forward, converged inverse, or naive reversal).
 
+### 0.3 Phase 2 adjustments
+
+Phase 2 ([20 §11](20_phase2_experiments.md)) changes this methodology in six places: (1) sharp
+edges by a dihedral threshold derived from the tessellation's angular resolution plus run rules
+for shallow kinks, tangent boundaries by fitting; (2) surface-type selection requires facet
+normals or interior evidence (vertex sets of kernel cylinders fit spheres exactly); (3) fit
+data are centred and scaled before fitting; (4) a torus is accepted only when $s>16\tau/L^2$;
+(5) 1-facet fillets use the tangent-contact estimator; (6) Mode 3 uses joint edge coupling with
+control-net smoothing and converts analytic faces by default. Assembling a valid B-Rep after
+morphing succeeded in 8 of 24 cases and is a Phase 3 risk. ReShape performs no FEM, thermal,
+structural or inverse analysis; Mode 3 applies externally computed nodal displacements (Node ID,
+X, Y, Z, UX, UY, UZ) with the same geometric algorithm for hot-to-cold and cold-to-hot, and never
+reverses displacement vectors.
+
 ## 1. Inputs
 
 | Input | Required | Use |

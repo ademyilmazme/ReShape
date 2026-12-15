@@ -222,6 +222,15 @@ Shallow sharp edges below $\hat\theta$ can only be recovered after fitting, wher
 faces of different type or orientation meet along a line. No paper states this test
 for CAD tessellations [L1 §6, item 1]; it is ReShape's own proposal.
 
+### 7.4 Phase 2 evidence (E2)
+
+On kernel tessellations of 96 synthetic parts a single 25° dihedral threshold and the
+tessellation-aware classifier of §7.3 performed equally on sharp edges (F1 0.997 / 0.996), because
+no sharp edge was below 15° and smooth facet angles stayed below 13.8°. The run rules detected
+shallow plane–plane kinks down to 1°, but kinks next to tangent arcs only from about 30°. The θ/2
+tangent signature did **not** identify tangent edges (F1 0.09). Tangent boundaries must be found by
+fitting ([20 §2–3](20_phase2_experiments.md)).
+
 ## 8. How tessellation density affects later stages
 
 | Stage | Coarse tessellation | Fine tessellation |

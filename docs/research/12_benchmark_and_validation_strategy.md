@@ -300,3 +300,9 @@ E9 when distance metrics are first needed. Each experiment needs the synthetic g
 No public dataset provides hot-to-cold pairs with a converged inverse field; E10 therefore
 uses analytic fields and round trips, and a CAE partner dataset would be needed to test a
 real inverse workflow (recorded in [14](14_open_research_questions.md), Q38).
+
+**Phase 2 status (2026-12-15).** E1–E6, E8 and E9 were run; E10 is reported in
+[20 §10](20_phase2_experiments.md); E7 (B-Rep assembly) needs the Phase 3 reconstruction
+pipeline and was not run as planned. The benchmark specification is
+[19](19_benchmark_specification.md); results and their consequences are in
+[20](20_phase2_experiments.md).

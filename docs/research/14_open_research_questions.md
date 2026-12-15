@@ -167,3 +167,36 @@ Summary over Q1–Q40: R 0; B 6 (Q14, Q25 for the adapters, Q27 tolerance requir
 Q35, Q38 workflow definition); P2 25; D 11, plus Q3, Q17 and Q25 partly deferred (some
 questions fall in two categories). The prioritised Phase 2 experiments
 E1–E10 are listed in [12 §8](12_benchmark_and_validation_strategy.md).
+
+## 11. Phase 2 status (2026-12-15)
+
+Evidence from the Phase 2 experiments ([20](20_phase2_experiments.md)); "answered" means for
+the conditions tested (exact or float32 synthetic data, the stated datasets).
+
+| Q | Phase 2 status | Evidence |
+|---|---|---|
+| Q1 ★ | partly answered: sharp edges yes (F1 0.996; equal to a single threshold on this catalogue); tangent edges **no** (θ/2 signature F1 0.09) | E2 |
+| Q2 | answered for ABC (Onshape), SimJEB (Gmsh) and Fusion 360: vertices on the B-Rep; NX and CATIA not tested | E1 |
+| Q3 | answered for SimJEB (row order, all 381 models); exporter undeformed/deformed order untestable | E1 |
+| Q4 | open (kernel meshes share vertices exactly) | — |
+| Q5 ★ | baseline: oracle partition 0.983, classified 0.903–0.934 on synthetic test parts; no CAD-tessellation benchmark of published methods | E3 |
+| Q6 ★ | partly: tolerance acceptance with the facet-consistency rule works on large faces; narrow bands alias; G-AIC/G-MDL equal to the simplest rule on noise-free data | E3, E4 |
+| Q7 | answered on exact data: a tolerance decision; no half-angle threshold needed | E4 |
+| Q8 | answered on exact data: exact from 2 facets; 1 facet by the tangent-contact relation | E5 |
+| Q9 | open | — |
+| Q10 | answered: torus only when $s>16\tau/L^2$; faithful torus stable to $s=10^{-5}$ mm⁻¹ | E4 |
+| Q12 ★ | partly: statistical acceptance beats fixed thresholds (false acceptance 0.020 vs 0.094); provisional | E6 |
+| Q15 | answered for Mode 3 morphing: control-net smoothing required (weight 0.01–0.1) | E8 |
+| Q17 | partly: G1 within tolerance costs about 10 % reconstruction error; exact G1 not shown | E8 |
+| Q19 ★ | partly: plane–plane kinks separable from 1°; next to curved faces only above about 15–30° | E2 |
+| Q20–Q22 | open (E7 not run) | — |
+| Q27 ★ / Q40 | partly: in Mode 3, conversion beats free analytic refit for non-rigid fields (refit loses tangential motion); keeping analytic types needs edge re-intersection | E8 |
+| Q28 | open (no Mode 1 pipeline yet) | — |
+| Q29 | partly: SimJEB held-out error 0.1–0.3 % of the displacement; about 4 nodes per pole best | E8 |
+| Q30 | answered: joint coupling needed (gaps 7.6e-5 mm vs 0.016 mm uncoupled) | E8 |
+| Q31 | partly: registration recovers the normal, not the tangential displacement | E8 |
+| Q35 | answered | E1 |
+| Q38 | partly: the algorithm is direction-agnostic and round-trips within two morph errors; a naively reversed field (test data) errs 1.2–30× more in RMS; the field semantics must be supplied and recorded; no real inverse-analysis data tested | E10 |
+| Q39 | answered on synthetic parts: chaining morphs accumulates error (up to 23×); morph once from the original with the accumulated field | E10 |
+
+Questions not listed are unchanged from §10.

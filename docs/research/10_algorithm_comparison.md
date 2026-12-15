@@ -188,3 +188,12 @@ evidence: [17](17_supplementary_review_and_scientific_audit.md) and section 14 o
 | As-Is analytic-or-freeform rule | $\tau<\rho_mA_{\min}$ | **Replaced** (mathematical correction) | the free-fit reconstruction error bounds the lost normal deformation for every mode; the Phase 1 rule was unsatisfiable when representable modes were included ([02 §9.5](02_mathematical_foundations.md)) | 1, 2, 3 |
 | hot-to-cold | not addressed | **New** | geometric morphing vs inverse thermo-mechanical analysis; naive reversal flagged ([11 §0.2](11_proposed_reconstruction_methodology.md)); E10 | 2, 3 |
 | validation | two-sided distances, CAx-IF thresholds | **Improved** | add lost deformation $\ell$, held-out errors, edge gaps and normal-angle jumps (shown necessary by P24); ISO 10360-6 still missing (C12) | 1, 2, 3 |
+
+## 13. Phase 2 evidence
+
+The Phase 2 experiments changed or qualified several selections of §12 (tangent edges found by
+fitting rather than a local rule; facet evidence mandatory for type selection; normalisation of
+fit data; torus acceptance criterion; tangent-contact fillet estimator; joint edge coupling and
+control-net smoothing in Mode 3 with analytic faces converted by default). The table of changes
+and the evidence are in [20 §11](20_phase2_experiments.md). Validated and provisional findings are
+distinguished there; no selection is final before Phase 3 integration tests.

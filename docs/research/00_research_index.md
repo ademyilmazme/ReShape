@@ -5,6 +5,9 @@ editable CAD models (B-Rep, features) from triangle meshes, for nominal geometry
 (Design Intent) and deformed geometry (As-Is). Status: Phase 1 complete 2026-12-15;
 **Phase 1B** (supplementary review, scientific audit, three modes, datasets) complete
 2026-12-15, summarised in [17](17_supplementary_review_and_scientific_audit.md).
+**Phase 2** (dataset and benchmark preparation, experiments E1–E10) is summarised in
+[21](21_phase2_completion_report.md); the benchmark framework is in `benchmarks/rsbench/` and the
+experiment prototypes in `research/prototypes/`.
 No reconstruction code was implemented in this phase; the scripts in
 [support/](support/) are verification experiments only.
 
@@ -29,13 +32,17 @@ No reconstruction code was implemented in this phase; the scripts in
 | [15_additional_papers_required](15_additional_papers_required.md) | acquisition requests; status after Phase 1B (11 of 12 Critical obtained) | what to read next |
 | [16_bibliography](16_bibliography.md) | every cited key with its verified record | where each claim comes from |
 | [17_supplementary_review_and_scientific_audit](17_supplementary_review_and_scientific_audit.md) | Phase 1B: new evidence, errors and corrections, changed recommendations, modes, hot/cold, SimJEB, `rtree`, Phase 2 readiness | what changed after Phase 1, and why |
+| [18_dataset_audit](18_dataset_audit.md) | Phase 2, E1: formats, units, correspondence, licences, ground truth and subsets of ABC, Fusion 360, SimJEB, Fit4CAD, Thingi10K | what the data really contain |
+| [19_benchmark_specification](19_benchmark_specification.md) | Phase 2: tolerance targets and floors, ground truth per mode and intent, Mode 3 input contract, splits, metrics, acceptance, reproducibility, reporting | how ReShape is benchmarked |
+| [20_phase2_experiments](20_phase2_experiments.md) | Phase 2: results of experiments E1–E10 and their consequences | what the experiments showed |
+| [21_phase2_completion_report](21_phase2_completion_report.md) | Phase 2 completion report: deliverables, evidence, failures, limitations, Phase 3 recommendations | where Phase 2 stands |
 | [papers/](papers/) | P01–P14: reviews of the 14 local papers; P15–P25: reviews of the 11 supplementary papers (Phase 1B) | |
 | [literature_notes/](literature_notes/) | L1–L8: topic notes on about 460 additional publications | |
 | [support/](support/) | verification scripts and their reports | |
 
 ## 2. Reading order
 
-- **Decision makers:** 17 → 11 → 10 → 14 → 15.
+- **Decision makers:** 21 → 20 → 17 → 11 → 10 → 14 → 15.
 - **Implementers of a stage:** 11 (that stage) → the stage document (03–09) → 02 (its
   formulas) → 13 (its OpenCascade calls) → the cited reviews and notes.
 - **Reviewers of the evidence:** 01 → papers/ → literature_notes/ → 16.

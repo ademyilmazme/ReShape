@@ -241,7 +241,10 @@ non-rigid ICP), and for face-label transfer.
 appropriate index for needle triangles because each triangle enters once with its own box;
 a centroid KD-tree needs a global search radius. A timing comparison is a Phase 2 item.
 
-**Recommendation.** Add `rtree` at the start of Phase 2, before benchmark metrics and S2
+**Status (Phase 2).** Installed (`rtree` 1.4.1, `libspatialindex` 2.1.0); `environment.yml`
+and the lock updated. E9 measured both backends ([20 §9](20_phase2_experiments.md)).
+
+**Recommendation (Phase 1B).** Add `rtree` at the start of Phase 2, before benchmark metrics and S2
 registration are implemented. It is small, MIT-licensed, conda-forge-native and changes no
 other package. It is not needed to start implementing the reconstruction stages
 themselves.

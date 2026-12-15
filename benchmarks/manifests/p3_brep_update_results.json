@@ -1,0 +1,1228 @@
+{
+ "created_utc": "2026-12-15T06:28:19Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "probe": "p3_brep_update",
+ "tau_mm": 0.01,
+ "dev": {
+  "by_config": {
+   "J/convert": {
+    "n": 14,
+    "errors": 0,
+    "brepcheck_valid": 14,
+    "topology_success": 14,
+    "strict_success": 10,
+    "counts_equal": 14,
+    "self_intersection_free": 10,
+    "si_flagged_cases_default_face_tol": 7,
+    "si_flagged_cases_after_face_tol_step": 4,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.0007624651854543723,
+     "max": 0.0065016261116577784
+    },
+    "vertex_tol_max": {
+     "median": 0.00013185344813885087,
+     "max": 0.004859067115681613
+    },
+    "hausdorff_mm": {
+     "median": 0.0042087498742918745,
+     "max": 0.09059189720507291,
+     "n": 14
+    },
+    "analytic_faces_ref": 234,
+    "analytic_type_kept": 0,
+    "old_e8_valid": 4,
+    "old_n": 14,
+    "old_strict_success": 0,
+    "heal_n": 4,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 4
+   },
+   "J/refit": {
+    "n": 14,
+    "errors": 0,
+    "brepcheck_valid": 14,
+    "topology_success": 14,
+    "strict_success": 10,
+    "counts_equal": 14,
+    "self_intersection_free": 10,
+    "si_flagged_cases_default_face_tol": 5,
+    "si_flagged_cases_after_face_tol_step": 4,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.003041137798322156,
+     "max": 0.0065016261116577784
+    },
+    "vertex_tol_max": {
+     "median": 0.0012959467248945997,
+     "max": 0.004047379031932435
+    },
+    "hausdorff_mm": {
+     "median": 0.004820923647427044,
+     "max": 0.09059189720507291,
+     "n": 14
+    },
+    "analytic_faces_ref": 234,
+    "analytic_type_kept": 197,
+    "old_e8_valid": 0,
+    "old_n": 14,
+    "old_strict_success": 0,
+    "heal_n": 4,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 4
+   },
+   "none/convert": {
+    "n": 14,
+    "errors": 0,
+    "brepcheck_valid": 14,
+    "topology_success": 14,
+    "strict_success": 5,
+    "counts_equal": 14,
+    "self_intersection_free": 8,
+    "si_flagged_cases_default_face_tol": 11,
+    "si_flagged_cases_after_face_tol_step": 6,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.0057202115719346015,
+     "max": 0.03673790093808736
+    },
+    "vertex_tol_max": {
+     "median": 0.00321439637075364,
+     "max": 0.022587923126364914
+    },
+    "hausdorff_mm": {
+     "median": 0.004400864487533436,
+     "max": 0.0905888959633279,
+     "n": 14
+    },
+    "analytic_faces_ref": 234,
+    "analytic_type_kept": 0,
+    "old_e8_valid": 2,
+    "old_n": 14,
+    "old_strict_success": 0,
+    "heal_n": 9,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 9
+   },
+   "all": {
+    "n": 42,
+    "errors": 0,
+    "brepcheck_valid": 42,
+    "topology_success": 42,
+    "strict_success": 25,
+    "counts_equal": 42,
+    "self_intersection_free": 28,
+    "si_flagged_cases_default_face_tol": 23,
+    "si_flagged_cases_after_face_tol_step": 14,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.0031193464541460453,
+     "max": 0.03673790093808736
+    },
+    "vertex_tol_max": {
+     "median": 0.000676491957599452,
+     "max": 0.022587923126364914
+    },
+    "hausdorff_mm": {
+     "median": 0.0045358352244867905,
+     "max": 0.09059189720507291,
+     "n": 42
+    },
+    "analytic_faces_ref": 702,
+    "analytic_type_kept": 197,
+    "old_e8_valid": 6,
+    "old_n": 42,
+    "old_strict_success": 0,
+    "heal_n": 17,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 17
+   }
+  },
+  "failures": [
+   {
+    "part": "aerofoil_000_s811637165",
+    "family": "aerofoil",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "tol_max=0.0143"
+    ]
+   },
+   {
+    "part": "aerofoil_001_s125546653",
+    "family": "aerofoil",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "tol_max=0.0367"
+    ]
+   },
+   {
+    "part": "shaft_001_s1526791694",
+    "family": "shaft",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_000_s721875753",
+    "family": "flange",
+    "edge": "J",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_000_s721875753",
+    "family": "flange",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_000_s721875753",
+    "family": "flange",
+    "edge": "J",
+    "policy": "refit",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_001_s1181052647",
+    "family": "flange",
+    "edge": "J",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_001_s1181052647",
+    "family": "flange",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_001_s1181052647",
+    "family": "flange",
+    "edge": "J",
+    "policy": "refit",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_000_s1202409645",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_000_s1202409645",
+    "family": "disk",
+    "edge": "J",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_000_s1202409645",
+    "family": "disk",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection",
+     "tol_max=0.0105"
+    ]
+   },
+   {
+    "part": "disk_001_s2080721508",
+    "family": "disk",
+    "edge": "J",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_001_s2080721508",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "bracket_000_s1665945485",
+    "family": "bracket",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "tol_max=0.0226"
+    ]
+   },
+   {
+    "part": "disk_001_s2080721508",
+    "family": "disk",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "cover_plate_001_s886399729",
+    "family": "cover_plate",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_000_s1202409645",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "torsion",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_000_s721875753",
+    "family": "flange",
+    "edge": "J",
+    "policy": "refit",
+    "field": "bending",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_000_s1202409645",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "bending",
+    "why": [
+     "self_intersection",
+     "tol_max=0.0175"
+    ]
+   },
+   {
+    "part": "flange_000_s721875753",
+    "family": "flange",
+    "edge": "J",
+    "policy": "refit",
+    "field": "torsion",
+    "why": [
+     "self_intersection"
+    ]
+   }
+  ],
+  "other_fields": {
+   "n": 12,
+   "errors": 0,
+   "brepcheck_valid": 12,
+   "topology_success": 12,
+   "strict_success": 8,
+   "counts_equal": 12,
+   "self_intersection_free": 8,
+   "si_flagged_cases_default_face_tol": 7,
+   "si_flagged_cases_after_face_tol_step": 4,
+   "face_tol_max": 0.01,
+   "edge_tol_max": {
+    "median": 0.003455040097092403,
+    "max": 0.017491231475364837
+   },
+   "vertex_tol_max": {
+    "median": 0.0007537451737896557,
+    "max": 0.004538054157583084
+   },
+   "hausdorff_mm": {
+    "median": 0.009376273351825799,
+    "max": 0.08783590943400113,
+    "n": 12
+   },
+   "analytic_faces_ref": 222,
+   "analytic_type_kept": 136,
+   "heal_n": 4,
+   "heal_topology_changed": 0,
+   "heal_valid_after": 4
+  }
+ },
+ "val": {
+  "by_config": {
+   "J/convert": {
+    "n": 7,
+    "errors": 0,
+    "brepcheck_valid": 7,
+    "topology_success": 7,
+    "strict_success": 4,
+    "counts_equal": 7,
+    "self_intersection_free": 4,
+    "si_flagged_cases_default_face_tol": 4,
+    "si_flagged_cases_after_face_tol_step": 3,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.0007211360305948801,
+     "max": 0.006308864736962418
+    },
+    "vertex_tol_max": {
+     "median": 0.00012704359819397485,
+     "max": 0.00630880164904593
+    },
+    "hausdorff_mm": {
+     "median": 0.004397598170661407,
+     "max": 0.004946186026919562,
+     "n": 7
+    },
+    "analytic_faces_ref": 112,
+    "analytic_type_kept": 0,
+    "old_e8_valid": 2,
+    "old_n": 7,
+    "old_strict_success": 0,
+    "heal_n": 3,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 3
+   },
+   "J/refit": {
+    "n": 7,
+    "errors": 0,
+    "brepcheck_valid": 7,
+    "topology_success": 7,
+    "strict_success": 5,
+    "counts_equal": 7,
+    "self_intersection_free": 5,
+    "si_flagged_cases_default_face_tol": 3,
+    "si_flagged_cases_after_face_tol_step": 2,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.0031204935423064517,
+     "max": 0.004755955098155033
+    },
+    "vertex_tol_max": {
+     "median": 0.0018564116058714158,
+     "max": 0.003933925213445931
+    },
+    "hausdorff_mm": {
+     "median": 0.0045781281576360335,
+     "max": 0.005505344259908966,
+     "n": 7
+    },
+    "analytic_faces_ref": 112,
+    "analytic_type_kept": 94,
+    "old_e8_valid": 0,
+    "old_n": 7,
+    "old_strict_success": 0,
+    "heal_n": 2,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 2
+   },
+   "none/convert": {
+    "n": 7,
+    "errors": 0,
+    "brepcheck_valid": 7,
+    "topology_success": 7,
+    "strict_success": 2,
+    "counts_equal": 7,
+    "self_intersection_free": 3,
+    "si_flagged_cases_default_face_tol": 5,
+    "si_flagged_cases_after_face_tol_step": 4,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.0077230195912512435,
+     "max": 0.01370838144666471
+    },
+    "vertex_tol_max": {
+     "median": 0.002347472655702317,
+     "max": 0.008883025620379426
+    },
+    "hausdorff_mm": {
+     "median": 0.004695317197477067,
+     "max": 0.005269467691770183,
+     "n": 7
+    },
+    "analytic_faces_ref": 112,
+    "analytic_type_kept": 0,
+    "old_e8_valid": 2,
+    "old_n": 7,
+    "old_strict_success": 0,
+    "heal_n": 5,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 5
+   },
+   "all": {
+    "n": 21,
+    "errors": 0,
+    "brepcheck_valid": 21,
+    "topology_success": 21,
+    "strict_success": 11,
+    "counts_equal": 21,
+    "self_intersection_free": 12,
+    "si_flagged_cases_default_face_tol": 12,
+    "si_flagged_cases_after_face_tol_step": 9,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.0031204935423064517,
+     "max": 0.01370838144666471
+    },
+    "vertex_tol_max": {
+     "median": 0.0011395514526706938,
+     "max": 0.008883025620379426
+    },
+    "hausdorff_mm": {
+     "median": 0.0045781281576360335,
+     "max": 0.005505344259908966,
+     "n": 21
+    },
+    "analytic_faces_ref": 336,
+    "analytic_type_kept": 94,
+    "old_e8_valid": 4,
+    "old_n": 21,
+    "old_strict_success": 0,
+    "heal_n": 10,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 10
+   }
+  },
+  "failures": [
+   {
+    "part": "aerofoil_002_s1958856511",
+    "family": "aerofoil",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "tol_max=0.0112"
+    ]
+   },
+   {
+    "part": "shaft_001_s813817933",
+    "family": "shaft",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "shaft_001_s813817933",
+    "family": "shaft",
+    "edge": "J",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_000_s1662730647",
+    "family": "flange",
+    "edge": "J",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_000_s1662730647",
+    "family": "flange",
+    "edge": "J",
+    "policy": "refit",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_000_s1662730647",
+    "family": "flange",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_002_s178727751",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_002_s178727751",
+    "family": "disk",
+    "edge": "J",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_002_s178727751",
+    "family": "disk",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "cover_plate_000_s1584542571",
+    "family": "cover_plate",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection",
+     "tol_max=0.0137"
+    ]
+   }
+  ]
+ },
+ "test": {
+  "by_config": {
+   "J/convert": {
+    "n": 8,
+    "errors": 0,
+    "brepcheck_valid": 8,
+    "topology_success": 8,
+    "strict_success": 5,
+    "counts_equal": 8,
+    "self_intersection_free": 5,
+    "si_flagged_cases_default_face_tol": 6,
+    "si_flagged_cases_after_face_tol_step": 3,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.0007406069179443943,
+     "max": 0.003953660089392661
+    },
+    "vertex_tol_max": {
+     "median": 3.88774653066155e-05,
+     "max": 0.0005090496738114014
+    },
+    "hausdorff_mm": {
+     "median": 0.0028847990698700476,
+     "max": 0.004583941883999249,
+     "n": 8
+    },
+    "analytic_faces_ref": 137,
+    "analytic_type_kept": 0,
+    "old_e8_valid": 4,
+    "old_n": 8,
+    "old_strict_success": 0,
+    "heal_n": 3,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 3
+   },
+   "J/refit": {
+    "n": 8,
+    "errors": 0,
+    "brepcheck_valid": 8,
+    "topology_success": 8,
+    "strict_success": 7,
+    "counts_equal": 8,
+    "self_intersection_free": 7,
+    "si_flagged_cases_default_face_tol": 1,
+    "si_flagged_cases_after_face_tol_step": 1,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.001231295188948564,
+     "max": 0.003953660089392661
+    },
+    "vertex_tol_max": {
+     "median": 0.0009437782962428507,
+     "max": 0.003634473320901581
+    },
+    "hausdorff_mm": {
+     "median": 0.004083541007416236,
+     "max": 0.0049936232947045975,
+     "n": 8
+    },
+    "analytic_faces_ref": 137,
+    "analytic_type_kept": 124,
+    "old_e8_valid": 0,
+    "old_n": 8,
+    "old_strict_success": 0,
+    "heal_n": 1,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 1
+   },
+   "none/convert": {
+    "n": 8,
+    "errors": 0,
+    "brepcheck_valid": 8,
+    "topology_success": 8,
+    "strict_success": 3,
+    "counts_equal": 8,
+    "self_intersection_free": 4,
+    "si_flagged_cases_default_face_tol": 8,
+    "si_flagged_cases_after_face_tol_step": 4,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.0013620959149910766,
+     "max": 0.017198828964775592
+    },
+    "vertex_tol_max": {
+     "median": 0.001362082294270425,
+     "max": 0.0171986569783081
+    },
+    "hausdorff_mm": {
+     "median": 0.0029825638144238527,
+     "max": 0.01740076221716825,
+     "n": 8
+    },
+    "analytic_faces_ref": 137,
+    "analytic_type_kept": 0,
+    "old_e8_valid": 4,
+    "old_n": 8,
+    "old_strict_success": 0,
+    "heal_n": 5,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 5
+   },
+   "all": {
+    "n": 24,
+    "errors": 0,
+    "brepcheck_valid": 24,
+    "topology_success": 24,
+    "strict_success": 15,
+    "counts_equal": 24,
+    "self_intersection_free": 16,
+    "si_flagged_cases_default_face_tol": 15,
+    "si_flagged_cases_after_face_tol_step": 8,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.0008945252533350885,
+     "max": 0.017198828964775592
+    },
+    "vertex_tol_max": {
+     "median": 0.0005090496738114014,
+     "max": 0.0171986569783081
+    },
+    "hausdorff_mm": {
+     "median": 0.0030643321639746116,
+     "max": 0.01740076221716825,
+     "n": 24
+    },
+    "analytic_faces_ref": 411,
+    "analytic_type_kept": 124,
+    "old_e8_valid": 8,
+    "old_n": 24,
+    "old_strict_success": 0,
+    "heal_n": 9,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 9
+   }
+  },
+  "failures": [
+   {
+    "part": "bracket_002_s1797007479",
+    "family": "bracket",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "tol_max=0.0172"
+    ]
+   },
+   {
+    "part": "shaft_000_s807460389",
+    "family": "shaft",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "shaft_000_s807460389",
+    "family": "shaft",
+    "edge": "J",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "shaft_002_s662697161",
+    "family": "shaft",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_006_s701737418",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_006_s701737418",
+    "family": "disk",
+    "edge": "J",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "shaft_002_s2146364160",
+    "family": "shaft",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "shaft_002_s2146364160",
+    "family": "shaft",
+    "edge": "J",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_006_s701737418",
+    "family": "disk",
+    "edge": "none",
+    "policy": "convert",
+    "field": "combined",
+    "why": [
+     "self_intersection"
+    ]
+   }
+  ]
+ },
+ "analytic": {
+  "by_field": {
+   "rigid": {
+    "n": 14,
+    "errors": 0,
+    "brepcheck_valid": 14,
+    "topology_success": 14,
+    "strict_success": 12,
+    "counts_equal": 14,
+    "self_intersection_free": 12,
+    "si_flagged_cases_default_face_tol": 3,
+    "si_flagged_cases_after_face_tol_step": 2,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 6.169771113653737e-05,
+     "max": 0.005268286980781494
+    },
+    "vertex_tol_max": {
+     "median": 1.12e-07,
+     "max": 0.005268234298538542
+    },
+    "hausdorff_mm": {
+     "median": 0.005478425173519355,
+     "max": 0.03312447534999609,
+     "n": 14
+    },
+    "analytic_faces_ref": 137,
+    "analytic_type_kept": 122,
+    "heal_n": 2,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 2,
+    "similarity_path": {
+     "n": 14,
+     "types_equal_reference": 14,
+     "strict_success": 14,
+     "edge_tol_max": 1.0000000000000004e-07,
+     "vertex_tol_max": 1.0000000000000004e-07,
+     "residual_max": 1.849502606057779e-13
+    },
+    "face_types_after_total": {
+     "plane": 47,
+     "bspline": 15,
+     "cylinder": 52,
+     "cone": 15,
+     "torus": 8
+    }
+   },
+   "uniform_expansion": {
+    "n": 14,
+    "errors": 0,
+    "brepcheck_valid": 14,
+    "topology_success": 14,
+    "strict_success": 11,
+    "counts_equal": 14,
+    "self_intersection_free": 11,
+    "si_flagged_cases_default_face_tol": 4,
+    "si_flagged_cases_after_face_tol_step": 3,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 5.7723341799898385e-05,
+     "max": 0.007214433214312732
+    },
+    "vertex_tol_max": {
+     "median": 1.12e-07,
+     "max": 0.005380497220681167
+    },
+    "hausdorff_mm": {
+     "median": 0.004250703133540701,
+     "max": 0.020546134875823605,
+     "n": 14
+    },
+    "analytic_faces_ref": 137,
+    "analytic_type_kept": 128,
+    "heal_n": 3,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 3,
+    "similarity_path": {
+     "n": 14,
+     "types_equal_reference": 14,
+     "strict_success": 14,
+     "edge_tol_max": 1.0214762949106881e-07,
+     "vertex_tol_max": 1.0214762949106881e-07,
+     "residual_max": 2.854149985155787e-13
+    },
+    "face_types_after_total": {
+     "plane": 52,
+     "bspline": 9,
+     "cylinder": 51,
+     "cone": 16,
+     "sphere": 1,
+     "torus": 8
+    }
+   },
+   "bending": {
+    "n": 14,
+    "errors": 0,
+    "brepcheck_valid": 14,
+    "topology_success": 14,
+    "strict_success": 9,
+    "counts_equal": 14,
+    "self_intersection_free": 9,
+    "si_flagged_cases_default_face_tol": 10,
+    "si_flagged_cases_after_face_tol_step": 5,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.0024731266527384986,
+     "max": 0.017491231475364837
+    },
+    "vertex_tol_max": {
+     "median": 0.0006371921616889005,
+     "max": 0.004538054157583084
+    },
+    "hausdorff_mm": {
+     "median": 0.009373160978528227,
+     "max": 0.08783590943400113,
+     "n": 14
+    },
+    "analytic_faces_ref": 137,
+    "analytic_type_kept": 66,
+    "heal_n": 5,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 5,
+    "face_types_after_total": {
+     "bspline": 71,
+     "plane": 43,
+     "cylinder": 12,
+     "torus": 7,
+     "cone": 4
+    }
+   },
+   "torsion": {
+    "n": 14,
+    "errors": 0,
+    "brepcheck_valid": 14,
+    "topology_success": 14,
+    "strict_success": 8,
+    "counts_equal": 14,
+    "self_intersection_free": 8,
+    "si_flagged_cases_default_face_tol": 7,
+    "si_flagged_cases_after_face_tol_step": 6,
+    "face_tol_max": 0.01,
+    "edge_tol_max": {
+     "median": 0.00011460963830017591,
+     "max": 0.006734067874218886
+    },
+    "vertex_tol_max": {
+     "median": 1.233994626619781e-05,
+     "max": 0.0013530530770278907
+    },
+    "hausdorff_mm": {
+     "median": 0.011975653346214216,
+     "max": 0.6400821399730497,
+     "n": 14
+    },
+    "analytic_faces_ref": 137,
+    "analytic_type_kept": 73,
+    "heal_n": 6,
+    "heal_topology_changed": 0,
+    "heal_valid_after": 6,
+    "face_types_after_total": {
+     "bspline": 64,
+     "plane": 23,
+     "cylinder": 38,
+     "sphere": 1,
+     "torus": 7,
+     "cone": 4
+    }
+   }
+  },
+  "failures": [
+   {
+    "part": "prim_cyl_cone_001_s675742667",
+    "family": "prim_cyl_cone",
+    "edge": "J",
+    "policy": "refit",
+    "field": "torsion",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "prim_sph_torus_001_s1612685557",
+    "family": "prim_sph_torus",
+    "edge": "J",
+    "policy": "refit",
+    "field": "bending",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "prim_sph_torus_001_s1612685557",
+    "family": "prim_sph_torus",
+    "edge": "J",
+    "policy": "refit",
+    "field": "torsion",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_000_s721875753",
+    "family": "flange",
+    "edge": "J",
+    "policy": "refit",
+    "field": "uniform_expansion",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_000_s721875753",
+    "family": "flange",
+    "edge": "J",
+    "policy": "refit",
+    "field": "bending",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_000_s721875753",
+    "family": "flange",
+    "edge": "J",
+    "policy": "refit",
+    "field": "torsion",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_001_s1181052647",
+    "family": "flange",
+    "edge": "J",
+    "policy": "refit",
+    "field": "uniform_expansion",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_001_s1181052647",
+    "family": "flange",
+    "edge": "J",
+    "policy": "refit",
+    "field": "bending",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "flange_001_s1181052647",
+    "family": "flange",
+    "edge": "J",
+    "policy": "refit",
+    "field": "torsion",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_000_s1202409645",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "uniform_expansion",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_000_s1202409645",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "rigid",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_001_s2080721508",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "rigid",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_000_s1202409645",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "bending",
+    "why": [
+     "self_intersection",
+     "tol_max=0.0175"
+    ]
+   },
+   {
+    "part": "disk_000_s1202409645",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "torsion",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_001_s2080721508",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "bending",
+    "why": [
+     "self_intersection"
+    ]
+   },
+   {
+    "part": "disk_001_s2080721508",
+    "family": "disk",
+    "edge": "J",
+    "policy": "refit",
+    "field": "torsion",
+    "why": [
+     "self_intersection"
+    ]
+   }
+  ]
+ },
+ "old_e8_assembly_test_diagnosis": {
+  "n": 24,
+  "e8_valid": 8,
+  "e8_failing": 16,
+  "failing_by_config": {
+   "J/convert": 4,
+   "none/convert": 4,
+   "J/refit": 8
+  },
+  "failing_diagnosis": {
+   "with free edges (excl. degenerate)": 14,
+   "free edges next to an analytic face": 8,
+   "free edges on a periodic (closed) surface": 10,
+   "no solid": 14,
+   "shells != 1": 11,
+   "edge tolerance > 1 mm": 16,
+   "vertex count differs from reference": 14,
+   "BRepCheck wires(in context):NotClosed": 2,
+   "BRepCheck faces:UnorientableShape": 3,
+   "BRepCheck shells(in context):BadOrientationOfSubshape": 2,
+   "BRepCheck wires:SelfIntersectingWire": 1,
+   "BRepCheck wires(in context):SelfIntersectingWire": 1
+  },
+  "edge_tol_max_mm_failing": [
+   6.917204535073415,
+   189.65062934708774
+  ],
+  "edge_tol_max_mm_of_the_valid_ones": [
+   31.43118438645692,
+   43.143983713172965
+  ],
+  "valid_ones_with_two_shells": 8,
+  "valid_ones_vertex_count_differs": 0
+ }
+}

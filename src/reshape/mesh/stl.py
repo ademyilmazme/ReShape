@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import trimesh
 
-SHARP_RAD = np.radians(30.0)  # dihedral angles above this are feature edges, not curvature
+SHARP_RAD = np.radians(15.0)  # dihedral angles above this are feature edges, not curvature
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,8 +35,8 @@ class StlMesh:
                 "binary": self.binary, "n_vertices": int(len(self.vertices)),
                 "n_triangles": int(self.n_triangles), "quantisation_mm": self.quantisation_mm,
                 "sagitta_estimate_mm": self.sagitta_mm,
-                "sagitta_method": "max over adjacent facets (dihedral < 30 deg) of d_perp * "
-                                  "angle / 8 (estimated)"}  # fmt: skip
+                "sagitta_method": "99.5th percentile over adjacent facets (0 < dihedral < 15 "
+                                  "deg) of d_perp * angle / 8 (estimated)"}  # fmt: skip
 
 
 def _is_binary(data: bytes) -> bool:
@@ -62,7 +62,11 @@ def _sagitta(m: trimesh.Trimesh) -> float:
     t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-300)
     d = m.triangles_center[fa[:, 1]] - m.triangles_center[fa[:, 0]]
     d_perp = np.linalg.norm(d - (d * t).sum(1, keepdims=True) * t, axis=1)
-    return float((d_perp * ang[keep] / 8.0).max())
+    s = d_perp * ang[keep] / 8.0
+    s = s[ang[keep] > 1e-9]
+    # a high percentile, not the maximum: a few shallow creases between large facets are
+    # feature edges, not curvature, and would otherwise dominate the estimate
+    return float(np.percentile(s, 99.5)) if len(s) else 0.0
 
 
 def read_stl(path: str | Path, unit_factor: float = 1.0) -> StlMesh:

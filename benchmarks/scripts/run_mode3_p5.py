@@ -36,6 +36,7 @@ from rsbench.mode3_p5 import (  # noqa: E402
     DEV_REFERENCE,
     P5_DEV_SUBSET,
     build_p5_dev_cases,
+    build_p5_final_cases,
     subset_description,
 )
 from rsbench.mode3_simjeb import run_tree  # noqa: E402
@@ -121,9 +122,76 @@ def _p5_1_synth_tasks(tier: str) -> list[tuple]:
             for i in P5_1_SYNTH]  # fmt: skip
 
 
+def _final_tasks(split: str):
+    """P5.5: all cases of a split at ``standard``; at another tier only the cases that did not
+    succeed at ``standard`` (a standard success meets the coarser tiers as well)."""
+
+    def tasks(tier: str) -> list[tuple]:
+        cases = build_p5_final_cases(split)
+        if tier != "standard":
+            std = rows_path(f"final_{split}")
+            ok = {r["case_id"] for r in (_jsonl(std) if std.exists() else [])
+                  if r.get("run_status") == "success"}  # fmt: skip
+            cases = [c for c in cases if c.case_id not in ok]
+        return [(c, "rsbench.mode3_simjeb", SIMJEB_TIMEOUT_S + OUTER_MARGIN_S, tier,
+                 OUT / f"p5_final_{split}_{tier}") for c in cases]  # fmt: skip
+
+    return tasks
+
+
+def summarise_final() -> dict:
+    """P5.5 acceptance numbers over the final rows (dev, val, test; standard and coarse)."""
+    out: dict = {"increment": "P5.5 final runs", "code": {"git_head": git_head(),
+                 "src_tree_sha256": sha_tree(ROOT / "src" / "reshape")}, "splits": {}}  # fmt: skip
+    for split in ("dev", "val", "test"):
+        std = {r["case_id"]: r for r in _jsonl(rows_path(f"final_{split}"))} \
+            if rows_path(f"final_{split}").exists() else {}  # fmt: skip
+        crs_p = rows_path(f"p5_final_{split}_coarse")
+        crs = {r["case_id"]: r for r in _jsonl(crs_p)} if crs_p.exists() else {}
+        if not std:
+            continue
+        lines = []
+        for cid, r in sorted(std.items()):
+            c = crs.get(cid)
+            dec_s = deciding(r, "standard")[0]
+            dec_c = deciding(c, "coarse")[0] if c else ("none" if dec_s == "none" else None)
+            lines.append({
+                "case_id": cid, "model": r.get("model"), "status_standard": r.get("run_status"),
+                "deciding_standard": dec_s,
+                "status_coarse": "success" if dec_s == "none" else (c or {}).get("run_status"),
+                "deciding_coarse": dec_c,
+                "wall_s": [x for x in (r.get("cli_wall_s"), (c or {}).get("cli_wall_s")) if x],
+                "peak_mib": max(x.get("peak_working_set_mb") or 0 for x in (r, c or {})),
+                "node_floor": ((r.get("tolerance_full") or {}).get("node_floor") or {}).get(
+                    "n_nodes_unresolvable"),
+            })  # fmt: skip
+        walls = sorted(w for ln in lines for w in ln["wall_s"])
+
+        def rate(key: str, lines=lines) -> dict:
+            judged = [ln for ln in lines if ln[f"deciding_{key}"] != "floor"]
+            ok = sum(ln[f"deciding_{key}"] == "none" for ln in lines)
+            return {"success": ok, "n": len(lines), "n_excluding_floor": len(judged),
+                    "rate_excluding_floor": ok / len(judged) if judged else None}  # fmt: skip
+
+        causes: dict = {}
+        for ln in lines:
+            k = ln["deciding_coarse"] or "not run"
+            causes[k] = causes.get(k, 0) + 1
+        out["splits"][split] = {
+            "standard_0.05": rate("standard"), "coarse_0.10": rate("coarse"),
+            "deciding_at_coarse": dict(sorted(causes.items())),
+            "wall_s_median": walls[len(walls) // 2] if walls else None,
+            "wall_s_max": walls[-1] if walls else None,
+            "peak_mib_max": max((ln["peak_mib"] for ln in lines), default=None),
+            "cases": lines,
+        }  # fmt: skip
+    return out
+
+
 #: part name -> task builder(tier); later increments register their parts here
 PARTS = {"baseline": _baseline_tasks, "p5_1": _p5_1_tasks, "p5_1_synth": _p5_1_synth_tasks,
-         "p5_1_rtfix": _p5_1_rtfix_tasks}  # fmt: skip
+         "p5_1_rtfix": _p5_1_rtfix_tasks, "final_dev": _final_tasks("dev"),
+         "final_val": _final_tasks("val"), "final_test": _final_tasks("test")}  # fmt: skip
 
 
 def rows_path(part: str) -> Path:
@@ -426,7 +494,8 @@ def summarise_p5_1(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--part", choices=sorted(PARTS), required=True)
+    ap.add_argument("--part", choices=sorted(PARTS))
+    ap.add_argument("--summarise-final", action="store_true", help="write p5_final.json")
     ap.add_argument("--tier", default="standard")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--budget-min", type=float, default=45.0)
@@ -434,6 +503,11 @@ def main() -> int:
     ap.add_argument("--tag", help="run the part's cases under this name (rows, jobs, manifest)")
     ap.add_argument("--only", help="comma-separated case ids or model ids to keep")
     a = ap.parse_args()
+    if a.summarise_final:
+        print("manifest:", write_manifest(MANIFESTS / "p5_final.json", summarise_final()))
+        return 0
+    if not a.part:
+        ap.error("--part is required")
     only = {x.strip() for x in a.only.split(",") if x.strip()} if a.only else None
     name = a.tag or a.part
     if a.tag and not a.tag.startswith("p5_"):

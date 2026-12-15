@@ -98,6 +98,21 @@ def build_p5_dev_cases() -> tuple[list[SJCase], list[dict[str, str]]]:
     return cases, excluded
 
 
+def build_p5_final_cases(split: str) -> list[SJCase]:
+    """P5.5 final runs, one case per model: every valid STEP of the dev split (load case
+    ``ver``, as for all 12 subset models), the five val models (the first load case of
+    ``VAL_CASES``) and the valid test models (``ver``)."""
+    from .mode3_simjeb import VAL_CASES, build_simjeb_test_cases
+
+    if split == "dev":
+        return [SJCase(f"simjeb_{m}__ver", m, "ver", "dev") for m in sorted(DEV_REFERENCE, key=int)]
+    if split == "val":
+        return [SJCase(f"simjeb_{m}__{lcs[0]}", m, lcs[0], "val") for m, lcs in VAL_CASES]
+    if split == "test":
+        return build_simjeb_test_cases("ver")[0]
+    raise ValueError(f"unknown split {split!r}")
+
+
 def subset_description() -> list[dict[str, Any]]:
     return [{"model": m, "load_case": lc, "faces": DEV_REFERENCE[m][0],
              "reference_max_tolerance_mm": DEV_REFERENCE[m][1]}

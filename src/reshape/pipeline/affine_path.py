@@ -44,7 +44,10 @@ def run_affine_path(
     ctx: RunContext,
     recorder: StageRecorder,
     layout: JobLayout | None,
+    *,
+    measure=None,
 ) -> PathOutcome:
+    """``measure`` (Mode 2: the shape against the mesh) replaces the nodal deviation."""
     out = PathOutcome()
     opts = ctx.config
     cancel = ctx.cancel
@@ -130,8 +133,8 @@ def run_affine_path(
 
     return conclude(
         result, reference, tc, ctx, recorder, layout, out,
-        measure=lambda res: _affine_deviation(res, reference, field_, tr, assessment, fit.scale,
-                                              tc, ctx),
+        measure=measure or (lambda res: _affine_deviation(res, reference, field_, tr,
+                                                          assessment, fit.scale, tc, ctx)),
         s4_relative=RelativeS4("similarity", reference, reference, similarity=tr.matrix),
     )  # fmt: skip
 

@@ -1,0 +1,78 @@
+"""Area samples of every face: points on the exact surfaces with their outward normals.
+
+The tessellation alone does not cover face interiors (a plane is meshed from its boundary
+vertices only, a cylinder along its rulings). Each tessellation triangle is subdivided on a
+barycentric grid to the requested spacing and every new point is projected onto its face's
+surface (``ShapeAnalysis_Surface.ValueOfUV``); the normal is evaluated there and oriented with
+the face. Used by Mode 2 (reference samples for the correspondence to a deformed mesh).
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from OCC.Core.BRep import BRep_Tool
+from OCC.Core.gp import gp_Pnt, gp_Vec
+from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
+from OCC.Core.TopAbs import TopAbs_REVERSED
+
+from .guard import occ_guard
+from .shapes import ShapeHandle
+from .tessellate import tessellate
+
+
+def area_samples(
+    handle: ShapeHandle, spacing_mm: float, *, deflection_mm: float | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Points (n, 3), unit outward normals (n, 3) and 0-based face indices (n,) at about
+    ``spacing_mm`` apart on every face (vertices of the subdivided tessellation, projected)."""
+    if not spacing_mm > 0:
+        raise ValueError("spacing_mm must be positive")
+    fm = tessellate(handle, deflection_mm or 0.25 * spacing_mm, 0.2)
+    V, T, F = fm.vertices, fm.triangles, fm.face_index
+    idx = handle.index
+    pts, nrm, lab = [], [], []
+    with occ_guard("area_samples"):
+        for k in range(len(idx.faces)):
+            tri = V[T[F == k]]
+            if not len(tri):
+                continue
+            face = idx.face(idx.faces[k])
+            sas = ShapeAnalysis_Surface(BRep_Tool.Surface(face))
+            sign = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
+            cand = []
+            for t in tri:
+                # the longest edge as the base (t0, t1), steps of about ``spacing_mm`` along it
+                # and towards the apex (so a thin triangle gets one row, not a square grid)
+                e = np.linalg.norm(t - np.roll(t, -1, axis=0), axis=1)
+                kb = int(np.argmax(e))
+                a0, a1, a2 = t[kb], t[(kb + 1) % 3], t[(kb + 2) % 3]
+                base = float(e[kb])
+                ab = a1 - a0
+                height = float(np.linalg.norm(np.cross(ab, a2 - a0))) / max(base, 1e-300)
+                na = max(1, math.ceil(base / spacing_mm))
+                nb = max(1, math.ceil(height / spacing_mm))
+                for jb in range(nb + 1):
+                    s_ = jb / nb  # towards the apex: the row is the segment at height s_
+                    p0, p1 = a0 + s_ * (a2 - a0), a1 + s_ * (a2 - a1)
+                    m = max(1, math.ceil((1 - s_) * na))
+                    w = np.linspace(0.0, 1.0, m + 1)[:, None]
+                    cand.append(p0 + w * (p1 - p0))
+            P = np.unique(np.round(np.vstack(cand), 9), axis=0)
+            prec = 1e-7
+            for p in P:
+                uv = sas.ValueOfUV(gp_Pnt(*p), prec)
+                q, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+                sas.Surface().D1(uv.X(), uv.Y(), q, du, dv)
+                c = du.Crossed(dv)
+                mag = c.Magnitude()
+                if mag < 1e-300:
+                    continue
+                pts.append(q.Coord())
+                nrm.append(tuple(sign * x / mag for x in c.Coord()))
+                lab.append(k)
+    return np.asarray(pts, float), np.asarray(nrm, float), np.asarray(lab, np.int64)
+
+
+__all__ = ["area_samples"]

@@ -59,6 +59,8 @@ class _State:
         self.affine: AffineOutcome | None = None
         self.loose: tuple[dict[str, float], float] | None = None  # D1 decided after the nodes
         self.node_floor: NodeFloor | None = None
+        self.measure: Any = None  # Mode 2: the shape measure replacing the nodal deviation
+        self.extra_sections: dict[str, Any] = {}  # Mode 2: mesh, registration, correspondence
 
 
 def _stage_import(job: Job, ctx: RunContext, state: _State) -> None:
@@ -207,6 +209,7 @@ def _build_report(
     ctx: RunContext,
     state: _State,
     recorder: StageRecorder,
+    mode: str = "mode3",
 ) -> RunReport:
     tolerance: dict[str, Any] = {}
     if state.tolerance is not None:
@@ -236,11 +239,12 @@ def _build_report(
         sections["nodal_field"] = state.field.summary()
     if state.nodal is not None:
         sections["nodal_validation"] = state.nodal.to_dict()
+    sections.update(state.extra_sections)
     if state.affine is not None:
         sections.update(state.affine.sections)
     return RunReport(
         status=status.value,
-        mode="mode3",
+        mode=mode,
         environment=environment_record(),
         inputs=tuple(r.to_dict() for r in state.inputs),
         configuration={"hash": ctx.config.fingerprint(), "values": ctx.config.to_dict()},
@@ -260,27 +264,41 @@ def run_mode3(job: Job, ctx: RunContext) -> RunResult:
     """
     if ctx.config != job.options:
         raise ValueError("ctx.config must equal job.options")
+    return run_pipeline(job, ctx, _front_mode3, "mode3")
+
+
+def _front_mode3(
+    job: Job, ctx: RunContext, state: _State, recorder: StageRecorder
+) -> tuple[RunContext, bool]:
+    ctx.cancel.check("start")
+    ctx.report("import", 0.0, "reading reference STEP")
+    with recorder.stage("import"):
+        _stage_import(job, ctx, state)
+    ctx.cancel.check("characterise")
+    ctx.report("characterise", 0.25, "characterising inputs")
+    with recorder.stage("characterise"):
+        ctx = _stage_characterise(job, ctx, state)
+    ctx.cancel.check("read_nodes")
+    ctx.report("read_nodes", 0.4, "reading nodal file")
+    with recorder.stage("read_nodes"):
+        _stage_read_nodes(job, ctx, state)
+    ctx.cancel.check("validate_nodes")
+    ctx.report("validate_nodes", 0.5, "validating nodal data")
+    with recorder.stage("validate_nodes"):
+        passed = _stage_validate_nodes(job, ctx, state)
+    return ctx, passed
+
+
+def run_pipeline(job: Job, ctx: RunContext, front: Any, mode: str) -> RunResult:
+    """Shared driver of Modes 2 and 3: ``front(job, ctx, state, recorder) -> (ctx, passed)``
+    builds the nodal field (read for Mode 3, estimated from the mesh for Mode 2); then the
+    per-node floor, the affine or morph path, the report. Never raises for a failed run."""
     state = _State()
     recorder = StageRecorder()
     status = Status.FAILED
-    log = ctx.logger("pipeline.mode3")
+    log = ctx.logger(f"pipeline.{mode}")
     try:
-        ctx.cancel.check("start")
-        ctx.report("import", 0.0, "reading reference STEP")
-        with recorder.stage("import"):
-            _stage_import(job, ctx, state)
-        ctx.cancel.check("characterise")
-        ctx.report("characterise", 0.25, "characterising inputs")
-        with recorder.stage("characterise"):
-            ctx = _stage_characterise(job, ctx, state)
-        ctx.cancel.check("read_nodes")
-        ctx.report("read_nodes", 0.4, "reading nodal file")
-        with recorder.stage("read_nodes"):
-            _stage_read_nodes(job, ctx, state)
-        ctx.cancel.check("validate_nodes")
-        ctx.report("validate_nodes", 0.5, "validating nodal data")
-        with recorder.stage("validate_nodes"):
-            passed = _stage_validate_nodes(job, ctx, state)
+        ctx, passed = front(job, ctx, state, recorder)
         if passed and state.loose is not None:
             ctx.cancel.check("node_floor")
             with recorder.stage("node_floor"):
@@ -290,12 +308,13 @@ def run_mode3(job: Job, ctx: RunContext) -> RunResult:
             assert state.field is not None
             assert state.tolerance is not None
             state.affine = run_affine_path(
-                state.reference, state.field, state.tolerance, ctx, recorder, job.layout()
-            )
+                state.reference, state.field, state.tolerance, ctx, recorder, job.layout(),
+                measure=state.measure,
+            )  # fmt: skip
             if state.affine.non_affine:
                 state.affine = run_morph_path(
                     state.reference, state.field, state.tolerance, ctx, recorder, job.layout(),
-                    state.affine,
+                    state.affine, measure_override=state.measure,
                 )  # fmt: skip
             status = state.affine.status
         ctx.report("done", 1.0, "finished")
@@ -316,7 +335,7 @@ def run_mode3(job: Job, ctx: RunContext) -> RunResult:
             )
         )
 
-    report = _build_report(status, ctx, state, recorder)
+    report = _build_report(status, ctx, state, recorder, mode)
     outputs = dict(state.affine.outputs) if state.affine is not None else {}
     layout = job.layout()
     if layout is not None:

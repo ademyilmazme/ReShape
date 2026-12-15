@@ -151,6 +151,8 @@ def run_morph_path(
     recorder: StageRecorder,
     layout: JobLayout | None,
     out: PathOutcome,
+    *,
+    measure_override=None,
 ) -> PathOutcome:
     opts, cancel = ctx.config, ctx.cancel
     th = opts.thresholds
@@ -297,8 +299,8 @@ def run_morph_path(
         motion_fn=lambda: morph_motion(model.handle, model.patches, tr.nominal, tr.morphed,
                                        analytic, result, periods=model.periods),
     )  # fmt: skip
-    return conclude(result, reference, tc, ctx, recorder, layout, out, measure, extra,
-                    s4_relative=s4_rel)  # fmt: skip
+    return conclude(result, reference, tc, ctx, recorder, layout, out,
+                    measure_override or measure, extra, s4_relative=s4_rel)  # fmt: skip
 
 
 __all__ = ["run_morph_path"]

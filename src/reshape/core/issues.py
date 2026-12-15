@@ -432,6 +432,23 @@ _register(
     "Validity, topology counts or the deviation (> 1e-6 mm) failed after export and re-import.",
 )
 _register(
+    "REFERENCE.REGISTRATION_ILL_CONDITIONED",
+    "the rigid registration leaves a motion poorly constrained",
+    "Typical for turned parts (rotation about the axis). The shape claim is unaffected; any "
+    "position along that motion fits the mesh equally well.",
+)
+_register(
+    "REFERENCE.WEAK_SUPPORT",
+    "reference faces only partly covered by the mesh",
+    "Their morph rests on fewer samples; check the mesh near the listed faces.",
+)
+_register(
+    "REFERENCE.TOPOLOGY_MISMATCH",
+    "reference faces without a counterpart in the mesh",
+    "Removed material, contact or a different part: Mode 2 keeps the reference topology and "
+    "cannot follow a topology change.",
+)
+_register(
     "REFERENCE.MUTATED",
     "the reference shape changed during the run",
     "This is a bug: the reference is never edited; the checksum of its BinTools bytes differs.",

@@ -15,7 +15,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
 from . import __version__
-from .api import Execution, check_nodal_file, morph_cad
+from .api import Execution, check_nodal_file, morph_cad, morph_to_mesh
 from .core.config import ConfigError, FieldSemantics
 from .core.tolerance import TIERS_MM, ToleranceSpec
 from .pipeline import RunResult, Status
@@ -83,6 +83,25 @@ def build_parser() -> argparse.ArgumentParser:
     morph.add_argument(
         "--grace-s", type=_positive, default=5.0, help="grace after cancel before terminating"
     )
+
+    m2 = sub.add_parser("mode2", help="morph a reference CAD onto a deformed mesh (STL)")
+    m2.add_argument("--reference", required=True, help="reference STEP file")
+    m2.add_argument("--mesh", required=True, help="deformed geometry as STL (ASCII or binary)")
+    t2 = m2.add_mutually_exclusive_group(required=True)
+    t2.add_argument("--tier", choices=sorted(TIERS_MM, key=TIERS_MM.get), help="named target")
+    t2.add_argument("--target-mm", type=_positive, help="absolute target in mm")
+    t2.add_argument("--target-rel", type=_positive, help="target as fraction of the diagonal")
+    m2.add_argument("--register", action="store_true", help="rigid registration of the mesh first")
+    m2.add_argument(
+        "--unit-factor", type=_positive, help="factor from mesh units to mm (default 1)"
+    )
+    m2.add_argument("--out", required=True, help="output (job) directory")
+    m2.add_argument("--worker", action="store_true", help="run in a worker process")
+    m2.add_argument("--timeout-s", type=_positive, help="wall-time budget (needs --worker)")
+    m2.add_argument(
+        "--memory-budget-mb", type=_positive, help="working-set budget (needs --worker)"
+    )
+    m2.add_argument("--grace-s", type=_positive, default=5.0, help="grace after cancel")
 
     check = sub.add_parser("check-nodes", help="validate a nodal file against a reference CAD")
     check.add_argument("--reference", required=True, help="reference STEP file")
@@ -259,6 +278,29 @@ def _run_morph(args: argparse.Namespace) -> int:
     return _EXIT[result.status]
 
 
+def _run_mode2(args: argparse.Namespace) -> int:
+    if not args.worker and (args.timeout_s or args.memory_budget_mb):
+        raise ConfigError("--timeout-s and --memory-budget-mb need --worker")
+    extra: dict = {}
+    if args.worker:
+        extra["execution"] = Execution(
+            mode="worker", timeout_s=args.timeout_s, memory_budget_mb=args.memory_budget_mb,
+            grace_s=args.grace_s,
+        )  # fmt: skip
+        extra["progress"] = _StderrProgress()
+    result = morph_to_mesh(
+        args.reference,
+        args.mesh,
+        tolerance=_tolerance(args),
+        register=args.register,
+        options={"unit_factor": args.unit_factor} if args.unit_factor else None,
+        output_dir=args.out,
+        **extra,
+    )
+    _print_result(result)
+    return _EXIT[result.status]
+
+
 def _run_check(args: argparse.Namespace) -> int:
     report = check_nodal_file(args.reference, args.nodes, unit_factor=args.unit_factor)
     print(report.summary())
@@ -280,7 +322,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
     try:
         with _console_logging(args.verbose):
-            return _run_morph(args) if args.command == "morph" else _run_check(args)
+            run = {"morph": _run_morph, "mode2": _run_mode2}.get(args.command, _run_check)
+            return run(args)
     except ConfigError as exc:
         print(f"reshape: error: {exc}", file=sys.stderr)
         return EXIT_USAGE

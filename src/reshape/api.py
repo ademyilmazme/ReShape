@@ -27,6 +27,7 @@ from .pipeline import (
     Status,
     check_nodes,
     run_in_worker,
+    run_mode2,
     run_mode3,
 )
 
@@ -42,6 +43,7 @@ __all__ = [
     "Verdict",
     "check_nodal_file",
     "morph_cad",
+    "morph_to_mesh",
 ]
 
 
@@ -129,6 +131,50 @@ def morph_cad(
         **({} if progress is None else {"progress": progress}),
     )
     return run_mode3(job, ctx)
+
+
+def morph_to_mesh(
+    reference: str | os.PathLike[str],
+    mesh_file: str | os.PathLike[str],
+    *,
+    tolerance: ToleranceSpec | str,
+    register: bool = False,
+    options: Mode3Options | Mapping[str, Any] | None = None,
+    output_dir: str | os.PathLike[str] | None = None,
+    cancel: CancelToken | None = None,
+    progress: ProgressSink | None = None,
+    execution: Execution | None = None,
+) -> RunResult:
+    """Mode 2: morph the reference CAD onto a deformed triangle mesh (STL).
+
+    The displacement is estimated from the mesh (closest point: the normal part is observed, the
+    tangential part is not), then the Mode 3 morph runs on it. The accuracy claim is the shape:
+    the two-sided distance between the result and the mesh. ``register`` first aligns the mesh
+    rigidly with the reference (point-to-plane ICP); the result stays in the reference frame.
+    Other arguments as ``morph_cad``.
+    """
+    opts = _options(options, "forward", "unspecified")
+    job = Job(
+        reference=_path(reference, "reference"),
+        nodal_file=None,
+        tolerance=_tolerance(tolerance),
+        options=opts,
+        output_dir=None if output_dir is None else _path(output_dir, "output_dir"),
+        mesh_file=_path(mesh_file, "mesh_file"),
+        register=register,
+    )
+    if execution is not None and execution.mode == "worker":
+        if job.output_dir is None:
+            job = replace(job, output_dir=Path(tempfile.mkdtemp(prefix="reshape_job_")))
+        return run_in_worker(job, execution, progress=progress, cancel=cancel)
+    ctx = RunContext(
+        config=opts,
+        cancel=cancel or CancelToken(),
+        diagnostics=DiagnosticsSink(),
+        seed=opts.seed,
+        **({} if progress is None else {"progress": progress}),
+    )
+    return run_mode2(job, ctx)
 
 
 def check_nodal_file(

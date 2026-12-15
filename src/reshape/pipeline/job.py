@@ -54,22 +54,37 @@ class JobLayout:
 
 @dataclass(frozen=True, slots=True)
 class Job:
-    """A Mode 3 job: reference STEP, nodal file, accuracy target, options, output directory.
+    """A job: reference STEP, nodal file (Mode 3) or deformed mesh (``mesh_file``, Mode 2),
+    accuracy target, options, output directory.
 
     With ``output_dir=None`` nothing is written; the result still carries the report.
+    ``register`` (Mode 2): rigid registration of the mesh onto the reference first.
     """
 
     reference: Path
-    nodal_file: Path
+    nodal_file: Path | None
     tolerance: ToleranceSpec
     options: Mode3Options
     output_dir: Path | None = None
+    mesh_file: Path | None = None
+    register: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "reference", Path(self.reference))
-        object.__setattr__(self, "nodal_file", Path(self.nodal_file))
+        if (self.nodal_file is None) == (self.mesh_file is None):
+            raise ValueError(
+                "a job needs exactly one of nodal_file (Mode 3) and mesh_file (Mode 2)"
+            )
+        if self.nodal_file is not None:
+            object.__setattr__(self, "nodal_file", Path(self.nodal_file))
+        if self.mesh_file is not None:
+            object.__setattr__(self, "mesh_file", Path(self.mesh_file))
         if self.output_dir is not None:
             object.__setattr__(self, "output_dir", Path(self.output_dir))
+
+    @property
+    def mode(self) -> str:
+        return "mode2" if self.mesh_file is not None else "mode3"
 
     def layout(self) -> JobLayout | None:
         return None if self.output_dir is None else JobLayout(self.output_dir)

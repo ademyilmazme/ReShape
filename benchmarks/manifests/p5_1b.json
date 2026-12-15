@@ -1,0 +1,1043 @@
+{
+ "created_utc": "2026-12-15T17:47:35Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "increment": "p5_1b",
+ "part": "p5_1",
+ "tag": "p5_1b",
+ "only": [
+  "166",
+  "275",
+  "345",
+  "417",
+  "459",
+  "560",
+  "576"
+ ],
+ "tier": "standard",
+ "code": {
+  "git_head": {
+   "ref": "refs/heads/Development",
+   "commit": "987da7df503b13720a8efe3fa74bfe602733ee2c"
+  },
+  "src_tree_sha256": "b10834b4605c3a0d0a201eef8693c195af2699ddeb056b8fa863d09522d1533c"
+ },
+ "timeout_s": 600.0,
+ "max_workers": 2,
+ "deciding_criterion_rule": "first of: timeout, crash, floor (tier not resolvable), S1..S6 not pass, accuracy at the tier not pass; none = success",
+ "failure_causes": {
+  "S1": 1,
+  "S4": 4,
+  "S6": 1,
+  "accuracy": 1
+ },
+ "s4_verdicts": {
+  "clear": 2,
+  "inconclusive": 5
+ },
+ "n_cases": 7,
+ "n_run_success": 0,
+ "s4_seconds_max": 106.71051650005393,
+ "strict_validation_peak_mib_max": 1105.99609375,
+ "rows_file": "data/benchmarks/experiments/phase5/p5_1b.jsonl",
+ "selection": null,
+ "cases": [
+  {
+   "case_id": "simjeb_459__ver",
+   "model": "459",
+   "faces": 118,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "S6",
+   "failing_criteria": [
+    "S6"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "accuracy_tier": null,
+   "s4_verdict": "clear",
+   "s4_semantics": "relative",
+   "s4_basis_counts": {
+    "exact": 6118,
+    "kernel_distance": 381,
+    "estimated": 452,
+    "fallback": 69,
+    "excluded_reference_contacts": 1
+   },
+   "s4_seconds": 29.49640519998502,
+   "s4_seconds_split": {
+    "reference_setup": 1.9246792999329045,
+    "setup": 0.00485090003348887,
+    "samples_lipschitz_hulls": 2.280924499966204,
+    "non_adjacent_boxes": 0.03440090001095086,
+    "kernel_distances_and_carried": 17.301721600000747,
+    "adjacent_and_faces": 4.970505899982527,
+    "fallback": 4.3518946000840515
+   },
+   "s4_n_reference_contacts": 1,
+   "s4_reference_contacts": [
+    {
+     "pair": [
+      "ref:F9",
+      "ref:F14"
+     ],
+     "faces": [
+      9,
+      14
+     ],
+     "adjacent": true,
+     "d_ref_mm": 5.6205452045607964e-15,
+     "how": "point of one face on the other"
+    }
+   ],
+   "s4_fallback": {
+    "verdict": "clear",
+    "level": 0,
+    "seconds": 4.351009999983944,
+    "n_faces_checked": 5,
+    "n_pairs_checked": 64,
+    "n_points": 19970,
+    "reasons": []
+   },
+   "s4_reasons": [],
+   "s4_witnesses": [],
+   "s4_adjacent": {
+    "total": 336,
+    "clear": 288,
+    "undecided": 47,
+    "reasons": {
+     "far samples": 21,
+     "wedge factor": 25,
+     "effective wedge": 2
+    },
+    "contact_band_max_mm": 2.4641956057125394
+   },
+   "s4_faces": {
+    "total": 118,
+    "clear": 113,
+    "undecided": 5,
+    "reasons": {
+     "Lipschitz estimate 1.06 >= 0.5": 1,
+     "Lipschitz estimate 0.523 >= 0.5": 1,
+     "Lipschitz estimate 0.529 >= 0.5": 1,
+     "Lipschitz estimate 0.546 >= 0.5": 1,
+     "Lipschitz estimate 0.542 >= 0.5": 1
+    }
+   },
+   "s4_non_adjacent": {
+    "box_result": 6114,
+    "box_motion_exact": 4,
+    "box_motion_estimated": 0,
+    "kernel_distance_motion_exact": 381,
+    "kernel_distance_motion_estimated": 6,
+    "reference_contacts": 0,
+    "undecided": 17,
+    "kernel_budget_skipped": 0,
+    "kernel_skipped_cannot_decide": 0,
+    "rigid_fit_used": 4,
+    "sample_gap_motion_estimated": 45,
+    "kernel_distance_seconds": 16.94741690112278,
+    "mapped_samples_estimated": 0
+   },
+   "s4_delta_max_mm": 4.070432660898319,
+   "s4_lipschitz_max": 6.695304646509468,
+   "s4_roundtrip_verdict": null,
+   "s4_roundtrip_seconds": null,
+   "s4_roundtrip_basis_counts": null,
+   "strict_validation_s": 36.843139,
+   "strict_validation_peak_mib": 416.6484375,
+   "export_s": null,
+   "wall_s": 109.25986260001082,
+   "peak_mib": 416.6484375,
+   "s6_excess_max_mm": 0.1262561491774177
+  },
+  {
+   "case_id": "simjeb_417__ver",
+   "model": "417",
+   "faces": 138,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "S4",
+   "failing_criteria": [
+    "S4",
+    "S6"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "accuracy_tier": null,
+   "s4_verdict": "inconclusive",
+   "s4_semantics": "relative",
+   "s4_basis_counts": {
+    "exact": 8684,
+    "kernel_distance": 141,
+    "estimated": 713,
+    "fallback": 53,
+    "excluded_reference_contacts": 0
+   },
+   "s4_seconds": 68.81587469996884,
+   "s4_seconds_split": {
+    "reference_setup": 3.16207319998648,
+    "setup": 0.006035800091922283,
+    "samples_lipschitz_hulls": 3.3607976000057533,
+    "non_adjacent_boxes": 0.05213359999470413,
+    "kernel_distances_and_carried": 20.377462999895215,
+    "adjacent_and_faces": 10.802614500047639,
+    "fallback": 33.056750699994154
+   },
+   "s4_n_reference_contacts": 0,
+   "s4_reference_contacts": [],
+   "s4_fallback": {
+    "verdict": "inconclusive",
+    "level": 2,
+    "seconds": 33.054519600002095,
+    "n_faces_checked": 3,
+    "n_pairs_checked": 50,
+    "n_points": 406311,
+    "reasons": [
+     {
+      "face": 17,
+      "how": "normals change by 179 deg between samples",
+      "margin": 0.15190812592150826
+     },
+     {
+      "face": 34,
+      "how": "far sample pairs closer than twice the cover radius",
+      "margin": -0.37917688484476153
+     },
+     {
+      "face": 117,
+      "how": "far sample pairs closer than twice the cover radius",
+      "margin": -0.5393498315830259
+     },
+     {
+      "pair": [
+       1,
+       2
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.6037002693063404
+     },
+     {
+      "pair": [
+       5,
+       14
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.12823448748851116
+     },
+     {
+      "pair": [
+       14,
+       16
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.027739867784474934
+     },
+     {
+      "pair": [
+       21,
+       59
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.2932450557846544
+     },
+     {
+      "pair": [
+       24,
+       60
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.3343758027134422
+     }
+    ]
+   },
+   "s4_reasons": [
+    {
+     "face": 17,
+     "how": "normals change by 179 deg between samples",
+     "margin": 0.15190812592150826
+    },
+    {
+     "face": 34,
+     "how": "far sample pairs closer than twice the cover radius",
+     "margin": -0.37917688484476153
+    },
+    {
+     "face": 117,
+     "how": "far sample pairs closer than twice the cover radius",
+     "margin": -0.5393498315830259
+    },
+    {
+     "pair": [
+      1,
+      2
+     ],
+     "notes": [
+      "far samples closer than the clear margin",
+      "far samples closer than the clear margin"
+     ],
+     "margin": 0.6037002693063404
+    },
+    {
+     "pair": [
+      5,
+      14
+     ],
+     "notes": [
+      "far samples closer than the clear margin",
+      "far samples closer than the clear margin"
+     ],
+     "margin": 0.12823448748851116
+    },
+    {
+     "pair": [
+      14,
+      16
+     ],
+     "notes": [
+      "far samples closer than the clear margin",
+      "far samples closer than the clear margin"
+     ],
+     "margin": 0.027739867784474934
+    },
+    {
+     "pair": [
+      21,
+      59
+     ],
+     "notes": [
+      "far samples closer than the clear margin",
+      "far samples closer than the clear margin"
+     ],
+     "margin": 0.2932450557846544
+    },
+    {
+     "pair": [
+      24,
+      60
+     ],
+     "notes": [
+      "far samples closer than the clear margin",
+      "far samples closer than the clear margin"
+     ],
+     "margin": 0.3343758027134422
+    }
+   ],
+   "s4_witnesses": [],
+   "s4_adjacent": {
+    "total": 426,
+    "clear": 382,
+    "undecided": 44,
+    "reasons": {
+     "far samples": 12,
+     "wedge factor": 17,
+     "wedge contact": 6,
+     "effective wedge": 9
+    },
+    "contact_band_max_mm": 6.235213364039663
+   },
+   "s4_faces": {
+    "total": 138,
+    "clear": 135,
+    "undecided": 3,
+    "reasons": {
+     "Lipschitz estimate 175 >= 0.5": 1,
+     "carried far sample pairs closer than 2 c": 2
+    }
+   },
+   "s4_non_adjacent": {
+    "box_result": 8684,
+    "box_motion_exact": 0,
+    "box_motion_estimated": 11,
+    "kernel_distance_motion_exact": 141,
+    "kernel_distance_motion_estimated": 53,
+    "reference_contacts": 0,
+    "undecided": 6,
+    "kernel_budget_skipped": 0,
+    "kernel_skipped_cannot_decide": 0,
+    "rigid_fit_used": 0,
+    "sample_gap_motion_estimated": 132,
+    "kernel_distance_seconds": 19.906857999390922,
+    "mapped_samples_estimated": 0
+   },
+   "s4_delta_max_mm": 3.979184075614866,
+   "s4_lipschitz_max": 21.15997111802164,
+   "s4_roundtrip_verdict": null,
+   "s4_roundtrip_seconds": null,
+   "s4_roundtrip_basis_counts": null,
+   "strict_validation_s": 72.26917,
+   "strict_validation_peak_mib": 421.69140625,
+   "export_s": null,
+   "wall_s": 150.71711970004253,
+   "peak_mib": 421.69140625,
+   "s6_excess_max_mm": 0.10355925062905083
+  },
+  {
+   "case_id": "simjeb_576__ver",
+   "model": "576",
+   "faces": 219,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "accuracy",
+   "failing_criteria": [
+    "accuracy"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass"
+   },
+   "accuracy_tier": "fail",
+   "s4_verdict": "clear",
+   "s4_semantics": "relative",
+   "s4_basis_counts": {
+    "exact": 22548,
+    "kernel_distance": 446,
+    "estimated": 1040,
+    "fallback": 56,
+    "excluded_reference_contacts": 0
+   },
+   "s4_seconds": 31.652870499994606,
+   "s4_seconds_split": {
+    "reference_setup": 4.7744364000391215,
+    "setup": 0.012540499912574887,
+    "samples_lipschitz_hulls": 5.611313400091603,
+    "non_adjacent_boxes": 0.07664759992621839,
+    "kernel_distances_and_carried": 15.198978999978863,
+    "adjacent_and_faces": 6.365456200088374,
+    "fallback": 3.104869799921289
+   },
+   "s4_n_reference_contacts": 0,
+   "s4_reference_contacts": [],
+   "s4_fallback": {
+    "verdict": "clear",
+    "level": 0,
+    "seconds": 3.1018465000670403,
+    "n_faces_checked": 6,
+    "n_pairs_checked": 50,
+    "n_points": 26858,
+    "reasons": []
+   },
+   "s4_reasons": [],
+   "s4_witnesses": [],
+   "s4_adjacent": {
+    "total": 749,
+    "clear": 713,
+    "undecided": 36,
+    "reasons": {
+     "far samples": 3,
+     "wedge factor": 26,
+     "effective wedge": 4,
+     "wedge contact": 3
+    },
+    "contact_band_max_mm": 1.5505203394573837
+   },
+   "s4_faces": {
+    "total": 219,
+    "clear": 213,
+    "undecided": 6,
+    "reasons": {
+     "Lipschitz estimate 0.617 >= 0.5": 1,
+     "Lipschitz estimate 0.604 >= 0.5": 1,
+     "Lipschitz estimate 0.624 >= 0.5": 1,
+     "Lipschitz estimate 0.578 >= 0.5": 1,
+     "Lipschitz estimate 0.562 >= 0.5": 1,
+     "Lipschitz estimate 0.821 >= 0.5": 1
+    }
+   },
+   "s4_non_adjacent": {
+    "box_result": 22548,
+    "box_motion_exact": 0,
+    "box_motion_estimated": 0,
+    "kernel_distance_motion_exact": 446,
+    "kernel_distance_motion_estimated": 28,
+    "reference_contacts": 0,
+    "undecided": 14,
+    "kernel_budget_skipped": 0,
+    "kernel_skipped_cannot_decide": 0,
+    "rigid_fit_used": 0,
+    "sample_gap_motion_estimated": 86,
+    "kernel_distance_seconds": 14.075638001435436,
+    "mapped_samples_estimated": 0
+   },
+   "s4_delta_max_mm": 3.574035674034165,
+   "s4_lipschitz_max": 0.5671651082848848,
+   "s4_roundtrip_verdict": "clear",
+   "s4_roundtrip_seconds": 7.0012960999738425,
+   "s4_roundtrip_basis_counts": {
+    "exact": 22548,
+    "kernel_distance": 0,
+    "estimated": 1472,
+    "fallback": 70,
+    "excluded_reference_contacts": 0
+   },
+   "strict_validation_s": 37.777057,
+   "strict_validation_peak_mib": 544.98828125,
+   "export_s": 27.375727,
+   "wall_s": 190.46542450005654,
+   "peak_mib": 544.98828125,
+   "s6_excess_max_mm": 0.010837159328536313
+  },
+  {
+   "case_id": "simjeb_166__ver",
+   "model": "166",
+   "faces": 252,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "S4",
+   "failing_criteria": [
+    "S4",
+    "S6"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "accuracy_tier": null,
+   "s4_verdict": "inconclusive",
+   "s4_semantics": "relative",
+   "s4_basis_counts": {
+    "exact": 29196,
+    "kernel_distance": 251,
+    "estimated": 668,
+    "fallback": 1763,
+    "excluded_reference_contacts": 0
+   },
+   "s4_seconds": 90.17460050003137,
+   "s4_seconds_split": {
+    "reference_setup": 6.594753500074148,
+    "setup": 0.008046400034800172,
+    "samples_lipschitz_hulls": 7.243594900006428,
+    "non_adjacent_boxes": 1.7477126000449061,
+    "kernel_distances_and_carried": 12.359981299960054,
+    "adjacent_and_faces": 19.237225800054148,
+    "fallback": 47.61438129993621
+   },
+   "s4_n_reference_contacts": 0,
+   "s4_reference_contacts": [],
+   "s4_fallback": {
+    "verdict": "inconclusive",
+    "level": 0,
+    "seconds": 47.61297480005305,
+    "n_faces_checked": 44,
+    "n_pairs_checked": 1719,
+    "n_points": null,
+    "reasons": [
+     {
+      "how": "time cap 47 s reached"
+     }
+    ]
+   },
+   "s4_reasons": [
+    {
+     "how": "time cap 47 s reached"
+    }
+   ],
+   "s4_witnesses": [],
+   "s4_adjacent": {
+    "total": 880,
+    "clear": 447,
+    "undecided": 433,
+    "reasons": {
+     "wedge contact": 226,
+     "wedge factor": 84,
+     "far samples": 118,
+     "effective wedge": 5
+    },
+    "contact_band_max_mm": 4.181976480091925
+   },
+   "s4_faces": {
+    "total": 252,
+    "clear": 208,
+    "undecided": 44,
+    "reasons": {
+     "Lipschitz estimate 0.931 >= 0.5": 1,
+     "Lipschitz estimate 2.26 >= 0.5": 1,
+     "Lipschitz estimate 6.29 >= 0.5": 1,
+     "Lipschitz estimate 1.09 >= 0.5": 2,
+     "Lipschitz estimate 2.54 >= 0.5": 1,
+     "Lipschitz estimate 0.524 >= 0.5": 1,
+     "Lipschitz estimate 3.8 >= 0.5": 1,
+     "Lipschitz estimate 23.7 >= 0.5": 1,
+     "Lipschitz estimate 75.7 >= 0.5": 1,
+     "Lipschitz estimate 5.02 >= 0.5": 1,
+     "Lipschitz estimate 8.23 >= 0.5": 1,
+     "Lipschitz estimate 2.13 >= 0.5": 1,
+     "Lipschitz estimate 26.2 >= 0.5": 1,
+     "Lipschitz estimate 941 >= 0.5": 1,
+     "Lipschitz estimate 1.42 >= 0.5": 1,
+     "Lipschitz estimate 2.64 >= 0.5": 1,
+     "Lipschitz estimate 0.783 >= 0.5": 1,
+     "Lipschitz estimate 1.9 >= 0.5": 1,
+     "Lipschitz estimate 0.744 >= 0.5": 1,
+     "Lipschitz estimate 727 >= 0.5": 1,
+     "Lipschitz estimate 223 >= 0.5": 1,
+     "Lipschitz estimate 13.1 >= 0.5": 1,
+     "Lipschitz estimate 27.7 >= 0.5": 1,
+     "Lipschitz estimate 53 >= 0.5": 1,
+     "Lipschitz estimate 1.16 >= 0.5": 1,
+     "Lipschitz estimate 0.847 >= 0.5": 1,
+     "Lipschitz estimate 2.72 >= 0.5": 1,
+     "Lipschitz estimate 3.69 >= 0.5": 1,
+     "Lipschitz estimate 7.71 >= 0.5": 1,
+     "Lipschitz estimate 7.68 >= 0.5": 1,
+     "Lipschitz estimate 38.6 >= 0.5": 1,
+     "Lipschitz estimate 2.51 >= 0.5": 1,
+     "Lipschitz estimate 7.24 >= 0.5": 1,
+     "Lipschitz estimate 0.941 >= 0.5": 1,
+     "Lipschitz estimate 30.8 >= 0.5": 1,
+     "Lipschitz estimate 12.3 >= 0.5": 1,
+     "Lipschitz estimate 3.21 >= 0.5": 1,
+     "Lipschitz estimate 15.2 >= 0.5": 1,
+     "Lipschitz estimate 67.6 >= 0.5": 1,
+     "Lipschitz estimate 50.4 >= 0.5": 1,
+     "Lipschitz estimate 20.6 >= 0.5": 1,
+     "Lipschitz estimate 3.14 >= 0.5": 1,
+     "Lipschitz estimate 0.504 >= 0.5": 1
+    }
+   },
+   "s4_non_adjacent": {
+    "box_result": 29190,
+    "box_motion_exact": 6,
+    "box_motion_estimated": 0,
+    "kernel_distance_motion_exact": 251,
+    "kernel_distance_motion_estimated": 0,
+    "reference_contacts": 0,
+    "undecided": 1286,
+    "kernel_budget_skipped": 0,
+    "kernel_skipped_cannot_decide": 1127,
+    "rigid_fit_used": 6,
+    "sample_gap_motion_estimated": 0,
+    "kernel_distance_seconds": 10.00214279955253,
+    "mapped_samples_estimated": 13
+   },
+   "s4_delta_max_mm": 15467.642247386606,
+   "s4_lipschitz_max": 4124.946326881744,
+   "s4_roundtrip_verdict": null,
+   "s4_roundtrip_seconds": null,
+   "s4_roundtrip_basis_counts": null,
+   "strict_validation_s": 98.262704,
+   "strict_validation_peak_mib": 758.15625,
+   "export_s": null,
+   "wall_s": 216.5119351000758,
+   "peak_mib": 758.15625,
+   "s6_excess_max_mm": 4.972453637355869
+  },
+  {
+   "case_id": "simjeb_275__ver",
+   "model": "275",
+   "faces": 381,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "S1",
+   "failing_criteria": [
+    "S1",
+    "S4",
+    "S6"
+   ],
+   "verdicts": {
+    "S1": "fail",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "accuracy_tier": null,
+   "s4_verdict": "inconclusive",
+   "s4_semantics": "relative",
+   "s4_basis_counts": {
+    "exact": 69137,
+    "kernel_distance": 839,
+    "estimated": 2200,
+    "fallback": 595,
+    "excluded_reference_contacts": 0
+   },
+   "s4_seconds": 91.00896370003466,
+   "s4_seconds_split": {
+    "reference_setup": 6.4867155000101775,
+    "setup": 0.009873699978925288,
+    "samples_lipschitz_hulls": 6.042510200059041,
+    "non_adjacent_boxes": 0.05671449995134026,
+    "kernel_distances_and_carried": 31.546456700074486,
+    "adjacent_and_faces": 22.973134099971503,
+    "fallback": 27.52099560003262
+   },
+   "s4_n_reference_contacts": 0,
+   "s4_reference_contacts": [],
+   "s4_fallback": {
+    "verdict": "inconclusive",
+    "level": 0,
+    "seconds": 27.515839500003494,
+    "n_faces_checked": 15,
+    "n_pairs_checked": 580,
+    "n_points": null,
+    "reasons": [
+     {
+      "how": "time cap 27 s reached"
+     }
+    ]
+   },
+   "s4_reasons": [
+    {
+     "how": "time cap 27 s reached"
+    }
+   ],
+   "s4_witnesses": [],
+   "s4_adjacent": {
+    "total": 1302,
+    "clear": 1128,
+    "undecided": 174,
+    "reasons": {
+     "effective wedge": 48,
+     "wedge factor": 108,
+     "wedge contact": 6,
+     "far samples": 12
+    },
+    "contact_band_max_mm": 7.612088938183743
+   },
+   "s4_faces": {
+    "total": 381,
+    "clear": 366,
+    "undecided": 15,
+    "reasons": {
+     "Lipschitz estimate 2.11 >= 0.5": 1,
+     "Lipschitz estimate 1.05 >= 0.5": 1,
+     "Lipschitz estimate 1.02 >= 0.5": 1,
+     "Lipschitz estimate 0.798 >= 0.5": 1,
+     "Lipschitz estimate 8.3 >= 0.5": 1,
+     "Lipschitz estimate 0.954 >= 0.5": 1,
+     "Lipschitz estimate 0.608 >= 0.5": 1,
+     "Lipschitz estimate 4.86 >= 0.5": 1,
+     "Lipschitz estimate 5.29 >= 0.5": 1,
+     "Lipschitz estimate 3.46 >= 0.5": 1,
+     "Lipschitz estimate 1.65 >= 0.5": 1,
+     "Lipschitz estimate 2.45 >= 0.5": 1,
+     "Lipschitz estimate 1.56 >= 0.5": 1,
+     "Lipschitz estimate 2.27 >= 0.5": 1,
+     "Lipschitz estimate 2.41 >= 0.5": 1
+    }
+   },
+   "s4_non_adjacent": {
+    "box_result": 69130,
+    "box_motion_exact": 7,
+    "box_motion_estimated": 0,
+    "kernel_distance_motion_exact": 839,
+    "kernel_distance_motion_estimated": 0,
+    "reference_contacts": 0,
+    "undecided": 406,
+    "kernel_budget_skipped": 1112,
+    "kernel_skipped_cannot_decide": 0,
+    "rigid_fit_used": 7,
+    "sample_gap_motion_estimated": 0,
+    "kernel_distance_seconds": 30.21593910071533,
+    "mapped_samples_estimated": 706
+   },
+   "s4_delta_max_mm": 1.2047049541864456,
+   "s4_lipschitz_max": 5.5304677450996715,
+   "s4_roundtrip_verdict": null,
+   "s4_roundtrip_seconds": null,
+   "s4_roundtrip_basis_counts": null,
+   "strict_validation_s": 103.8438,
+   "strict_validation_peak_mib": 1066.87109375,
+   "export_s": null,
+   "wall_s": 321.4970866999356,
+   "peak_mib": 1066.87109375,
+   "s6_excess_max_mm": 0.07898522640101384
+  },
+  {
+   "case_id": "simjeb_345__ver",
+   "model": "345",
+   "faces": 419,
+   "status": "ok",
+   "run_status": "inconclusive",
+   "deciding_criterion": "S4",
+   "failing_criteria": [
+    "S4"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "pass"
+   },
+   "accuracy_tier": "pass",
+   "s4_verdict": "inconclusive",
+   "s4_semantics": "relative",
+   "s4_basis_counts": {
+    "exact": 85384,
+    "kernel_distance": 490,
+    "estimated": 1777,
+    "fallback": 339,
+    "excluded_reference_contacts": 0
+   },
+   "s4_seconds": 90.05174599995371,
+   "s4_seconds_split": {
+    "reference_setup": 4.281307599856518,
+    "setup": 0.020890000043436885,
+    "samples_lipschitz_hulls": 5.032568000024185,
+    "non_adjacent_boxes": 0.06802279991097748,
+    "kernel_distances_and_carried": 14.650979700032622,
+    "adjacent_and_faces": 11.233864399953745,
+    "fallback": 57.21237459999975
+   },
+   "s4_n_reference_contacts": 0,
+   "s4_reference_contacts": [],
+   "s4_fallback": {
+    "verdict": "inconclusive",
+    "level": 2,
+    "seconds": 57.20529489999171,
+    "n_faces_checked": 37,
+    "n_pairs_checked": 302,
+    "n_points": null,
+    "reasons": [
+     {
+      "how": "time cap 57 s reached"
+     }
+    ]
+   },
+   "s4_reasons": [
+    {
+     "how": "time cap 57 s reached"
+    }
+   ],
+   "s4_witnesses": [],
+   "s4_adjacent": {
+    "total": 1361,
+    "clear": 1100,
+    "undecided": 261,
+    "reasons": {
+     "effective wedge": 15,
+     "wedge contact": 5,
+     "far samples": 18,
+     "wedge factor": 223
+    },
+    "contact_band_max_mm": 1.6979731524738526
+   },
+   "s4_faces": {
+    "total": 419,
+    "clear": 382,
+    "undecided": 37,
+    "reasons": {
+     "Lipschitz estimate 3.61 >= 0.5": 1,
+     "Lipschitz estimate 3.9 >= 0.5": 1,
+     "Lipschitz estimate 3.43 >= 0.5": 1,
+     "Lipschitz estimate 1.65 >= 0.5": 1,
+     "Lipschitz estimate 3.42 >= 0.5": 1,
+     "Lipschitz estimate 4.06 >= 0.5": 1,
+     "Lipschitz estimate 2.06 >= 0.5": 1,
+     "Lipschitz estimate 2.66 >= 0.5": 1,
+     "Lipschitz estimate 2.59 >= 0.5": 1,
+     "Lipschitz estimate 1.83 >= 0.5": 1,
+     "Lipschitz estimate 3.14 >= 0.5": 1,
+     "Lipschitz estimate 1.93 >= 0.5": 1,
+     "Lipschitz estimate 4 >= 0.5": 1,
+     "Lipschitz estimate 2.38 >= 0.5": 1,
+     "Lipschitz estimate 1.27 >= 0.5": 1,
+     "Lipschitz estimate 0.734 >= 0.5": 1,
+     "Lipschitz estimate 0.678 >= 0.5": 1,
+     "Lipschitz estimate 3.26 >= 0.5": 1,
+     "Lipschitz estimate 2.03 >= 0.5": 1,
+     "Lipschitz estimate 2.21 >= 0.5": 1,
+     "Lipschitz estimate 1.86 >= 0.5": 1,
+     "Lipschitz estimate 2.24 >= 0.5": 2,
+     "Lipschitz estimate 2.71 >= 0.5": 1,
+     "Lipschitz estimate 0.686 >= 0.5": 1,
+     "Lipschitz estimate 1.78 >= 0.5": 1,
+     "Lipschitz estimate 0.896 >= 0.5": 1,
+     "Lipschitz estimate 1.05 >= 0.5": 1,
+     "Lipschitz estimate 2.74 >= 0.5": 1,
+     "Lipschitz estimate 1.31 >= 0.5": 1,
+     "Lipschitz estimate 1.89 >= 0.5": 1,
+     "Lipschitz estimate 1.71 >= 0.5": 1,
+     "Lipschitz estimate 13 >= 0.5": 1,
+     "Lipschitz estimate 0.899 >= 0.5": 1,
+     "Lipschitz estimate 0.729 >= 0.5": 1,
+     "Lipschitz estimate 1.13 >= 0.5": 1,
+     "Lipschitz estimate 1.21 >= 0.5": 1
+    }
+   },
+   "s4_non_adjacent": {
+    "box_result": 85367,
+    "box_motion_exact": 17,
+    "box_motion_estimated": 3,
+    "kernel_distance_motion_exact": 490,
+    "kernel_distance_motion_estimated": 68,
+    "reference_contacts": 0,
+    "undecided": 41,
+    "kernel_budget_skipped": 0,
+    "kernel_skipped_cannot_decide": 0,
+    "rigid_fit_used": 17,
+    "sample_gap_motion_estimated": 224,
+    "kernel_distance_seconds": 14.012613499420695,
+    "mapped_samples_estimated": 0
+   },
+   "s4_delta_max_mm": 1.8157896884801907,
+   "s4_lipschitz_max": 18.54679712599201,
+   "s4_roundtrip_verdict": "inconclusive",
+   "s4_roundtrip_seconds": 64.53195630002301,
+   "s4_roundtrip_basis_counts": {
+    "exact": 85367,
+    "kernel_distance": 0,
+    "estimated": 2273,
+    "fallback": 350,
+    "excluded_reference_contacts": 0
+   },
+   "strict_validation_s": 103.38324,
+   "strict_validation_peak_mib": 889.2265625,
+   "export_s": 151.543833,
+   "wall_s": 449.5692866999889,
+   "peak_mib": 889.2265625,
+   "s6_excess_max_mm": 0.012190970028483768
+  },
+  {
+   "case_id": "simjeb_560__ver",
+   "model": "560",
+   "faces": 830,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "S4",
+   "failing_criteria": [
+    "S4",
+    "S6"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "accuracy_tier": null,
+   "s4_verdict": "inconclusive",
+   "s4_semantics": "relative",
+   "s4_basis_counts": {
+    "exact": 321669,
+    "kernel_distance": 300,
+    "estimated": 20897,
+    "fallback": 1999,
+    "excluded_reference_contacts": 0
+   },
+   "s4_seconds": 106.71051650005393,
+   "s4_seconds_split": {
+    "reference_setup": 11.579484400106594,
+    "setup": 0.06118259998038411,
+    "samples_lipschitz_hulls": 12.135323400027119,
+    "non_adjacent_boxes": 0.19378500001039356,
+    "kernel_distances_and_carried": 31.44454279995989,
+    "adjacent_and_faces": 38.963407700066455,
+    "fallback": 16.67786429997068
+   },
+   "s4_n_reference_contacts": 0,
+   "s4_reference_contacts": [],
+   "s4_fallback": {
+    "verdict": "inconclusive",
+    "level": 0,
+    "seconds": 16.658535299939103,
+    "n_faces_checked": 0,
+    "n_pairs_checked": 1999,
+    "n_points": null,
+    "reasons": [
+     {
+      "how": "time cap 15 s reached"
+     }
+    ]
+   },
+   "s4_reasons": [
+    {
+     "how": "time cap 15 s reached"
+    }
+   ],
+   "s4_witnesses": [],
+   "s4_adjacent": {
+    "total": 2612,
+    "clear": 2373,
+    "undecided": 239,
+    "reasons": {
+     "wedge contact": 140,
+     "wedge factor": 36,
+     "effective wedge": 40,
+     "far samples": 23
+    },
+    "contact_band_max_mm": 1.4318343675583953
+   },
+   "s4_faces": {
+    "total": 830,
+    "clear": 830,
+    "undecided": 0,
+    "reasons": {}
+   },
+   "s4_non_adjacent": {
+    "box_result": 321666,
+    "box_motion_exact": 3,
+    "box_motion_estimated": 0,
+    "kernel_distance_motion_exact": 300,
+    "kernel_distance_motion_estimated": 99,
+    "reference_contacts": 0,
+    "undecided": 1760,
+    "kernel_budget_skipped": 18956,
+    "kernel_skipped_cannot_decide": 0,
+    "rigid_fit_used": 3,
+    "sample_gap_motion_estimated": 386,
+    "kernel_distance_seconds": 30.012558999238536,
+    "mapped_samples_estimated": 17209
+   },
+   "s4_delta_max_mm": 2.0389987149178865,
+   "s4_lipschitz_max": 0.20618105066835682,
+   "s4_roundtrip_verdict": null,
+   "s4_roundtrip_seconds": null,
+   "s4_roundtrip_basis_counts": null,
+   "strict_validation_s": 127.722405,
+   "strict_validation_peak_mib": 1105.99609375,
+   "export_s": null,
+   "wall_s": 401.52489220001735,
+   "peak_mib": 1105.99609375,
+   "s6_excess_max_mm": 0.8400692682059655
+  }
+ ],
+ "caveat": "Rows ran while increment P5.2 was editing src/reshape/morph and src/reshape/kernel in the same checkout: the morphs (e.g. 166 delta_max 15467 mm, S6 4.97 mm; synthetic accuracy failures of disk_001 combined and aerofoil_000 bending) reflect P5.2's in-progress code, not P5.1b. The S4 verdicts judge those morphs; src_tree_sha256 is the tree at summary time. Not a clean measurement of P5.1b."
+}

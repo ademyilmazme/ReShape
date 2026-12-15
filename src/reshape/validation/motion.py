@@ -21,7 +21,10 @@ the face (tangent-plane metric).
   the result edge tolerance) and added. The sum is classified ``estimated``.
 - **Lipschitz constants (estimated).** The largest ratio ``|dD t| / |dS t|`` over tangent
   vectors ``t`` (2x2 generalised eigenvalue), and ``sqrt(2) max(|D_u|/|S_u|, |D_v|/|S_v|)``,
-  on a grid of the patch box; never called exact.
+  on a grid of the patch box; never called exact. P5.1b: on a collapsed pole row (``S_u`` and
+  ``D_u`` numerically zero) only the other direction is measured (``_ratio_pts``).
+- **Pairwise bound (P5.1b, ``PairBound``).** ``|D_f(x) - D_g(y)| <= max_ij |dP^f_i - dP^g_j|``
+  (exact for morphed B-spline faces), also after a rigid Kabsch ``Q`` of both faces' poles.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+from scipy.spatial import ConvexHull, QhullError, cKDTree
 
 from ..geometry.bspline import Patch
 from ..geometry.primitives import AnalyticFace
@@ -50,6 +54,10 @@ class FaceMotion:
     disp_at: Callable[[int, np.ndarray], np.ndarray] | None = None  # exact D at base (u, v)
     slack: np.ndarray | None = None  # per face: how far the result face may lie from the image
     # of the base face under ``disp_at`` (kept faces: boundary motion; round trip: extra)
+    poles: tuple | None = None  # per face (nominal poles (n, 3), result poles (n, 3)) of morphed
+    # B-spline faces, else None: the pairwise relative-motion bound (P5.1b, ``pair_bound``)
+    refdev: np.ndarray | None = None  # per face: measured |nominal patch - base patch|
+    lip_pts: Callable[[int, np.ndarray], np.ndarray] | None = None  # per-sample ``lip_at``
 
     def with_extra(self, extra: np.ndarray, basis: tuple[str, ...], note: str) -> FaceMotion:
         """Motion of a shape that lies within ``extra`` of this one (STEP round trip)."""
@@ -59,7 +67,8 @@ class FaceMotion:
         d["extra"] = {"note": note, "max_mm": float(np.max(extra, initial=0.0))}
         ex = np.asarray(extra, float)
         sl = (np.zeros(len(ex)) if self.slack is None else self.slack) + ex
-        return FaceMotion(self.delta + ex, b, self.lipschitz, d, self.lip_at, self.disp_at, sl)
+        return FaceMotion(self.delta + ex, b, self.lipschitz, d, self.lip_at, self.disp_at, sl,
+                          self.poles, self.refdev, self.lip_pts)  # fmt: skip
 
 
 def _grid(patch: Patch, n: int, bounds=None, periods=(None, None)) -> tuple[np.ndarray, ...]:
@@ -81,23 +90,50 @@ def _grid(patch: Patch, n: int, bounds=None, periods=(None, None)) -> tuple[np.n
     return uu.ravel(), vv.ravel()
 
 
-def _ratio(su, sv, du, dv) -> tuple[float, int]:
-    """Largest ``|J_D a| / |J_S a|`` (tangent metric) and the parameter-metric bound; samples
-    where the parametrisation degenerates are skipped (count returned)."""
+def _ratio_pts(su, sv, du, dv) -> np.ndarray:
+    """Per sample: largest ``|J_D a| / |J_S a|`` (tangent metric) and the parameter-metric
+    bound ``sqrt(2) max(|D_u|/|S_u|, |D_v|/|S_v|)``; NaN where the parametrisation
+    degenerates.
+
+    P5.1b: on a collapsed pole row (``|S_u|`` numerically zero against the face's largest
+    first derivative, ``< 1e-9`` of it) the relative-determinant test misses the degeneracy and
+    ``|D_u| / |S_u|`` is 0/0 rounding noise (seen: 9e-19 / 3e-29). Where ``D_u`` collapses
+    with it (also ``< 1e-9`` of the largest ``|D_u|, |D_v|``, the collapsed poles moved
+    together) only the other direction is measured: ``sqrt(2) |D_v| / |S_v|``. A collapsed
+    ``S_u`` with a non-collapsed ``D_u`` (the morph opens the collapsed point) keeps the huge
+    ratio."""
     g11, g12, g22 = (su * su).sum(1), (su * sv).sum(1), (sv * sv).sum(1)
     h11, h12, h22 = (du * du).sum(1), (du * dv).sum(1), (dv * dv).sum(1)
     detg = g11 * g22 - g12**2
     ok = detg > 1e-10 * np.maximum(g11 * g22, 1e-300)
+    out = np.full(len(g11), np.nan)
+    if len(g11):
+        s_n, d_n = np.sqrt(np.maximum(g11, g22)), np.sqrt(np.maximum(h11, h22))
+        s_ref, d_ref = 1e-9 * float(s_n.max()), 1e-9 * float(d_n.max())
+        cu = (np.sqrt(g11) <= s_ref) & (np.sqrt(h11) <= d_ref) & (np.sqrt(g22) > s_ref)
+        cv = (np.sqrt(g22) <= s_ref) & (np.sqrt(h22) <= d_ref) & (np.sqrt(g11) > s_ref)
+        out[cu] = np.sqrt(2.0) * np.sqrt(h22[cu] / g22[cu])
+        out[cv] = np.sqrt(2.0) * np.sqrt(h11[cv] / g11[cv])
+        ok &= ~cu & ~cv
     if not ok.any():
-        return float("inf"), int((~ok).sum())
+        return out
     g11, g12, g22, h11, h12, h22, detg = (a[ok] for a in (g11, g12, g22, h11, h12, h22, detg))
     # eigenvalues of G^-1 H (2x2)
     tr = (g22 * h11 - 2 * g12 * h12 + g11 * h22) / detg
     det = (h11 * h22 - h12**2) / detg
     lam = 0.5 * (tr + np.sqrt(np.maximum(tr**2 - 4 * det, 0.0)))
-    tangent = float(np.sqrt(np.maximum(lam, 0.0)).max())
+    tangent = np.sqrt(np.maximum(lam, 0.0))
     pm = np.maximum(np.sqrt(h11 / np.maximum(g11, 1e-300)), np.sqrt(h22 / np.maximum(g22, 1e-300)))
-    return max(tangent, float(np.sqrt(2.0) * pm.max())), int((~ok).sum())
+    out[ok] = np.maximum(tangent, np.sqrt(2.0) * pm)
+    return out
+
+
+def _ratio(su, sv, du, dv) -> tuple[float, int]:
+    """Largest value of ``_ratio_pts``; samples where the parametrisation degenerates are
+    skipped (count returned)."""
+    r = _ratio_pts(su, sv, du, dv)
+    bad = int(np.isnan(r).sum())
+    return (float(np.nanmax(r)) if bad < len(r) else float("inf")), bad
 
 
 def _frame_bound(face: AnalyticFace, corners: np.ndarray) -> float:
@@ -143,7 +179,8 @@ def morph_motion(
 ) -> FaceMotion:
     """``delta_f`` and ``lipschitz_f`` of every face of ``result`` relative to ``base``."""
     n = len(base_patches)
-    delta, lip, slack = np.zeros(n), np.zeros(n), np.zeros(n)
+    delta, lip, slack, refdev = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
+    poles: list = [None] * n
     basis: list[str] = []
     refine_dev, skipped, problems = 0.0, 0, []
     boxes_b, boxes_r = face_boxes(base), face_boxes(result)
@@ -190,6 +227,8 @@ def morph_motion(
         ref = float(np.linalg.norm(P0.evaluate(u, v) - S0.evaluate(u, v), axis=1).max())
         refine_dev = max(refine_dev, ref)
         delta[k] = float(np.linalg.norm(dp, axis=1).max()) + ref
+        refdev[k] = ref
+        poles[k] = (P0.poles.reshape(-1, 3), P1.poles.reshape(-1, 3))
         basis.append(EXACT)
         lip[k], s = _lip_morph(P0, dp, u, v)
         skipped += s
@@ -225,6 +264,15 @@ def morph_motion(
             return float("inf")
         return _lip_morph(nominal[k], dps[k], uv[:, 0], uv[:, 1])[0]
 
+    def lip_pts(k: int, uv: np.ndarray) -> np.ndarray:
+        """Per-sample Lipschitz estimate (NaN where the parametrisation degenerates)."""
+        S0, uv = base_patches[k], boxed(k, uv)
+        if k in analytic:
+            return _lip_kept(S0, analytic[k], uv[:, 0], uv[:, 1], per_point=True)
+        if k not in dps:
+            return np.full(len(uv), np.inf)
+        return _lip_morph(nominal[k], dps[k], uv[:, 0], uv[:, 1], per_point=True)
+
     detail = {
         "delta_max_mm": float(delta.max(initial=0.0)),
         "lipschitz_max": float(lip.max(initial=0.0)),
@@ -238,16 +286,121 @@ def morph_motion(
                       "analytic faces: closed-form frame bound + measured boundary motion "
                       "(estimated); Lipschitz constants: sampled (estimated)",
     }  # fmt: skip
-    return FaceMotion(delta, tuple(basis), lip, detail, lip_at, disp_at, slack)
+    return FaceMotion(delta, tuple(basis), lip, detail, lip_at, disp_at, slack, tuple(poles),
+                      refdev, lip_pts)  # fmt: skip
 
 
-def _lip_morph(P0: Patch, dp: np.ndarray, u, v) -> tuple[float, int]:
+PAIR_EPS = 1e-9  # mm: Qhull precision and rounding of the transformed poles (|x| < 1e4 mm)
+
+
+def hull_points(V: np.ndarray) -> np.ndarray:
+    """Points whose convex hull contains every row of ``V``: the Qhull vertices (points left
+    out lie inside up to Qhull's precision, covered by ``PAIR_EPS``); for degenerate sets the
+    distinct rows (<= 64) or the 8 corners of the bounding box."""
+    V = np.asarray(V, float).reshape(-1, 3)
+    if len(V) <= 24:
+        return V
+    try:
+        return V[ConvexHull(V).vertices]
+    except QhullError, ValueError:
+        U = np.unique(V, axis=0)
+        if len(U) <= 64:
+            return U
+        lo, hi = V.min(0), V.max(0)
+        return np.array([[a, b, c] for a in (lo[0], hi[0]) for b in (lo[1], hi[1])
+                         for c in (lo[2], hi[2])])  # fmt: skip
+
+
+def max_dist(A: np.ndarray, B: np.ndarray) -> float:
+    """``max_{a in A, b in B} |a - b|`` (on hull points: the maximum over the hulls)."""
+    return float(np.sqrt(((A[:, None, :] - B[None, :, :]) ** 2).sum(-1).max()))
+
+
+def kabsch(X: np.ndarray, Y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Rotation ``R`` (det +1) and ``t`` minimising ``sum |R x + t - y|^2``."""
+    cx, cy = X.mean(0), Y.mean(0)
+    U, _, Vt = np.linalg.svd((X - cx).T @ (Y - cy))
+    s = 1.0 if np.linalg.det(Vt.T @ U.T) > 0 else -1.0
+    R = Vt.T @ np.diag([1.0, 1.0, s]) @ U.T
+    return R, cy - R @ cx
+
+
+class PairBound:
+    """Upper bound ``delta_fg`` of ``|D_f(x) - D_g(y)|`` (P5.1b), so that for every x of face f
+    and y of face g: ``|S'_f(x) - S'_g(y)| >= |S_f(x) - S_g(y)| - delta_fg``.
+
+    Morphed B-spline faces (exact): ``D_f(x) = sum_i R_i(x) dP_i`` with ``R_i >= 0`` summing to
+    one, so ``D_f(x) - D_g(y) = sum_ij R_i(x) R_j(y) (dP^f_i - dP^g_j)`` lies in the convex hull
+    of the pole differences: ``|.| <= max_ij |dP^f_i - dP^g_j|`` (the maximum of a convex function
+    over the product of the hulls is reached at hull vertices). Distances are invariant under a
+    rigid ``Q`` and ``Q S' = sum R_i Q P'_i`` (affine invariance), so ``dP`` may be replaced by
+    ``Q P'_i - P_i`` for any rigid ``Q``: a Kabsch fit of the result poles of both faces onto
+    their nominal poles removes a common rotation; the smaller bound is used. Added: measured
+    refinement deviation and ``slack`` (round trip). Kept analytic faces (estimated): hull of the
+    displacement at the base face samples plus ``safety L h_cov + slack``. Never larger than
+    ``delta_f + delta_g``."""
+
+    def __init__(self, motion: FaceMotion, samples=None, lip=None, safety: float = 1.5) -> None:
+        n = len(motion.delta)
+        self.m, self.samples, self.lip, self.safety = motion, samples, lip, safety
+        self.slack = np.zeros(n) if motion.slack is None else motion.slack
+        self.refdev = np.zeros(n) if motion.refdev is None else motion.refdev
+        self.exact = np.array([b == EXACT for b in motion.basis])
+        self._face: dict[int, tuple[np.ndarray, float]] = {}
+        self._pair: dict[tuple[int, int], float] = {}
+
+    def poles(self, k: int):
+        return self.m.poles[k] if self.m.poles is not None else None
+
+    def face(self, k: int) -> tuple[np.ndarray, float]:
+        if k not in self._face:
+            pl, d = self.poles(k), float(self.m.delta[k])
+            H, pad = np.zeros((1, 3)), d
+            if pl is not None:
+                H, pad = hull_points(pl[1] - pl[0]), float(self.refdev[k] + self.slack[k])
+            elif (self.samples is not None and k in self.samples and self.m.disp_at is not None
+                  and self.lip is not None and np.isfinite(self.lip[k])):  # fmt: skip
+                fs = self.samples[k]
+                D = self.m.disp_at(k, fs.uv)
+                if np.isfinite(D).all():
+                    pad2 = self.safety * float(self.lip[k]) * fs.h_cov + float(self.slack[k])
+                    if np.sqrt((D**2).sum(1).max()) + pad2 < d:
+                        H, pad = hull_points(D), pad2
+            self._face[k] = (H, pad)
+        return self._face[k]
+
+    def bound(self, i: int, j: int, rigid: bool = False) -> float:
+        """``delta_ij`` with ``Q = I``; ``rigid``: also the Kabsch ``Q`` (both faces morphed)."""
+        key = (min(i, j), max(i, j))
+        b = self._pair.get(key)
+        if b is None:
+            (Hi, pi), (Hj, pj) = self.face(i), self.face(j)
+            b = min(max_dist(Hi, Hj) + pi + pj, float(self.m.delta[i] + self.m.delta[j]))
+            b = self._pair[key] = b + PAIR_EPS
+        if rigid and (key, "rigid") not in self._pair:
+            r = self._rigid(*key)
+            self._pair[(key, "rigid")] = r
+            if r < b:
+                self._pair[key] = b = r
+        return b
+
+    def _rigid(self, i: int, j: int) -> float:
+        a, c = self.poles(i), self.poles(j)
+        if a is None or c is None:
+            return np.inf
+        R, t = kabsch(np.vstack([a[1], c[1]]), np.vstack([a[0], c[0]]))
+        Ei, Ej = a[1] @ R.T + t - a[0], c[1] @ R.T + t - c[0]
+        return (max_dist(hull_points(Ei), hull_points(Ej)) + float(self.refdev[i] + self.slack[i])
+                + float(self.refdev[j] + self.slack[j]) + PAIR_EPS)  # fmt: skip
+
+
+def _lip_morph(P0: Patch, dp: np.ndarray, u, v, per_point: bool = False):
     _, su, sv = P0.derivatives(u, v)
     _, du, dv = P0.derivatives(u, v, poles=dp)
-    return _ratio(su, sv, du, dv)
+    return _ratio_pts(su, sv, du, dv) if per_point else _ratio(su, sv, du, dv)
 
 
-def _lip_kept(S0: Patch, A: AnalyticFace, u, v) -> tuple[float, int]:
+def _lip_kept(S0: Patch, A: AnalyticFace, u, v, per_point: bool = False):
     """Finite differences of ``map(S0) - S0`` (kept analytic face)."""
     h = 1e-6 * max(np.ptp(S0.uknots), np.ptp(S0.vknots), 1e-9)
     uu, vv = S0.clip_uv(u, v)
@@ -262,7 +415,125 @@ def _lip_kept(S0: Patch, A: AnalyticFace, u, v) -> tuple[float, int]:
     vp, vm = np.minimum(vv + h, vb), np.maximum(vv - h, va)
     du = (disp(up, vv) - disp(um, vv)) / np.maximum(up - um, 1e-300)[:, None]
     dv = (disp(uu, vp) - disp(uu, vm)) / np.maximum(vp - vm, 1e-300)[:, None]
-    return _ratio(su, sv, du, dv)
+    return _ratio_pts(su, sv, du, dv) if per_point else _ratio(su, sv, du, dv)
 
 
-__all__ = ["ESTIMATED", "EXACT", "FaceMotion", "morph_motion"]
+# -- sampled quantities of the relative S4 check (moved from selfint_rel, P5.1b) -----------------
+
+
+class CarriedSamples:
+    """Base samples carried by the exact displacement (``FaceMotion.disp_at``) with their
+    cover radius ``(1 + safety L) h + slack`` (estimated: frozen-rule sampling assumption)."""
+
+    def __init__(self, motion: FaceMotion, S, L: np.ndarray, safety: float, cache: dict) -> None:
+        self.motion, self.S, self.L, self.safety = motion, S, L, safety
+        self.slack = motion.slack if motion.slack is not None else np.zeros(len(L))
+        self.cache = cache
+
+    def get(self, k: int):
+        if self.motion.disp_at is None:
+            return None
+        if k not in self.cache:
+            fs = self.S[k]
+            D = self.motion.disp_at(k, fs.uv)
+            self.cache[k] = None if not np.isfinite(D).all() else (fs.pts + D, cKDTree(fs.pts + D))
+        return self.cache[k]
+
+    def cover(self, k: int) -> float:
+        return (1.0 + self.safety * self.L[k]) * self.S[k].h_cov + float(self.slack[k])
+
+    def gap(self, i: int, j: int, sel=None) -> float | None:
+        """Lower bound of the distance between the carried samples of faces i and j."""
+        a, b = self.get(i), self.get(j)
+        if a is None or b is None:
+            return None
+        pts = a[0] if sel is None else a[0][sel]
+        if not len(pts):
+            return float("inf")
+        return float(b[1].query(pts)[0].min()) - self.cover(i) - self.cover(j)
+
+
+def band_lipschitz(Lpts, k: int, r: np.ndarray, radius: float, Lface: float) -> float:
+    """Sampled Lipschitz estimate over the base samples of face ``k`` within ``radius`` of the
+    shared boundary (``r`` = their distances to it): the wedge bound only uses ``|D(x) - D(e)|``
+    for x in the near-edge band and e its nearest edge point (P5.1b); the face value if the
+    per-sample estimate is unavailable."""
+    if Lpts is None or k not in Lpts:
+        return Lface
+    sel = r < radius
+    v = Lpts[k][sel] if sel.any() else Lpts[k]
+    v = v[~np.isnan(v)]
+    return float(v.max()) if len(v) else Lface
+
+
+def face_fold_test(S, k, L, clear_margin, plane, M: CarriedSamples, safety) -> tuple[bool, str]:
+    """Within-face test (estimated): local injectivity (``2 L < 1``) and, unless the base face
+    is planar, the carried far sample pairs (frozen-rule definition, parameter distance taken
+    ``(1 + L)`` times the base one) apart by ``2 cover + clear_margin``."""
+    Lk = L[k] * safety
+    if not 2.0 * Lk < 1.0:
+        return False, f"Lipschitz estimate {Lk:.3g} >= 0.5"
+    if plane[k]:
+        return True, ""
+    fs, m = S[k], M.get(k)
+    if m is None:
+        return False, "no carried samples"
+    cov = M.cover(k)
+    radius = 2.0 * cov + clear_margin
+    if (m[1].count_neighbors(m[1], radius) - len(m[0])) // 2 > 8_000_000:  # memory guard
+        return False, "too many sample pairs"
+    pairs = m[1].query_pairs(radius, output_type="ndarray")
+    if not len(pairs):
+        return True, ""
+    i_, j_ = pairs[:, 0], pairs[:, 1]
+    du, dv = np.abs(fs.uv[i_, 0] - fs.uv[j_, 0]), np.abs(fs.uv[i_, 1] - fs.uv[j_, 1])
+    pu, pv = fs.period
+    if pu:
+        du = np.minimum(du, pu - du)
+    if pv:
+        dv = np.minimum(dv, pv - dv)
+    su = 0.5 * (fs.met[i_, 0] + fs.met[j_, 0])
+    sv = 0.5 * (fs.met[i_, 1] + fs.met[j_, 1])
+    d3 = np.linalg.norm(m[0][i_] - m[0][j_], axis=1)
+    isfar = (1.0 + Lk) * np.hypot(du * su, dv * sv) > 2.0 * d3 + 2.0 * cov
+    if len(fs.poles):
+        pole = cKDTree(fs.poles).query(fs.pts)[0] < 1e-7
+        isfar &= ~pole[i_] & ~pole[j_]
+    if isfar.any():
+        return False, "carried far sample pairs closer than 2 cover + clear margin"
+    return True, ""
+
+
+def sampled_lipschitz(motion: FaceMotion, S, cache: dict) -> np.ndarray:
+    """Per-face Lipschitz estimate at the base face's own samples (inside the trimmed face)
+    when available, else on the (u, v) grid of the face's box (both sampled: estimated)."""
+    if "lip_samples" not in cache:
+        L = np.array(motion.lipschitz, float)
+        if S is not None and motion.lip_at is not None:
+            for k, fs in S.items():
+                try:
+                    L[k] = motion.lip_at(k, fs.uv)
+                except ValueError, FloatingPointError:
+                    pass
+        cache["lip_samples"] = L
+    return cache["lip_samples"]
+
+
+def sampled_lipschitz_pts(motion: FaceMotion, S, cache: dict) -> dict | None:
+    """Per-sample Lipschitz estimates at the base face samples (NaN: degenerate), cached."""
+    if "lip_pts" not in cache:
+        out = None
+        if S is not None and motion.lip_pts is not None:
+            out = {}
+            for k, fs in S.items():
+                try:
+                    out[k] = np.asarray(motion.lip_pts(k, fs.uv), float)
+                except ValueError, FloatingPointError:
+                    pass
+        cache["lip_pts"] = out
+    return cache["lip_pts"]
+
+
+__all__ = ["ESTIMATED", "EXACT", "CarriedSamples", "FaceMotion", "PairBound",
+           "band_lipschitz", "face_fold_test", "morph_motion", "sampled_lipschitz",
+           "sampled_lipschitz_pts"]  # fmt: skip

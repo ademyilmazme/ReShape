@@ -17,7 +17,7 @@ from reshape.kernel import ShapeHandle
 from reshape.kernel.convert import nurbs_convert
 from reshape.kernel.update import update_geometry
 from reshape.validation import evaluate_strict, independent_check
-from reshape.validation.motion import morph_motion
+from reshape.validation.motion import PairBound, morph_motion
 from reshape.validation.selfint_rel import RelativeS4, relative_check
 
 TC = ToleranceContext.from_spec(ToleranceSpec.tier("engineering"), InputCharacteristics(30.0, 50.0))
@@ -222,12 +222,68 @@ def test_morphed_face_points_stay_within_the_exact_motion_bound():
         assert d <= m.delta[k] + 1e-9
 
 
+def test_pairwise_motion_bound_holds_between_result_faces():
+    """P5.1b: |S'_f(x) - S'_g(y)| >= |S_f(x) - S_g(y)| - delta_fg on random sample pairs of the
+    result surfaces (identity and Kabsch Q), and delta_fg <= delta_f + delta_g."""
+    ref, model, res, rel = _morph(_holed(), lambda k, c, R: np.broadcast_to(
+        np.sin(R.poles * 0.3) * 0.7 + np.cos(R.poles[..., ::-1] * 0.2) * 0.4,
+        R.poles.shape))  # fmt: skip
+    m = rel.motion()
+    pb = PairBound(m)
+    rng = np.random.default_rng(3)
+    pts = []
+    for k, fid in enumerate(res.index.faces):
+        P = model.patches[k]
+        u, v = rng.uniform(*P.u_range, 150), rng.uniform(*P.v_range, 150)
+        surf = BRep_Tool.Surface(res.index.face(fid))
+        new = np.array([surf.Value(float(a), float(b)).Coord() for a, b in zip(u, v, strict=True)])
+        pts.append((P.evaluate(u, v), new))
+    worst = np.inf
+    for i in range(len(pts)):
+        for j in range(i + 1, len(pts)):
+            d0 = np.linalg.norm(pts[i][0][:, None] - pts[j][0][None], axis=2)
+            d1 = np.linalg.norm(pts[i][1][:, None] - pts[j][1][None], axis=2)
+            b_id, b_rig = pb.bound(i, j), pb.bound(i, j, rigid=True)
+            assert b_rig <= b_id <= m.delta[i] + m.delta[j] + 1e-8
+            worst = min(worst, float((d1 - d0 + b_rig).min()))
+    assert worst >= -1e-9
+
+
+def test_pairwise_motion_bound_removes_a_common_rigid_motion():
+    """A rotation and translation of both faces' poles: the Kabsch bound is ~0, the identity
+    bound is not; a non-rigid motion keeps a positive bound."""
+    from reshape.validation.motion import FaceMotion
+
+    rng = np.random.default_rng(5)
+    P = [rng.uniform(-20, 20, (40, 3)), rng.uniform(-20, 20, (30, 3)) + 50.0]
+    a = 0.05
+    R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1.0]])
+    t = np.array([1.0, -2.0, 0.5])
+    moved = [x @ R.T + t for x in P]
+    delta = np.array([np.linalg.norm(m - x, axis=1).max() for m, x in zip(moved, P, strict=True)])
+    fm = FaceMotion(delta, ("exact", "exact"), np.zeros(2),
+                    poles=tuple(zip(P, moved, strict=True)), refdev=np.zeros(2))  # fmt: skip
+    pb = PairBound(fm)
+    assert pb.bound(0, 1) > 1.0
+    assert pb.bound(0, 1, rigid=True) < 1e-8
+    bent = [moved[0], moved[1] + rng.normal(0, 0.1, moved[1].shape)]
+    fm2 = FaceMotion(delta + 1, ("exact", "exact"), np.zeros(2),
+                     poles=tuple(zip(P, bent, strict=True)), refdev=np.zeros(2))  # fmt: skip
+    pb2 = PairBound(fm2)
+    b_id = pb2.bound(0, 1)  # bound() returns the best one known (rigid cached below)
+    assert 0.05 < pb2.bound(0, 1, rigid=True) < b_id
+
+
 def test_zero_motion_is_clear_and_decided_exactly_for_far_pairs():
     ref, model, res, rel = _morph(_slot_block(), lambda k, c, R: None)
     r = relative_check(res, rel)
     assert r["verdict"] == "clear" and r["basis_counts"]["fallback"] == 0
     assert r["basis_counts"]["exact"] > 0 and r["reference"]["n_contacts"] == 0
     assert float(np.max(rel.motion().delta)) < 1e-9
+    # P5.1b: kernel-distance decisions have their own basis, never "exact"
+    na = r["non_adjacent_pairs"]
+    assert r["basis_counts"]["kernel_distance"] == na["kernel_distance_motion_exact"]
+    assert r["basis_counts"]["exact"] == na["box_result"] + na["box_motion_exact"]
 
 
 def test_similarity_is_clear_by_construction_and_the_cache_is_reused():

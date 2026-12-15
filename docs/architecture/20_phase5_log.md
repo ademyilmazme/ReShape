@@ -88,3 +88,25 @@ fixed: the affine one read `details["independent"]` (now `relative`), and `norma
 open, and already present before P5.1 (1 failure in 3-4 runs on both trees): the identifiability
 condition of the free cylinder refit varies between identical runs (28.7 vs 12.4). The harness
 gained `--tag` and `--only`, so increments re-run cases without editing it.
+
+## P5.1b - pairwise motion bound, Lipschitz diagnosis
+
+- Pairwise motion bound (`motion.PairBound`): |D_f(x) - D_g(y)| <= max_ij |dP^f_i - dP^g_j| (a
+  convex combination; max over hull vertices), also with Q P'_i - P_i for a Kabsch rigid Q
+  (distance is rigid-invariant, B-splines are affine-invariant); plus refinement deviation and
+  slack; <= delta_f + delta_g. Used in the base-box, kernel-distance and adjacent far-sample tests;
+  tested on result-surface sample pairs. Exact for morphed B-spline faces, estimated for kept ones.
+- Basis: kernel-distance decisions count as `kernel_distance`; `exact` = boxes and pole bounds.
+- Lipschitz > 0.5 is real, not an estimator artifact: the morph folds surfaces (normal reversed at
+  samples) on 345 F320/137/38/94/97/155, 275 F159/231, 417 F17/41: narrow, over-refined
+  fillet-like patches with few nodes. Handed to P5.2. One artifact fixed (0/0 on a collapsed pole
+  row, 417 F41). The wedge test uses band-local L.
+- Budget: kernel distances hard cap 30 s; fallback gets the rest of 90 s (min 15 s); a cap = inconclusive.
+- Constructed: 8 intersecting / 1 inconclusive / 0 clear; controls 3/3 clear. Synthetic S4 18/18 clear.
+- Replays on morphs captured before P5.2's edits: 166 non-adjacent undecided 23 -> 2 (left: two
+  grazing vertex-adjacent pairs, 0.57-0.66 mm); 345 non-adjacent 134 -> 42, adjacent 303 -> 264.
+- The `p5_1b` SimJEB and synthetic rows ran on P5.2's in-progress morph code (166: delta_max
+  15,467 mm, S6 4.97 mm; two synthetic accuracy failures), so they are not a clean measurement
+  (caveat in both manifests). S4 there: 459, 576 clear; 345, 417, 560, 275, 166 inconclusive;
+  29-107 s (targets 30 s median, 90 s max: missed), <= 1.1 GB.
+- Open: folds (P5.2), grazing vertex-adjacent pairs, 560's wedge-contact band, speed on large parts.

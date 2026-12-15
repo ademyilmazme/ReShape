@@ -21,11 +21,12 @@ and ``morph.py`` (conversion, ``_build_edges``), reviewed. Changes:
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 import numpy as np
-from OCC.Core.BRep import BRep_Tool
+from OCC.Core.BRep import BRep_TEdge, BRep_Tool, BRep_TVertex
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_NurbsConvert
 from OCC.Core.BRepLib import breplib
@@ -33,7 +34,11 @@ from OCC.Core.Geom import Geom_BSplineSurface
 from OCC.Core.GeomConvert import geomconvert
 from OCC.Core.gp import gp_Pnt, gp_Vec
 from OCC.Core.TColgp import TColgp_Array2OfPnt
-from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal, TColStd_Array2OfReal
+from OCC.Core.TColStd import (
+    TColStd_Array1OfInteger,
+    TColStd_Array1OfReal,
+    TColStd_Array2OfReal,
+)
 from OCC.Core.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED
 from OCC.Core.TopoDS import topods
 
@@ -118,6 +123,21 @@ def patch_to_geom(patch: Patch) -> Geom_BSplineSurface:
         return Geom_BSplineSurface(pa, wa, ua, va, uma, vma, patch.p, patch.q)
 
 
+def set_tolerance(shape, tol: float) -> None:
+    """Set the tolerance of an edge or vertex to ``tol`` (P5.2). ``BRep_Builder.UpdateEdge(E,
+    tol)`` and ``UpdateVertex(V, tol)`` only ever *raise* a tolerance (``UpdateTolerance``), so
+    the result of the update kept the tolerances of the working copy wherever they were larger
+    than the measured deviation: SimJEB 459, vertex ``V104`` 0.136 mm was the ``NurbsConvert``
+    value, not a deviation of the result. The value set here is always a measured one."""
+    from OCC.Core.TopAbs import TopAbs_EDGE
+
+    if shape.ShapeType() == TopAbs_EDGE:
+        BRep_TEdge.DownCast(shape.TShape()).Tolerance(float(tol))
+    else:
+        BRep_TVertex.DownCast(shape.TShape()).Tolerance(float(tol))
+    shape.TShape().Modified(True)
+
+
 # -- pcurves ------------------------------------------------------------------------------------
 
 
@@ -179,6 +199,8 @@ class NurbsModel:
     periods: tuple[tuple[float | None, float | None], ...]
     face_sign: tuple[float, ...]  # -1 for a REVERSED face (outward normal = -Su x Sv)
     g1_edges: frozenset[int]  # 0-based edge indices whose regularity is >= G1
+    repaired_pcurves: Mapping[str, Mapping[str, float]] = MappingProxyType({})  # edge id -> info
+    restored_pcurves: tuple[str, ...] = ()  # "edge/face" ids given back the reference pcurve
 
     def face(self, k: int):
         return self.handle.index.face(self.handle.index.faces[k])
@@ -228,7 +250,8 @@ def _g1_edges(reference: ShapeHandle) -> frozenset[int]:
 
 
 def nurbs_convert(reference: ShapeHandle) -> NurbsModel:
-    """``BRepBuilderAPI_NurbsConvert`` of a deep copy of ``reference`` (never the reference)."""
+    """``BRepBuilderAPI_NurbsConvert`` of a deep copy of ``reference`` (never the reference);
+    pcurves that contradict their edge are re-projected on the copy (``repair_pcurves``)."""
     work = reference.copy_for_update()
     with occ_guard("nurbs_convert"):
         op = BRepBuilderAPI_NurbsConvert(work.shape, True)
@@ -236,6 +259,10 @@ def nurbs_convert(reference: ShapeHandle) -> NurbsModel:
         conv = ShapeHandle.from_shape(op.Shape(), f"nurbs:{reference.origin}",
                                       prefix=reference.index.prefix)  # fmt: skip
     _verify_order(conv, reference)
+    from .pcurves import repair_pcurves, restore_bspline_pcurves  # needs this module
+
+    restored = restore_bspline_pcurves(conv, reference)
+    repaired = repair_pcurves(conv, reference)
     patches, periods, signs = [], [], []
     with occ_guard("nurbs_read"):
         for k in range(len(conv.index.faces)):
@@ -250,7 +277,8 @@ def nurbs_convert(reference: ShapeHandle) -> NurbsModel:
             patches.append(patch)
             periods.append(per)
             signs.append(-1.0 if face.Orientation() == TopAbs_REVERSED else 1.0)
-    return NurbsModel(conv, tuple(patches), tuple(periods), tuple(signs), _g1_edges(reference))
+    return NurbsModel(conv, tuple(patches), tuple(periods), tuple(signs), _g1_edges(reference),
+                      repaired, tuple(restored))  # fmt: skip
 
 
 def pcurve_uv(model: NurbsModel, e: int, k: int, t: np.ndarray) -> list[np.ndarray]:
@@ -313,5 +341,6 @@ __all__ = [
     "nurbs_convert",
     "patch_to_geom",
     "pcurve_uv",
+    "set_tolerance",
     "stored_pcurves",
 ]

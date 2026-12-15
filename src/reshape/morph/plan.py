@@ -41,6 +41,7 @@ from ..geometry.primitives import (
     AnalyticFace,
     eval_primitive,
     fit_primitive,
+    identifiability,
     invert_primitive,
     primitive_distance,
 )
@@ -55,6 +56,8 @@ KEEP_FRACTION = 0.5  # max training residual of the refit, in units of tau
 EDGE_SHARE = 0.25  # max adjacent edge / vertex tolerance of a kept face, in units of tau
 MIN_NODES_PER_PARAMETER = 2
 PARAM_CHECK_TOL_MM = 1e-6
+GRID_MM = 1e-7  # canonical refit: length grid (``canonical_refit``)
+GRID_RAD = 1e-9  # canonical refit: grid of direction cosines and angles
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -89,6 +92,57 @@ def _parametrisation_gap(model: NurbsModel, k: int, kind: str, prm: dict) -> flo
     return float(
         max(np.abs(primitive_distance(kind, prm, P)).max(), np.linalg.norm(back - P, axis=1).max())
     )
+
+
+def _grid(x, step: float):
+    return np.round(np.asarray(x, float) / step) * step
+
+
+def canonical_refit(kind: str, refit: dict) -> dict:
+    """The refitted frame on a fixed grid (P5.2, determinism): lengths to ``GRID_MM``,
+    direction cosines and angles to ``GRID_RAD``, then ``z`` normalised and ``x`` made
+    orthonormal to it. The free refit is a least-squares solve with gauge directions (a
+    cylinder's axis point slides along the axis, the axis vector's length is free), and the
+    threaded BLAS adds last-digit noise that those directions do not damp: identical runs gave
+    frames 1e-12 apart, which changed every evidence number in its last digits. The grid is
+    1e4 x below any tolerance tier; everything the plan reports and keeps is computed from the
+    gridded frame, so the decision and the evidence are a function of the nodes."""
+    out = dict(refit)
+    out["O"] = _grid(refit["O"], GRID_MM)
+    z = _grid(refit["z"], GRID_RAD)
+    z = z / np.linalg.norm(z)
+    x = _grid(refit["x"], GRID_RAD)
+    x = x - float(x @ z) * z
+    out["z"], out["x"] = z, x / np.linalg.norm(x)
+    for key in ("R", "r"):
+        if key in refit:
+            out[key] = float(_grid(refit[key], GRID_MM))
+    if "alpha" in refit:
+        out["alpha"] = float(_grid(refit["alpha"], GRID_RAD))
+    return out
+
+
+def _theta(kind: str, frame: dict, Y: np.ndarray) -> dict:
+    """Solver parameters of a frame for ``identifiability``; a cylinder's axis point is the
+    foot of the node centroid on the axis (its gauge fixed: the tilts are then measured at the
+    middle of the nodes, not wherever the solve left the point)."""
+    org, z = np.asarray(frame["O"], float), np.asarray(frame["z"], float)
+    if kind == "plane":
+        return {"n": z, "d": float(z @ org)}
+    if kind == "sphere":
+        return {"c": org, "R": frame["R"]}
+    if kind == "cylinder":
+        return {"c": org + float((Y.mean(axis=0) - org) @ z) * z, "a": z, "R": frame["R"]}
+    if kind == "cone":
+        apex = org - (frame["R"] / np.tan(frame["alpha"])) * z
+        return {"c": apex, "a": z, "alpha": frame["alpha"]}
+    return {"c": org, "a": z, "R": frame["R"], "r": frame["r"]}
+
+
+def canonical_cond(kind: str, frame: dict, Y: np.ndarray, length: float) -> float:
+    """Identifiability of a (canonical) frame at the nodes ``Y``, to 6 significant digits (the
+    SVD of the threaded LAPACK may differ in the last bits; the limit is 1e4)."""
+    return float(f"{identifiability(kind, _theta(kind, frame, Y), Y, length):.6g}")
 
 
 def plan_faces(
@@ -142,33 +196,39 @@ def _plan_one(model, reference, assoc, X, U, k, rtype, tau) -> FacePlan:
     if fit is None or not fit.converged:
         ev["notes"] = list(fit.notes) if fit is not None else ["too few nodes"]
         return FacePlan(k, MORPH, "refit did not converge", ev)
-    ev.update(fit_max_mm=fit.max_error, fit_rms_mm=fit.rms_error, identifiability_cond=fit.cond,
-              cond_limit=COND_MAX, node_cloud_extent_mm=fit.length)  # fmt: skip
-    af = AnalyticFace(kind, prm, fit.refit)
+    Y = X[nodes] + U[nodes]
+    refit = canonical_refit(kind, fit.refit)
+    res = np.abs(primitive_distance(kind, refit, Y))
+    fit_max = float(res.max())
+    cond = canonical_cond(kind, refit, Y, fit.length)
+    ev.update(fit_max_mm=fit_max, fit_rms_mm=float(np.sqrt(np.mean(res**2))),
+              identifiability_cond=cond, cond_limit=COND_MAX,
+              node_cloud_extent_mm=fit.length)  # fmt: skip
+    af = AnalyticFace(kind, prm, refit)
     P0 = model.patches[k].evaluate(assoc.uv[rows, 0], assoc.uv[rows, 1])
-    slip = np.linalg.norm(af.map_points(P0) - (X[nodes] + U[nodes]), axis=1)
+    slip = np.linalg.norm(af.map_points(P0) - Y, axis=1)
     ev["fixed_uv_slip_max_mm"] = float(slip.max())  # tangential part a refit cannot follow
     ev["fixed_uv_slip_rms_mm"] = float(np.sqrt(np.mean(slip**2)))
     hrows = assoc.rows_of(k, training=False)
     if len(hrows):
         hn = assoc.node[hrows]
-        hres = np.abs(fit.residual(X[hn] + U[hn]))
+        hres = np.abs(primitive_distance(kind, refit, X[hn] + U[hn]))
         ev.update(n_heldout_nodes=int(len(hn)), heldout_fit_max_mm=float(hres.max()),
                   heldout_fit_rms_mm=float(np.sqrt(np.mean(hres**2))))  # fmt: skip
     else:
         ev["n_heldout_nodes"] = 0
-    ev["refit_change"] = {key: float(np.linalg.norm(np.asarray(fit.refit[key], float)
+    ev["refit_change"] = {key: float(np.linalg.norm(np.asarray(refit[key], float)
                                                     - np.asarray(prm[key], float)))
-                          for key in prm if key in fit.refit}  # fmt: skip
-    if fit.cond > COND_MAX:
+                          for key in prm if key in refit}  # fmt: skip
+    if cond > COND_MAX:
         return FacePlan(k, MORPH, f"nodes do not determine the {kind} parameters "
-                        f"(condition {fit.cond:.3g} > {COND_MAX:.0e})", ev)  # fmt: skip
-    if fit.max_error > KEEP_FRACTION * tau:
-        return FacePlan(k, MORPH, f"refit residual {fit.max_error:.3g} mm at the training nodes "
+                        f"(condition {cond:.3g} > {COND_MAX:.0e})", ev)  # fmt: skip
+    if fit_max > KEEP_FRACTION * tau:
+        return FacePlan(k, MORPH, f"refit residual {fit_max:.3g} mm at the training nodes "
                         f"exceeds {KEEP_FRACTION} tau = {KEEP_FRACTION * tau:.3g} mm",
                         ev)  # fmt: skip
     return FacePlan(k, KEEP, f"free {kind} refit within {KEEP_FRACTION} tau at the training nodes "
-                    f"(max {fit.max_error:.3g} mm)", ev, af)  # fmt: skip
+                    f"(max {fit_max:.3g} mm)", ev, af)  # fmt: skip
 
 
 def revert(

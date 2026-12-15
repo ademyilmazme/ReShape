@@ -110,3 +110,23 @@ gained `--tag` and `--only`, so increments re-run cases without editing it.
   (caveat in both manifests). S4 there: 459, 576 clear; 345, 417, 560, 275, 166 inconclusive;
   29-107 s (targets 30 s median, 90 s max: missed), <= 1.1 GB.
 - Open: folds (P5.2), grazing vertex-adjacent pairs, 560's wedge-contact band, speed on large parts.
+
+## P5.2 - converted-copy pcurves, exact tolerances, sparse faces, determinism
+
+Causes: NurbsConvert pcurves off their edges (459 0.28 mm, 9 28.6 mm; 275 2D ends moved 0.1-0.19
+in v) and `BRep_Builder.UpdateEdge/UpdateVertex(tol)` only raising tolerances, so results kept
+NurbsConvert's values (459 V104 0.136 mm). Fixes: `kernel/pcurves.py` on the copy only (reference
+pcurve restored on unchanged B-spline faces; re-projection above the reference tolerance, 2D ends
+kept); result tolerances set to the measured deviation x 1.02 (sampled, 1200 per edge; rounded up
+to 1e-9 mm), S1 still checks validity independently; kept faces rejected by BRepCheck revert. 192:
+knot tests in translated parameters (no crash). Sparse faces: artificial samples, weak ties and
+pole rows (weight 0.3, faces under 4 nodes per pole) use a local affine field of the training
+nodes (576: 0.065 -> 0.022 mm; folds 417 F17 L 84.5 -> 2.4, 345 F320 11.5 -> 2.0). Plan:
+gridded refit, cylinder condition at the centroid foot (bit-identical over 10 runs).
+validate_nodes coverage vectorised (459: 21.8 -> 1.4 s); snap convergence 1e-9 mm.
+Standard (three benchmark runs in parallel, wall inflated): 576 success; S6 excess <= 0.0121 mm
+on 459/417/166/192/560/345; 417/166/192/560 S4 inconclusive; 345 S4 fail (faces 201/314 touch);
+459 accuracy 0.068 mm; 270 S1 (2D wire closure, unmasked by exact tolerances); 275/394 timeout.
+Coarse: 459, 576 success; 417 S4 inconclusive; 9 S1 + S6 0.0265; 560 timeout in export.
+Synthetic 17/18 success (was 15/18), none worse. Open: folds on tiny faces (345: 15 faces with
+L > 0.5, max 2.45), association time, 2D wire repair of analytic faces, median wall 262 s.

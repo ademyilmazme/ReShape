@@ -8,6 +8,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
 from rsbench.deform.nodal_io import NodalData
 from rsbench.deform.validate import validate_nodal as rs_validate
@@ -292,7 +293,8 @@ def test_statuses_reproduce_the_phase2_validator(name, write_nodes, nodes_arrays
         keep = X2[:, 2] > 0
         ids2, X2, U2 = ids[keep], X2[keep], U2[keep]
     new = validate_nodal(_field(write_nodes, ids2, X2, U2, units=units), part_handle)
-    old = rs_validate(NodalData(ids2, X2, U2, {"units": units}), part_shape)
+    private = BRepBuilderAPI_Copy(part_shape, True, False).Shape()  # rsbench meshes in place
+    old = rs_validate(NodalData(ids2, X2, U2, {"units": units}), private)
     common = {c.name for c in old.checks} & {c.name for c in new.checks}
     assert {"units", "coordinate_system", "nodes_far_from_cad", "face_coverage",
             "displacement_magnitude", "declared_units", "finite"} <= common  # fmt: skip
@@ -313,3 +315,22 @@ def test_scale_mismatch_skips_the_coordinate_system_check(write_nodes, nodes_arr
     assert "bbox-centre shift" not in cs.message
     assert not report.issues_with("UNITS.COORDINATE_SYSTEM")
     assert report.issues_with("UNITS.SCALE_MISMATCH")
+
+
+def test_face_coverage_counts_equal_the_per_node_nearest_search(part_handle, part_field):
+    """P5.2: the vectorised coverage counts are the same predicate as the per-node exact
+    nearest-triangle search (``TriangleIndex``), at a loose and a tight distance."""
+    from reshape.kernel.tessellate import tessellate
+    from reshape.mesh.spatial import TriangleIndex
+    from reshape.morph.validate import _face_node_counts
+
+    mesh = tessellate(part_handle, 0.5, 0.2)
+    rng = np.random.default_rng(0)
+    pts = part_field.X + rng.normal(0, 0.3, part_field.X.shape)  # some on, some off the faces
+    for tol in (1.0, 0.05):
+        ref = np.zeros(mesh.n_faces, dtype=np.int64)
+        for fi in range(mesh.n_faces):
+            tri = mesh.triangles[mesh.face_index == fi]
+            d = TriangleIndex(mesh.vertices, tri, "kdtree").nearest(pts).distance
+            ref[fi] = int(np.sum(d <= tol))
+        assert np.array_equal(_face_node_counts(mesh, pts, tol, "kdtree", None), ref)

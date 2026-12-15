@@ -156,3 +156,28 @@ def test_plan_reports_evidence_for_every_analytic_reference_face(kind):
         if ref.index.surface_types[p.face] == kind:
             assert p.evidence["reference_type"] == kind and "n_training_nodes" in p.evidence
             assert p.reason
+
+
+def test_canonical_refit_and_condition_do_not_depend_on_the_solver_gauge():
+    """P5.2 determinism: a cylinder's axis point slides freely in the least-squares refit, and
+    BLAS noise moved it between identical runs (identifiability 28.7 vs 12.4). The condition is
+    measured at the foot of the node centroid, and the frame is put on a fixed grid."""
+    from reshape.geometry.primitives import identifiability
+    from reshape.morph.plan import _theta, canonical_cond, canonical_refit
+
+    rng = np.random.default_rng(1)
+    th = rng.uniform(0, 2 * np.pi, 300)
+    zz = rng.uniform(0, 30, 300)
+    Y = np.c_[5 * np.cos(th), 5 * np.sin(th), zz]  # nodes on a cylinder r = 5 along z
+    frame = {"O": np.zeros(3), "z": np.array([0, 0, 1.0]), "x": np.array([1.0, 0, 0]), "R": 5.0}
+    far = {**frame, "O": np.array([0, 0, -400.0])}  # same axis, other gauge
+    c0 = canonical_cond("cylinder", frame, Y, 30.0)
+    assert c0 == canonical_cond("cylinder", far, Y, 30.0)
+    th_far = {**_theta("cylinder", far, Y), "c": far["O"]}  # the raw gauge: a different number
+    assert identifiability("cylinder", th_far, Y, 30.0) > 2 * c0
+    noisy = {**frame, "O": frame["O"] + 3e-13, "z": frame["z"] + np.array([2e-13, -1e-13, 0]),
+             "R": 5.0 + 4e-13}  # fmt: skip
+    a, b = canonical_refit("cylinder", frame), canonical_refit("cylinder", noisy)
+    for key in a:
+        assert np.array_equal(np.asarray(a[key]), np.asarray(b[key])), key
+    assert abs(np.linalg.norm(b["z"]) - 1.0) < 1e-15 and abs(b["x"] @ b["z"]) < 1e-15

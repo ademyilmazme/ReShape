@@ -23,7 +23,7 @@ from ..core.tolerance import ToleranceContext
 from ..kernel import ShapeHandle, shape_to_bytes
 from ..kernel.analytic import AnalyticFaceError
 from ..kernel.convert import nurbs_convert
-from ..kernel.update import update_geometry
+from ..kernel.update import invalid_faces, update_geometry
 from ..morph.associate import analytic_slip, associate, nodal_misfit
 from ..morph.nodal_io import NodalField
 from ..morph.plan import (
@@ -134,6 +134,9 @@ def _update_round(model, tr, plans, tc, rounds):
         rounds.append(entry)
         return None, {exc.face}, {exc.face: f"pcurve derivation failed: {exc}"}
     bad, why = _violators(model, up, plans, tc.target_mm)
+    for k in invalid_faces(up.handle, set(analytic) - bad):
+        bad.add(k)
+        why[k] = "BRepCheck rejects the kept face (its re-derived pcurves do not form a valid wire)"
     if bad:
         entry["edge_tolerance_max_mm"] = up.report["edge_tolerance_max_mm"]
         rounds.append(entry)
@@ -242,6 +245,13 @@ def run_morph_path(
     target = field_.X + field_.U
     out.sections["morph"] = {
         "association": summary,
+        "converted_pcurves": {
+            "note": "pcurves of the NurbsConvert copy (never the reference): the reference's own "
+                    "pcurve put back on unchanged B-spline faces, and pcurves that contradicted "
+                    "their edge by more than its reference tolerance re-projected",
+            "restored_from_reference": len(model.restored_pcurves),
+            "re_projected": {k: dict(v) for k, v in model.repaired_pcurves.items()},
+        },
         "transfer": tr.to_dict(),
         "update": up.report,
         "face_plans": [p.to_dict(ids[p.face]) for p in plans],

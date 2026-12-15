@@ -37,6 +37,7 @@ from typing import Any
 import numpy as np
 from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
+from OCC.Core.BRepCheck import BRepCheck_Analyzer
 from OCC.Core.BRepTools import breptools
 from OCC.Core.Geom2d import Geom2d_Curve
 from OCC.Core.GeomAPI import GeomAPI_Interpolate
@@ -53,13 +54,18 @@ from ..core.errors import KernelError
 from ..geometry.bspline import Patch
 from ..geometry.primitives import AnalyticFace, pole_point, snap_to_primitives
 from .analytic import degenerate_pcurves, derive_pcurves, to_geom
-from .convert import NurbsModel, box_shift, patch_to_geom, stored_pcurves
+from .convert import NurbsModel, box_shift, patch_to_geom, set_tolerance, stored_pcurves
 from .guard import check_done, occ_guard
 from .shapes import ShapeHandle
 
 MIN_TOL = 1e-7  # Precision::Confusion
 MARGIN = 1.02  # 2 % above the measured deviation (BRepCheck samples differently)
 N_FINE = 257  # samples per edge (material points)
+# Gauss-Newton stop of the snap onto kept surfaces (P5.2): the default 1e-12 mm is below the
+# rounding of coordinates of 100 mm, so every snap ran all 60 iterations (SimJEB 417: 82 % of
+# the update); 1e-9 mm is 5e4 x below the edge-curve fit tolerance at tau = 0.05 mm
+SNAP_CONVERGENCE_MM = 1e-9
+TOL_GRID_MM = 1e-9  # measured tolerances are rounded up to this grid (``_up``)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -244,7 +250,7 @@ def update_geometry(
             continue
         sv = [(A[k].kind, A[k].kernel_frame()) for k in sorted(fks) if k in A]
         if sv:
-            S = snap_to_primitives(V[v][None], sv)[0]
+            S = snap_to_primitives(V[v][None], sv, tol=SNAP_CONVERGENCE_MM)[0]
             if np.abs(S - V[v]).max() <= cap(fks):
                 V[v] = S
                 n_snapped_v += 1
@@ -260,7 +266,7 @@ def update_geometry(
         Q = np.mean(free or [G for ent in entries for G in ent.G], axis=0)
         if fks & set(A):
             sv = [(A[k].kind, A[k].kernel_frame()) for k in sorted(fks & set(A))]
-            S = snap_to_primitives(Q, sv)
+            S = snap_to_primitives(Q, sv, tol=SNAP_CONVERGENCE_MM)
             if np.abs(S - Q).max() <= cap(fks):  # shallow angles amplify the move
                 Q = S
                 n_snapped_e += 1
@@ -344,9 +350,15 @@ def update_geometry(
     return UpdateResult(result, edge_tol, v_tol, tuple(frozenset(f) for f in v_faces), report)
 
 
+def _up(tol: float) -> float:
+    """A measured tolerance rounded *up* to ``TOL_GRID_MM`` (P5.2, determinism): the threaded
+    BLAS leaves last-digit noise in the morph, so two symmetric edges with the same deviation
+    swapped places as the "worst entity" between identical runs; on the grid they tie exactly."""
+    return float(np.ceil(tol / TOL_GRID_MM) * TOL_GRID_MM)
+
+
 def _set_tolerances(W: ShapeHandle, records, V: np.ndarray) -> tuple[dict[int, float], np.ndarray]:
     idx = W.index
-    bld = BRep_Builder()
     sae = ShapeAnalysis_Edge()
     edge_tol: dict[int, float] = {}
     v_tol = np.full(len(idx.vertices), MIN_TOL)
@@ -365,8 +377,8 @@ def _set_tolerances(W: ShapeHandle, records, V: np.ndarray) -> tuple[dict[int, f
                 for ent in entries:
                     for n_ctrl in (23, 47, 101, 257):  # BRepCheck samples 23 points
                         dev = max(dev, float(sae.CheckSameParameter(ef, ent.face, n_ctrl)[1]))
-            tol = max(MIN_TOL, dev * MARGIN + 1e-8)
-            bld.UpdateEdge(ef, tol)
+            tol = _up(max(MIN_TOL, dev * MARGIN + 1e-8))
+            set_tolerance(ef, tol)  # measured: set, not only raised
             edge_tol[e] = tol
             for v, t in ((v0, a), (v1, b)):
                 d = 0.0
@@ -379,10 +391,24 @@ def _set_tolerances(W: ShapeHandle, records, V: np.ndarray) -> tuple[dict[int, f
                         uv = pc.Value(float(t))
                         q = np.array(S.Value(uv.X(), uv.Y()).Coord())
                         d = max(d, float(np.linalg.norm(q - V[v])))
-                v_tol[v] = max(v_tol[v], d * MARGIN + 1e-8)
+                v_tol[v] = max(v_tol[v], _up(d * MARGIN + 1e-8))
         for v in range(len(idx.vertices)):
-            bld.UpdateVertex(idx.vertex(idx.vertices[v]), float(v_tol[v]))
+            set_tolerance(idx.vertex(idx.vertices[v]), float(v_tol[v]))
     return edge_tol, v_tol
 
 
-__all__ = ["UpdateResult", "fit_edge_curve", "update_geometry"]
+def invalid_faces(handle: ShapeHandle, faces) -> list[int]:
+    """The listed faces (0-based) that ``BRepCheck_Analyzer`` rejects on their own, with their
+    wires in the face's context (P5.2, SimJEB 192: the pcurves re-derived on a kept analytic
+    face crossed in the parameter plane, ``SelfIntersectingWire``). The pipeline reverts such
+    a kept face; nothing is relaxed."""
+    idx = handle.index
+    out = []
+    with occ_guard("kept_face_check"):
+        for k in sorted(faces):
+            if not BRepCheck_Analyzer(idx.face(idx.faces[k])).IsValid():
+                out.append(int(k))
+    return out
+
+
+__all__ = ["UpdateResult", "fit_edge_curve", "invalid_faces", "update_geometry"]

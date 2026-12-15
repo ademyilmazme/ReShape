@@ -40,6 +40,8 @@ RCOND = 1e-8  # TSVD cut relative to sigma_max (E8 tuned)
 RIDGE = 1e-6  # normal equations: ridge relative to the mean diagonal (E8 ``damp``)
 WEAK_TIE = 0.02  # weight of those ties: they fix the dofs the data leave free, nothing more
 SPARSE_FACTOR = 0.5  # a face with fewer training rows than this x its unknowns is data-starved
+CLAMP_FLOOR_MM = 1e-3  # least widening of the local affine field's clamp (``local_affine_field``)
+IDENTIFY_W = 0.3  # weight of the pole rows of a face the data cannot identify (``solve_joint``)
 TSVD_MAX_UNKNOWNS = 1200  # dense TSVD up to this many unknowns (per coordinate), else sparse
 
 
@@ -137,10 +139,19 @@ def target_spans(patch: Patch, n_nodes: int, rho: float, max_spans: int = 40) ->
     return tu, tv
 
 
-def artificial_samples(patch: Patch, uv: np.ndarray, U: np.ndarray):
+def artificial_samples(
+    patch: Patch,
+    uv: np.ndarray,
+    U: np.ndarray,
+    ambient: Callable[[np.ndarray], np.ndarray] | None = None,
+):
     """Samples at the centres of knot cells without data (simplified Gaun Eqs. 39-55): linear
-    interpolation over the Delaunay triangulation of the data in length-scaled (u, v), nearest
-    sample outside the hull. Flagged in the report: they are not data."""
+    interpolation over the Delaunay triangulation of the data in length-scaled (u, v); outside
+    the hull the nearest sample, or, if ``ambient`` is given, ``ambient(points)``: the field at
+    the nominal 3D centre interpolated from the training nodes around it, whatever their face
+    (P5.2, SimJEB 576: a face with 2 training nodes made its empty cells copies of the nearest
+    node's displacement and missed a held-out node by 0.065 mm). Flagged in the report: they
+    are not data."""
     u0, u1 = patch.u_range
     v0, v1 = patch.v_range
     ku, kv = distinct_spans(patch.uknots, u0, u1), distinct_spans(patch.vknots, v0, v1)
@@ -158,6 +169,7 @@ def artificial_samples(patch: Patch, uv: np.ndarray, U: np.ndarray):
     sc = np.array([lu / (u1 - u0), lv / (v1 - v0)])
     pts = uv * sc
     vals = NearestNDInterpolator(pts, U)(cen * sc)
+    good = np.zeros(len(cen), bool)
     if len(uv) >= 4:
         try:
             lin = LinearNDInterpolator(pts, U)(cen * sc)
@@ -165,7 +177,52 @@ def artificial_samples(patch: Patch, uv: np.ndarray, U: np.ndarray):
             vals[good] = lin[good]
         except Exception:  # noqa: BLE001 - collinear samples (qhull); nearest values stay
             pass
+    if ambient is not None and not good.all():
+        out = ~good
+        vals[out] = ambient(patch.evaluate(cen[out, 0], cen[out, 1]))
     return cen, np.asarray(vals, float).reshape(-1, 3)
+
+
+def local_affine_field(P: np.ndarray, V: np.ndarray, k: int = 16) -> Callable:
+    """``f(Q)``: per query point, the value at ``Q`` of the least-squares affine fit of ``V``
+    over the ``k`` nearest points ``P``, centred at their centroid (truncated solve: directions
+    in which the neighbours spread less than 1e-3 of their extent carry no gradient, so the
+    field is constant off a plane of coplanar neighbours; collinear ones are widened to
+    ``4 k``), clamped to the neighbours' value range widened by its own width (at
+    least ``CLAMP_FLOOR_MM``) on each
+    side: an extrapolation to a pole or cell centre beyond the neighbours stays affine, a wild
+    one is bounded (an unclamped first version gave 6680 mm on SimJEB 576). Reproduces an affine
+    field exactly where the neighbours span it."""
+    from scipy.spatial import cKDTree
+
+    tree = cKDTree(P)
+    k = int(min(k, len(P)))
+    k_wide = int(min(4 * k, len(P)))
+
+    def f(Q: np.ndarray) -> np.ndarray:
+        Q = np.asarray(Q, float).reshape(-1, 3)
+        if not len(Q):
+            return np.zeros((0, 3))
+        _, nb = tree.query(Q, k=k)
+        nb = np.asarray(nb).reshape(len(Q), k)
+        out = np.empty((len(Q), 3))
+        for i, q in enumerate(Q):
+            idx = nb[i]
+            sv = np.linalg.svd(P[idx] - P[idx].mean(axis=0), compute_uv=False)
+            if sv[1] < 1e-3 * sv[0] and k_wide > k:  # collinear neighbours (along an edge)
+                idx = np.asarray(tree.query(q, k=k_wide)[1]).ravel()
+            c = P[idx].mean(axis=0)  # centred: the intercept never mixes with the gradient
+            d = P[idx] - c
+            scale = max(float(np.abs(d).max()), 1e-12)
+            Vn = V[idx]
+            g = np.linalg.lstsq(d / scale, Vn - Vn.mean(axis=0), rcond=1e-3)[0]
+            val = Vn.mean(axis=0) + ((q - c) / scale) @ g
+            lo, hi = Vn.min(axis=0), Vn.max(axis=0)
+            w = np.maximum(hi - lo, CLAMP_FLOOR_MM)
+            out[i] = np.clip(val, lo - w, hi + w)
+        return out
+
+    return f
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -250,6 +307,8 @@ def solve_joint(
     lam1: float,
     anchored: Mapping[int, AnalyticFace] | None = None,
     cancel_check: Callable[[], None] | None = None,
+    ambient: Callable[[np.ndarray], np.ndarray] | None = None,
+    identify_density: float = 0.0,
 ) -> tuple[list[np.ndarray], dict[str, Any]]:
     """One least-squares problem for all faces: data and artificial rows (weight 1), smoothing
     rows, G0 rows on every shared edge and seam, G1 rows on nominally G1 edges. Returns the pole
@@ -263,7 +322,20 @@ def solve_joint(
     (fewer training rows than ``SPARSE_FACTOR`` x its unknowns) is only weakly tied (weight
     ``WEAK_TIE``, 2 % of a data row) to the material points so that it stays determined; a face
     the data determine is not tied (the tie would pin its tangential position to the material
-    point, including its slip). The second solve adds the ``lam0`` ties."""
+    point, including its slip). The second solve adds the ``lam0`` ties.
+
+    ``ambient`` (P5.2): the weak ties of a data-starved face pull to the training field at its
+    boundary (``transfer.training_field``: local affine interpolation of the training nodes of
+    every face, the kept face's included) instead of the refit's material points, which carry
+    no tangential displacement: SimJEB 576, face 72 (5 training nodes) next to kept face 74
+    took over its slip and missed a held-out node on the shared G1 edge by 0.067 mm, 0.052 mm
+    of it along the edge. The second solve still puts the boundary on the refit.
+
+    ``identify_density`` (P5.2, folds): a face with fewer training rows than this x its free
+    poles (the density rule, ``nodes_per_pole``) gets one row per pole, weight ``IDENTIFY_W``,
+    towards ``ambient`` at the pole. Narrow fillet strips that the reference refines to 40
+    spans over 2.5 mm, with 2-15 nodes, folded under the smoothing rows alone (SimJEB 345,
+    417, 275: displacement Lipschitz up to 84 on a face, normals reversed)."""
     off, n_tot = {}, 0
     for pr in problems:
         off[pr.face] = n_tot
@@ -294,6 +366,16 @@ def solve_joint(
                 blocks_a.append(place(smoothing * s, pr.face))
                 blocks_b.append(np.zeros((s.shape[0], 3)))
                 n_rows["smoothing"] += s.shape[0]
+        if ambient is not None and len(pr.uv) < identify_density * pr.n_red:
+            # fewer nodes than the density rule asks for its free poles: every pole is also
+            # weakly pulled to the training field at it (local affine, so an affine part of the
+            # field maps the surface exactly); the poles the data leave free follow a smooth map
+            first = np.unique(pr.red, return_index=True)[1]
+            P = pr.patch.poles.reshape(-1, 3)[first]
+            blocks_a.append(place(IDENTIFY_W * sp.identity(pr.n_red, format="csr"), pr.face))
+            blocks_b.append(IDENTIFY_W * ambient(P))
+            n_rows["identify"] = n_rows.get("identify", 0) + pr.n_red
+            n_rows["identify_faces"] = n_rows.get("identify_faces", 0) + 1
     anchored = anchored or {}
     n_rows["g0_anchored"] = 0
     anchor_edges: list[tuple[int, np.ndarray, int]] = []  # (morphed face, its uv, kept face)
@@ -346,7 +428,10 @@ def solve_joint(
                 continue  # the data determine this face; a tie would pin its tangential position
             p0 = pm.patch.evaluate(uvm[:, 0], uvm[:, 1])
             first_a.append(WEAK_TIE * place(design(pm.patch, uvm) @ pm.tie, fm))
-            first_b.append(WEAK_TIE * (anchored[fa].map_points(p0) - p0))
+            if ambient is not None:  # the training field there, tangential part included
+                first_b.append(WEAK_TIE * ambient(p0))
+            else:
+                first_b.append(WEAK_TIE * (anchored[fa].map_points(p0) - p0))
         _, _, x1, _ = run(first_a, first_b)
         for fm, uvm, fa in anchor_edges:
             pm = by_face[fm]

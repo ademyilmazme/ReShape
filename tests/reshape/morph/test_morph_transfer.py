@@ -68,7 +68,10 @@ def test_solve_reproduces_a_field_in_the_spline_space(tmp_path):
         rows = np.flatnonzero(a.face == k)  # training and held-out nodes
         pred = tr.morphed[k].evaluate(a.uv[rows, 0], a.uv[rows, 1])
         worst = max(worst, np.abs(pred - (X + U)[a.node[rows]]).max())
-    assert a.holdout.any() and worst < 1e-9
+    # P5.2: unidentified faces also get weak pole rows towards a local affine interpolant of the
+    # training nodes; it is exact where the neighbours span the pole, and a corner pole whose 16
+    # nearest nodes lie on one adjacent plane misses the normal gradient (9e-8 mm at the pole)
+    assert a.holdout.any() and worst < 1e-8
 
 
 def test_displacements_are_applied_as_given(part_model, part_nodes):
@@ -104,3 +107,27 @@ def test_edge_samples_and_g1_flags():
         p0 = m.patches[e.f0].evaluate(e.uv0[:, 0], e.uv0[:, 1])
         p1 = m.patches[e.f1].evaluate(e.uv1[:, 0], e.uv1[:, 1])
         assert np.abs(p0 - e.points).max() < 1e-7 and np.abs(p1 - e.points).max() < 1e-7
+
+
+def test_nominal_patch_of_a_face_with_parameters_far_from_zero():
+    """P5.2, SimJEB 192: a quarter-cylinder face with v in [499946.76, 499971.74] (degree 1).
+    ``geometry.bspline`` rounds knots to 13 decimals and compares with 1e-12, so the end knot
+    (multiplicity 2) moved by one ulp and counted as interior: ``clamp_and_elevate`` raised.
+    ``nominal_patch`` works in translated parameters: same surface, the face's own domain."""
+    from reshape.geometry.bspline import Patch
+    from reshape.morph.transfer import nominal_patch
+
+    a, b = 499946.7643164464, 499971.7368425261
+    poles = np.array([[[21.0879, -47.3125, 53.2357], [21.0879, -47.3125, 28.2632]],
+                      [[21.3307, -55.3089, 53.2357], [21.3307, -55.3089, 28.2632]],
+                      [[13.3344, -55.5517, 53.2357], [13.3344, -55.5517, 28.2632]]])  # fmt: skip
+    w = np.array([[1.0, 1.0], [0.7071067811856213] * 2, [1.0, 1.0]])
+    uk = np.array([0.0, 0.0, 0.0, 1.5707963267975165, 1.5707963267975165, 1.5707963267975165])
+    p = Patch(poles, w, uk, np.array([a, a, b, b]), 2, 1)
+    with pytest.raises(ValueError, match="multiplicity"):
+        clamp_and_elevate(p, 3)  # the failure mode (geometry.bspline is unchanged)
+    n = nominal_patch(p, 60, OPTS.nodes_per_pole)
+    assert (n.p, n.q) == (3, 3) and n.u_range == p.u_range and n.v_range == p.v_range
+    uu, vv = np.meshgrid(np.linspace(*p.u_range, 9), np.linspace(a, b, 9), indexing="ij")
+    dev = np.abs(n.evaluate(uu.ravel(), vv.ravel()) - p.evaluate(uu.ravel(), vv.ravel())).max()
+    assert dev < 1e-9  # exact up to rounding at |v| = 5e5

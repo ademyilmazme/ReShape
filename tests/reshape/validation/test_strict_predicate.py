@@ -60,7 +60,7 @@ def test_valid_box_passes_every_criterion_and_reports_them_separately(ref):
     assert rep.passed and [c.id for c in rep.criteria] == ["S1", "S2", "S3", "S4", "S5", "S6"]
     assert all(c.status == "pass" for c in rep.criteria)
     assert rep.criterion("S3").details["volume_mm3"] == pytest.approx(6000.0)
-    assert rep.criterion("S4").details["state"] == "clear"
+    assert rep.criterion("S4").details["verdict"] == "clear"
 
 
 def test_open_shell_fails_closure_with_the_free_edges_named(ref):
@@ -107,15 +107,17 @@ def test_self_intersecting_solid_is_flagged_by_s4(ref):
     faces = _faces(_box()) + _faces(_box(origin=(5, 5, 5)))  # two overlapping boxes, one shell
     rep = evaluate_strict(ShapeHandle.from_shape(_solid_from_faces(faces), "t"), ref, TC)
     s4 = rep.criterion("S4")
-    assert not s4.passed and s4.details["state"] == "flagged" and s4.details["n_reports"] > 0
+    assert not s4.passed and s4.status == "fail" and s4.details["verdict"] == "intersecting"
+    assert s4.details["independent"]["witnesses"]  # a verified witness, not just a flag
+    assert s4.details["kernel"]["state"] == "flagged" and s4.details["kernel"]["n_reports"] > 0
     assert [i.code for i in s4.issues] == ["VALIDATION.SELF_INTERFERENCE_FLAGGED"]
 
 
-def test_self_interference_error_is_not_clear(ref):
+def test_kernel_error_is_reported_next_to_the_independent_verdict(ref):
     with inject_fault("self_interference", RuntimeError("OpenCASCADE Error [Standard_Failure]: x")):
         s4 = evaluate_strict(ref, ref, TC, criteria=("S4",)).criterion("S4")
-    assert s4.status == "error" and not s4.passed
-    assert s4.issues[0].code == "VALIDATION.SELF_INTERFERENCE_ERROR"
+    assert s4.details["kernel"]["state"] == "error"  # never reported as clear
+    assert s4.status == "pass" and s4.details["verdict"] == "clear"  # decided independently
 
 
 def test_topology_difference_fails_s5(ref):

@@ -1,0 +1,318 @@
+"""Rational B-spline surfaces in NumPy: basis, derivatives, design rows and exact refinement.
+
+Promoted from ``research/prototypes/morphing/nurbs.py`` (E8), reviewed. Changes:
+
+- no OpenCascade: conversion to and from ``Geom_BSplineSurface`` lives in ``kernel.convert``;
+  the knot refinement and degree elevation that the prototype delegated to OCC
+  (``InsertUKnot``, ``IncreaseDegree``) are implemented here;
+- a patch is always non-periodic. ``clamp_and_elevate`` turns the unrolled (unclamped) form of a
+  periodic surface into a clamped one on the same parameter domain, raising the degree on the
+  way (the prototype raised the degree to 3 before un-periodising because OCC failed on the
+  unrolled form). It solves the collocation system of the new basis at its Greville abscissae
+  in homogeneous coordinates. The old surface lies in the new spline space (same domain, same
+  interior knots with the multiplicity raised by the degree increase, so the same continuity),
+  so the solution is the exact new representation up to rounding;
+- knot insertion is Boehm's algorithm (convex combinations: exact up to rounding);
+- the prototype wrapped (u, v) periodically in ``clamp_uv``; here (u, v) are only clipped to
+  the domain because every caller hands parameters in the domain box (``kernel.convert``
+  normalises periodic pcurves);
+- design rows are returned as COO triplets (NumPy only); ``morph.solve`` assembles them.
+
+With fixed weights the surface is linear in the poles: ``S(u, v) = sum R_ij(u, v) P_ij``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+
+def basis_ders(x: np.ndarray, knots: np.ndarray, p: int, nd: int) -> tuple[np.ndarray, np.ndarray]:
+    """Non-zero basis functions and derivatives (Piegl-Tiller A2.3), vectorised over ``x``.
+
+    Returns ``(span, ders)``; ``ders[k, a, i]`` is the k-th derivative of basis function
+    ``span[i] - p + a`` at ``x[i]``. Parameters at the end of the domain use the last span.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    m = len(x)
+    span = np.clip(np.searchsorted(knots, x, side="right") - 1, p, len(knots) - p - 2)
+    ndu = np.zeros((p + 1, p + 1, m))
+    ndu[0, 0] = 1.0
+    left = np.zeros((p + 1, m))
+    right = np.zeros((p + 1, m))
+    for j in range(1, p + 1):
+        left[j] = x - knots[span + 1 - j]
+        right[j] = knots[span + j] - x
+        saved = np.zeros(m)
+        for r in range(j):
+            ndu[j, r] = right[r + 1] + left[j - r]
+            temp = ndu[r, j - 1] / ndu[j, r]
+            ndu[r, j] = saved + right[r + 1] * temp
+            saved = left[j - r] * temp
+        ndu[j, j] = saved
+    ders = np.zeros((nd + 1, p + 1, m))
+    ders[0] = ndu[:, p]
+    a = np.zeros((2, p + 1, m))
+    for r in range(p + 1):
+        s1, s2 = 0, 1
+        a[:] = 0.0
+        a[0, 0] = 1.0
+        for k in range(1, nd + 1):
+            d = np.zeros(m)
+            rk, pk = r - k, p - k
+            if r >= k:
+                a[s2, 0] = a[s1, 0] / ndu[pk + 1, rk]
+                d = a[s2, 0] * ndu[rk, pk]
+            j1 = 1 if rk >= -1 else -rk
+            j2 = k - 1 if r - 1 <= pk else p - r
+            for j in range(j1, j2 + 1):
+                a[s2, j] = (a[s1, j] - a[s1, j - 1]) / ndu[pk + 1, rk + j]
+                d = d + a[s2, j] * ndu[rk + j, pk]
+            if r <= pk:
+                a[s2, k] = -a[s1, k - 1] / ndu[pk + 1, r]
+                d = d + a[s2, k] * ndu[r, pk]
+            ders[k, r] = d
+            s1, s2 = s2, s1
+    fac = float(p)
+    for k in range(1, nd + 1):
+        ders[k] *= fac
+        fac *= p - k
+    return span, ders
+
+
+def distinct_spans(knots: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    """Distinct knot values inside ``[lo, hi]`` (the span boundaries of the domain)."""
+    k = knots[(knots >= lo - 1e-12) & (knots <= hi + 1e-12)]
+    return np.unique(np.round(k, 13))
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Patch:
+    """Non-periodic rational B-spline surface; weights are fixed, poles may be replaced."""
+
+    poles: np.ndarray  # (nu, nv, 3)
+    weights: np.ndarray  # (nu, nv), > 0
+    uknots: np.ndarray  # full (flat) knot vector, len nu + p + 1
+    vknots: np.ndarray
+    p: int
+    q: int
+
+    def __post_init__(self) -> None:
+        nu, nv = self.weights.shape
+        if self.poles.shape != (nu, nv, 3):
+            raise ValueError("poles must be (nu, nv, 3) and match the weights")
+        if len(self.uknots) != nu + self.p + 1 or len(self.vknots) != nv + self.q + 1:
+            raise ValueError("knot vector length does not match poles and degree")
+        if not np.all(self.weights > 0):
+            raise ValueError("weights must be positive")
+
+    @property
+    def nu(self) -> int:
+        return int(self.poles.shape[0])
+
+    @property
+    def nv(self) -> int:
+        return int(self.poles.shape[1])
+
+    @property
+    def n_poles(self) -> int:
+        return self.nu * self.nv
+
+    @property
+    def u_range(self) -> tuple[float, float]:
+        return float(self.uknots[self.p]), float(self.uknots[-self.p - 1])
+
+    @property
+    def v_range(self) -> tuple[float, float]:
+        return float(self.vknots[self.q]), float(self.vknots[-self.q - 1])
+
+    @property
+    def spans(self) -> tuple[int, int]:
+        return (
+            len(distinct_spans(self.uknots, *self.u_range)) - 1,
+            len(distinct_spans(self.vknots, *self.v_range)) - 1,
+        )
+
+    def with_poles(self, poles: np.ndarray) -> Patch:
+        return Patch(np.asarray(poles, float).reshape(self.poles.shape), self.weights,
+                     self.uknots, self.vknots, self.p, self.q)  # fmt: skip
+
+    def clip_uv(self, u, v) -> tuple[np.ndarray, np.ndarray]:
+        u0, u1 = self.u_range
+        v0, v1 = self.v_range
+        return np.clip(np.asarray(u, float), u0, u1), np.clip(np.asarray(v, float), v0, v1)
+
+    def basis(self, u, v, deriv: int = 0):
+        """Rational basis at ``(u, v)``: ``cols (m, K)``, ``R`` and, if ``deriv``, ``Ru, Rv``."""
+        u, v = self.clip_uv(np.atleast_1d(u), np.atleast_1d(v))
+        nd = 1 if deriv else 0
+        su, du = basis_ders(u, self.uknots, self.p, nd)
+        sv, dv = basis_ders(v, self.vknots, self.q, nd)
+        iu = (su - self.p)[:, None] + np.arange(self.p + 1)[None, :]
+        iv = (sv - self.q)[:, None] + np.arange(self.q + 1)[None, :]
+        w = self.weights[iu[:, :, None], iv[:, None, :]]
+        m, k = len(u), (self.p + 1) * (self.q + 1)
+        cols = (iu[:, :, None] * self.nv + iv[:, None, :]).reshape(m, k)
+        nu_, nv_ = du[0].T[:, :, None], dv[0].T[:, None, :]
+        num = w * nu_ * nv_
+        wsum = num.sum(axis=(1, 2))
+        r = (num / wsum[:, None, None]).reshape(m, k)
+        if not deriv:
+            return cols, r
+        nu1, nv1 = du[1].T[:, :, None], dv[1].T[:, None, :]
+        wu = (w * nu1 * nv_).sum(axis=(1, 2))
+        wv = (w * nu_ * nv1).sum(axis=(1, 2))
+        w2 = (wsum**2)[:, None, None]
+        ru = ((w * nu1 * nv_) * wsum[:, None, None] - num * wu[:, None, None]) / w2
+        rv = ((w * nu_ * nv1) * wsum[:, None, None] - num * wv[:, None, None]) / w2
+        return cols, r, ru.reshape(m, k), rv.reshape(m, k)
+
+    def design_coo(self, u, v, deriv: int = 0):
+        """Design rows as COO triplets ``(rows, cols, [R] or [R, Ru, Rv])`` with ``n_poles``
+        columns (pole index ``i * nv + j``)."""
+        out = self.basis(u, v, deriv)
+        cols = out[0]
+        rows = np.repeat(np.arange(len(cols)), cols.shape[1])
+        return rows, cols.ravel(), [a.ravel() for a in out[1:]]
+
+    def evaluate(self, u, v, poles: np.ndarray | None = None) -> np.ndarray:
+        pts = (self.poles if poles is None else poles).reshape(-1, 3)
+        cols, r = self.basis(u, v, 0)
+        return np.einsum("mk,mkc->mc", r, pts[cols])
+
+    def derivatives(self, u, v, poles: np.ndarray | None = None):
+        pts = (self.poles if poles is None else poles).reshape(-1, 3)
+        cols, r, ru, rv = self.basis(u, v, 1)
+        pc = pts[cols]
+        return (np.einsum("mk,mkc->mc", r, pc), np.einsum("mk,mkc->mc", ru, pc),
+                np.einsum("mk,mkc->mc", rv, pc))  # fmt: skip
+
+    def normals(self, u, v, poles: np.ndarray | None = None) -> np.ndarray:
+        """Unit ``Su x Sv`` (natural orientation; zero where the parametrisation degenerates)."""
+        _, du, dv = self.derivatives(u, v, poles)
+        n = np.cross(du, dv)
+        nn = np.linalg.norm(n, axis=1, keepdims=True)
+        return n / np.where(nn > 1e-300, nn, 1.0)
+
+
+# -- exact refinement ------------------------------------------------------------------------
+
+
+def _homogeneous(patch: Patch) -> np.ndarray:
+    w = patch.weights[..., None]
+    return np.concatenate([patch.poles * w, w], axis=2)  # (nu, nv, 4)
+
+
+def _from_homogeneous(pw: np.ndarray, uk, vk, p, q) -> Patch:
+    w = pw[..., 3]
+    return Patch(pw[..., :3] / w[..., None], w, np.asarray(uk, float), np.asarray(vk, float), p, q)
+
+
+def _insert_one(pw: np.ndarray, knots: np.ndarray, p: int, x: float):
+    """Boehm insertion of ``x`` along axis 0 of ``pw`` (n, ...). Returns (poles, knots)."""
+    k = int(np.clip(np.searchsorted(knots, x, side="right") - 1, p, len(knots) - p - 2))
+    s = int(np.sum(np.abs(knots - x) < 1e-14))
+    if s >= p:
+        raise ValueError(f"knot {x} already has multiplicity {s} >= degree {p}")
+    n = pw.shape[0]
+    out = np.empty((n + 1,) + pw.shape[1:])
+    out[: k - p + 1] = pw[: k - p + 1]
+    out[k - s + 1 :] = pw[k - s :]
+    for i in range(k - p + 1, k - s + 1):
+        a = (x - knots[i]) / (knots[i + p] - knots[i])
+        out[i] = a * pw[i] + (1.0 - a) * pw[i - 1]
+    return out, np.insert(knots, k + 1, x)
+
+
+def insert_knots(patch: Patch, u_new=(), v_new=()) -> Patch:
+    """Exact knot insertion (Boehm) in u and v; the surface is unchanged."""
+    pw, uk, vk = _homogeneous(patch), patch.uknots.copy(), patch.vknots.copy()
+    for x in u_new:
+        pw, uk = _insert_one(pw, uk, patch.p, float(x))
+    pw = np.swapaxes(pw, 0, 1)
+    for x in v_new:
+        pw, vk = _insert_one(pw, vk, patch.q, float(x))
+    return _from_homogeneous(np.swapaxes(pw, 0, 1), uk, vk, patch.p, patch.q)
+
+
+def refine_to_spans(patch: Patch, n_u: int, n_v: int) -> Patch:
+    """Insert midpoints of the longest spans until each direction has at least ``n_u`` /
+    ``n_v`` spans (multiplicity 1). Exact (the prototype's density refinement)."""
+    out = patch
+    for direction, target in (("u", n_u), ("v", n_v)):
+        knots = out.uknots if direction == "u" else out.vknots
+        rng = out.u_range if direction == "u" else out.v_range
+        ks = list(distinct_spans(knots, *rng))
+        new: list[float] = []
+        while len(ks) - 1 < target:
+            k = int(np.argmax(np.diff(ks)))
+            mid = 0.5 * (ks[k] + ks[k + 1])
+            ks.insert(k + 1, mid)
+            new.append(mid)
+        if new:
+            out = insert_knots(out, u_new=new) if direction == "u" else insert_knots(out, v_new=new)
+    return out
+
+
+def greville(knots: np.ndarray, p: int) -> np.ndarray:
+    n = len(knots) - p - 1
+    return np.array([knots[i + 1 : i + p + 1].mean() for i in range(n)]) if p else knots[:n]
+
+
+def _collocation_matrix(knots: np.ndarray, p: int, x: np.ndarray) -> np.ndarray:
+    span, ders = basis_ders(x, knots, p, 0)
+    n = len(knots) - p - 1
+    b = np.zeros((len(x), n))
+    for a in range(p + 1):
+        b[np.arange(len(x)), span - p + a] = ders[0, a]
+    return b
+
+
+def _reparam_axis0(pw: np.ndarray, knots: np.ndarray, p: int, p_new: int):
+    """Clamped representation of degree ``p_new`` on the same domain (exact up to rounding)."""
+    lo, hi = float(knots[p]), float(knots[-p - 1])
+    vals, counts = np.unique(np.round(knots, 13), return_counts=True)
+    interior = [(v, c) for v, c in zip(vals, counts, strict=True) if lo + 1e-12 < v < hi - 1e-12]
+    if any(c > p for _, c in interior):
+        raise ValueError("interior knot multiplicity above the degree (discontinuous surface)")
+    new = [lo] * (p_new + 1)
+    for v, c in interior:
+        new += [float(v)] * int(c + p_new - p)
+    new += [hi] * (p_new + 1)
+    new_k = np.array(new)
+    g = greville(new_k, p_new)
+    b_old = _collocation_matrix(knots, p, g)
+    b_new = _collocation_matrix(new_k, p_new, g)
+    flat = pw.reshape(pw.shape[0], -1)
+    sol = np.linalg.solve(b_new, b_old @ flat)
+    return sol.reshape((len(g),) + pw.shape[1:]), new_k
+
+
+def is_clamped(knots: np.ndarray, p: int) -> bool:
+    return bool(np.ptp(knots[: p + 1]) < 1e-14 and np.ptp(knots[-p - 1 :]) < 1e-14)
+
+
+def clamp_and_elevate(patch: Patch, min_degree: int = 0) -> Patch:
+    """Clamped representation on the same domain with degree ``max(degree, min_degree)`` in
+    each direction. Directions that are already clamped and of sufficient degree are kept."""
+    pw, uk, vk, p, q = _homogeneous(patch), patch.uknots, patch.vknots, patch.p, patch.q
+    pn, qn = max(p, min_degree), max(q, min_degree)
+    if pn != p or not is_clamped(uk, p):
+        pw, uk = _reparam_axis0(pw, uk, p, pn)
+    if qn != q or not is_clamped(vk, q):
+        t, vk = _reparam_axis0(np.swapaxes(pw, 0, 1), vk, q, qn)
+        pw = np.swapaxes(t, 0, 1)
+    return _from_homogeneous(pw, uk, vk, pn, qn)
+
+
+__all__ = [
+    "Patch",
+    "basis_ders",
+    "clamp_and_elevate",
+    "distinct_spans",
+    "greville",
+    "insert_knots",
+    "is_clamped",
+    "refine_to_spans",
+]

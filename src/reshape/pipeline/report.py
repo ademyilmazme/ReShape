@@ -140,6 +140,38 @@ class RunReport:
                 f"| {c['name']} | {c['status']} | {c['message'].replace('|', '/')} |"
                 for c in nodal["checks"]
             ]
+        lines += _deviation_markdown(self.sections.get("deviation"))
         lines += ["", "## Verdicts", ""]
         lines += [f"- {k}: {v}" for k, v in self.verdicts.items()] or ["none (no result geometry)"]
         return "\n".join(lines) + "\n"
+
+
+def _deviation_markdown(dev: dict[str, Any] | None) -> list[str]:
+    """Deviation section: measurements with bracket and basis, verdicts, consistency."""
+    if not dev:
+        return []
+    lines = ["", "## Deviation against the nodal field", "", str(dev.get("statement", "")), "",
+             "| measure | lower mm | upper mm | basis | samples | method |",
+             "|---|---|---|---|---|---|"]  # fmt: skip
+    for key in ("nodal_misfit_training", "nodal_misfit_heldout",
+                "node_to_result_surface_distance", "combined_max_error"):  # fmt: skip
+        m = dev.get(key)
+        if m:
+            lines.append(f"| {key} | {m['lower_mm']:.4g} | {m['upper_mm']} | {m['basis']} | "
+                         f"{m['n_samples']} | {str(m['method']).replace('|', '/')} |")  # fmt: skip
+    lines += ["", f"- verdict at target: {dev.get('verdict_at_target')}"]
+    tiers = dev.get("tier_verdicts", {})
+    if tiers:
+        lines.append("- tiers: " + ", ".join(f"{k} {v}" for k, v in tiers.items()))
+    mass = dev.get("volume_area", {})
+    if mass:
+        lines.append(f"- volume change {mass.get('volume_rel_change', 0.0):.3e}, area change "
+                     f"{mass.get('area_rel_change', 0.0):.3e} (relative)")  # fmt: skip
+    cons = dev.get("consistency")
+    if cons:
+        ec, g1 = cons["edge_curve_to_face_distance"], cons["g1_normal_jump"]
+        lines.append(f"- edge curve to face distance max {ec['max_mm']:.3g} mm over "
+                     f"{ec['n_edges']} edges (budget {ec['edge_budget_mm']:.3g} mm)")  # fmt: skip
+        lines.append(f"- normal jump across nominally G1 edges max {g1['max_deg']:.3g} deg "
+                     f"({len(g1['per_edge_deg'])} edges)")  # fmt: skip
+    return lines

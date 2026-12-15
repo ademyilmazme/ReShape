@@ -1,9 +1,10 @@
 """The affine exact path of the Mode 3 pipeline (VS1): test, transform, validate, export.
 
-Stages after the nodal validation: ``affine_test``, then (affine fields only) ``transform``,
-``strict_validation``, ``export``, ``roundtrip`` and ``deviation``. A field that no rigid or
-similarity model reproduces within the surface budget is *non-affine*: the run ends ``FAILED``
-with ``PIPELINE.STAGE_NOT_AVAILABLE`` and the affine residuals in the report.
+Stages after the nodal validation: ``affine_test``, then (affine fields only) ``transform`` and
+the shared tail of ``pipeline.conclude`` (``strict_validation``, ``export`` with the STEP round
+trip, ``deviation``). A field that no rigid or similarity model reproduces within the surface
+budget is *non-affine*: ``out.non_affine`` is set and the pipeline continues with the
+B-spline morph (``pipeline.morph_path``, VS2).
 
 ``SUCCESS`` needs the strict predicate S1-S6, the accuracy verdict at the target ``PASS`` and a
 passing STEP round trip. Nothing is repaired or relaxed to reach it.
@@ -12,33 +13,19 @@ passing STEP round trip. Nothing is repaired or relaxed to reach it.
 from __future__ import annotations
 
 import hashlib
-import tempfile
-from pathlib import Path
-from typing import Any
 
 from ..core.context import RunContext
-from ..core.errors import ReShapeError
 from ..core.issues import Issue, Severity
-from ..core.tolerance import ToleranceContext, Verdict
-from ..kernel import ShapeHandle, shape_to_bytes, similarity_transform, write_brep
-from ..morph.affine import assess_affine
+from ..core.tolerance import ToleranceContext
+from ..kernel import ShapeHandle, shape_to_bytes, similarity_transform
+from ..morph.affine import AffineAssessment, assess_affine
 from ..morph.nodal_io import NodalField
-from ..validation import check_step_roundtrip, evaluate_strict, measure_deviation
-from ..validation.summary import ValidationSummary
+from ..validation import measure_deviation
+from .conclude import PathOutcome, conclude
 from .job import JobLayout
 from .resources import StageRecorder
-from .result import Status
 
-
-class AffineOutcome:
-    """Mutable accumulator of the affine path (status, report sections, verdicts, outputs)."""
-
-    def __init__(self) -> None:
-        self.status: Status = Status.FAILED
-        self.sections: dict[str, Any] = {}
-        self.verdicts: dict[str, str] = {}
-        self.outputs: dict[str, Path] = {}
-        self.validation: ValidationSummary = ValidationSummary()
+AffineOutcome = PathOutcome  # VS1 name
 
 
 def _sha(handle: ShapeHandle) -> str:
@@ -49,16 +36,6 @@ def _fatal(ctx: RunContext, code: str, message: str, stage: str) -> None:
     ctx.diagnostics.add(Issue(code, Severity.FATAL, stage, message))
 
 
-def _partial(layout: JobLayout | None, handle: ShapeHandle, out: AffineOutcome) -> None:
-    """Partial artefacts (the shape exists but the predicate failed) carry a ``partial_`` prefix."""
-    if layout is None:
-        return
-    layout.ensure()
-    path = layout.outputs / "partial_result.brep"
-    write_brep(handle, path)
-    out.outputs["partial_brep"] = path
-
-
 def run_affine_path(
     reference: ShapeHandle,
     field_: NodalField,
@@ -66,8 +43,8 @@ def run_affine_path(
     ctx: RunContext,
     recorder: StageRecorder,
     layout: JobLayout | None,
-) -> AffineOutcome:
-    out = AffineOutcome()
+) -> PathOutcome:
+    out = PathOutcome()
     opts = ctx.config
     cancel = ctx.cancel
 
@@ -88,13 +65,11 @@ def run_affine_path(
                 "affine_test",
                 "no rigid or similarity model reproduces the field within the surface budget "
                 f"{tc.surface_budget_mm:.3g} mm"
-                + (f" ({assessment.note})" if assessment.note else ""),
+                + (f" ({assessment.note})" if assessment.note else "")
+                + "; the field goes to the B-spline morph",
             )
         )
-        cancel.check("morph")
-        recorder.mark("morph", "not_available")
-        _fatal(ctx, "PIPELINE.STAGE_NOT_AVAILABLE",
-               "non-affine morphing is not available in this build", "morph")  # fmt: skip
+        out.non_affine = True
         return out
     ctx.diagnostics.add(
         Issue(
@@ -152,91 +127,21 @@ def run_affine_path(
             )  # fmt: skip
         )
 
-    cancel.check("strict_validation")
-    ctx.report("strict_validation", 0.7, "strict solid predicate S1-S6")
-    with recorder.stage("strict_validation"):
-        strict = evaluate_strict(result, reference, tc)
-    ctx.diagnostics.extend(strict.issues)
-    out.sections["strict_validation"] = strict.to_dict()
-    out.verdicts["strict_predicate"] = "pass" if strict.passed else "fail"
-    out.verdicts.update({c.id: c.status for c in strict.criteria})
-    if not strict.passed:
-        _partial(layout, result, out)
-        out.validation = ValidationSummary(dict(out.verdicts), {"strict": strict.to_dict()})
-        return out
-
-    cancel.check("export")
-    ctx.report("export", 0.8, "writing result.step and result.brep")
-    with recorder.stage("export"):
-        scratch = None
-        if layout is not None:
-            layout.ensure()
-            step_path = layout.outputs / "result.step"
-            brep_path = layout.outputs / "result.brep"
-        else:
-            scratch = tempfile.TemporaryDirectory(prefix="reshape_rt_")
-            step_path = Path(scratch.name) / "result.step"
-            brep_path = Path(scratch.name) / "result.brep"
-        try:
-            rt = check_step_roundtrip(result, step_path)
-            write_brep(result, brep_path)
-        except ReShapeError:
-            if scratch is not None:
-                scratch.cleanup()
-            raise
-    cancel.check("deviation")
-    ctx.report("deviation", 0.9, "deviation against the nodal field")
-    with recorder.stage("deviation"):
-        dev = measure_deviation(
-            result, reference, field_.X, field_.U, tr.apply(field_.X), assessment.holdout, tc,
-            max_distance_nodes=opts.thresholds.max_check_nodes, seed=opts.seed,
-            det_a=fit.scale**3, cancel_check=lambda: cancel.check("deviation"),
-        )  # fmt: skip
-    if scratch is not None:
-        scratch.cleanup()
-    out.sections["roundtrip"] = rt.to_dict()
-    out.sections["deviation"] = dev.to_dict()
-    ctx.diagnostics.extend(rt.issues)
-    out.verdicts["step_roundtrip"] = "pass" if rt.passed else "fail"
-    out.verdicts["accuracy_target"] = dev.verdict.value
-    out.verdicts.update({f"accuracy_{k}": v.value for k, v in dev.tier_verdicts.items()})
-    if layout is not None:
-        out.outputs.update({"step": step_path, "brep": brep_path})
-
-    verdict = dev.verdict
-    if verdict is Verdict.FAIL:
-        ctx.diagnostics.add(Issue("VALIDATION.ACCURACY_ABOVE_TARGET", Severity.ERROR, "deviation",
-                                  f"measured error >= {dev.combined.lower_mm:.3g} mm exceeds the "
-                                  f"target {tc.target_mm:.3g} mm", measured=dev.combined.lower_mm,
-                                  limit=tc.target_mm, unit="mm"))  # fmt: skip
-    elif verdict is Verdict.INCONCLUSIVE:
-        ctx.diagnostics.add(Issue("VALIDATION.ACCURACY_INCONCLUSIVE", Severity.WARNING, "deviation",
-                                  "the measured bracket straddles the target",
-                                  measured=dev.combined.upper_mm, limit=tc.target_mm,
-                                  unit="mm"))  # fmt: skip
-    elif verdict is Verdict.NOT_RESOLVABLE:
-        ctx.diagnostics.add(Issue("VALIDATION.ACCURACY_NOT_RESOLVABLE", Severity.WARNING,
-                                  "deviation", "the target is below the floor",
-                                  measured=tc.floor_mm, limit=tc.target_mm,
-                                  unit="mm"))  # fmt: skip
-
-    if not rt.passed or verdict is Verdict.FAIL:
-        out.status = Status.FAILED
-    elif verdict is Verdict.PASS:
-        out.status = Status.SUCCESS
-    else:
-        out.status = Status.NOT_RESOLVABLE
-    if out.status is Status.FAILED and layout is not None:
-        for key, p in (("step", step_path), ("brep", brep_path)):
-            q = p.with_name("partial_" + p.name)
-            p.replace(q)
-            out.outputs.pop(key, None)
-            out.outputs["partial_" + key] = q
-    out.validation = ValidationSummary(
-        dict(out.verdicts),
-        {"strict": strict.to_dict(), "deviation": dev.to_dict(), "roundtrip": rt.to_dict()},
-    )
-    return out
+    return conclude(
+        result, reference, tc, ctx, recorder, layout, out,
+        measure=lambda res: _affine_deviation(res, reference, field_, tr, assessment, fit.scale,
+                                              tc, ctx),
+    )  # fmt: skip
 
 
-__all__ = ["AffineOutcome", "run_affine_path"]
+def _affine_deviation(result, reference, field_, tr, assessment: AffineAssessment, scale: float,
+                      tc: ToleranceContext, ctx: RunContext):  # fmt: skip
+    opts = ctx.config
+    return measure_deviation(
+        result, reference, field_.X, field_.U, tr.apply(field_.X), assessment.holdout, tc,
+        max_distance_nodes=opts.thresholds.max_check_nodes, seed=opts.seed, det_a=scale**3,
+        cancel_check=lambda: ctx.cancel.check("deviation"),
+    )  # fmt: skip
+
+
+__all__ = ["AffineOutcome", "PathOutcome", "run_affine_path"]

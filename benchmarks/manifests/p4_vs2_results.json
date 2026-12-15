@@ -1,0 +1,1444 @@
+{
+ "created_utc": "2026-12-15T09:19:38Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "stages": "6 B-spline families (bspline_solid, aerofoil), 7 primitives; diag = shaft/disk cases flagged by the kernel SI check in Phase 3",
+ "fields": "bending, torsion, ovalisation, local bump, combined at 0.1 mm; bending also 0.5 mm",
+ "test_split_used": false,
+ "n_skipped_by_budget": 0,
+ "skipped": [],
+ "rows_file": "data/benchmarks/experiments/phase4/mode3_vs2.jsonl",
+ "measures": {
+  "gt_to_pred": "sampled lower bound of the one-sided max GT->result (basis estimated, no upper bound)",
+  "correspondence": "|S_res(u,v) - phi(S0(u,v))| at Gauss-Legendre samples (exact at the samples, estimated)"
+ },
+ "dev/stage6": {
+  "n_cases": 12,
+  "n_timeout": 0,
+  "n_error": 0,
+  "run_status": {
+   "failed": 5,
+   "success": 7
+  },
+  "valid_closed_solid": 12,
+  "criteria": {
+   "S1": {
+    "pass": 12
+   },
+   "S2": {
+    "pass": 12
+   },
+   "S3": {
+    "pass": 12
+   },
+   "S4": {
+    "pass": 12
+   },
+   "S5": {
+    "pass": 12
+   },
+   "S6": {
+    "fail": 1,
+    "pass": 11
+   },
+   "step_roundtrip": {
+    "None": 0,
+    "pass": 11
+   },
+   "accuracy_target": {
+    "None": 0,
+    "fail": 4,
+    "pass": 7
+   }
+  },
+  "misfit_train_max_mm": 0.09620070089304447,
+  "misfit_heldout_max_mm": 0.09740367247608013,
+  "gt_to_pred_lower_max_mm": 0.030300884265437523,
+  "correspondence_max_mm": 0.07557044873814561,
+  "edge_tolerance_max_mm": 0.0017589706712870827,
+  "runtime_s_median": 8.261451400001533,
+  "runtime_s_max": 148.66082489991095,
+  "peak_working_set_mb_max": 334.70703125
+ },
+ "dev/stage7": {
+  "n_cases": 7,
+  "n_timeout": 0,
+  "n_error": 0,
+  "run_status": {
+   "failed": 1,
+   "success": 6
+  },
+  "valid_closed_solid": 7,
+  "criteria": {
+   "S1": {
+    "pass": 7
+   },
+   "S2": {
+    "pass": 7
+   },
+   "S3": {
+    "pass": 7
+   },
+   "S4": {
+    "pass": 7
+   },
+   "S5": {
+    "pass": 7
+   },
+   "S6": {
+    "pass": 7
+   },
+   "step_roundtrip": {
+    "pass": 7
+   },
+   "accuracy_target": {
+    "fail": 1,
+    "pass": 6
+   }
+  },
+  "misfit_train_max_mm": 0.08946111450784343,
+  "misfit_heldout_max_mm": 0.07464683100823681,
+  "gt_to_pred_lower_max_mm": 0.004000615682624558,
+  "correspondence_max_mm": 0.04494877227730342,
+  "edge_tolerance_max_mm": 0.0016090133217362957,
+  "runtime_s_median": 12.659241499961354,
+  "runtime_s_max": 15.17887589999009,
+  "peak_working_set_mb_max": 250.17578125
+ },
+ "dev/diag": {
+  "n_cases": 2,
+  "n_timeout": 0,
+  "n_error": 0,
+  "run_status": {
+   "failed": 2
+  },
+  "valid_closed_solid": 2,
+  "criteria": {
+   "S1": {
+    "pass": 2
+   },
+   "S2": {
+    "pass": 2
+   },
+   "S3": {
+    "pass": 2
+   },
+   "S4": {
+    "pass": 2
+   },
+   "S5": {
+    "pass": 2
+   },
+   "S6": {
+    "fail": 2
+   },
+   "step_roundtrip": {
+    "None": 0
+   },
+   "accuracy_target": {
+    "None": 0
+   }
+  },
+  "misfit_train_max_mm": 0,
+  "misfit_heldout_max_mm": 0,
+  "gt_to_pred_lower_max_mm": 0.004070094189381761,
+  "correspondence_max_mm": 0.004070662663056678,
+  "edge_tolerance_max_mm": 0,
+  "runtime_s_median": 16.544875800027512,
+  "runtime_s_max": 18.7198958999943,
+  "peak_working_set_mb_max": 215.10546875
+ },
+ "val/stage6": {
+  "n_cases": 12,
+  "n_timeout": 0,
+  "n_error": 0,
+  "run_status": {
+   "failed": 4,
+   "success": 8
+  },
+  "valid_closed_solid": 12,
+  "criteria": {
+   "S1": {
+    "pass": 12
+   },
+   "S2": {
+    "pass": 12
+   },
+   "S3": {
+    "pass": 12
+   },
+   "S4": {
+    "pass": 12
+   },
+   "S5": {
+    "pass": 12
+   },
+   "S6": {
+    "fail": 1,
+    "pass": 11
+   },
+   "step_roundtrip": {
+    "None": 0,
+    "pass": 11
+   },
+   "accuracy_target": {
+    "None": 0,
+    "fail": 3,
+    "pass": 8
+   }
+  },
+  "misfit_train_max_mm": 0.07679552530437798,
+  "misfit_heldout_max_mm": 0.08586615038032373,
+  "gt_to_pred_lower_max_mm": 0.04137850952883431,
+  "correspondence_max_mm": 0.08503792972918521,
+  "edge_tolerance_max_mm": 0.002419480185883248,
+  "runtime_s_median": 11.801389749976806,
+  "runtime_s_max": 126.66665469994769,
+  "peak_working_set_mb_max": 376.953125
+ },
+ "val/diag": {
+  "n_cases": 2,
+  "n_timeout": 0,
+  "n_error": 0,
+  "run_status": {
+   "failed": 2
+  },
+  "valid_closed_solid": 2,
+  "criteria": {
+   "S1": {
+    "pass": 2
+   },
+   "S2": {
+    "pass": 2
+   },
+   "S3": {
+    "pass": 2
+   },
+   "S4": {
+    "pass": 2
+   },
+   "S5": {
+    "pass": 2
+   },
+   "S6": {
+    "fail": 1,
+    "pass": 1
+   },
+   "step_roundtrip": {
+    "None": 0,
+    "fail": 1
+   },
+   "accuracy_target": {
+    "None": 0,
+    "pass": 1
+   }
+  },
+  "misfit_train_max_mm": 0.0025373244080223144,
+  "misfit_heldout_max_mm": 0.002247802219596798,
+  "gt_to_pred_lower_max_mm": 0.0057122379985575815,
+  "correspondence_max_mm": 0.005793247585417142,
+  "edge_tolerance_max_mm": 0.0006762794746450731,
+  "runtime_s_median": 27.294156350020785,
+  "runtime_s_max": 36.80457060004119,
+  "peak_working_set_mb_max": 330.7890625
+ },
+ "rows": [
+  {
+   "case_id": "bspline_solid_000_s683876943__bending_0.1",
+   "split": "dev",
+   "group": "stage6",
+   "field": "bending",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 7.656502399942838,
+   "peak_working_set_mb": 189.64453125,
+   "product_misfit_train_mm": 0.0006821996750855835,
+   "product_misfit_heldout_mm": 0.0031347621398163,
+   "edge_curve_dev_max_mm": 2.6012564197406494e-05,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.16034647740739238,
+    "seconds": 0.9642379999859259,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0012972668258025906,
+   "correspondence_max_mm": 0.0013956325445155509
+  },
+  {
+   "case_id": "bspline_solid_000_s683876943__torsion_0.1",
+   "split": "dev",
+   "group": "stage6",
+   "field": "torsion",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 8.670632099965587,
+   "peak_working_set_mb": 196.41796875,
+   "product_misfit_train_mm": 0.00045069099050582277,
+   "product_misfit_heldout_mm": 0.0022063336578452427,
+   "edge_curve_dev_max_mm": 1.601567583328963e-05,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.16012877238979817,
+    "seconds": 0.9542430000146851,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0005696118587811051,
+   "correspondence_max_mm": 0.0009870070653534597
+  },
+  {
+   "case_id": "bspline_solid_000_s683876943__ovalisation_0.1",
+   "split": "dev",
+   "group": "stage6",
+   "field": "ovalisation",
+   "amplitude_mm": 0.1,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 6.484385599964298,
+   "peak_working_set_mb": 190.78515625,
+   "product_misfit_train_mm": 0.09620070089304447,
+   "product_misfit_heldout_mm": 0.09740367247608013,
+   "edge_curve_dev_max_mm": 0.0005616994145621439,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.1602232830552599,
+    "seconds": 1.0354182000737637,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.020610629111635775,
+   "correspondence_max_mm": 0.06888599522179999
+  },
+  {
+   "case_id": "bspline_solid_000_s683876943__local_bump_0.1",
+   "split": "dev",
+   "group": "stage6",
+   "field": "local_bump",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 7.852270700037479,
+   "peak_working_set_mb": 202.15625,
+   "product_misfit_train_mm": 0.008780684826238172,
+   "product_misfit_heldout_mm": 0.006604899804479203,
+   "edge_curve_dev_max_mm": 5.629617969331271e-06,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.16013513722274952,
+    "seconds": 0.9410623000003397,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.004562607976469659,
+   "correspondence_max_mm": 0.004564693461315272
+  },
+  {
+   "case_id": "bspline_solid_000_s683876943__combined_0.1",
+   "split": "dev",
+   "group": "stage6",
+   "field": "combined",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 7.780383600038476,
+   "peak_working_set_mb": 190.609375,
+   "product_misfit_train_mm": 0.004395349912873071,
+   "product_misfit_heldout_mm": 0.0033037196459524284,
+   "edge_curve_dev_max_mm": 1.1383661887301221e-05,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.1604258405918766,
+    "seconds": 0.9921793999383226,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.002271329827484512,
+   "correspondence_max_mm": 0.002271954352842427
+  },
+  {
+   "case_id": "bspline_solid_000_s683876943__bending_0.5",
+   "split": "dev",
+   "group": "stage6",
+   "field": "bending",
+   "amplitude_mm": 0.5,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 6.761891899979673,
+   "peak_working_set_mb": 186.453125,
+   "product_misfit_train_mm": 0.0034045075784063317,
+   "product_misfit_heldout_mm": 0.015642321263248434,
+   "edge_curve_dev_max_mm": 0.00012895928497889128,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.16928275966618145,
+    "seconds": 0.8356942000100389,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.006454590982588162,
+   "correspondence_max_mm": 0.006961149250504455
+  },
+  {
+   "case_id": "bspline_solid_002_s638029417__bending_0.1",
+   "split": "val",
+   "group": "stage6",
+   "field": "bending",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 8.489875599974766,
+   "peak_working_set_mb": 189.7890625,
+   "product_misfit_train_mm": 0.0009764016103177418,
+   "product_misfit_heldout_mm": 0.0016420527875565401,
+   "edge_curve_dev_max_mm": 7.630384476291184e-05,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.15608794620411648,
+    "seconds": 1.1581281999824569,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0005267982837073642,
+   "correspondence_max_mm": 0.0007829532530796356
+  },
+  {
+   "case_id": "bspline_solid_002_s638029417__torsion_0.1",
+   "split": "val",
+   "group": "stage6",
+   "field": "torsion",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 8.607003099983558,
+   "peak_working_set_mb": 191.01171875,
+   "product_misfit_train_mm": 0.00045836397527317303,
+   "product_misfit_heldout_mm": 0.0008354219189902053,
+   "edge_curve_dev_max_mm": 4.7982540128536694e-05,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.1565527659514585,
+    "seconds": 1.0905418000184,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.00019211350088472085,
+   "correspondence_max_mm": 0.0004255080938467524
+  },
+  {
+   "case_id": "bspline_solid_002_s638029417__ovalisation_0.1",
+   "split": "val",
+   "group": "stage6",
+   "field": "ovalisation",
+   "amplitude_mm": 0.1,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 8.20275290007703,
+   "peak_working_set_mb": 193.265625,
+   "product_misfit_train_mm": 0.07679552530437798,
+   "product_misfit_heldout_mm": 0.08586615038032373,
+   "edge_curve_dev_max_mm": 0.0007544656063206848,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.15675786583602802,
+    "seconds": 1.1422238999512047,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0394254602060591,
+   "correspondence_max_mm": 0.0536261350241956
+  },
+  {
+   "case_id": "bspline_solid_002_s638029417__combined_0.1",
+   "split": "val",
+   "group": "stage6",
+   "field": "combined",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 9.078506199992262,
+   "peak_working_set_mb": 191.14453125,
+   "product_misfit_train_mm": 0.00736361685096374,
+   "product_misfit_heldout_mm": 0.005350435277687497,
+   "edge_curve_dev_max_mm": 3.557351015807887e-05,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.15637220654551576,
+    "seconds": 1.1174082000507042,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.002403869645415928,
+   "correspondence_max_mm": 0.0024050506746816198
+  },
+  {
+   "case_id": "bspline_solid_002_s638029417__bending_0.5",
+   "split": "val",
+   "group": "stage6",
+   "field": "bending",
+   "amplitude_mm": 0.5,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 7.157848299946636,
+   "peak_working_set_mb": 183.26171875,
+   "product_misfit_train_mm": 0.0048748144278932945,
+   "product_misfit_heldout_mm": 0.00820027788613329,
+   "edge_curve_dev_max_mm": 0.00038028211333638207,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.16208756745446906,
+    "seconds": 0.9336197999073192,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.002636725015934966,
+   "correspondence_max_mm": 0.003909758665882374
+  },
+  {
+   "case_id": "bspline_solid_002_s638029417__local_bump_0.1",
+   "split": "val",
+   "group": "stage6",
+   "field": "local_bump",
+   "amplitude_mm": 0.1,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 38.84698669996578,
+   "peak_working_set_mb": 283.80859375,
+   "product_misfit_train_mm": 0.014745254578138219,
+   "product_misfit_heldout_mm": 0.01071752005462302,
+   "edge_curve_dev_max_mm": 2.9353757691306532e-05,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.15629852677744194,
+    "seconds": 1.1411827000556514,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.004767061010444439,
+   "correspondence_max_mm": 0.004769948376126285
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__bending_0.1",
+   "split": "dev",
+   "group": "stage6",
+   "field": "bending",
+   "amplitude_mm": 0.1,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 13.912278599920683,
+   "peak_working_set_mb": 248.7734375,
+   "product_misfit_train_mm": 0.005091013319956198,
+   "product_misfit_heldout_mm": 0.012927006560972308,
+   "edge_curve_dev_max_mm": 0.0017589706712870827,
+   "g1_jump_max_deg": 0.26411800485372416,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.23962727752081392,
+    "seconds": 1.1154710000846535,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0007204012797169972,
+   "correspondence_max_mm": 0.0017441341486612808
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__torsion_0.1",
+   "split": "dev",
+   "group": "stage6",
+   "field": "torsion",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 14.457707999972627,
+   "peak_working_set_mb": 247.28125,
+   "product_misfit_train_mm": 0.0006052125969728754,
+   "product_misfit_heldout_mm": 0.003153190144026744,
+   "edge_curve_dev_max_mm": 0.0015019238214823525,
+   "g1_jump_max_deg": 0.2629533273513778,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.2403674768264903,
+    "seconds": 1.2296592000639066,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0004735181391421569,
+   "correspondence_max_mm": 0.0009025540099413169
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__ovalisation_0.1",
+   "split": "dev",
+   "group": "stage6",
+   "field": "ovalisation",
+   "amplitude_mm": 0.1,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 17.79195930005517,
+   "peak_working_set_mb": 259.421875,
+   "product_misfit_train_mm": 0.0689802438790573,
+   "product_misfit_heldout_mm": 0.07931187623139083,
+   "edge_curve_dev_max_mm": 0.0014676695033184275,
+   "g1_jump_max_deg": 0.2610542141481234,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.24453801949572318,
+    "seconds": 1.319312100065872,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.030300884265437523,
+   "correspondence_max_mm": 0.07557044873814561
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__combined_0.1",
+   "split": "dev",
+   "group": "stage6",
+   "field": "combined",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 13.254204099997878,
+   "peak_working_set_mb": 248.08203125,
+   "product_misfit_train_mm": 0.002554620647444002,
+   "product_misfit_heldout_mm": 0.0064838281386234,
+   "edge_curve_dev_max_mm": 0.000679642818291942,
+   "g1_jump_max_deg": 0.2630412644056643,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.23985268008311866,
+    "seconds": 1.12722079991363,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0002866698361325596,
+   "correspondence_max_mm": 0.0019167136538375208
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__bending_0.5",
+   "split": "dev",
+   "group": "stage6",
+   "field": "bending",
+   "amplitude_mm": 0.5,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 6.552217200049199,
+   "peak_working_set_mb": 227.08203125,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "edge_curve_dev_max_mm": null,
+   "g1_jump_max_deg": null,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.2299532843899006,
+    "seconds": 1.0484941999893636,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": null,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0035589919498087387,
+   "correspondence_max_mm": 0.008687371781618734
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__bending_0.1",
+   "split": "val",
+   "group": "stage6",
+   "field": "bending",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 13.086347799981013,
+   "peak_working_set_mb": 272.8984375,
+   "product_misfit_train_mm": 0.002282511565891388,
+   "product_misfit_heldout_mm": 0.009184487749047178,
+   "edge_curve_dev_max_mm": 0.002419480185883248,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.24698331494935344,
+    "seconds": 1.2329143000533804,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0007464275311257938,
+   "correspondence_max_mm": 0.002278109586091293
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__torsion_0.1",
+   "split": "val",
+   "group": "stage6",
+   "field": "torsion",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 14.128936000051908,
+   "peak_working_set_mb": 278.55078125,
+   "product_misfit_train_mm": 0.0006555338185712564,
+   "product_misfit_heldout_mm": 0.003092161488516284,
+   "edge_curve_dev_max_mm": 0.001904286347121003,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.22360699883496604,
+    "seconds": 1.3528203000314534,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0005609572974947402,
+   "correspondence_max_mm": 0.0008165571334707521
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__ovalisation_0.1",
+   "split": "val",
+   "group": "stage6",
+   "field": "ovalisation",
+   "amplitude_mm": 0.1,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 14.295576000004075,
+   "peak_working_set_mb": 275.1015625,
+   "product_misfit_train_mm": 0.04783815984904579,
+   "product_misfit_heldout_mm": 0.06932813790557239,
+   "edge_curve_dev_max_mm": 0.0019533224953783676,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.25197329188835216,
+    "seconds": 1.2630482000531629,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.04137850952883431,
+   "correspondence_max_mm": 0.08503792972918521
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__local_bump_0.1",
+   "split": "dev",
+   "group": "stage6",
+   "field": "local_bump",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 148.66082489991095,
+   "peak_working_set_mb": 334.70703125,
+   "product_misfit_train_mm": 0.0033520458777331896,
+   "product_misfit_heldout_mm": 0.0059989809668792304,
+   "edge_curve_dev_max_mm": 0.00027253353097060086,
+   "g1_jump_max_deg": 0.2621617101608305,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.2395947260339022,
+    "seconds": 1.246529099997133,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 9.717625230304351e-05,
+   "correspondence_max_mm": 0.003962457813670994
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__combined_0.1",
+   "split": "val",
+   "group": "stage6",
+   "field": "combined",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 14.342160300002433,
+   "peak_working_set_mb": 271.546875,
+   "product_misfit_train_mm": 0.0014230988808272285,
+   "product_misfit_heldout_mm": 0.004545868680808736,
+   "edge_curve_dev_max_mm": 0.001960770005738085,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.23964762484426272,
+    "seconds": 1.3580525000579655,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0006619002237521018,
+   "correspondence_max_mm": 0.0018513373421421312
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__bending_0.5",
+   "split": "val",
+   "group": "stage6",
+   "field": "bending",
+   "amplitude_mm": 0.5,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 10.5164316999726,
+   "peak_working_set_mb": 376.953125,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "edge_curve_dev_max_mm": null,
+   "g1_jump_max_deg": null,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.12909170864172292,
+    "seconds": 4.61608329997398,
+    "level": 1,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": null,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0037330830706331225,
+   "correspondence_max_mm": 0.011369591392918389
+  },
+  {
+   "case_id": "prim_cyl_cone_000_s769374472__bending_0.1",
+   "split": "dev",
+   "group": "stage7",
+   "field": "bending",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 11.819913899991661,
+   "peak_working_set_mb": 244.7109375,
+   "product_misfit_train_mm": 0.0005079206016160965,
+   "product_misfit_heldout_mm": 0.0005248986716330269,
+   "edge_curve_dev_max_mm": 0.0007087634697773973,
+   "g1_jump_max_deg": 0.0013807734636461244,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.105423627530564,
+    "seconds": 1.8512134000193328,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0004458469765235027,
+   "correspondence_max_mm": 0.0004560020341783628
+  },
+  {
+   "case_id": "prim_cyl_cone_000_s769374472__torsion_0.1",
+   "split": "dev",
+   "group": "stage7",
+   "field": "torsion",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 15.17887589999009,
+   "peak_working_set_mb": 248.97265625,
+   "product_misfit_train_mm": 0.000676710192986266,
+   "product_misfit_heldout_mm": 0.0006718195621732088,
+   "edge_curve_dev_max_mm": 0.0007636487179544218,
+   "g1_jump_max_deg": 0.0031298601277461764,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.10542792113044208,
+    "seconds": 1.9471603999845684,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "flagged"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0003191005159995745,
+   "correspondence_max_mm": 0.000519577406611277
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__local_bump_0.1",
+   "split": "val",
+   "group": "stage6",
+   "field": "local_bump",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 126.66665469994769,
+   "peak_working_set_mb": 315.265625,
+   "product_misfit_train_mm": 0.002812200774215512,
+   "product_misfit_heldout_mm": 0.003667873181953496,
+   "edge_curve_dev_max_mm": 0.0018898180707702227,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.24187774246962768,
+    "seconds": 1.2609648000216112,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.00032697773236266985,
+   "correspondence_max_mm": 0.003713928855219706
+  },
+  {
+   "case_id": "prim_box_000_s96570160__bending_0.1",
+   "split": "dev",
+   "group": "stage7",
+   "field": "bending",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 6.659188900026493,
+   "peak_working_set_mb": 182.3828125,
+   "product_misfit_train_mm": 0.0012921854887297686,
+   "product_misfit_heldout_mm": 0.008743539484146948,
+   "edge_curve_dev_max_mm": 2.6359156359532357e-06,
+   "g1_jump_max_deg": 0.0,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.19238123394189732,
+    "seconds": 0.5985627999762073,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.004000615682624558,
+   "correspondence_max_mm": 0.004336107776761865
+  },
+  {
+   "case_id": "prim_box_000_s96570160__local_bump_0.1",
+   "split": "dev",
+   "group": "stage7",
+   "field": "local_bump",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 3.4675353000639006,
+   "peak_working_set_mb": 158.94140625,
+   "product_misfit_train_mm": 1.3411200035432724e-14,
+   "product_misfit_heldout_mm": 1.3411200035432724e-14,
+   "edge_curve_dev_max_mm": null,
+   "g1_jump_max_deg": null,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 1.5775448683888698,
+    "seconds": 0.6096494999947026,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 8.51814534099817e-15,
+   "correspondence_max_mm": 2.1316282072803006e-14
+  },
+  {
+   "case_id": "prim_cyl_cone_000_s769374472__ovalisation_0.1",
+   "split": "dev",
+   "group": "stage7",
+   "field": "ovalisation",
+   "amplitude_mm": 0.1,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 14.273790700011887,
+   "peak_working_set_mb": 250.17578125,
+   "product_misfit_train_mm": 0.08946111450784343,
+   "product_misfit_heldout_mm": 0.07464683100823681,
+   "edge_curve_dev_max_mm": 0.0016090133217362957,
+   "g1_jump_max_deg": 0.07692331903257767,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.10632255419581194,
+    "seconds": 1.9539661000017077,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "flagged"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0021114177620990427,
+   "correspondence_max_mm": 0.04494877227730342
+  },
+  {
+   "case_id": "prim_sph_torus_000_s604450936__torsion_0.1",
+   "split": "dev",
+   "group": "stage7",
+   "field": "torsion",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 12.862512799911201,
+   "peak_working_set_mb": 233.63671875,
+   "product_misfit_train_mm": 0.001680940871382696,
+   "product_misfit_heldout_mm": 0.001619143360889971,
+   "edge_curve_dev_max_mm": 0.00035245805999628853,
+   "g1_jump_max_deg": 0.0002568851535527797,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.34365297558257213,
+    "seconds": 0.5842005000449717,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "clear"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0006018099844099436,
+   "correspondence_max_mm": 0.006677935567516942
+  },
+  {
+   "case_id": "prim_sph_torus_000_s604450936__combined_0.1",
+   "split": "dev",
+   "group": "stage7",
+   "field": "combined",
+   "amplitude_mm": 0.1,
+   "run_status": "success",
+   "status": "ok",
+   "cli_wall_s": 12.659241499961354,
+   "peak_working_set_mb": 237.4296875,
+   "product_misfit_train_mm": 0.0011401516869565973,
+   "product_misfit_heldout_mm": 0.0009803145699132723,
+   "edge_curve_dev_max_mm": 0.0003499284199012946,
+   "g1_jump_max_deg": 0.0008459931868723031,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.3442908973427752,
+    "seconds": 0.6085239999229088,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "flagged"
+   },
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.00027303649440567915,
+   "correspondence_max_mm": 0.002630809284912645
+  },
+  {
+   "case_id": "disk_001_s2080721508__combined_0.1_diag",
+   "split": "dev",
+   "group": "diag",
+   "field": "combined",
+   "amplitude_mm": 0.1,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 14.369855700060725,
+   "peak_working_set_mb": 214.62890625,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "edge_curve_dev_max_mm": null,
+   "g1_jump_max_deg": null,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.006682219308543402,
+    "seconds": 1.338226200081408,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "flagged"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": null,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.004070094189381761,
+   "correspondence_max_mm": 0.004070662663056678
+  },
+  {
+   "case_id": "disk_000_s1202409645__combined_0.1_diag",
+   "split": "dev",
+   "group": "diag",
+   "field": "combined",
+   "amplitude_mm": 0.1,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 18.7198958999943,
+   "peak_working_set_mb": 215.10546875,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "edge_curve_dev_max_mm": null,
+   "g1_jump_max_deg": null,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.25468088525814947,
+    "seconds": 4.415688199922442,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "flagged"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": null,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.003621655505937344,
+   "correspondence_max_mm": 0.0036228403585094777
+  },
+  {
+   "case_id": "disk_002_s178727751__combined_0.1_diag",
+   "split": "val",
+   "group": "diag",
+   "field": "combined",
+   "amplitude_mm": 0.1,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 17.78374210000038,
+   "peak_working_set_mb": 217.1796875,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "edge_curve_dev_max_mm": null,
+   "g1_jump_max_deg": null,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.12695950009708334,
+    "seconds": 4.22209189995192,
+    "level": 0,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "flagged"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": null,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.0057122379985575815,
+   "correspondence_max_mm": 0.005793247585417142
+  },
+  {
+   "case_id": "shaft_001_s813817933__combined_0.1_diag",
+   "split": "val",
+   "group": "diag",
+   "field": "combined",
+   "amplitude_mm": 0.1,
+   "run_status": "failed",
+   "status": "ok",
+   "cli_wall_s": 36.80457060004119,
+   "peak_working_set_mb": 330.7890625,
+   "product_misfit_train_mm": 0.0025373244080223144,
+   "product_misfit_heldout_mm": 0.002247802219596798,
+   "edge_curve_dev_max_mm": 0.0006762794746450731,
+   "g1_jump_max_deg": 0.016599889972670596,
+   "s4": {
+    "verdict": "clear",
+    "margin_mm": 0.03197101533944574,
+    "seconds": 9.517384300008416,
+    "level": 2,
+    "reasons": [],
+    "witnesses": [],
+    "kernel": "flagged"
+   },
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1
+   },
+   "gt_to_pred_lower_mm": 0.00027112839956493104,
+   "correspondence_max_mm": 0.002905219101708909
+  }
+ ]
+}

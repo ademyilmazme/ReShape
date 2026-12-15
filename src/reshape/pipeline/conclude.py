@@ -1,0 +1,177 @@
+"""Shared tail of the Mode 3 paths: strict predicate, export + round trip, deviation, status.
+
+Used by the affine exact path (VS1) and the non-affine morph (VS2). Statuses:
+
+- ``FAILED``: a strict criterion fails (S1-S6, outputs renamed ``partial_*``), the STEP round
+  trip fails, or the accuracy verdict at the target is ``FAIL``;
+- ``INCONCLUSIVE``: nothing fails but S4 (in memory or after the round trip) is inconclusive.
+  The independent check could neither verify an intersection nor state a margin; the result is
+  kept and the verdict is never upgraded (VS2 deviation from 03 section 9);
+- ``SUCCESS``: S1-S6 pass, the round trip passes and the accuracy verdict is ``PASS``;
+- ``NOT_RESOLVABLE``: otherwise (accuracy ``INCONCLUSIVE`` or ``NOT_RESOLVABLE``).
+
+Nothing is repaired or relaxed to reach a status.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from ..core.context import RunContext
+from ..core.errors import ReShapeError
+from ..core.issues import Issue, Severity
+from ..core.tolerance import ToleranceContext, Verdict
+from ..kernel import ShapeHandle, write_brep
+from ..validation import check_step_roundtrip, evaluate_strict
+from ..validation.deviation import DeviationReport
+from ..validation.summary import ValidationSummary
+from .job import JobLayout
+from .resources import StageRecorder
+from .result import Status
+
+
+class PathOutcome:
+    """Mutable accumulator of a Mode 3 path (status, report sections, verdicts, outputs)."""
+
+    def __init__(self) -> None:
+        self.status: Status = Status.FAILED
+        self.sections: dict[str, Any] = {}
+        self.verdicts: dict[str, str] = {}
+        self.outputs: dict[str, Path] = {}
+        self.validation: ValidationSummary = ValidationSummary()
+        self.non_affine: bool = False
+
+
+def write_partial(layout: JobLayout | None, handle: ShapeHandle, out: PathOutcome) -> None:
+    """Partial artefacts (the shape exists but the predicate failed) carry a ``partial_`` prefix."""
+    if layout is None:
+        return
+    layout.ensure()
+    path = layout.outputs / "partial_result.brep"
+    write_brep(handle, path)
+    out.outputs["partial_brep"] = path
+
+
+def _accuracy_issue(ctx: RunContext, dev: DeviationReport, tc: ToleranceContext) -> None:
+    v = dev.verdict
+    if v is Verdict.FAIL:
+        ctx.diagnostics.add(Issue("VALIDATION.ACCURACY_ABOVE_TARGET", Severity.ERROR, "deviation",
+                                  f"measured error >= {dev.combined.lower_mm:.3g} mm exceeds the "
+                                  f"target {tc.target_mm:.3g} mm", measured=dev.combined.lower_mm,
+                                  limit=tc.target_mm, unit="mm"))  # fmt: skip
+    elif v is Verdict.INCONCLUSIVE:
+        ctx.diagnostics.add(Issue("VALIDATION.ACCURACY_INCONCLUSIVE", Severity.WARNING, "deviation",
+                                  "the measured bracket straddles the target",
+                                  measured=dev.combined.upper_mm, limit=tc.target_mm,
+                                  unit="mm"))  # fmt: skip
+    elif v is Verdict.NOT_RESOLVABLE:
+        ctx.diagnostics.add(Issue("VALIDATION.ACCURACY_NOT_RESOLVABLE", Severity.WARNING,
+                                  "deviation", "the target is below the floor",
+                                  measured=tc.floor_mm, limit=tc.target_mm,
+                                  unit="mm"))  # fmt: skip
+
+
+def conclude(
+    result: ShapeHandle,
+    reference: ShapeHandle,
+    tc: ToleranceContext,
+    ctx: RunContext,
+    recorder: StageRecorder,
+    layout: JobLayout | None,
+    out: PathOutcome,
+    measure: Callable[[ShapeHandle], DeviationReport],
+    extra: Callable[[ShapeHandle], dict[str, Any]] | None = None,
+) -> PathOutcome:
+    """Validate ``result``, export it, measure it against the nodes and set ``out.status``."""
+    cancel = ctx.cancel
+    cancel.check("strict_validation")
+    ctx.report("strict_validation", 0.7, "strict solid predicate S1-S6")
+    with recorder.stage("strict_validation"):
+        strict = evaluate_strict(
+            result, reference, tc, cancel_check=lambda: cancel.check("strict_validation")
+        )
+    ctx.diagnostics.extend(strict.issues)
+    out.sections["strict_validation"] = strict.to_dict()
+    out.verdicts["strict_predicate"] = strict.outcome
+    out.verdicts.update({c.id: c.status for c in strict.criteria})
+    if strict.failed():
+        write_partial(layout, result, out)
+        out.status = Status.FAILED
+        out.validation = ValidationSummary(dict(out.verdicts), {"strict": strict.to_dict()})
+        return out
+
+    cancel.check("export")
+    ctx.report("export", 0.8, "writing result.step and result.brep")
+    with recorder.stage("export"):
+        scratch = None
+        if layout is not None:
+            layout.ensure()
+            step_path, brep_path = layout.outputs / "result.step", layout.outputs / "result.brep"
+        else:
+            scratch = tempfile.TemporaryDirectory(prefix="reshape_rt_")
+            step_path = Path(scratch.name) / "result.step"
+            brep_path = Path(scratch.name) / "result.brep"
+        try:
+            rt = check_step_roundtrip(result, step_path,
+                                      cancel_check=lambda: cancel.check("export"))  # fmt: skip
+            write_brep(result, brep_path)
+        except ReShapeError:
+            if scratch is not None:
+                scratch.cleanup()
+            raise
+    cancel.check("deviation")
+    ctx.report("deviation", 0.9, "deviation against the nodal field")
+    try:
+        with recorder.stage("deviation"):
+            dev = measure(result)
+            extra_sections = extra(result) if extra is not None else {}
+    finally:
+        if scratch is not None:
+            scratch.cleanup()
+    out.sections["roundtrip"] = rt.to_dict()
+    out.sections["deviation"] = {**dev.to_dict(), **extra_sections}
+    ctx.diagnostics.extend(rt.issues)
+    if rt.inconclusive:
+        ctx.diagnostics.add(
+            Issue(
+                "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE",
+                Severity.WARNING,
+                "roundtrip",
+                "S4 is inconclusive on the re-imported STEP shape",
+            )
+        )
+    out.verdicts["step_roundtrip"] = ("pass" if rt.passed and not rt.inconclusive
+                                      else ("inconclusive" if rt.passed else "fail"))  # fmt: skip
+    out.verdicts["accuracy_target"] = dev.verdict.value
+    out.verdicts.update({f"accuracy_{k}": v.value for k, v in dev.tier_verdicts.items()})
+    if layout is not None:
+        out.outputs.update({"step": step_path, "brep": brep_path})
+    _accuracy_issue(ctx, dev, tc)
+
+    verdict = dev.verdict
+    if not rt.passed or verdict is Verdict.FAIL:
+        out.status = Status.FAILED
+    elif strict.inconclusive() or rt.inconclusive:
+        out.status = Status.INCONCLUSIVE
+    elif verdict is Verdict.PASS:
+        out.status = Status.SUCCESS
+    else:
+        out.status = Status.NOT_RESOLVABLE
+    if out.status is Status.FAILED and layout is not None:
+        for key, p in (("step", step_path), ("brep", brep_path)):
+            q = p.with_name("partial_" + p.name)
+            p.replace(q)
+            out.outputs.pop(key, None)
+            out.outputs["partial_" + key] = q
+    out.validation = ValidationSummary(
+        dict(out.verdicts),
+        {"strict": strict.to_dict(), "deviation": out.sections["deviation"],
+         "roundtrip": rt.to_dict()},
+    )  # fmt: skip
+    return out
+
+
+__all__ = ["PathOutcome", "conclude", "write_partial"]

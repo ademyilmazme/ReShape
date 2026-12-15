@@ -1,0 +1,99 @@
+"""Node-to-face association with fixed (u, v) and the deterministic held-out split (VS2).
+
+Every node is projected exactly onto the converted faces (``kernel.FaceProjector``): it is
+associated with each face whose exact distance is within ``d_min + max(tie, d_min)``; nodes on
+an edge or a vertex therefore belong to all incident faces, with the (u, v) of the pcurves at
+the foot (material point). The (u, v) stay fixed for the whole morph (preserved
+parametrisation). Nodes farther than the nodal far-node distance from every face stay
+unassociated and are reported.
+
+The held-out split is by node (a held-out node is removed from every face it lies on), seeded,
+with the fraction ``Mode3Options.holdout_fraction`` (VS1 ``split_holdout``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from ..kernel import ShapeHandle
+from ..kernel.convert import NurbsModel
+from ..kernel.projection import FaceProjector, surface_points
+from .affine import split_holdout
+
+TIE_MM = 1e-6  # nodes within d_min + max(TIE_MM, d_min) of several faces belong to all of them
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Association:
+    node: np.ndarray  # (m,) node row
+    face: np.ndarray  # (m,) 0-based face index
+    uv: np.ndarray  # (m, 2) fixed parameters
+    distance: np.ndarray  # (m,) exact node-to-face distance at association
+    on_boundary: np.ndarray  # (m,) bool
+    holdout: np.ndarray  # (n,) bool per node
+    nearest: np.ndarray  # (n,) distance to the nearest face or edge
+    n_nodes: int
+
+    def rows_of(self, k: int, *, training: bool = True) -> np.ndarray:
+        """Association rows of face ``k`` (training nodes only, or all)."""
+        sel = self.face == k
+        if training:
+            sel &= ~self.holdout[self.node]
+        return np.flatnonzero(sel)
+
+    @property
+    def unassociated(self) -> np.ndarray:
+        mask = np.ones(self.n_nodes, bool)
+        mask[self.node] = False
+        return np.flatnonzero(mask)
+
+    def summary(self, n_faces: int) -> dict[str, Any]:
+        per_face = np.bincount(self.face[~self.holdout[self.node]], minlength=n_faces)
+        return {
+            "method": "exact projection onto the converted faces (FClass2d trim test, edge "
+                      "curves for boundary feet); edge/vertex nodes belong to all incident faces",
+            "n_nodes": self.n_nodes,
+            "n_rows": int(len(self.node)),
+            "n_boundary_rows": int(self.on_boundary.sum()),
+            "n_unassociated": int(len(self.unassociated)),
+            "n_holdout": int(self.holdout.sum()),
+            "distance_max_mm": float(self.distance.max()) if len(self.distance) else 0.0,
+            "training_nodes_per_face": per_face.tolist(),
+            "faces_without_training_nodes": [int(k) + 1 for k in np.flatnonzero(per_face == 0)],
+        }  # fmt: skip
+
+
+def associate(
+    model: NurbsModel,
+    X: np.ndarray,
+    *,
+    holdout_fraction: float,
+    seed: int,
+    max_mm: float,
+    cancel_check: Callable[[], None] | None = None,
+) -> Association:
+    """Associate nodes ``X`` (nominal, mm) with the faces of ``model``."""
+    X = np.asarray(X, float)
+    proj = FaceProjector(model).project(X, tie_mm=TIE_MM, max_mm=max_mm,
+                                        cancel_check=cancel_check)  # fmt: skip
+    hold = split_holdout(len(X), holdout_fraction, seed)
+    return Association(proj.node, proj.face, proj.uv, proj.distance, proj.on_boundary, hold,
+                       proj.nearest, len(X))  # fmt: skip
+
+
+def nodal_misfit(result: ShapeHandle, assoc: Association, target: np.ndarray) -> np.ndarray:
+    """Per node: max over its associated faces of ``|S_f(u, v) - (X + U)|`` on the result
+    faces at the fixed (u, v) (exact evaluation; NaN for an unassociated node)."""
+    out = np.full(assoc.n_nodes, -np.inf)
+    if len(assoc.node):
+        p = surface_points(result, assoc.face, assoc.uv)
+        np.maximum.at(out, assoc.node, np.linalg.norm(p - target[assoc.node], axis=1))
+    out[np.isneginf(out)] = np.nan
+    return out
+
+
+__all__ = ["TIE_MM", "Association", "associate", "nodal_misfit"]

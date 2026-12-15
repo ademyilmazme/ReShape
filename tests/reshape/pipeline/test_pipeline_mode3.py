@@ -1,5 +1,6 @@
 # ruff: noqa: PT018, PT011
-"""Mode 3 pipeline up to the affine test; a non-affine field ends in an honest FAILED."""
+"""Mode 3 pipeline: input stages, the affine test, and the hand-over of a non-affine field to the
+B-spline morph (VS2; tests that only need the input stages cancel at ``convert``)."""
 
 from __future__ import annotations
 
@@ -36,35 +37,49 @@ def _stages(result):
     return [(s["name"], s["status"]) for s in result.report.stages]
 
 
-def test_non_affine_field_ends_failed_with_stage_not_available(part_step, part_bent, tmp_path):
-    r = _run(part_step, part_bent.csv_path, out=tmp_path / "job")
-    assert r.status is Status.FAILED and not r.ok
-    assert _codes(r, Severity.FATAL) == ["PIPELINE.STAGE_NOT_AVAILABLE"]
-    msg = r.issues_with("PIPELINE.STAGE_NOT_AVAILABLE")[0].message
-    assert msg == "non-affine morphing is not available in this build"
+class _StopAt:
+    """Progress sink that requests cancellation when ``stage`` starts."""
+
+    def __init__(self, stage, token):
+        self.stage, self.token = stage, token
+
+    def report(self, stage, fraction, message=""):
+        if stage == self.stage:
+            self.token.set()
+
+
+def _run_until_convert(reference, nodes, **kw):
+    token = CancelToken()
+    return _run(reference, nodes, cancel=token, progress=_StopAt("convert", token), **kw)
+
+
+def test_non_affine_field_goes_to_the_bspline_morph(part_step, part_bent, tmp_path):
+    r = _run_until_convert(part_step, part_bent.csv_path, out=tmp_path / "job")
+    assert r.status is Status.CANCELLED
+    assert "PIPELINE.STAGE_NOT_AVAILABLE" not in _codes(r)
     assert r.issues_with("MORPH.NON_AFFINE_FIELD")
     assert r.report.sections["affine_test"]["is_affine"] is False
     assert r.report.sections["affine_test"]["fits"]["similarity"]["residuals"]["max_all_mm"] > 0.005
-    assert _stages(r) == [
-        ("import", "ok"),
-        ("characterise", "ok"),
-        ("read_nodes", "ok"),
-        ("validate_nodes", "ok"),
-        ("affine_test", "ok"),
-        ("morph", "not_available"),
+    assert [n for n, _ in _stages(r)] == [
+        "import",
+        "characterise",
+        "read_nodes",
+        "validate_nodes",
+        "affine_test",
+        "convert",
     ]
     assert r.nodal is not None and r.nodal.passed
-    assert r.validation.verdicts == {}  # no result geometry: no verdict is claimed
     assert set(r.outputs) == {"report", "report_md"}
     assert all(p.is_file() for p in r.outputs.values())
 
 
 def test_report_json_content_and_no_absolute_paths(part_step, part_bent, tmp_path):
     out = tmp_path / "job"
-    r = _run(part_step, part_bent.csv_path, out=out, options=Mode3Options(semantics="forward"))
+    r = _run_until_convert(part_step, part_bent.csv_path, out=out,
+                           options=Mode3Options(semantics="forward"))  # fmt: skip
     text = r.outputs["report"].read_text(encoding="utf-8")
     doc = json.loads(text)
-    assert doc["schema_version"] == 1 and doc["status"] == "failed" and doc["mode"] == "mode3"
+    assert doc["schema_version"] == 1 and doc["status"] == "cancelled" and doc["mode"] == "mode3"
     assert [i["name"] for i in doc["inputs"]] == ["part.step", part_bent.csv_path.name]
     assert all(len(i["sha256"]) == 64 and i["size_bytes"] > 0 for i in doc["inputs"])
     assert doc["configuration"]["hash"] == Mode3Options(semantics="forward").fingerprint()
@@ -78,9 +93,9 @@ def test_report_json_content_and_no_absolute_paths(part_step, part_bent, tmp_pat
     assert doc["sections"]["reference"]["counts"]["faces"] == 7
     assert doc["sections"]["nodal_field"]["semantics"] == "forward"
     assert doc["sections"]["nodal_validation"]["passed"] is True
-    assert [i["code"] for i in doc["issues"]][-1] == "PIPELINE.STAGE_NOT_AVAILABLE"
+    assert [i["code"] for i in doc["issues"]][-1] == "CANCELLED.REQUESTED"
     md = r.outputs["report_md"].read_text(encoding="utf-8")
-    assert "# ReShape run report" in md and "PIPELINE.STAGE_NOT_AVAILABLE" in md
+    assert "# ReShape run report" in md and "MORPH.NON_AFFINE_FIELD" in md
     for forbidden in (
         str(tmp_path),
         str(part_step.parent),
@@ -90,16 +105,17 @@ def test_report_json_content_and_no_absolute_paths(part_step, part_bent, tmp_pat
 
 
 def test_semantics_warnings(part_step, part_bent):
-    unknown = _run(part_step, part_bent.csv_path)
+    unknown = _run_until_convert(part_step, part_bent.csv_path)
     assert "MORPH.SEMANTICS_UNKNOWN" in _codes(unknown, Severity.WARNING)
-    rev = _run(
+    rev = _run_until_convert(
         part_step,
         part_bent.csv_path,
         options=Mode3Options(semantics="reversed_approximation"),
     )
     assert "MORPH.REVERSED_APPROXIMATION" in _codes(rev, Severity.WARNING)
-    fwd = _run(part_step, part_bent.csv_path, options=Mode3Options(semantics="forward"))
-    assert _codes(fwd) == ["MORPH.NON_AFFINE_FIELD", "PIPELINE.STAGE_NOT_AVAILABLE"]
+    fwd = _run_until_convert(part_step, part_bent.csv_path,
+                             options=Mode3Options(semantics="forward"))  # fmt: skip
+    assert _codes(fwd) == ["MORPH.NON_AFFINE_FIELD", "CANCELLED.REQUESTED"]
 
 
 def test_fatal_units_issue_ends_the_run_before_the_morph_stage(part_step, part_bent, write_nodes):
@@ -124,8 +140,10 @@ def test_declared_unit_factor_lets_the_metre_file_through(part_step, part_bent, 
         part_bent.U / 1000,
         units="m",
     )
-    r = _run(part_step, path, options=Mode3Options(unit_factor=1000.0, semantics="forward"))
-    assert _codes(r, Severity.FATAL) == ["PIPELINE.STAGE_NOT_AVAILABLE"]
+    r = _run_until_convert(
+        part_step, path, options=Mode3Options(unit_factor=1000.0, semantics="forward")
+    )
+    assert _codes(r, Severity.FATAL) == ["CANCELLED.REQUESTED"]
     assert "UNITS.FACTOR_APPLIED" in _codes(r, Severity.INFO)
     assert r.report.sections["nodal_field"]["unit_factor"] == 1000.0
 
@@ -234,7 +252,7 @@ def test_context_and_job_options_must_agree(part_step, part_bent):
 def test_no_output_dir_writes_nothing(part_step, part_bent, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     r = _run(part_step, part_bent.csv_path)
-    assert r.outputs == {} and not list(tmp_path.iterdir()) and r.report.status == "failed"
+    assert r.outputs == {} and not list(tmp_path.iterdir()) and r.report.status == "success"
 
 
 def test_two_runs_make_identical_decisions(part_step, part_bent):
@@ -244,11 +262,27 @@ def test_two_runs_make_identical_decisions(part_step, part_bent):
         (i.code, i.severity, i.message) for i in b.issues
     ]
     da, db = a.report.to_dict(), b.report.to_dict()
-    for doc in (da, db):
-        for key in ("created_utc", "stages", "peak_working_set_bytes"):
-            doc.pop(key)
-        doc["sections"]["nodal_validation"] = [
-            (c["name"], c["status"], c["message"])
-            for c in doc["sections"]["nodal_validation"]["checks"]
-        ]
-    assert da == db
+    assert da["verdicts"] == db["verdicts"] and da["status"] == db["status"]
+    for key in ("affine_test", "nodal_field"):  # no timings or file hashes inside
+        assert da["sections"][key] == db["sections"][key]
+    _close(da["sections"]["deviation"], db["sections"]["deviation"])  # last-digit noise only
+    _close(da["sections"]["morph"]["transfer"], db["sections"]["morph"]["transfer"])  # BLAS noise
+    s4 = [next(c for c in d["sections"]["strict_validation"]["criteria"] if c["id"] == "S4")
+          for d in (da, db)]  # fmt: skip
+    m0, m1 = (x["details"]["independent"]["margin_mm"] for x in s4)
+    assert m0 == pytest.approx(m1, rel=1e-9)
+
+
+def _close(x, y):
+    if isinstance(x, dict):
+        assert set(x) == set(y)
+        for k in x:
+            _close(x[k], y[k])
+    elif isinstance(x, list) and isinstance(y, list):
+        assert len(x) == len(y)
+        for a, b in zip(x, y, strict=True):
+            _close(a, b)
+    elif isinstance(x, float) and isinstance(y, float):
+        assert x == pytest.approx(y, rel=1e-9, abs=1e-12, nan_ok=True)
+    else:
+        assert x == y

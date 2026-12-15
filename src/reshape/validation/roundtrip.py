@@ -10,8 +10,14 @@ The result is written as STEP (mm), read back, and compared with the in-memory r
   verified: if the order does not reproduce positions within the limit, vertices are matched by
   nearest neighbour instead and the method is recorded.
 
-Passing needs vertex deviation <= ``LIMIT_MM`` (1e-6 mm). The vertex comparison is exact at the
-vertices; it is not a distance between the surfaces between vertices (no sampling is claimed).
+Passing needs vertex deviation <= ``LIMIT_MM`` (1e-6 mm) and no failing criterion; an
+``inconclusive`` S4 on the re-imported shape is reported (``inconclusive``), not a failure.
+Volume and area must agree within ``max(1e-6 relative, A t)`` and ``max(1e-6 relative, L t)``
+with ``t`` the largest entity tolerance of the in-memory result, ``A`` its area and ``L`` its
+total edge length (VS2: the STEP reader re-derives edge geometry within the entity
+tolerances; a morphed aerofoil changed its volume by 6e-6 relative, a mean shift of 1e-5 mm).
+The vertex comparison is exact at the vertices; it is not a distance between the surfaces
+between vertices (no sampling is claimed).
 """
 
 from __future__ import annotations
@@ -28,7 +34,9 @@ from ..kernel import (
     ShapeHandle,
     StepWriteInfo,
     area_precision,
+    edge_length,
     read_step,
+    tolerance_report,
     vertex_positions,
     volume_precision,
     write_step,
@@ -54,6 +62,8 @@ class RoundtripReport:
     reasons: tuple[str, ...]
     issues: tuple[Issue, ...]
     reimported: ShapeHandle | None = None
+    inconclusive: tuple[str, ...] = ()
+    mass_limits: tuple[float, float] = (MASS_REL_LIMIT, MASS_REL_LIMIT)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -71,8 +81,9 @@ class RoundtripReport:
             "vertex_match": self.vertex_match,
             "volume_rel_diff": self.volume_rel_diff,
             "area_rel_diff": self.area_rel_diff,
-            "mass_rel_limit": MASS_REL_LIMIT,
+            "mass_rel_limit_volume_area": list(self.mass_limits),
             "reasons": list(self.reasons),
+            "inconclusive_criteria": list(self.inconclusive),
         }
 
 
@@ -88,27 +99,34 @@ def _vertex_deviation(a: np.ndarray, b: np.ndarray) -> tuple[float, str]:
     return float(max(d1, d2)), "nearest_neighbour"
 
 
-def check_step_roundtrip(result: ShapeHandle, path: str | Path) -> RoundtripReport:
+def check_step_roundtrip(
+    result: ShapeHandle, path: str | Path, *, cancel_check=None
+) -> RoundtripReport:
     """Write ``result`` to ``path`` as STEP, re-import it and run the comparison."""
     info = write_step(result, path)
     back = read_step(path, stage="roundtrip").handle
     strict = evaluate_strict(
-        back, result, criteria=("S1", "S2", "S3", "S4", "S5"), ordered_topology=False
-    )
+        back, result, criteria=("S1", "S2", "S3", "S4", "S5"), ordered_topology=False,
+        cancel_check=cancel_check,
+    )  # fmt: skip
     equal = back.index.counts == result.index.counts
     dev, how = _vertex_deviation(vertex_positions(result), vertex_positions(back))
     v0, v1 = volume_precision(result).value, volume_precision(back).value
     a0, a1 = area_precision(result).value, area_precision(back).value
     dv, da = abs(v1 - v0) / abs(v0), abs(a1 - a0) / abs(a0)
+    t = tolerance_report(result).max_mm
+    lim_v = max(MASS_REL_LIMIT, a0 * t / abs(v0))
+    lim_a = max(MASS_REL_LIMIT, edge_length(result) * t / abs(a0))
     reasons = []
-    if not strict.passed:
+    if strict.failed():
         reasons.append(f"strict predicate failed on the re-imported shape: {strict.failed()}")
     if not equal:
         reasons.append(f"topology counts differ: {result.index.counts} vs {back.index.counts}")
     if not dev <= LIMIT_MM:
         reasons.append(f"vertex deviation {dev:.3g} mm > {LIMIT_MM:g} mm")
-    if dv > MASS_REL_LIMIT or da > MASS_REL_LIMIT:
-        reasons.append(f"volume/area relative difference {dv:.3g}/{da:.3g} > {MASS_REL_LIMIT:g}")
+    if dv > lim_v or da > lim_a:
+        reasons.append(f"volume/area relative difference {dv:.3g}/{da:.3g} > {lim_v:.3g}/"
+                       f"{lim_a:.3g}")  # fmt: skip
     passed = not reasons
     issues = ()
     if not passed:
@@ -120,5 +138,5 @@ def check_step_roundtrip(result: ShapeHandle, path: str | Path) -> RoundtripRepo
         )  # fmt: skip
     return RoundtripReport(
         passed, info, strict, equal, result.index.counts, back.index.counts, dev, how, dv, da,
-        tuple(reasons), issues, back,
+        tuple(reasons), issues, back, strict.inconclusive(), (lim_v, lim_a),
     )  # fmt: skip

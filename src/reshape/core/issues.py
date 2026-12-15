@@ -277,7 +277,27 @@ _register(
 _register(
     "MORPH.NON_AFFINE_FIELD",
     "no affine model reproduces the nodal field within the surface budget",
-    "Not an error: the field needs the non-affine morph, which is not available in this build.",
+    "Not an error: the field goes to the non-affine B-spline morph (VS2).",
+)
+_register(
+    "MORPH.NODES_UNASSOCIATED",
+    "some nodes are farther than the far-node distance from every face",
+    "They take no part in the morph; check the nodes listed in the report.",
+)
+_register(
+    "MORPH.FACES_WITHOUT_NODES",
+    "some faces have no training nodes",
+    "Their shape follows from smoothing and edge coupling only; no data supports it.",
+)
+_register(
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "artificial samples were added in knot cells without data",
+    "Informational: interpolated from neighbouring data; they are not data and carry no claim.",
+)
+_register(
+    "MORPH.TYPES_CONVERTED",
+    "every face of the non-affine morph is a B-spline surface",
+    "VS2 converts all faces; keeping analytic types where the target allows comes in VS3.",
 )
 _register(
     "MORPH.AFFINE_DEGENERATE",
@@ -347,6 +367,16 @@ _register(
     "VALIDATION.SELF_INTERFERENCE_ERROR",
     "S4: the self-interference analysis could not be completed",
     "The result is not shown to be free of self-interference, so S4 does not pass.",
+)
+_register(
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE",
+    "S4: the independent self-intersection check is inconclusive",
+    "Neither a verified witness nor a positive margin was found; S4 is not passed.",
+)
+_register(
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE",
+    "the kernel analyzer flags self-interference but the independent check is clear",
+    "Informational: known kernel false positive on closed B-spline faces (S4 study).",
 )
 _register(
     "VALIDATION.TOPOLOGY_CHANGED",

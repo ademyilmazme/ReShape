@@ -94,8 +94,8 @@ def morph_cad(
     """Morph the reference CAD with an externally supplied nodal displacement field.
 
     ``semantics`` and ``direction`` are recorded labels; the field is applied as given and
-    never reversed. ``tolerance`` is a ``ToleranceSpec`` or a tier name. In this build the run
-    validates the inputs and then ends ``FAILED`` with ``PIPELINE.STAGE_NOT_AVAILABLE``.
+    never reversed. ``tolerance`` is a ``ToleranceSpec`` or a tier name. Affine fields take the
+    exact transform path; other fields the B-spline morph (every face becomes a B-spline).
     """
     opts = _options(options, semantics, direction)
     job = Job(

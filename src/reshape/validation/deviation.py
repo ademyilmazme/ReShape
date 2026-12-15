@@ -4,8 +4,10 @@ The nodal field is the *only* definition of the target, so only quantities at th
 measured. Both are exact evaluations at the nodes:
 
 (a) data misfit ``|P(X_i) - (X_i + U_i)|`` with ``P`` the predicted material point. For the
-    affine path ``P`` is the transform that was applied, so this is exact at the nodes;
-    training and held-out nodes are reported separately;
+    affine path ``P`` is the transform that was applied; for the non-affine morph (VS2) ``P``
+    is the result face surface evaluated at the node's fixed ``(u_i, v_i)`` (every face the node
+    is associated with; the largest misfit counts). Both are exact at the nodes; training and
+    held-out nodes are reported separately;
 (b) distance from each displaced node ``X_i + U_i`` to the result surface by the exact B-Rep
     engine (``BRepDistance``: projection, trim test, boundary edges; no tessellation).
 
@@ -13,6 +15,9 @@ measured. Both are exact evaluations at the nodes:
 made there.** The accuracy verdict is a statement about the measured nodes only.
 
 Volume and area of reference and result are reported with the integrator precision used.
+For the non-affine morph ``morph_consistency`` adds, per edge, the measured distance of the
+edge's 3D curve from its adjacent faces (the tolerance the edge needs) and, across nominally G1
+edges, the normal-angle jump at edge samples (exact at the samples, no claim between them).
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ import numpy as np
 
 from ..core.tolerance import TIERS_MM, Measurement, ToleranceContext, Verdict, judge
 from ..kernel import BRepDistance, ShapeHandle, area_precision, volume_precision
+from ..kernel.projection import edge_curve_deviation, normal_jump
 
 NO_CLAIM_STATEMENT = (
     "The nodal field is the only definition of the target. Both measurements are exact at the "
@@ -45,6 +51,7 @@ class DeviationReport:
     mass: dict[str, Any]
     n_nodes: int
     n_distance_nodes: int
+    n_misfit_nodes: int = -1  # nodes with a predicted position (-1: all)
 
     def to_dict(self) -> dict[str, Any]:
         def m(x: Measurement | None) -> dict[str, Any] | None:
@@ -65,6 +72,7 @@ class DeviationReport:
             "volume_area": self.mass,
             "n_nodes": self.n_nodes,
             "n_distance_nodes": self.n_distance_nodes,
+            "n_misfit_nodes": self.n_nodes if self.n_misfit_nodes < 0 else self.n_misfit_nodes,
         }
 
 
@@ -99,7 +107,7 @@ def measure_deviation(
     reference: ShapeHandle,
     X: np.ndarray,
     U: np.ndarray,
-    predicted: np.ndarray,
+    predicted: np.ndarray | None,
     holdout: np.ndarray,
     tolerance: ToleranceContext,
     *,
@@ -107,20 +115,28 @@ def measure_deviation(
     seed: int = 0,
     det_a: float | None = None,
     cancel_check: Callable[[], None] | None = None,
+    misfit: np.ndarray | None = None,
+    misfit_method: str = "nodal data misfit |P(X)-(X+U)|",
 ) -> DeviationReport:
     """Measure the result against the nodal field.
 
     ``predicted`` is ``P(X)`` (the applied transform at the nodes). When more than
     ``max_distance_nodes`` nodes exist the surface distance is evaluated on a seeded subset;
     its maximum is then only a lower bound of the maximum over all nodes (UB = inf).
+    ``misfit`` (per node, NaN where no prediction exists, e.g. unassociated nodes) replaces
+    ``|predicted - (X + U)|``.
     """
     X, U = np.asarray(X, float), np.asarray(U, float)
     target = X + U
-    miss = np.linalg.norm(np.asarray(predicted, float) - target, axis=1)
-    mf_train = _exact_max(miss[~holdout], "nodal data misfit |P(X)-(X+U)|, training nodes")
+    if misfit is None:
+        miss = np.linalg.norm(np.asarray(predicted, float) - target, axis=1)
+    else:
+        miss = np.asarray(misfit, float)
+    have = np.isfinite(miss)
+    mf_train = _exact_max(miss[~holdout & have], f"{misfit_method}, training nodes")
     mf_hold = (
-        _exact_max(miss[holdout], "nodal data misfit |P(X)-(X+U)|, held-out nodes")
-        if holdout.any()
+        _exact_max(miss[holdout & have], f"{misfit_method}, held-out nodes")
+        if (holdout & have).any()
         else None
     )
     n = len(X)
@@ -142,5 +158,58 @@ def measure_deviation(
     tiers = {k: judge(combined, mm, tolerance.floor_mm) for k, mm in TIERS_MM.items()}
     return DeviationReport(
         mf_train, mf_hold, sd, combined, verdict, tiers, mass_report(reference, result, det_a),
-        n, len(sel),
+        n, len(sel), int(have.sum()),
     )  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class ConsistencyReport:
+    """Edge consistency and G1 normal jumps of a morphed result (exact at the samples)."""
+
+    edge_deviation_mm: dict[str, float]  # edge id -> max distance of the 3D curve from its faces
+    normal_jump_deg: dict[str, float]  # nominally G1 edge id -> max normal angle at samples
+    edge_budget_mm: float
+
+    @property
+    def edge_deviation_max_mm(self) -> float:
+        return max(self.edge_deviation_mm.values(), default=0.0)
+
+    @property
+    def normal_jump_max_deg(self) -> float:
+        vals = [v for v in self.normal_jump_deg.values() if np.isfinite(v)]
+        return max(vals, default=0.0)
+
+    def to_dict(self) -> dict[str, Any]:
+        worst = sorted(self.edge_deviation_mm.items(), key=lambda kv: (-round(kv[1], 12), kv[0]))[
+            :10
+        ]
+        return {
+            "edge_curve_to_face_distance": {
+                "method": "ShapeAnalysis_Edge.CheckSameParameter at 23/47/101/257 points per "
+                          "adjacent face (exact at the points, no claim between them)",
+                "max_mm": self.edge_deviation_max_mm,
+                "edge_budget_mm": self.edge_budget_mm,
+                "n_edges": len(self.edge_deviation_mm),
+                "worst_edges": dict(worst),
+            },
+            "g1_normal_jump": {
+                "method": "angle between the outward normals of both faces at 25 edge samples "
+                          "through the pcurves, on edges nominally G1 in the reference",
+                "max_deg": self.normal_jump_max_deg,
+                "per_edge_deg": dict(self.normal_jump_deg),
+            },
+        }  # fmt: skip
+
+
+def morph_consistency(
+    result: ShapeHandle, g1_edges: list[int], tolerance: ToleranceContext
+) -> ConsistencyReport:
+    """Per-edge curve-to-face distance and normal jumps across nominally G1 edges."""
+    ids = result.index.edges
+    dev = edge_curve_deviation(result)
+    jump = normal_jump(result, sorted(g1_edges))
+    return ConsistencyReport(
+        {ids[e]: v for e, v in dev.items()},
+        {ids[e]: v for e, v in jump.items()},
+        tolerance.edge_budget_mm,
+    )

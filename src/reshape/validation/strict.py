@@ -3,11 +3,16 @@
 S7 (accuracy) is decided in ``validation.deviation``. Nothing here changes the shape; limits
 come from the ``ToleranceContext`` (S6: ``edge_budget_mm`` = 0.25 tau) and a failed check is
 never repaired or relaxed.
+
+S4 (VS2) is the independent three-valued check of ``validation.selfint``: ``clear`` passes,
+``intersecting`` fails with the witness, ``inconclusive`` leaves S4 ``inconclusive`` (never
+upgraded). The kernel analysis (``BOPAlgo_ArgumentAnalyzer``) is reported alongside; a kernel
+flag with an independent ``clear`` is logged as ``VALIDATION.KERNEL_SI_FALSE_POSITIVE`` (info).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,6 +27,7 @@ from ..kernel import (
     tolerance_report,
     topology_signature,
 )
+from .selfint import CLEAR, INTERSECTING, SIParams, independent_check
 
 ALL_CRITERIA = ("S1", "S2", "S3", "S4", "S5", "S6")
 _STAGE = "strict_validation"
@@ -32,7 +38,7 @@ class CriterionResult:
     id: str
     name: str
     passed: bool
-    status: str  # "pass", "fail" or "error" (S4 only: the check could not be completed)
+    status: str  # "pass", "fail", "error" or "inconclusive" (S4: not decided either way)
     details: dict[str, Any] = field(default_factory=dict)
     issues: tuple[Issue, ...] = ()
 
@@ -65,10 +71,23 @@ class StrictReport:
         return tuple(i for c in self.criteria for i in c.issues)
 
     def failed(self) -> tuple[str, ...]:
-        return tuple(c.id for c in self.criteria if not c.passed)
+        """Criteria that fail (status ``fail`` or ``error``); ``inconclusive`` is not a fail."""
+        return tuple(c.id for c in self.criteria if c.status in ("fail", "error"))
+
+    def inconclusive(self) -> tuple[str, ...]:
+        return tuple(c.id for c in self.criteria if c.status == "inconclusive")
+
+    @property
+    def outcome(self) -> str:
+        """``pass``, ``fail`` (any criterion fails) or ``inconclusive`` (none fails, some
+        undecided)."""
+        if self.failed():
+            return "fail"
+        return "inconclusive" if self.inconclusive() else "pass"
 
     def to_dict(self) -> dict[str, Any]:
-        return {"passed": self.passed, "criteria": [c.to_dict() for c in self.criteria]}
+        return {"passed": self.passed, "outcome": self.outcome,
+                "criteria": [c.to_dict() for c in self.criteria]}  # fmt: skip
 
 
 def _res(cid, name, ok, details, code=None, message="", entities=(), measured=None, limit=None,
@@ -124,18 +143,34 @@ def _s3(h: ShapeHandle, expected_solids: int) -> CriterionResult:
                 f"{s.far_point_outside}")  # fmt: skip
 
 
-def _s4(h: ShapeHandle) -> CriterionResult:
-    r = check_self_interference(h)
-    details = {"state": r.state, "n_reports": r.n_reports, "method": r.method,
-               "flagged_faces": list(r.flagged_faces), "detail": r.detail}  # fmt: skip
-    if r.state == "clear":
-        return _res("S4", "no self-interference", True, details)
-    if r.state == "flagged":
-        return _res("S4", "no self-interference", False, details,
-                    "VALIDATION.SELF_INTERFERENCE_FLAGGED",
-                    f"{r.n_reports} self-interference report(s)", r.flagged_faces)  # fmt: skip
-    return _res("S4", "no self-interference", False, details, "VALIDATION.SELF_INTERFERENCE_ERROR",
-                r.detail or "analysis failed", status="error")  # fmt: skip
+def _s4(h: ShapeHandle, si_params: SIParams | None, cancel_check) -> CriterionResult:
+    k = check_self_interference(h)
+    ind = independent_check(h, si_params, cancel_check=cancel_check)
+    details = {"independent": ind, "verdict": ind["verdict"],
+               "kernel": {"state": k.state, "n_reports": k.n_reports, "method": k.method,
+                          "flagged_faces": list(k.flagged_faces), "detail": k.detail}}  # fmt: skip
+    name = "no self-interference (independent three-valued check)"
+    if ind["verdict"] == CLEAR:
+        issues: tuple[Issue, ...] = ()
+        if k.state == "flagged":
+            issues = (Issue("VALIDATION.KERNEL_SI_FALSE_POSITIVE", Severity.INFO, _STAGE,
+                            f"S4: the kernel analyzer reports {k.n_reports} self-interference(s) "
+                            f"but the independent check is clear (margin "
+                            f"{ind.get('margin_mm')} mm)", k.flagged_faces[:20]),)  # fmt: skip
+        return CriterionResult("S4", name, True, "pass", details, issues)
+    if ind["verdict"] == INTERSECTING:
+        w = ind["witnesses"][0] if ind["witnesses"] else {}
+        return _res("S4", name, False, details, "VALIDATION.SELF_INTERFERENCE_FLAGGED",
+                    f"verified self-intersection witness ({w.get('how')}) at {w.get('witness')}",
+                    k.flagged_faces)  # fmt: skip
+    why = "; ".join(str(r.get("how") or r.get("notes")) for r in ind.get("reasons", [])[:3])
+    issue = Issue(
+        "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE",
+        Severity.WARNING,
+        _STAGE,
+        f"S4: the independent check is inconclusive ({why}); kernel: {k.state}",
+    )
+    return CriterionResult("S4", name, False, "inconclusive", details, (issue,))
 
 
 def _canonical(sig, types) -> dict[str, Any]:
@@ -197,6 +232,8 @@ def evaluate_strict(
     criteria: Sequence[str] = ALL_CRITERIA,
     expected_solids: int | None = None,
     ordered_topology: bool = True,
+    si_params: SIParams | None = None,
+    cancel_check: Callable[[], None] | None = None,
 ) -> StrictReport:
     """Evaluate the requested criteria of S1-S6 (each reported separately).
 
@@ -216,7 +253,7 @@ def evaluate_strict(
         elif cid == "S3":
             out.append(_s3(handle, exp))
         elif cid == "S4":
-            out.append(_s4(handle))
+            out.append(_s4(handle, si_params, cancel_check))
         elif cid == "S5":
             out.append(_s5(handle, reference, ordered_topology))
         elif cid == "S6":

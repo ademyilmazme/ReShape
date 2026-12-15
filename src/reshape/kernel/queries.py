@@ -100,6 +100,20 @@ def area(shape: ShapeHandle | TopoDS_Shape, eps: float = 1e-9) -> float:
     return float(props.Mass())
 
 
+def edge_length(shape: ShapeHandle | TopoDS_Shape) -> float:
+    """Total length (mm) of the edges of ``shape`` (each edge once)."""
+    comp, builder = TopoDS_Compound(), BRep_Builder()
+    builder.MakeCompound(comp)
+    emap = TopTools_IndexedMapOfShape()
+    topexp.MapShapes(_shape(shape), TopAbs_EDGE, emap)
+    for i in range(1, emap.Size() + 1):
+        builder.Add(comp, emap.FindKey(i))
+    props = GProp_GProps()
+    with occ_guard("edge_length"):
+        brepgprop.LinearProperties(comp, props, False, False)
+    return float(props.Mass())
+
+
 def max_entity_tolerance(shape: ShapeHandle | TopoDS_Shape) -> float:
     """Largest tolerance (mm) of any face, edge or vertex: the ``shape_tol`` of the floor."""
     shp = _shape(shape)

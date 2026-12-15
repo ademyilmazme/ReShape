@@ -18,6 +18,7 @@ from OCC.Core.TopoDS import topods
 
 import reshape.api as api
 from reshape import cli
+from reshape.core.context import CancelToken
 from reshape.core.issues import Issue, Severity
 from reshape.core.tolerance import ToleranceSpec
 from reshape.kernel import BRepDistance, ShapeHandle, read_brep, read_step, shape_to_bytes
@@ -125,12 +126,12 @@ def test_target_below_the_input_floor_is_not_resolvable_not_success(affine_case,
 def test_roundtrip_failure_fails_the_run_and_partial_artefacts_are_prefixed(
     affine_case, tmp_path, monkeypatch
 ):
-    import reshape.pipeline.affine_path as ap
+    import reshape.pipeline.conclude as ap
 
     real = ap.check_step_roundtrip
 
-    def broken(handle, path):
-        rt = real(handle, path)
+    def broken(handle, path, **kw):
+        rt = real(handle, path, **kw)
         issue = Issue("IO.STEP_ROUNDTRIP_MISMATCH", Severity.ERROR, "roundtrip", "injected")
         return replace(rt, passed=False, reasons=("injected",), issues=(issue,))
 
@@ -143,15 +144,19 @@ def test_roundtrip_failure_fails_the_run_and_partial_artefacts_are_prefixed(
     assert "step" not in r.outputs and "partial_step" in r.outputs
 
 
-def test_non_affine_field_ends_with_stage_not_available_and_residuals(
-    part_step, part_bent, tmp_path
-):
+def test_non_affine_field_is_handed_to_the_morph_with_residuals(part_step, part_bent, tmp_path):
+    token = CancelToken()
+
+    class Stop:
+        def report(self, stage, fraction, message=""):
+            if stage == "convert":
+                token.set()
+
     r = api.morph_cad(part_step, part_bent.csv_path, tolerance="engineering",
-                      semantics="forward", output_dir=tmp_path / "job")  # fmt: skip
-    assert r.status is Status.FAILED
-    fatal = [i for i in r.issues if i.severity is Severity.FATAL]
-    assert [i.code for i in fatal] == ["PIPELINE.STAGE_NOT_AVAILABLE"]
-    assert fatal[0].message == "non-affine morphing is not available in this build"
+                      semantics="forward", output_dir=tmp_path / "job", cancel=token,
+                      progress=Stop())  # fmt: skip
+    assert r.status is Status.CANCELLED
+    assert "PIPELINE.STAGE_NOT_AVAILABLE" not in [i.code for i in r.issues]
     fits = r.report.sections["affine_test"]["fits"]
     assert all(f["residuals"]["max_all_mm"] > 0.005 for f in fits.values())
     assert not (tmp_path / "job" / "outputs" / "result.step").exists()

@@ -124,12 +124,12 @@ class Mode3Options:
 
     semantics: FieldSemantics = FieldSemantics.UNKNOWN
     direction: str = "unspecified"  # recorded label; vectors are never reversed (PD-6)
-    holdout_fraction: float = 0.1  # nodes kept out of the fit to measure transfer error
-    smoothing: float = 1e-4  # regularisation weight of the morph solve (provisional)
-    refinement_max_rounds: int = 6  # knot refinement rounds per face
+    holdout_fraction: float = 0.2  # nodes kept out of the fit to measure transfer error
+    smoothing: float = 0.1  # control-net smoothing weight of the morph solve (E8 tuned)
+    refinement_max_rounds: int = 6  # knot refinement rounds per face (unused in VS2, see 18)
     nodes_per_pole: float = 4.0  # stop refining at this node density (E8)
-    coupling_weight_g0: float = 1.0  # joint edge coupling, position
-    coupling_weight_g1: float = 0.1  # joint edge coupling, tangent
+    coupling_weight_g0: float = 10.0  # joint edge coupling, position (E8 ``lam0``)
+    coupling_weight_g1: float = 1.0  # joint edge coupling, tangent (E8 ``lam1``)
     keep_analytic: bool = True  # keep analytic faces where the target allows
     preserve_parametrisation: bool = True  # fixed (u, v) per node in the morph solve
     require_certified_accuracy: bool = False  # INCONCLUSIVE counts as not successful

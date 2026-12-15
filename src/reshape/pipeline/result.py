@@ -15,6 +15,9 @@ from .report import RunReport
 class Status(Enum):
     SUCCESS = "success"  # valid closed solid within the target
     NOT_RESOLVABLE = "not_resolvable"  # valid solid, but target below the floor or INCONCLUSIVE
+    INCONCLUSIVE = (
+        "inconclusive"  # valid run, nothing fails, the strict predicate is undecided (S4)
+    )
     FAILED = "failed"  # anything else; partial artefacts may exist
     CANCELLED = "cancelled"
 

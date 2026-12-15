@@ -4,10 +4,9 @@ Stages: ``import`` (reference STEP), ``characterise`` (input characteristics, fl
 context), ``read_nodes``, ``validate_nodes``, then the affine exact path of VS1
 (``pipeline.affine_path``): a field that is a rigid or similarity map within the surface budget
 is transformed, validated (strict predicate S1-S6, deviation, STEP round trip) and exported.
-Any other field ends ``FAILED`` with ``PIPELINE.STAGE_NOT_AVAILABLE``: non-affine morphing is
-not implemented in this build and the run never pretends success. Fatal findings of the
-validation end the run earlier with their own issues. In-process execution only; the worker
-runner comes in VS4.
+Any other field goes to the non-affine B-spline morph of VS2 (``pipeline.morph_path``) with
+the same validation tail. Fatal findings of the validation end the run earlier with their own
+issues. In-process execution only; the worker runner comes in VS4.
 """
 
 from __future__ import annotations
@@ -33,6 +32,7 @@ from ..morph.validate import validate_nodal
 from ..validation.summary import ValidationSummary
 from .affine_path import AffineOutcome, run_affine_path
 from .job import Job
+from .morph_path import run_morph_path
 from .report import RunReport, environment_record
 from .resources import StageRecorder
 from .result import RunResult, Status
@@ -40,7 +40,8 @@ from .result import RunResult, Status
 _LOG = logging.getLogger("reshape.pipeline.mode3")
 STAGES = (
     "import", "characterise", "read_nodes", "validate_nodes",
-    "affine_test", "transform", "strict_validation", "export", "deviation",
+    "affine_test", "transform", "convert", "associate", "morph", "update",
+    "strict_validation", "export", "deviation",
 )  # fmt: skip
 
 
@@ -243,6 +244,11 @@ def run_mode3(job: Job, ctx: RunContext) -> RunResult:
             state.affine = run_affine_path(
                 state.reference, state.field, state.tolerance, ctx, recorder, job.layout()
             )
+            if state.affine.non_affine:
+                state.affine = run_morph_path(
+                    state.reference, state.field, state.tolerance, ctx, recorder, job.layout(),
+                    state.affine,
+                )  # fmt: skip
             status = state.affine.status
         ctx.report("done", 1.0, "finished")
     except Cancelled as exc:

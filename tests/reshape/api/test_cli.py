@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import subprocess
@@ -26,24 +27,55 @@ def _morph_args(step, nodes, out, *extra):
     ]
 
 
-def test_morph_command_exits_1_after_validation_and_writes_reports(
+@pytest.fixture
+def stop_at_convert(monkeypatch):
+    """Plumbing tests: the CLI's ``morph_cad`` is cancelled when the morph stages start."""
+    from reshape.core.context import CancelToken
+
+    real = cli.morph_cad
+
+    def wrapped(*a, **kw):
+        token = CancelToken()
+
+        class Stop:
+            def report(self, stage, fraction, message=""):
+                if stage == "convert":
+                    token.set()
+
+        return real(*a, cancel=token, progress=Stop(), **kw)
+
+    monkeypatch.setattr(cli, "morph_cad", wrapped)
+
+
+def test_morph_command_exits_0_on_success_and_writes_reports(
     part_step, part_bent, tmp_path, capsys
 ):
     code = cli.main(_morph_args(part_step, part_bent.csv_path, tmp_path / "out"))
     out = capsys.readouterr().out
-    assert code == cli.EXIT_FAILED == 1
-    assert "status: failed" in out and "PIPELINE.STAGE_NOT_AVAILABLE" in out
+    assert code == cli.EXIT_OK == 0
+    assert "status: success" in out and "PIPELINE.STAGE_NOT_AVAILABLE" not in out
     assert (tmp_path / "out" / "report.json").is_file()
+    assert (tmp_path / "out" / "outputs" / "result.step").is_file()
+
+
+def test_inconclusive_status_exits_3():
+    from reshape.pipeline import Status
+
+    assert cli._EXIT[Status.INCONCLUSIVE] == cli.EXIT_NOT_RESOLVABLE == 3
 
 
 @pytest.mark.parametrize("flag", [["--target-mm", "0.02"], ["--target-rel", "1e-4"]])
-def test_other_target_forms_are_accepted(flag, part_step, part_bent, tmp_path):
+def test_other_target_forms_are_accepted(flag, part_step, part_bent, tmp_path, stop_at_convert):
     args = _morph_args(part_step, part_bent.csv_path, tmp_path / "o")
     args[args.index("--tier") : args.index("--tier") + 2] = flag
-    assert cli.main(args) == 1
+    assert cli.main(args) == cli.EXIT_CANCELLED
+    doc = json.loads((tmp_path / "o" / "report.json").read_text(encoding="utf-8"))
+    assert doc["tolerance"]["spec"]["name"] == flag[0][2:]
 
 
-def test_unit_factor_flag_reaches_the_pipeline(part_step, part_bent, write_nodes, tmp_path, capsys):
+def test_unit_factor_flag_reaches_the_pipeline(
+    part_step, part_bent, write_nodes, tmp_path, capsys, stop_at_convert
+):
     path = write_nodes(
         part_bent.ids,
         part_bent.X / 1000,
@@ -51,9 +83,9 @@ def test_unit_factor_flag_reaches_the_pipeline(part_step, part_bent, write_nodes
         units="m",
     )
     out = tmp_path / "o"
-    assert cli.main(_morph_args(part_step, path, out, "--unit-factor", "1000")) == 1
+    assert cli.main(_morph_args(part_step, path, out, "--unit-factor", "1000")) == 130
     text = capsys.readouterr().out
-    assert "PIPELINE.STAGE_NOT_AVAILABLE" in text and "UNITS.SCALE_MISMATCH" not in text
+    assert "CANCELLED.REQUESTED" in text and "UNITS.SCALE_MISMATCH" not in text
     assert cli.main(_morph_args(part_step, path, tmp_path / "o2")) == 1
     assert "UNITS.SCALE_MISMATCH" in capsys.readouterr().out
 
@@ -114,14 +146,14 @@ def test_keyboard_interrupt_exits_130(monkeypatch, part_step, part_bent, tmp_pat
 
 
 def test_console_handler_is_attached_only_during_the_command(
-    part_step, part_bent, tmp_path, capsys
+    part_step, part_bent, tmp_path, capsys, stop_at_convert
 ):
     logger = logging.getLogger("reshape")
     before, level = list(logger.handlers), logger.level
     cli.main(_morph_args(part_step, part_bent.csv_path, tmp_path / "o"))
     assert list(logger.handlers) == before and logger.level == level
     err = capsys.readouterr().err
-    assert "PIPELINE.STAGE_NOT_AVAILABLE" in err  # the console handler showed the diagnostics log
+    assert "CANCELLED.REQUESTED" in err  # the console handler showed the diagnostics log
 
 
 def test_missing_input_is_a_failed_run_not_a_crash(part_bent, tmp_path, capsys):

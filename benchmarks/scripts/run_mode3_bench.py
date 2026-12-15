@@ -1,6 +1,11 @@
-"""Run the Mode 3 benchmark stages 1-3 (VS1): one worker process per case, hard timeout.
+"""Run the Mode 3 benchmark: one worker process per case, hard timeout.
 
     python benchmarks/scripts/run_mode3_bench.py [--workers 2] [--timeout 300] [--budget-min 30]
+    python benchmarks/scripts/run_mode3_bench.py --stage vs2 [--budget-min 40]
+
+``--stage vs1`` (default): stages 1-3, rows in ``mode3_vs1.jsonl``, manifest
+``p4_vs1_results.json``. ``--stage vs2``: stages 6-7 and the shaft/disk S4 diagnostic
+(``rsbench.mode3_vs2``), rows in ``mode3_vs2.jsonl``, manifest ``p4_vs2_results.json``.
 
 Rows are appended to ``data/benchmarks/experiments/phase4/mode3_vs1.jsonl`` as soon as a case
 finishes; case ids already present are skipped (never recomputed). A case that exceeds its
@@ -29,10 +34,12 @@ ROWS = OUT / "mode3_vs1.jsonl"
 ROW_KEYS = ("case_id", "split", "stage", "motion", "run_status", "strict_pass",
             "cli_wall_s", "peak_working_set_mb", "status")  # fmt: skip
 MANIFEST = ROOT / "benchmarks" / "manifests" / "p4_vs1_results.json"
+ROWS_VS2 = OUT / "mode3_vs2.jsonl"
+MANIFEST_VS2 = ROOT / "benchmarks" / "manifests" / "p4_vs2_results.json"
 
 
-def _worker(spec, timeout: float, tier: str) -> dict:
-    cmd = [sys.executable, "-m", "rsbench.mode3_bench", json.dumps(asdict(spec)), str(OUT), tier]
+def _worker(spec, timeout: float, tier: str, module: str = "rsbench.mode3_bench") -> dict:
+    cmd = [sys.executable, "-m", module, json.dumps(asdict(spec)), str(OUT), tier]
     env = {"PYTHONPATH": f"{ROOT / 'benchmarks'};{ROOT / 'src'}"}
     import os
 
@@ -77,14 +84,128 @@ def summarise(rows: list[dict], skipped: list[str]) -> dict:
     }  # fmt: skip
 
 
+def _pct(vals, q):
+    vals = [v for v in vals if v is not None]
+    return float(__import__("numpy").percentile(vals, q)) if vals else None
+
+
+def summarise_vs2(rows: list[dict], skipped: list[str]) -> dict:
+    out: dict = {
+        "stages": "6 B-spline families (bspline_solid, aerofoil), 7 primitives; "
+        "diag = shaft/disk cases flagged by the kernel SI check in Phase 3",
+        "fields": "bending, torsion, ovalisation, local bump, combined at 0.1 mm; "
+        "bending also 0.5 mm",
+        "test_split_used": False,
+        "n_skipped_by_budget": len(skipped),
+        "skipped": skipped,
+        "rows_file": str(ROWS_VS2.relative_to(ROOT)).replace("\\", "/"),
+        "measures": {
+            "gt_to_pred": "sampled lower bound of the one-sided max GT->result "
+            "(basis estimated, no upper bound)",
+            "correspondence": "|S_res(u,v) - phi(S0(u,v))| at Gauss-Legendre "
+            "samples (exact at the samples, estimated)",
+        },
+    }
+    for split in ("dev", "val"):
+        for grp in ("stage6", "stage7", "diag"):
+            rs = [r for r in rows if r.get("split") == split and r.get("group") == grp]
+            if not rs:
+                continue
+            ev = [r["evaluation"] for r in rs if r.get("evaluation")]
+            crit = {}
+            for cid in ("S1", "S2", "S3", "S4", "S5", "S6", "step_roundtrip", "accuracy_target"):
+                vals = [r.get("verdicts", {}).get(cid) for r in rs if r.get("verdicts")]
+                crit[cid] = {v: vals.count(v) for v in sorted(set(map(str, vals)))}
+            out[f"{split}/{grp}"] = {
+                "n_cases": len(rs),
+                "n_timeout": sum(r.get("status") == "timeout" for r in rs),
+                "n_error": sum(r.get("status") == "error" for r in rs),
+                "run_status": {
+                    s: sum(r.get("run_status") == s for r in rs)
+                    for s in sorted({str(r.get("run_status")) for r in rs})
+                },
+                "valid_closed_solid": sum(
+                    bool(
+                        e["valid_brep"]
+                        and e["valid_step"] is not False
+                        and e["n_solids"] == 1
+                        and e["n_shells"] == 1
+                        and e["topology_counts_equal"]
+                    )
+                    for e in ev
+                ),
+                "criteria": crit,
+                "misfit_train_max_mm": max(
+                    (r.get("product_misfit_train_mm") or 0 for r in rs), default=None
+                ),
+                "misfit_heldout_max_mm": max(
+                    (r.get("product_misfit_heldout_mm") or 0 for r in rs), default=None
+                ),
+                "gt_to_pred_lower_max_mm": max(
+                    (e["gt_to_pred"]["lower_mm"] for e in ev), default=None
+                ),
+                "correspondence_max_mm": max(
+                    (e["correspondence"]["max_mm"] for e in ev), default=None
+                ),
+                "edge_tolerance_max_mm": max(
+                    (r.get("edge_curve_dev_max_mm") or 0 for r in rs), default=None
+                ),
+                "runtime_s_median": _pct([r.get("cli_wall_s") for r in rs], 50),
+                "runtime_s_max": max((r.get("cli_wall_s") or 0 for r in rs), default=None),
+                "peak_working_set_mb_max": max(
+                    (r.get("peak_working_set_mb") or 0 for r in rs), default=None
+                ),
+            }
+    out["rows"] = [
+        {
+            k: r.get(k)
+            for k in (
+                "case_id",
+                "split",
+                "group",
+                "field",
+                "amplitude_mm",
+                "run_status",
+                "status",
+                "cli_wall_s",
+                "peak_working_set_mb",
+                "product_misfit_train_mm",
+                "product_misfit_heldout_mm",
+                "edge_curve_dev_max_mm",
+                "g1_jump_max_deg",
+                "s4",
+            )
+        }
+        | {
+            "evaluation": {
+                k: v
+                for k, v in (r.get("evaluation") or {}).items()
+                if k not in ("gt_to_pred", "correspondence")
+            },
+            "gt_to_pred_lower_mm": (r.get("evaluation") or {})
+            .get("gt_to_pred", {})
+            .get("lower_mm"),
+            "correspondence_max_mm": (r.get("evaluation") or {})
+            .get("correspondence", {})
+            .get("max_mm"),
+        }
+        for r in rows
+    ]
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--timeout", type=float, default=300.0)
     ap.add_argument("--budget-min", type=float, default=30.0)
     ap.add_argument("--tier", default="engineering")
+    ap.add_argument("--stage", choices=("vs1", "vs2"), default="vs1")
+    ap.add_argument("--no-diag", action="store_true", help="vs2: skip the S4 diagnostic cases")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
+    if a.stage == "vs2":
+        return _main_vs2(a)
     done = (
         {json.loads(x)["case_id"] for x in ROWS.read_text().splitlines() if x}
         if ROWS.exists()
@@ -108,6 +229,33 @@ def main() -> int:
         list(ex.map(job, todo))
     rows = [json.loads(x) for x in ROWS.read_text().splitlines() if x]
     write_manifest(MANIFEST, summarise(rows, skipped))
+    print(f"{len(rows)} rows, skipped by budget: {len(skipped)}")
+    return 0
+
+
+def _main_vs2(a) -> int:
+    from rsbench.mode3_vs2 import build_vs2_cases
+
+    done = ({json.loads(x)["case_id"] for x in ROWS_VS2.read_text().splitlines() if x}
+            if ROWS_VS2.exists() else set())  # fmt: skip
+    todo = [c for c in build_vs2_cases(not a.no_diag) if c.case_id not in done]
+    t_end = time.perf_counter() + 60 * a.budget_min
+    skipped: list[str] = []
+
+    def job(c):
+        if time.perf_counter() > t_end:
+            skipped.append(c.case_id)
+            return None
+        row = _worker(c, a.timeout, a.tier, "rsbench.mode3_vs2")
+        with ROWS_VS2.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+        print(c.case_id, row.get("status"), row.get("run_status"), flush=True)
+        return row
+
+    with ThreadPoolExecutor(max(1, min(a.workers, 2))) as ex:
+        list(ex.map(job, todo))
+    rows = [json.loads(x) for x in ROWS_VS2.read_text().splitlines() if x]
+    write_manifest(MANIFEST_VS2, summarise_vs2(rows, skipped))
     print(f"{len(rows)} rows, skipped by budget: {len(skipped)}")
     return 0
 

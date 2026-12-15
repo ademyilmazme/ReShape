@@ -18,9 +18,19 @@ def _fatal(result):
     return [i.code for i in result.issues if i.severity is Severity.FATAL]
 
 
-def test_morph_cad_end_to_end_is_failed_after_successful_validation(
-    part_step, part_bent, tmp_path, capsys
-):
+def _stop_at_convert():
+    """Cancel token plus a progress sink that sets it when the morph stages start."""
+    token = CancelToken()
+
+    class Stop:
+        def report(self, stage, fraction, message=""):
+            if stage == "convert":
+                token.set()
+
+    return {"cancel": token, "progress": Stop()}
+
+
+def test_morph_cad_end_to_end_on_a_bending_field(part_step, part_bent, tmp_path, capsys):
     handlers_before = list(logging.getLogger("reshape").handlers)
     result = api.morph_cad(
         part_step,
@@ -30,9 +40,10 @@ def test_morph_cad_end_to_end_is_failed_after_successful_validation(
         direction="cold_to_hot",
         output_dir=tmp_path / "out",
     )
-    assert result.status is api.Status.FAILED
-    assert _fatal(result) == ["PIPELINE.STAGE_NOT_AVAILABLE"]
+    assert result.status is api.Status.SUCCESS, [i.code for i in result.issues]
+    assert _fatal(result) == []
     assert result.nodal is not None and result.nodal.passed
+    assert result.report.sections["morph"]["face_plans"][0]["kind"] == "bspline"
     assert (tmp_path / "out" / "report.json").is_file()
     section = result.report.sections["nodal_field"]
     assert section["semantics"] == "forward" and section["direction"] == "cold_to_hot"
@@ -48,6 +59,7 @@ def test_tolerance_may_be_a_tier_name_and_options_a_mapping(part_step, part_bent
         tolerance="coarse",
         semantics="converged_inverse",
         options={"smoothing": 0.5, "thresholds": {"exact_sample": 5}},
+        **_stop_at_convert(),
     )
     cfg = result.report.configuration["values"]
     assert result.report.tolerance["target_mm"] == 0.1 and cfg["smoothing"] == 0.5
@@ -60,7 +72,7 @@ def test_explicit_arguments_override_options(part_step, part_bent):
     opts = Mode3Options(semantics="forward", direction="hot_to_cold")
     result = api.morph_cad(
         part_step, part_bent.csv_path, tolerance="coarse", semantics="unknown",
-        direction="cold_to_hot", options=opts,
+        direction="cold_to_hot", options=opts, **_stop_at_convert(),
     )  # fmt: skip
     cfg = result.report.configuration["values"]
     assert cfg["semantics"] == "unknown" and cfg["direction"] == "cold_to_hot"

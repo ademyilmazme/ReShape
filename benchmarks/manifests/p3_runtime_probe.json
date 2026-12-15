@@ -1,0 +1,3744 @@
+{
+ "environment": {
+  "os": "Windows-10-10.0.19045-SP0",
+  "cpu_logical": 12,
+  "python": "3.14.11",
+  "pythonocc_core": "8.0.1.2",
+  "occt": "8.0.1",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "note": "shared workstation; other jobs were running, timings are indicative"
+ },
+ "p1_progress": {
+  "subclassing": {
+   "subclass_and_instantiate_Message_ProgressIndicator": {
+    "ok": false,
+    "error": "AttributeError: No constructor defined"
+   },
+   "construct_Message_ProgressIndicator_directly": {
+    "ok": false,
+    "error": "AttributeError: No constructor defined"
+   },
+   "construct_Message_ProgressScope": {
+    "ok": false,
+    "error": "ClassNotWrappedError: Message_ProgressScope not wrapped"
+   },
+   "Message_ProgressIndicator.Start_noargs": {
+    "ok": false,
+    "error": "TypeError: Wrong number or type of arguments for overloaded function 'Message_ProgressIndicator_Start'.\n  Possible C/C++ prototypes are:\n    Message_ProgressIndicator::Start()\n    Message_ProgressIndicator::Star"
+   },
+   "Message_ProgressIndicator.Start(None)": {
+    "exitcode": 3221225477,
+    "crashed": true
+   },
+   "default_range": {
+    "IsActive": false,
+    "UserBreak": false,
+    "More": true
+   },
+   "concrete_progress_indicator_subclasses_in_OCC.Core": [],
+   "has_director_callbacks": "swig director not generated for Message_ProgressIndicator"
+  },
+  "accepts_default_range": {
+   "BRepMesh_IncrementalMesh(shape, params, range)": {
+    "ok": true,
+    "value": "True"
+   },
+   "BRepAlgoAPI_Fuse.Build(range)": {
+    "ok": true,
+    "value": "True"
+   },
+   "BRepBuilderAPI_Sewing.Perform(range)": {
+    "ok": true,
+    "value": "False"
+   },
+   "STEPControl_Reader.TransferRoots(range)": {
+    "ok": true,
+    "value": "1"
+   }
+  },
+  "exceptions": {
+   "MakeEdge_coincident_points": {
+    "raised": true,
+    "type": "RuntimeError",
+    "mro": [
+     "RuntimeError",
+     "Exception",
+     "BaseException",
+     "object"
+    ],
+    "is_Standard_Failure": false,
+    "message": "OpenCASCADE Error [StdFail_NotDone]: BRep_API: command not done (in BRepBuilderAPI_MakeEdge::Edge)"
+   },
+   "MakeBox_negative_dims": {
+    "raised": false,
+    "value": "<class 'TopoDS_Solid'>"
+   },
+   "topods.Face_of_null_shape": {
+    "raised": false,
+    "value": "<class 'TopoDS_Face'; Null>"
+   },
+   "topods.Face_of_solid": {
+    "raised": true,
+    "type": "TypeError",
+    "mro": [
+     "TypeError",
+     "Exception",
+     "BaseException",
+     "object"
+    ],
+    "is_Standard_Failure": false,
+    "message": "OpenCASCADE Error [Standard_TypeMismatch]: TopoDS::Face (in Unknown::Face)"
+   },
+   "ReadFile_missing": {
+    "raised": false,
+    "value": "2"
+   },
+   "breptools.ReadFromString_garbage": {
+    "raised": false,
+    "value": "None"
+   },
+   "TopExp_Explorer_on_null_shape": {
+    "raised": false,
+    "value": "0"
+   }
+  },
+  "terminate_fallback": {
+   "kill_after_s": 1.0,
+   "runs": [
+    {
+     "spawn_to_ready_s": 1.573025800054893,
+     "terminate_to_joined_s": 0.04218780004885048,
+     "work_finished_before_kill": false,
+     "exitcode": -15
+    },
+    {
+     "spawn_to_ready_s": 1.550098300096579,
+     "terminate_to_joined_s": 0.059899099986068904,
+     "work_finished_before_kill": false,
+     "exitcode": -15
+    },
+    {
+     "spawn_to_ready_s": 1.5314613999798894,
+     "terminate_to_joined_s": 0.041312300018034875,
+     "work_finished_before_kill": false,
+     "exitcode": -15
+    }
+   ]
+  }
+ },
+ "p1b_cooperative": {
+  "abc_00007380": {
+   "faces": 2318,
+   "deflection": 0.01,
+   "whole_shape_median_s": 11.208351799985394,
+   "face_by_face_median_s": 11.178469800041057,
+   "face_by_face_overhead_ratio": 0.9973339523528896,
+   "max_single_face_call_s_median": 4.0393353999825194,
+   "note": "cancellation latency of a check between faces = longest single call"
+  },
+  "simjeb_630": {
+   "faces": 176,
+   "deflection": 0.01,
+   "whole_shape_median_s": 0.8575272000161931,
+   "face_by_face_median_s": 0.8066447000019252,
+   "face_by_face_overhead_ratio": 0.9406636897193383,
+   "max_single_face_call_s_median": 0.08791500004008412,
+   "note": "cancellation latency of a check between faces = longest single call"
+  }
+ },
+ "p2_gil": {
+  "cpu_count": 12,
+  "OSD_NbLogicalProcessors": 12,
+  "OSD_ToUseOcctThreads": true,
+  "idle_heartbeats_per_s": 865.7654640633157,
+  "heartbeat": {
+   "BRepMesh_sphere_defl0.002": {
+    "wall_s": 6.557074300013483,
+    "heartbeats": 2,
+    "heartbeats_per_s": 0.30501408227079074,
+    "max_gap_s": 6.557083599967882,
+    "heartbeat_fraction_of_idle": 0.00035230567045174287
+   },
+   "Boolean_fuse_chain_40_spheres": {
+    "wall_s": 1.545725299976766,
+    "heartbeats": 39,
+    "heartbeats_per_s": 25.230873817350478,
+    "max_gap_s": 0.07181069999933243,
+    "heartbeat_fraction_of_idle": 0.029142850881269708
+   },
+   "BRepCheck_Analyzer_x3_simjeb_largest": {
+    "wall_s": 0.23308840009849519,
+    "heartbeats": 4,
+    "heartbeats_per_s": 17.160871147211687,
+    "max_gap_s": 0.08229280007071793,
+    "heartbeat_fraction_of_idle": 0.019821616661249344
+   },
+   "STEPControl_Reader_abc_largest": {
+    "wall_s": 1.6442479999968782,
+    "heartbeats": 4,
+    "heartbeats_per_s": 2.432723044216927,
+    "max_gap_s": 1.393828900065273,
+    "heartbeat_fraction_of_idle": 0.0028099100105002757
+   },
+   "numpy_matmul_3000": {
+    "wall_s": 0.27506440004799515,
+    "heartbeats": 232,
+    "heartbeats_per_s": 843.4388454468082,
+    "max_gap_s": 0.006340999971143901,
+    "heartbeat_fraction_of_idle": 0.9742117010400004
+   },
+   "numpy_sort_8M": {
+    "wall_s": 0.13959799997974187,
+    "heartbeats": 109,
+    "heartbeats_per_s": 780.8134788164431,
+    "max_gap_s": 0.005854999995790422,
+    "heartbeat_fraction_of_idle": 0.9018764448651421
+   },
+   "numpy_unique_rows_1.5M": {
+    "wall_s": 1.6277004999574274,
+    "heartbeats": 34,
+    "heartbeats_per_s": 20.88836367678776,
+    "max_gap_s": 1.586248999927193,
+    "heartbeat_fraction_of_idle": 0.02412704657766314
+   },
+   "cKDTree_build_1.5M": {
+    "wall_s": 0.7151021999306977,
+    "heartbeats": 599,
+    "heartbeats_per_s": 837.6425076835878,
+    "max_gap_s": 0.003383300034329295,
+    "heartbeat_fraction_of_idle": 0.9675166571697862
+   },
+   "cKDTree_query_workers1": {
+    "wall_s": 1.2689850999740884,
+    "heartbeats": 1080,
+    "heartbeats_per_s": 851.0738227123807,
+    "max_gap_s": 0.002100599929690361,
+    "heartbeat_fraction_of_idle": 0.9830304603720477
+   },
+   "cKDTree_query_workers4": {
+    "wall_s": 0.4358705000486225,
+    "heartbeats": 376,
+    "heartbeats_per_s": 862.6415413707884,
+    "max_gap_s": 0.0020414000609889627,
+    "heartbeat_fraction_of_idle": 0.9963917217512169
+   }
+  },
+  "two_threads": {
+   "BRepMesh_sphere": {
+    "sequential_2x_s": 7.095165600068867,
+    "two_threads_s": 7.486077700043097,
+    "speedup": 0.9477814530335452,
+    "seq_runs": [
+     7.635043499991298,
+     7.095165600068867,
+     6.999142299988307
+    ],
+    "par_runs": [
+     7.002060599974357,
+     7.486077700043097,
+     7.678527500014752
+    ]
+   },
+   "Boolean_fuse_chain": {
+    "sequential_2x_s": 1.5015136000001803,
+    "two_threads_s": 1.5232815999770537,
+    "speedup": 0.9857097991748858,
+    "seq_runs": [
+     1.5015136000001803,
+     1.471888600033708,
+     1.6121741000097245
+    ],
+    "par_runs": [
+     1.5232815999770537,
+     1.5858540999470279,
+     1.4758630000287667
+    ]
+   },
+   "numpy_matmul_2500": {
+    "sequential_2x_s": 0.328860400011763,
+    "two_threads_s": 0.2607063999166712,
+    "speedup": 1.2614205102631757,
+    "seq_runs": [
+     0.328860400011763,
+     0.3335922999540344,
+     0.31627309997566044
+    ],
+    "par_runs": [
+     0.2126913999672979,
+     0.27225940010976046,
+     0.2607063999166712
+    ]
+   },
+   "numpy_sort_6M": {
+    "sequential_2x_s": 0.19979939993936568,
+    "two_threads_s": 0.1130189000396058,
+    "speedup": 1.767840598956006,
+    "seq_runs": [
+     0.2361563000595197,
+     0.19979939993936568,
+     0.1733800999354571
+    ],
+    "par_runs": [
+     0.12226089998148382,
+     0.1130189000396058,
+     0.1069740999955684
+    ]
+   }
+  },
+  "occ_internal_parallel": {
+   "BRepMesh_InParallel=False": {
+    "median_s": 3.622491699992679,
+    "runs": [
+     3.9761779999826103,
+     3.622491699992679,
+     3.557753700064495
+    ]
+   },
+   "BRepMesh_InParallel=True": {
+    "median_s": 3.730919699999504,
+    "runs": [
+     3.5957292000530288,
+     3.730919699999504,
+     4.055675299954601
+    ]
+   },
+   "BOPAlgo_SetRunParallel=False": {
+    "median_s": 1.7045758999884129,
+    "runs": [
+     1.7045758999884129,
+     1.5409021000377834,
+     1.8266853999812156
+    ]
+   },
+   "BOPAlgo_SetRunParallel=True": {
+    "median_s": 0.861213400028646,
+    "runs": [
+     0.9452186999842525,
+     0.8566313000628725,
+     0.861213400028646
+    ]
+   }
+  },
+  "heartbeat_BRepMesh_InParallel_true": {
+   "wall_s": 3.7156286999816075,
+   "heartbeats": 2,
+   "heartbeats_per_s": 0.5382669156393103,
+   "max_gap_s": 3.715597499976866,
+   "heartbeat_fraction_of_idle": 0.0006217237092284215
+  }
+ },
+ "p2b_parallel": {
+  "simjeb_630 (176 faces)": {
+   "deflection": 0.01,
+   "InParallel=False": {
+    "median_s": 0.660395749961026,
+    "runs": [
+     0.6624018999282271,
+     0.6457710999529809,
+     0.6804556999122724,
+     0.658389599993825,
+     0.6312782999593765,
+     0.6834233000408858
+    ]
+   },
+   "InParallel=True": {
+    "median_s": 0.1496760500012897,
+    "runs": [
+     0.15542500000447035,
+     0.1425335000967607,
+     0.14551069994922727,
+     0.15365230001043528,
+     0.1456997999921441,
+     0.1715089000063017
+    ]
+   },
+   "speedup": 4.412167143342811,
+   "heartbeats_during_parallel_mesh": {
+    "wall_s": 0.15827900008298457,
+    "heartbeats": 2,
+    "heartbeats_per_s": 12.635915054754037,
+    "max_gap_s": 0.15827770007308573
+   }
+  },
+  "abc_00007380 (2318 faces)": {
+   "deflection": 0.01,
+   "InParallel=False": {
+    "median_s": 8.850941749988124,
+    "runs": [
+     8.60802590008825,
+     8.490204700035974,
+     8.777194199967198,
+     9.384736399981193,
+     8.92468930000905,
+     9.018215699936263
+    ]
+   },
+   "InParallel=True": {
+    "median_s": 4.303336500015575,
+    "runs": [
+     4.422565200016834,
+     4.540181799908169,
+     4.184107800014317,
+     4.484603799995966,
+     3.9738948000594974,
+     3.8355579999042675
+    ]
+   },
+   "speedup": 2.056762642186148,
+   "heartbeats_during_parallel_mesh": {
+    "wall_s": 4.527806999976747,
+    "heartbeats": 2,
+    "heartbeats_per_s": 0.4417149405905047,
+    "max_gap_s": 4.527772000059485
+   }
+  },
+  "pickle_TopoDS_Shape": {
+   "file": "630.stp",
+   "dumps_s": 0.2529903999529779,
+   "loads_s": 0.08005700004287064,
+   "bytes": 8249343,
+   "brep_string_bytes": 8249283,
+   "roundtrip_type": "TopoDS_Compound",
+   "same_shape_type": true
+  }
+ },
+ "p3_startup": {
+  "spawn_bare_interpreter": {
+   "median_s": 0.09909519995562732,
+   "runs": [
+    0.09909519995562732,
+    0.09798439999576658,
+    0.09717679989989847,
+    0.10052550002001226,
+    0.10103090002667159
+   ]
+  },
+  "spawn_plus_numpy": {
+   "median_s": 0.19566690002102405,
+   "runs": [
+    0.1991528000216931,
+    0.19335549999959767,
+    0.19301690009888262,
+    0.2003079999703914,
+    0.19566690002102405
+   ]
+  },
+  "spawn_plus_OCC_modules": {
+   "median_s": 0.5472783000441268,
+   "runs": [
+    0.5975512999575585,
+    0.5421314000850543,
+    0.5398454999085516,
+    0.5472783000441268,
+    0.5620592000195757
+   ]
+  },
+  "spawn_plus_OCC_numpy_scipy_trimesh": {
+   "median_s": 1.1631391999544576,
+   "runs": [
+    1.1642234000610188,
+    1.1548570999875665,
+    1.211532299988903,
+    1.120205899933353,
+    1.1631391999544576
+   ]
+  },
+  "spawn_plus_OCC_and_first_mesh_boolean": {
+   "median_s": 0.5617815000005066,
+   "runs": [
+    0.5530010999646038,
+    0.6037552999332547,
+    0.5530938999727368,
+    0.5771469000028446,
+    0.5617815000005066
+   ]
+  },
+  "warm_worker_pipe_roundtrip_latency": {
+   "median_s": 2.0700041204690933e-05,
+   "p95_s": 2.1799933165311813e-05
+  }
+ },
+ "p3_process": {
+  "cpu_count": 12,
+  "transfer": [
+   {
+    "file": "630.stp",
+    "step_bytes": 8510293,
+    "step_read_s": 0.7417960999300703,
+    "faces": 176,
+    "pickle": "works",
+    "brep_str_write_s": 0.29484499990940094,
+    "brep_str_bytes": 8249283,
+    "brep_str_read_s": 0.07820279989391565,
+    "brep_str_roundtrip_ok": true,
+    "brep_file_write_s": 0.2843068999936804,
+    "brep_file_bytes": 6035876,
+    "brep_file_read_s": 0.08046800002921373,
+    "brep_file_roundtrip_ok": true,
+    "bin_file_write_s": 0.010812200023792684,
+    "bin_file_bytes": 2770611,
+    "bin_file_read_s": 0.013254799996502697,
+    "bin_file_roundtrip_ok": true,
+    "bin_str_write_s": 0.007438300061039627,
+    "bin_str_type": "bytes",
+    "bin_str_len": 2770611,
+    "bin_str_read_s": 0.008816400077193975,
+    "bin_str_roundtrip_ok": true,
+    "brep_str_with_mesh_bytes": 11019035,
+    "bin_file_with_mesh_bytes": 4053619,
+    "step_read_s_again": 0.6937456999439746
+   },
+   {
+    "file": "466.stp",
+    "step_bytes": 7767245,
+    "step_read_s": 1.1907632999354973,
+    "faces": 283,
+    "pickle": "works",
+    "brep_str_write_s": 0.2964873000746593,
+    "brep_str_bytes": 9038787,
+    "brep_str_read_s": 0.10224150004796684,
+    "brep_str_roundtrip_ok": true,
+    "brep_file_write_s": 0.4196098999818787,
+    "brep_file_bytes": 6135917,
+    "brep_file_read_s": 0.09407950006425381,
+    "brep_file_roundtrip_ok": true,
+    "bin_file_write_s": 0.013208299991674721,
+    "bin_file_bytes": 3113052,
+    "bin_file_read_s": 0.01816610002424568,
+    "bin_file_roundtrip_ok": true,
+    "bin_str_write_s": 0.009372200001962483,
+    "bin_str_type": "bytes",
+    "bin_str_len": 3113052,
+    "bin_str_read_s": 0.013336700038053095,
+    "bin_str_roundtrip_ok": true,
+    "brep_str_with_mesh_bytes": 12783641,
+    "bin_file_with_mesh_bytes": 4841871,
+    "step_read_s_again": 1.1651357000228018
+   },
+   {
+    "file": "00007380_d681bb73885e41b39c681d22_step_017.step",
+    "step_bytes": 5370846,
+    "step_read_s": 1.718772100051865,
+    "faces": 2318,
+    "pickle": "works",
+    "brep_str_write_s": 0.16825849993620068,
+    "brep_str_bytes": 4125866,
+    "brep_str_read_s": 0.10397940000984818,
+    "brep_str_roundtrip_ok": true,
+    "brep_file_write_s": 0.1813366999849677,
+    "brep_file_bytes": 2069351,
+    "brep_file_read_s": 0.10617809998802841,
+    "brep_file_roundtrip_ok": true,
+    "bin_file_write_s": 0.02630709996446967,
+    "bin_file_bytes": 1795386,
+    "bin_file_read_s": 0.03559220000170171,
+    "bin_file_roundtrip_ok": true,
+    "bin_str_write_s": 0.021941600018180907,
+    "bin_str_type": "bytes",
+    "bin_str_len": 1795386,
+    "bin_str_read_s": 0.025177499977871776,
+    "bin_str_roundtrip_ok": true,
+    "brep_str_with_mesh_bytes": 25934754,
+    "bin_file_with_mesh_bytes": 11549097,
+    "step_read_s_again": 1.694753700052388
+   },
+   {
+    "file": "00007379_d681bb73885e41b39c681d22_step_016.step",
+    "step_bytes": 4565707,
+    "step_read_s": 1.3809808000223711,
+    "faces": 1957,
+    "pickle": "works",
+    "brep_str_write_s": 0.15716179995797575,
+    "brep_str_bytes": 3602662,
+    "brep_str_read_s": 0.08110720000695437,
+    "brep_str_roundtrip_ok": true,
+    "brep_file_write_s": 0.1467984999762848,
+    "brep_file_bytes": 1792848,
+    "brep_file_read_s": 0.07963449996896088,
+    "brep_file_roundtrip_ok": true,
+    "bin_file_write_s": 0.024294700007885695,
+    "bin_file_bytes": 1564616,
+    "bin_file_read_s": 0.042011499986983836,
+    "bin_file_roundtrip_ok": true,
+    "bin_str_write_s": 0.01950819999910891,
+    "bin_str_type": "bytes",
+    "bin_str_len": 1564616,
+    "bin_str_read_s": 0.022437900071963668,
+    "bin_str_roundtrip_ok": true,
+    "brep_str_with_mesh_bytes": 19979105,
+    "bin_file_with_mesh_bytes": 8880690,
+    "step_read_s_again": 1.238700699992478
+   },
+   {
+    "file": "116576_30739502_0.stp",
+    "step_bytes": 365098,
+    "step_read_s": 0.05915440001990646,
+    "faces": 42,
+    "pickle": "works",
+    "brep_str_write_s": 0.011291999951936305,
+    "brep_str_bytes": 359989,
+    "brep_str_read_s": 0.004682399914599955,
+    "brep_str_roundtrip_ok": true,
+    "brep_file_write_s": 0.012494300026446581,
+    "brep_file_bytes": 276647,
+    "brep_file_read_s": 0.004925300017930567,
+    "brep_file_roundtrip_ok": true,
+    "bin_file_write_s": 0.0010624999413266778,
+    "bin_file_bytes": 132830,
+    "bin_file_read_s": 0.001251600100658834,
+    "bin_file_roundtrip_ok": true,
+    "bin_str_write_s": 0.0005227000219747424,
+    "bin_str_type": "bytes",
+    "bin_str_len": 132830,
+    "bin_str_read_s": 0.0007669000187888741,
+    "bin_str_roundtrip_ok": true,
+    "brep_str_with_mesh_bytes": 1044265,
+    "bin_file_with_mesh_bytes": 449837,
+    "step_read_s_again": 0.06803299998864532
+   },
+   {
+    "file": "113844_4abc5651_0000.step",
+    "step_bytes": 154726,
+    "step_read_s": 0.07066319999285042,
+    "faces": 90,
+    "pickle": "works",
+    "brep_str_write_s": 0.012926000053994358,
+    "brep_str_bytes": 210397,
+    "brep_str_read_s": 0.004332199925556779,
+    "brep_str_roundtrip_ok": true,
+    "brep_file_write_s": 0.008330000098794699,
+    "brep_file_bytes": 101146,
+    "brep_file_read_s": 0.004430199973285198,
+    "brep_file_roundtrip_ok": true,
+    "bin_file_write_s": 0.0014149999478831887,
+    "bin_file_bytes": 91462,
+    "bin_file_read_s": 0.0014905999414622784,
+    "bin_file_roundtrip_ok": true,
+    "bin_str_write_s": 0.0007805000059306622,
+    "bin_str_type": "bytes",
+    "bin_str_len": 91462,
+    "bin_str_read_s": 0.0010636999504640698,
+    "bin_str_roundtrip_ok": true,
+    "brep_str_with_mesh_bytes": 531469,
+    "bin_file_with_mesh_bytes": 236325,
+    "step_read_s_again": 0.06135769991669804
+   }
+  ],
+  "pipe_e2e": [
+   {
+    "file": "630.stp",
+    "string_MB": 7.867129325866699,
+    "median_total_s": 0.4761116999434307,
+    "median_worker_read_s": 0.07828979997429997,
+    "runs": [
+     {
+      "total_s": 0.4736822999548167,
+      "worker_read_s": 0.07666729995980859
+     },
+     {
+      "total_s": 0.47640340006910264,
+      "worker_read_s": 0.07828979997429997
+     },
+     {
+      "total_s": 0.4761116999434307,
+      "worker_read_s": 0.07875009998679161
+     }
+    ]
+   },
+   {
+    "file": "00007380_d681bb73885e41b39c681d22_step_017.step",
+    "string_MB": 3.934732437133789,
+    "median_total_s": 0.23268280003685504,
+    "median_worker_read_s": 0.09293879999313504,
+    "runs": [
+     {
+      "total_s": 0.22940239997114986,
+      "worker_read_s": 0.09098670003004372
+     },
+     {
+      "total_s": 0.3477718000067398,
+      "worker_read_s": 0.14696750009898096
+     },
+     {
+      "total_s": 0.23268280003685504,
+      "worker_read_s": 0.09293879999313504
+     }
+    ]
+   }
+  ]
+ },
+ "p4_memory": {
+  "stage_largest": [
+   {
+    "file": "630.stp",
+    "step_MB": 8.116047859191895,
+    "ws_after_imports_mb": 135.0,
+    "read_s": 0.6180189000442624,
+    "ws_after_read_mb": 146.73046875,
+    "faces": 176,
+    "edges": 462,
+    "valid": true,
+    "check_s": 0.0651427999837324,
+    "gprop_s": 0.8437089000362903,
+    "ws_before_mesh_mb": 147.109375,
+    "mesh_coarse_s": 0.12820550007745624,
+    "ws_after_mesh_coarse_mb": 148.515625,
+    "triangles_coarse": 9680,
+    "nodes_coarse": 7255,
+    "mesh_fine_s": 0.2432801000541076,
+    "ws_after_mesh_fine_mb": 148.96875,
+    "triangles_fine": 23982,
+    "nodes_fine": 15734,
+    "ws_after_del_mb": 148.96875,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 0.6180486000375822,
+      "peak_ws_mb": 178.96484375,
+      "end_ws_mb": 157.734375
+     },
+     "check": {
+      "t_s": 0.06516600004397333,
+      "peak_ws_mb": 149.4921875,
+      "end_ws_mb": 149.4921875
+     },
+     "gprop": {
+      "t_s": 0.8437556999269873,
+      "peak_ws_mb": 147.109375,
+      "end_ws_mb": 147.109375
+     },
+     "mesh_coarse": {
+      "t_s": 0.12954480003099889,
+      "peak_ws_mb": 150.94140625,
+      "end_ws_mb": 148.5703125
+     },
+     "mesh_fine": {
+      "t_s": 0.24492700002156198,
+      "peak_ws_mb": 152.70703125,
+      "end_ws_mb": 151.52734375
+     },
+     "del": {
+      "t_s": 0.018066199962049723,
+      "peak_ws_mb": 148.96875,
+      "end_ws_mb": 148.96875
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "466.stp",
+    "step_MB": 7.407422065734863,
+    "ws_after_imports_mb": 135.078125,
+    "read_s": 1.051772900042124,
+    "ws_after_read_mb": 148.88671875,
+    "faces": 283,
+    "edges": 747,
+    "valid": true,
+    "check_s": 0.161615899996832,
+    "gprop_s": 2.340767199988477,
+    "ws_before_mesh_mb": 151.62109375,
+    "mesh_coarse_s": 0.27914740005508065,
+    "ws_after_mesh_coarse_mb": 150.78515625,
+    "triangles_coarse": 17338,
+    "nodes_coarse": 12641,
+    "mesh_fine_s": 0.3618859000271186,
+    "ws_after_mesh_fine_mb": 151.48046875,
+    "triangles_fine": 26976,
+    "nodes_fine": 19987,
+    "ws_after_del_mb": 151.48046875,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 1.0518130999989808,
+      "peak_ws_mb": 193.08984375,
+      "end_ws_mb": 149.7734375
+     },
+     "check": {
+      "t_s": 0.16165719996206462,
+      "peak_ws_mb": 154.796875,
+      "end_ws_mb": 154.796875
+     },
+     "gprop": {
+      "t_s": 2.3408048000419512,
+      "peak_ws_mb": 151.62109375,
+      "end_ws_mb": 151.62109375
+     },
+     "mesh_coarse": {
+      "t_s": 0.2813615999184549,
+      "peak_ws_mb": 154.7890625,
+      "end_ws_mb": 151.1875
+     },
+     "mesh_fine": {
+      "t_s": 0.36440720001701266,
+      "peak_ws_mb": 156.05078125,
+      "end_ws_mb": 155.70703125
+     },
+     "del": {
+      "t_s": 0.019331800052896142,
+      "peak_ws_mb": 151.48046875,
+      "end_ws_mb": 151.48046875
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "316.stp",
+    "step_MB": 7.125757217407227,
+    "ws_after_imports_mb": 134.89453125,
+    "read_s": 1.2297846999717876,
+    "ws_after_read_mb": 152.4296875,
+    "faces": 568,
+    "edges": 1562,
+    "valid": false,
+    "check_s": 0.20029119995888323,
+    "gprop_s": 1.9256777999689803,
+    "ws_before_mesh_mb": 152.88671875,
+    "mesh_coarse_s": 0.2451646999688819,
+    "ws_after_mesh_coarse_mb": 155.4765625,
+    "triangles_coarse": 12954,
+    "nodes_coarse": 12238,
+    "mesh_fine_s": 0.3659314999822527,
+    "ws_after_mesh_fine_mb": 156.52734375,
+    "triangles_fine": 27834,
+    "nodes_fine": 20528,
+    "ws_after_del_mb": 156.52734375,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 1.229839500039816,
+      "peak_ws_mb": 175.28125,
+      "end_ws_mb": 168.1015625
+     },
+     "count": {
+      "t_s": 0.0007665999000892043,
+      "peak_ws_mb": 152.4453125,
+      "end_ws_mb": 152.4453125
+     },
+     "check": {
+      "t_s": 0.20032150007318705,
+      "peak_ws_mb": 163.0234375,
+      "end_ws_mb": 163.0234375
+     },
+     "gprop": {
+      "t_s": 1.9257258999859914,
+      "peak_ws_mb": 152.88671875,
+      "end_ws_mb": 152.88671875
+     },
+     "mesh_coarse": {
+      "t_s": 0.24927469994872808,
+      "peak_ws_mb": 162.9921875,
+      "end_ws_mb": 162.9921875
+     },
+     "mesh_fine": {
+      "t_s": 0.3714819001033902,
+      "peak_ws_mb": 164.33203125,
+      "end_ws_mb": 156.52734375
+     },
+     "del": {
+      "t_s": 0.026054499903693795,
+      "peak_ws_mb": 156.52734375,
+      "end_ws_mb": 156.52734375
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "00007380_d681bb73885e41b39c681d22_step_017.step",
+    "step_MB": 5.122037887573242,
+    "ws_after_imports_mb": 134.75,
+    "read_s": 1.534633700037375,
+    "ws_after_read_mb": 154.37890625,
+    "faces": 2318,
+    "edges": 5731,
+    "valid": true,
+    "check_s": 0.5051966999890283,
+    "gprop_s": 0.29740620008669794,
+    "ws_before_mesh_mb": 154.34375,
+    "mesh_coarse_s": 0.7404038000386208,
+    "ws_after_mesh_coarse_mb": 162.015625,
+    "triangles_coarse": 72140,
+    "nodes_coarse": 72368,
+    "mesh_fine_s": 1.2603964000009,
+    "ws_after_mesh_fine_mb": 165.1953125,
+    "triangles_fine": 140480,
+    "nodes_fine": 122578,
+    "ws_after_del_mb": 165.19921875,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 1.5346991000697017,
+      "peak_ws_mb": 173.7421875,
+      "end_ws_mb": 166.87109375
+     },
+     "count": {
+      "t_s": 0.0036468999460339546,
+      "peak_ws_mb": 154.44921875,
+      "end_ws_mb": 154.44921875
+     },
+     "check": {
+      "t_s": 0.5052309000166133,
+      "peak_ws_mb": 202.60546875,
+      "end_ws_mb": 197.5
+     },
+     "gprop": {
+      "t_s": 0.29746170004364103,
+      "peak_ws_mb": 154.34375,
+      "end_ws_mb": 154.34375
+     },
+     "mesh_coarse": {
+      "t_s": 0.7628293999005109,
+      "peak_ws_mb": 198.6328125,
+      "end_ws_mb": 162.1015625
+     },
+     "mesh_fine": {
+      "t_s": 1.2813943000510335,
+      "peak_ws_mb": 207.76171875,
+      "end_ws_mb": 165.1953125
+     },
+     "del": {
+      "t_s": 0.018424500012770295,
+      "peak_ws_mb": 165.19921875,
+      "end_ws_mb": 165.19921875
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "00007379_d681bb73885e41b39c681d22_step_016.step",
+    "step_MB": 4.3541975021362305,
+    "ws_after_imports_mb": 135.4765625,
+    "read_s": 1.2079973999643698,
+    "ws_after_read_mb": 151.83203125,
+    "faces": 1957,
+    "edges": 4888,
+    "valid": true,
+    "check_s": 0.40232160000596195,
+    "gprop_s": 0.25462259992491454,
+    "ws_before_mesh_mb": 152.22265625,
+    "mesh_coarse_s": 0.6069964000489563,
+    "ws_after_mesh_coarse_mb": 158.55859375,
+    "triangles_coarse": 61652,
+    "nodes_coarse": 61546,
+    "mesh_fine_s": 0.7453251000260934,
+    "ws_after_mesh_fine_mb": 160.2421875,
+    "triangles_fine": 88714,
+    "nodes_fine": 86329,
+    "ws_after_del_mb": 160.27734375,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 1.2080218000337481,
+      "peak_ws_mb": 168.50390625,
+      "end_ws_mb": 163.375
+     },
+     "check": {
+      "t_s": 0.40235650003887713,
+      "peak_ws_mb": 194.125,
+      "end_ws_mb": 194.125
+     },
+     "gprop": {
+      "t_s": 0.2546661999076605,
+      "peak_ws_mb": 152.22265625,
+      "end_ws_mb": 152.22265625
+     },
+     "mesh_coarse": {
+      "t_s": 0.6195230000885203,
+      "peak_ws_mb": 188.16796875,
+      "end_ws_mb": 158.61328125
+     },
+     "mesh_fine": {
+      "t_s": 0.7616054000100121,
+      "peak_ws_mb": 192.1640625,
+      "end_ws_mb": 160.2734375
+     },
+     "del": {
+      "t_s": 0.021130999899469316,
+      "peak_ws_mb": 160.27734375,
+      "end_ws_mb": 160.27734375
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "00006377_6646603a65b249808ece0b06_step_000.step",
+    "step_MB": 3.418933868408203,
+    "ws_after_imports_mb": 135.1875,
+    "read_s": 1.2517103999853134,
+    "ws_after_read_mb": 151.30078125,
+    "faces": 1504,
+    "edges": 3866,
+    "valid": false,
+    "check_s": 0.4313379001105204,
+    "gprop_s": 0.4233593000099063,
+    "ws_before_mesh_mb": 151.26953125,
+    "mesh_coarse_s": 0.29966769996099174,
+    "ws_after_mesh_coarse_mb": 153.265625,
+    "triangles_coarse": 14082,
+    "nodes_coarse": 15657,
+    "mesh_fine_s": 0.47386510006617755,
+    "ws_after_mesh_fine_mb": 155.734375,
+    "triangles_fine": 51500,
+    "nodes_fine": 38014,
+    "ws_after_del_mb": 155.73828125,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 1.2517399999778718,
+      "peak_ws_mb": 163.1484375,
+      "end_ws_mb": 161.2734375
+     },
+     "count": {
+      "t_s": 0.0012396000092849135,
+      "peak_ws_mb": 151.4140625,
+      "end_ws_mb": 151.4140625
+     },
+     "check": {
+      "t_s": 0.4313729000277817,
+      "peak_ws_mb": 180.66796875,
+      "end_ws_mb": 180.66796875
+     },
+     "gprop": {
+      "t_s": 0.42343439999967813,
+      "peak_ws_mb": 151.26953125,
+      "end_ws_mb": 151.26953125
+     },
+     "mesh_coarse": {
+      "t_s": 0.3111563000129536,
+      "peak_ws_mb": 175.1953125,
+      "end_ws_mb": 153.3203125
+     },
+     "mesh_fine": {
+      "t_s": 0.4856823000591248,
+      "peak_ws_mb": 197.61328125,
+      "end_ws_mb": 155.734375
+     },
+     "del": {
+      "t_s": 0.020233699935488403,
+      "peak_ws_mb": 155.73828125,
+      "end_ws_mb": 155.73828125
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "116576_30739502_0.stp",
+    "step_MB": 0.34818458557128906,
+    "ws_after_imports_mb": 135.30859375,
+    "read_s": 0.06296160002239048,
+    "ws_after_read_mb": 142.05078125,
+    "faces": 42,
+    "edges": 100,
+    "valid": true,
+    "check_s": 0.014963500085286796,
+    "gprop_s": 0.06546719989273697,
+    "ws_before_mesh_mb": 142.62890625,
+    "mesh_coarse_s": 0.01698199997190386,
+    "ws_after_mesh_coarse_mb": 143.0703125,
+    "triangles_coarse": 2142,
+    "nodes_coarse": 1695,
+    "mesh_fine_s": 0.020992400008253753,
+    "ws_after_mesh_fine_mb": 143.1328125,
+    "triangles_fine": 2944,
+    "nodes_fine": 2206,
+    "ws_after_del_mb": 143.1328125,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 0.06295219995081425,
+      "peak_ws_mb": 144.47265625,
+      "end_ws_mb": 144.0234375
+     },
+     "check": {
+      "t_s": 0.015016700024716556,
+      "peak_ws_mb": 142.6171875,
+      "end_ws_mb": 142.6171875
+     },
+     "gprop": {
+      "t_s": 0.06551300000865012,
+      "peak_ws_mb": 142.62890625,
+      "end_ws_mb": 142.62890625
+     },
+     "mesh_coarse": {
+      "t_s": 0.017399500007741153,
+      "peak_ws_mb": 143.6484375,
+      "end_ws_mb": 143.125
+     },
+     "mesh_fine": {
+      "t_s": 0.021457499940879643,
+      "peak_ws_mb": 143.80078125,
+      "end_ws_mb": 143.765625
+     },
+     "del": {
+      "t_s": 0.017968500033020973,
+      "peak_ws_mb": 143.1328125,
+      "end_ws_mb": 143.1328125
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "113844_4abc5651_0000.step",
+    "step_MB": 0.14755821228027344,
+    "ws_after_imports_mb": 135.0234375,
+    "read_s": 0.06389430002309382,
+    "ws_after_read_mb": 141.66015625,
+    "faces": 90,
+    "edges": 264,
+    "valid": true,
+    "check_s": 0.036523899994790554,
+    "gprop_s": 0.014582099975086749,
+    "ws_before_mesh_mb": 142.87890625,
+    "mesh_coarse_s": 0.0189182999311015,
+    "ws_after_mesh_coarse_mb": 143.25,
+    "triangles_coarse": 1108,
+    "nodes_coarse": 1284,
+    "mesh_fine_s": 0.023030900047160685,
+    "ws_after_mesh_fine_mb": 143.3203125,
+    "triangles_fine": 1732,
+    "nodes_fine": 1908,
+    "ws_after_del_mb": 143.3203125,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 0.06388270005118102,
+      "peak_ws_mb": 141.48046875,
+      "end_ws_mb": 141.48046875
+     },
+     "check": {
+      "t_s": 0.036576999933458865,
+      "peak_ws_mb": 142.703125,
+      "end_ws_mb": 142.703125
+     },
+     "gprop": {
+      "t_s": 0.014614400104619563,
+      "peak_ws_mb": 142.87890625,
+      "end_ws_mb": 142.87890625
+     },
+     "mesh_coarse": {
+      "t_s": 0.01960459991823882,
+      "peak_ws_mb": 144.484375,
+      "end_ws_mb": 144.47265625
+     },
+     "mesh_fine": {
+      "t_s": 0.023798900074325502,
+      "peak_ws_mb": 145.16015625,
+      "end_ws_mb": 145.16015625
+     },
+     "del": {
+      "t_s": 0.018110699951648712,
+      "peak_ws_mb": 143.3203125,
+      "end_ws_mb": 143.3203125
+     }
+    },
+    "exitcode": 0
+   }
+  ],
+  "stage_spread": [
+   {
+    "file": "00009872_086229ea796640d29acd68ff_step_007.step",
+    "step_MB": 0.06076622009277344,
+    "ws_after_imports_mb": 134.8515625,
+    "read_s": 0.027758299955166876,
+    "ws_after_read_mb": 140.78125,
+    "faces": 25,
+    "edges": 75,
+    "valid": true,
+    "check_s": 0.005951100029051304,
+    "gprop_s": 0.003786100074648857,
+    "ws_before_mesh_mb": 141.19140625,
+    "mesh_coarse_s": 0.007030899985693395,
+    "ws_after_mesh_coarse_mb": 141.609375,
+    "triangles_coarse": 600,
+    "nodes_coarse": 642,
+    "mesh_fine_s": 0.007037900038994849,
+    "ws_after_mesh_fine_mb": 141.671875,
+    "triangles_fine": 612,
+    "nodes_fine": 654,
+    "ws_after_del_mb": 141.671875,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 0.027748099993914366,
+      "peak_ws_mb": 140.74609375,
+      "end_ws_mb": 140.74609375
+     },
+     "check": {
+      "t_s": 0.005968500045128167,
+      "peak_ws_mb": 141.109375,
+      "end_ws_mb": 141.109375
+     },
+     "gprop": {
+      "t_s": 0.003813199931755662,
+      "peak_ws_mb": 141.19140625,
+      "end_ws_mb": 141.19140625
+     },
+     "mesh_coarse": {
+      "t_s": 0.007298600045032799,
+      "peak_ws_mb": 142.015625,
+      "end_ws_mb": 142.015625
+     },
+     "mesh_fine": {
+      "t_s": 0.007307799998670816,
+      "peak_ws_mb": 142.21875,
+      "end_ws_mb": 142.21875
+     },
+     "del": {
+      "t_s": 0.018150800024159253,
+      "peak_ws_mb": 141.671875,
+      "end_ws_mb": 141.671875
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "00005798_157148e03e934eb58a2a45ee_step_023.step",
+    "step_MB": 0.3097238540649414,
+    "ws_after_imports_mb": 134.9140625,
+    "read_s": 0.12865189998410642,
+    "ws_after_read_mb": 143.109375,
+    "faces": 132,
+    "edges": 480,
+    "valid": true,
+    "check_s": 0.042657700018025935,
+    "gprop_s": 0.026859599980525672,
+    "ws_before_mesh_mb": 143.04296875,
+    "mesh_coarse_s": 0.10365149995777756,
+    "ws_after_mesh_coarse_mb": 143.8671875,
+    "triangles_coarse": 10872,
+    "nodes_coarse": 10752,
+    "mesh_fine_s": 0.10110830003395677,
+    "ws_after_mesh_fine_mb": 144.12109375,
+    "triangles_fine": 10872,
+    "nodes_fine": 10752,
+    "ws_after_del_mb": 144.125,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 0.12866919999942183,
+      "peak_ws_mb": 143.0703125,
+      "end_ws_mb": 143.0703125
+     },
+     "check": {
+      "t_s": 0.04268810001667589,
+      "peak_ws_mb": 145.234375,
+      "end_ws_mb": 145.234375
+     },
+     "gprop": {
+      "t_s": 0.026894900016486645,
+      "peak_ws_mb": 143.04296875,
+      "end_ws_mb": 143.04296875
+     },
+     "mesh_coarse": {
+      "t_s": 0.10460810002405196,
+      "peak_ws_mb": 150.7734375,
+      "end_ws_mb": 147.19140625
+     },
+     "mesh_fine": {
+      "t_s": 0.10233489994425327,
+      "peak_ws_mb": 150.68359375,
+      "end_ws_mb": 146.890625
+     },
+     "del": {
+      "t_s": 0.01765210006851703,
+      "peak_ws_mb": 144.125,
+      "end_ws_mb": 144.125
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "00000160_48a3f2e6f67a4aea9d6d097b_step_001.step",
+    "step_MB": 1.2789936065673828,
+    "ws_after_imports_mb": 134.9375,
+    "read_s": 1.3002700000070035,
+    "ws_after_read_mb": 144.4921875,
+    "faces": 255,
+    "edges": 604,
+    "valid": true,
+    "check_s": 0.10364840005058795,
+    "gprop_s": 0.26673949998803437,
+    "ws_before_mesh_mb": 146.05859375,
+    "mesh_coarse_s": 0.09137829998508096,
+    "ws_after_mesh_coarse_mb": 147.44140625,
+    "triangles_coarse": 14704,
+    "nodes_coarse": 11331,
+    "mesh_fine_s": 0.16181170009076595,
+    "ws_after_mesh_fine_mb": 148.10546875,
+    "triangles_fine": 35498,
+    "nodes_fine": 23397,
+    "ws_after_del_mb": 148.109375,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 1.3002963999751955,
+      "peak_ws_mb": 150.4765625,
+      "end_ws_mb": 149.17578125
+     },
+     "check": {
+      "t_s": 0.103680600062944,
+      "peak_ws_mb": 148.5859375,
+      "end_ws_mb": 148.5859375
+     },
+     "gprop": {
+      "t_s": 0.2667809999547899,
+      "peak_ws_mb": 146.05859375,
+      "end_ws_mb": 146.05859375
+     },
+     "mesh_coarse": {
+      "t_s": 0.09303220000583678,
+      "peak_ws_mb": 150.7421875,
+      "end_ws_mb": 150.66015625
+     },
+     "mesh_fine": {
+      "t_s": 0.16380810004193336,
+      "peak_ws_mb": 152.62890625,
+      "end_ws_mb": 148.10546875
+     },
+     "del": {
+      "t_s": 0.018173799966461957,
+      "peak_ws_mb": 148.109375,
+      "end_ws_mb": 148.109375
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "552.stp",
+    "step_MB": 0.9622049331665039,
+    "ws_after_imports_mb": 134.90234375,
+    "read_s": 0.29706739995162934,
+    "ws_after_read_mb": 145.74609375,
+    "faces": 314,
+    "edges": 807,
+    "valid": true,
+    "check_s": 0.10937919991556555,
+    "gprop_s": 0.3116282999981195,
+    "ws_before_mesh_mb": 145.39453125,
+    "mesh_coarse_s": 0.09545600006822497,
+    "ws_after_mesh_coarse_mb": 146.81640625,
+    "triangles_coarse": 10150,
+    "nodes_coarse": 8876,
+    "mesh_fine_s": 0.13997980009298772,
+    "ws_after_mesh_fine_mb": 147.28125,
+    "triangles_fine": 18092,
+    "nodes_fine": 13784,
+    "ws_after_del_mb": 147.28125,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 0.29712270002346486,
+      "peak_ws_mb": 153.03125,
+      "end_ws_mb": 145.74609375
+     },
+     "check": {
+      "t_s": 0.10940910002682358,
+      "peak_ws_mb": 150.41796875,
+      "end_ws_mb": 148.4921875
+     },
+     "gprop": {
+      "t_s": 0.311669799964875,
+      "peak_ws_mb": 145.39453125,
+      "end_ws_mb": 145.39453125
+     },
+     "mesh_coarse": {
+      "t_s": 0.09772060008253902,
+      "peak_ws_mb": 150.87890625,
+      "end_ws_mb": 150.8359375
+     },
+     "mesh_fine": {
+      "t_s": 0.14260819996707141,
+      "peak_ws_mb": 151.55859375,
+      "end_ws_mb": 151.50390625
+     },
+     "del": {
+      "t_s": 0.01765950000844896,
+      "peak_ws_mb": 147.28125,
+      "end_ws_mb": 147.28125
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "275.stp",
+    "step_MB": 2.2616920471191406,
+    "ws_after_imports_mb": 134.75390625,
+    "read_s": 0.6097044000634924,
+    "ws_after_read_mb": 146.89453125,
+    "faces": 381,
+    "edges": 970,
+    "valid": true,
+    "check_s": 0.24919379991479218,
+    "gprop_s": 0.848016900010407,
+    "ws_before_mesh_mb": 148.546875,
+    "mesh_coarse_s": 0.18704709992744029,
+    "ws_after_mesh_coarse_mb": 150.30859375,
+    "triangles_coarse": 17209,
+    "nodes_coarse": 13609,
+    "mesh_fine_s": 0.43442149995826185,
+    "ws_after_mesh_fine_mb": 151.3828125,
+    "triangles_fine": 58449,
+    "nodes_fine": 35782,
+    "ws_after_del_mb": 151.3828125,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 0.6097239999799058,
+      "peak_ws_mb": 164.1484375,
+      "end_ws_mb": 151.7578125
+     },
+     "check": {
+      "t_s": 0.24924290005583316,
+      "peak_ws_mb": 160.09375,
+      "end_ws_mb": 154.1484375
+     },
+     "gprop": {
+      "t_s": 0.8480678999330848,
+      "peak_ws_mb": 148.546875,
+      "end_ws_mb": 148.546875
+     },
+     "mesh_coarse": {
+      "t_s": 0.1897555000614375,
+      "peak_ws_mb": 155.2421875,
+      "end_ws_mb": 155.23046875
+     },
+     "mesh_fine": {
+      "t_s": 0.4378337999805808,
+      "peak_ws_mb": 156.58203125,
+      "end_ws_mb": 156.56640625
+     },
+     "del": {
+      "t_s": 0.019922000006772578,
+      "peak_ws_mb": 151.3828125,
+      "end_ws_mb": 151.3828125
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "348.stp",
+    "step_MB": 4.266787528991699,
+    "ws_after_imports_mb": 134.96875,
+    "read_s": 0.4701202000724152,
+    "ws_after_read_mb": 144.375,
+    "faces": 95,
+    "edges": 264,
+    "valid": true,
+    "check_s": 0.04192669992335141,
+    "gprop_s": 0.35154880001209676,
+    "ws_before_mesh_mb": 146.14453125,
+    "mesh_coarse_s": 0.06535609997808933,
+    "ws_after_mesh_coarse_mb": 146.62109375,
+    "triangles_coarse": 4420,
+    "nodes_coarse": 3501,
+    "mesh_fine_s": 0.14762689999770373,
+    "ws_after_mesh_fine_mb": 146.6953125,
+    "triangles_fine": 12554,
+    "nodes_fine": 8265,
+    "ws_after_del_mb": 146.6953125,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 0.4701326999347657,
+      "peak_ws_mb": 161.21875,
+      "end_ws_mb": 154.2734375
+     },
+     "check": {
+      "t_s": 0.04199769999831915,
+      "peak_ws_mb": 146.05078125,
+      "end_ws_mb": 146.05078125
+     },
+     "gprop": {
+      "t_s": 0.3516035999637097,
+      "peak_ws_mb": 146.14453125,
+      "end_ws_mb": 146.14453125
+     },
+     "mesh_coarse": {
+      "t_s": 0.06632129999343306,
+      "peak_ws_mb": 148.07421875,
+      "end_ws_mb": 147.97265625
+     },
+     "mesh_fine": {
+      "t_s": 0.14873819996137172,
+      "peak_ws_mb": 148.92578125,
+      "end_ws_mb": 148.16796875
+     },
+     "del": {
+      "t_s": 0.024138799984939396,
+      "peak_ws_mb": 146.6953125,
+      "end_ws_mb": 146.6953125
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "41715_e1936a52_1.stp",
+    "step_MB": 0.011447906494140625,
+    "ws_after_imports_mb": 135.328125,
+    "read_s": 0.013660100055858493,
+    "ws_after_read_mb": 139.7421875,
+    "faces": 6,
+    "edges": 12,
+    "valid": true,
+    "check_s": 0.0011213000398129225,
+    "gprop_s": 0.00034509995020926,
+    "ws_before_mesh_mb": 140.0,
+    "mesh_coarse_s": 0.0009557000594213605,
+    "ws_after_mesh_coarse_mb": 140.34375,
+    "triangles_coarse": 12,
+    "nodes_coarse": 24,
+    "mesh_fine_s": 0.000852599972859025,
+    "ws_after_mesh_fine_mb": 140.4140625,
+    "triangles_fine": 12,
+    "nodes_fine": 24,
+    "ws_after_del_mb": 140.4140625,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 0.013672100030817091,
+      "peak_ws_mb": 139.125,
+      "end_ws_mb": 139.125
+     },
+     "del": {
+      "t_s": 0.02066389995161444,
+      "peak_ws_mb": 140.4140625,
+      "end_ws_mb": 140.4140625
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "24896_58b4730f_14.stp",
+    "step_MB": 0.025453567504882812,
+    "ws_after_imports_mb": 135.05859375,
+    "read_s": 0.021837100037373602,
+    "ws_after_read_mb": 140.52734375,
+    "faces": 8,
+    "edges": 18,
+    "valid": true,
+    "check_s": 0.0025573999155312777,
+    "gprop_s": 0.01097860001027584,
+    "ws_before_mesh_mb": 140.77734375,
+    "mesh_coarse_s": 0.0024694999447092414,
+    "ws_after_mesh_coarse_mb": 141.22265625,
+    "triangles_coarse": 140,
+    "nodes_coarse": 156,
+    "mesh_fine_s": 0.003523500054143369,
+    "ws_after_mesh_fine_mb": 141.2890625,
+    "triangles_fine": 212,
+    "nodes_fine": 228,
+    "ws_after_del_mb": 141.2890625,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 0.02185809996444732,
+      "peak_ws_mb": 140.46484375,
+      "end_ws_mb": 140.46484375
+     },
+     "gprop": {
+      "t_s": 0.01103940000757575,
+      "peak_ws_mb": 140.77734375,
+      "end_ws_mb": 140.77734375
+     },
+     "mesh_coarse": {
+      "t_s": 0.0026803999207913876,
+      "peak_ws_mb": 141.21875,
+      "end_ws_mb": 141.21875
+     },
+     "mesh_fine": {
+      "t_s": 0.0037197000347077847,
+      "peak_ws_mb": 141.421875,
+      "end_ws_mb": 141.421875
+     },
+     "del": {
+      "t_s": 0.022980200010351837,
+      "peak_ws_mb": 141.2890625,
+      "end_ws_mb": 141.2890625
+     }
+    },
+    "exitcode": 0
+   },
+   {
+    "file": "51357_139c973a_0.stp",
+    "step_MB": 0.048653602600097656,
+    "ws_after_imports_mb": 135.05859375,
+    "read_s": 0.024829300004057586,
+    "ws_after_read_mb": 141.63671875,
+    "faces": 11,
+    "edges": 21,
+    "valid": true,
+    "check_s": 0.002635100041516125,
+    "gprop_s": 0.015151400002650917,
+    "ws_before_mesh_mb": 141.8828125,
+    "mesh_coarse_s": 0.013373499969020486,
+    "ws_after_mesh_coarse_mb": 142.31640625,
+    "triangles_coarse": 1710,
+    "nodes_coarse": 1177,
+    "mesh_fine_s": 0.01686079998034984,
+    "ws_after_mesh_fine_mb": 142.3984375,
+    "triangles_fine": 2544,
+    "nodes_fine": 1637,
+    "ws_after_del_mb": 142.3984375,
+    "stage_peaks": {
+     "read_step": {
+      "t_s": 0.02486429992131889,
+      "peak_ws_mb": 141.59765625,
+      "end_ws_mb": 141.59765625
+     },
+     "gprop": {
+      "t_s": 0.015191799961030483,
+      "peak_ws_mb": 141.8828125,
+      "end_ws_mb": 141.8828125
+     },
+     "mesh_coarse": {
+      "t_s": 0.013589499983936548,
+      "peak_ws_mb": 142.8671875,
+      "end_ws_mb": 142.484375
+     },
+     "mesh_fine": {
+      "t_s": 0.017082700040191412,
+      "peak_ws_mb": 143.54296875,
+      "end_ws_mb": 142.6328125
+     },
+     "del": {
+      "t_s": 0.02195119997486472,
+      "peak_ws_mb": 142.3984375,
+      "end_ws_mb": 142.3984375
+     }
+    },
+    "exitcode": 0
+   }
+  ],
+  "read_memory_fit": {
+   "n_files": 17,
+   "MB_per_face_alone": 0.010722084839879461,
+   "MB_per_face_and_edge_lstsq": [
+    -0.1537403508037719,
+    0.06550927674922558
+   ],
+   "MB_per_step_file_MB": 2.539090335187371
+  },
+  "mesh_memory_fit_MB_per_million_triangles": 77.14296298299318,
+  "leak": [
+   {
+    "kind": "boolean",
+    "iterations": 50,
+    "ws_after_iter1_mb": 149.265625,
+    "ws_after_iter_10_mb": 149.4140625,
+    "ws_final_mb": 149.58203125,
+    "ws_max_mb": 149.58203125,
+    "slope_mb_per_iter_after_warmup": 0.003544207317073192,
+    "series_mb": [
+     149.3,
+     149.3,
+     149.3,
+     149.3,
+     149.4,
+     149.4,
+     149.4,
+     149.4,
+     149.4,
+     149.4,
+     149.4,
+     149.4,
+     149.4,
+     149.4,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.5,
+     149.6,
+     149.6,
+     149.6,
+     149.6,
+     149.6,
+     149.6,
+     149.6,
+     149.6,
+     149.6,
+     149.6
+    ]
+   },
+   {
+    "kind": "brep_string",
+    "iterations": 50,
+    "ws_after_iter1_mb": 146.83984375,
+    "ws_after_iter_10_mb": 146.83984375,
+    "ws_final_mb": 146.83984375,
+    "ws_max_mb": 146.83984375,
+    "slope_mb_per_iter_after_warmup": -8.511630486445367e-16,
+    "series_mb": [
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8,
+     146.8
+    ]
+   },
+   {
+    "kind": "step",
+    "iterations": 50,
+    "ws_after_iter1_mb": 153.3515625,
+    "ws_after_iter_10_mb": 152.859375,
+    "ws_final_mb": 154.42578125,
+    "ws_max_mb": 154.42578125,
+    "slope_mb_per_iter_after_warmup": -0.0029758589352722204,
+    "series_mb": [
+     153.4,
+     153.8,
+     153.8,
+     152.8,
+     153.6,
+     152.8,
+     153.9,
+     153.7,
+     153.5,
+     152.9,
+     153.8,
+     153.9,
+     153.5,
+     153.8,
+     153.9,
+     153.9,
+     154.0,
+     153.8,
+     153.0,
+     153.8,
+     153.8,
+     152.8,
+     152.9,
+     153.8,
+     152.9,
+     153.8,
+     152.9,
+     152.9,
+     153.8,
+     153.8,
+     153.9,
+     153.7,
+     152.8,
+     153.0,
+     152.9,
+     152.8,
+     153.8,
+     152.9,
+     152.8,
+     153.8,
+     152.9,
+     153.9,
+     153.8,
+     152.9,
+     154.2,
+     153.0,
+     152.9,
+     154.1,
+     154.1,
+     154.4
+    ]
+   },
+   {
+    "kind": "step",
+    "iterations": 12,
+    "ws_after_iter1_mb": 155.90625,
+    "ws_after_iter_10_mb": 161.37109375,
+    "ws_final_mb": 163.0078125,
+    "ws_max_mb": 163.0078125,
+    "slope_mb_per_iter_after_warmup": 0.7933948863636445,
+    "series_mb": [
+     155.9,
+     155.5,
+     156.0,
+     156.2,
+     158.5,
+     158.9,
+     161.1,
+     161.3,
+     161.4,
+     161.4,
+     162.7,
+     163.0
+    ]
+   }
+  ],
+  "lifetime": {
+   "surface_handle_after_shape_del": {
+    "exitcode": 0,
+    "crashed": false,
+    "result": "{\"type\": \"Geom_ToroidalSurface\", \"point\": [2.325880226123363, 1.3964787934609517, 0.0342848775364763]}",
+    "stderr_tail": ""
+   },
+   "triangulation_handle_after_shape_del": {
+    "exitcode": 0,
+    "crashed": false,
+    "result": "{\"nodes\": 112, \"node1\": [3.22251782767424, 7.22925349859438, 0.0342848775364763]}",
+    "stderr_tail": ""
+   },
+   "face_after_parent_shape_del": {
+    "exitcode": 0,
+    "crashed": false,
+    "result": "{\"type\": 4, \"surf\": \"Geom_ToroidalSurface\"}",
+    "stderr_tail": ""
+   },
+   "explorer_current_after_explorer_del": {
+    "exitcode": 0,
+    "crashed": false,
+    "result": "{\"type\": 4}",
+    "stderr_tail": ""
+   },
+   "explorer_current_after_explorer_next": {
+    "exitcode": 0,
+    "crashed": false,
+    "result": "{\"first_still_first\": true, \"first_is_second\": false, \"hash_first\": null}",
+    "stderr_tail": ""
+   },
+   "map_key_after_map_del": {
+    "exitcode": 0,
+    "crashed": false,
+    "result": "{\"type\": 4}",
+    "stderr_tail": ""
+   },
+   "map_key_after_shape_and_map_del": {
+    "exitcode": 0,
+    "crashed": false,
+    "result": "{\"type\": 4, \"surf\": \"Geom_ToroidalSurface\"}",
+    "stderr_tail": ""
+   },
+   "shape_hash_and_equality": {
+    "exitcode": 0,
+    "crashed": false,
+    "result": "{\"n\": 42, \"py_eq_same_face_two_explorations\": true, \"py_eq_reversed_face\": false, \"IsSame_reversed\": true, \"IsEqual_reversed\": false, \"py_hash_same_face\": true, \"py_hash_reversed\": true, \"dict_keyed_by_shape_len_vs_n\": [42, 42], \"dict_lookup_second_exploration_hits\": 42}",
+    "stderr_tail": ""
+   },
+   "thread_cross_use": {
+    "exitcode": 0,
+    "crashed": false,
+    "result": "{\"valid\": true}",
+    "stderr_tail": ""
+   },
+   "concurrent_same_shape_two_threads": {
+    "exitcode": 0,
+    "crashed": false,
+    "result": "{\"n\": 80, \"all_equal\": true}",
+    "stderr_tail": ""
+   },
+   "standard_failure_in_thread": {
+    "exitcode": 0,
+    "crashed": false,
+    "result": "{\"exception_in_worker_thread\": [\"TypeError\"]}",
+    "stderr_tail": ""
+   }
+  }
+ },
+ "p4b_extra": {
+  "leak_step_mid_60_iter": {
+   "kind": "step",
+   "iterations": 60,
+   "ws_after_iter1_mb": 155.3828125,
+   "ws_after_iter_10_mb": 162.4296875,
+   "ws_final_mb": 219.75390625,
+   "ws_max_mb": 222.9375,
+   "slope_mb_per_iter_after_warmup": 0.7483078711870373,
+   "series_mb": [
+    155.4,
+    156.3,
+    156.4,
+    158.8,
+    161.4,
+    162.1,
+    161.9,
+    162.3,
+    162.3,
+    162.4,
+    162.5,
+    162.8,
+    165.8,
+    166.4,
+    164.9,
+    164.3,
+    211.7,
+    215.6,
+    209.4,
+    165.6,
+    213.6,
+    215.6,
+    216.9,
+    217.0,
+    212.8,
+    217.3,
+    164.7,
+    214.9,
+    217.6,
+    217.6,
+    216.1,
+    219.0,
+    220.7,
+    219.9,
+    221.6,
+    219.8,
+    215.6,
+    219.5,
+    221.6,
+    221.4,
+    164.3,
+    219.3,
+    220.5,
+    219.7,
+    219.3,
+    220.3,
+    219.9,
+    221.3,
+    219.1,
+    220.3,
+    219.3,
+    222.9,
+    221.4,
+    219.0,
+    219.8,
+    220.0,
+    217.1,
+    220.9,
+    221.5,
+    219.8
+   ]
+  },
+  "grid": [
+   {
+    "boxes": 1000,
+    "ws_after_imports_mb": 136.21875,
+    "build_s": 0.10413800005335361,
+    "ws_after_build_mb": 145.984375,
+    "faces": 6000,
+    "edges": 12000,
+    "valid": true,
+    "check_s": 1.2889130999101326,
+    "ws_after_check_mb": 149.3984375,
+    "mesh_s": 1.0653820000588894,
+    "ws_after_mesh_mb": 159.0703125,
+    "ws_after_del_mb": 139.87109375,
+    "stage_peaks": {
+     "build": {
+      "t_s": 0.1043608000036329,
+      "peak_ws_mb": 145.72265625,
+      "end_ws_mb": 145.72265625
+     },
+     "count": {
+      "t_s": 0.00607010000385344,
+      "peak_ws_mb": 146.5546875,
+      "end_ws_mb": 146.5546875
+     },
+     "check": {
+      "t_s": 1.2889704999979585,
+      "peak_ws_mb": 260.2265625,
+      "end_ws_mb": 190.75390625
+     },
+     "mesh": {
+      "t_s": 1.065428200061433,
+      "peak_ws_mb": 228.46484375,
+      "end_ws_mb": 203.77734375
+     },
+     "del": {
+      "t_s": 0.04284339991863817,
+      "peak_ws_mb": 159.0859375,
+      "end_ws_mb": 139.87109375
+     }
+    }
+   },
+   {
+    "boxes": 4000,
+    "ws_after_imports_mb": 135.94921875,
+    "build_s": 0.40456269995775074,
+    "ws_after_build_mb": 174.890625,
+    "faces": 24000,
+    "edges": 48000,
+    "valid": true,
+    "check_s": 5.961633700062521,
+    "ws_after_check_mb": 179.9921875,
+    "mesh_s": 4.583257299964316,
+    "ws_after_mesh_mb": 216.69140625,
+    "ws_after_del_mb": 141.34375,
+    "stage_peaks": {
+     "build": {
+      "t_s": 0.40485340007580817,
+      "peak_ws_mb": 174.6953125,
+      "end_ws_mb": 174.6953125
+     },
+     "count": {
+      "t_s": 0.040246999938972294,
+      "peak_ws_mb": 178.1640625,
+      "end_ws_mb": 178.1640625
+     },
+     "check": {
+      "t_s": 5.961705000023358,
+      "peak_ws_mb": 629.68359375,
+      "end_ws_mb": 198.52734375
+     },
+     "mesh": {
+      "t_s": 4.58331660006661,
+      "peak_ws_mb": 500.7734375,
+      "end_ws_mb": 242.9921875
+     },
+     "del": {
+      "t_s": 0.08139009994920343,
+      "peak_ws_mb": 216.70703125,
+      "end_ws_mb": 141.34375
+     }
+    }
+   },
+   {
+    "boxes": 16000,
+    "ws_after_imports_mb": 135.98828125,
+    "build_s": 1.6212682999903336,
+    "ws_after_build_mb": 291.59375,
+    "faces": 96000,
+    "edges": 192000,
+    "valid": true,
+    "check_s": 27.97998660011217,
+    "ws_after_check_mb": 308.83203125,
+    "mesh_s": 19.15597739990335,
+    "ws_after_mesh_mb": 461.08984375,
+    "ws_after_del_mb": 145.48828125,
+    "stage_peaks": {
+     "build": {
+      "t_s": 1.6214908000547439,
+      "peak_ws_mb": 291.52734375,
+      "end_ws_mb": 291.52734375
+     },
+     "count": {
+      "t_s": 0.1816409999737516,
+      "peak_ws_mb": 303.90234375,
+      "end_ws_mb": 303.90234375
+     },
+     "check": {
+      "t_s": 27.980032599996775,
+      "peak_ws_mb": 2100.578125,
+      "end_ws_mb": 324.02734375
+     },
+     "mesh": {
+      "t_s": 19.15602300001774,
+      "peak_ws_mb": 1589.21875,
+      "end_ws_mb": 502.76171875
+     },
+     "del": {
+      "t_s": 0.24846329994034022,
+      "peak_ws_mb": 461.10546875,
+      "end_ws_mb": 145.48828125
+     }
+    }
+   }
+  ],
+  "grid_fit": {
+   "KB_per_face_build_retained": 1.6593015873015877,
+   "KB_per_face_mesh_retained_(12_tris_per_box_face_pair)": 1.6283650793650795,
+   "KB_per_face_check_peak_over_start": 19.275888888888893,
+   "build_s_per_face": 1.6868913491692634e-05,
+   "check_s_per_face": 0.0002992083329383085,
+   "mesh_s_per_face": 0.000201404408331857
+  }
+ },
+ "p5_throughput": {
+  "meshes": [
+   {
+    "label": "fusion_recon_largest",
+    "file_MB": 0.12024307250976562,
+    "ws_after_imports_mb": 135.22265625,
+    "triangles": 2520,
+    "trimesh_vertices_after_merge": 1238,
+    "vertices_welded": 1238,
+    "weld_methods_agree": true,
+    "edges": 3780,
+    "edges_boundary": 0,
+    "edges_manifold": 3780,
+    "edges_nonmanifold": 0,
+    "watertight_and_manifold": true,
+    "euler_characteristic": -22,
+    "dihedral_gt_30deg_fraction": 0.3439153439153439,
+    "components": 6,
+    "degenerate_triangles(area<1e-12)": 0,
+    "rtree_query_count": 100000,
+    "timings_s": {
+     "load_numpy_stl": [
+      0.0002378999488428235,
+      0.00014699995517730713,
+      0.0001026000827550888
+     ],
+     "load_trimesh_process_false": [
+      0.015261800028383732,
+      0.0023339000763371587,
+      0.0022001999896019697
+     ],
+     "load_trimesh_process_true_merge": [
+      0.004344600019976497,
+      0.004855199949815869,
+      0.004947699955664575
+     ],
+     "weld_np_unique_axis0": [
+      0.007041599950753152,
+      0.005158000043593347,
+      0.004223499912768602
+     ],
+     "weld_lexsort": [
+      0.0008974000811576843,
+      0.0008323999354615808,
+      0.0009660000214353204
+     ],
+     "edge_face_adjacency": [
+      0.0008463000413030386,
+      0.0007703000446781516,
+      0.0007469999836757779
+     ],
+     "dihedral_angles": [
+      0.0004805000498890877,
+      0.00041199999395757914,
+      0.00038489990402013063
+     ],
+     "connected_components": [
+      0.0005209000082686543,
+      0.00028090004343539476,
+      0.00023390003480017185
+     ],
+     "ckdtree_build_centroids": [
+      0.00043759995605796576,
+      0.0003752000629901886,
+      0.0003624000819399953
+     ],
+     "ckdtree_query_1e5_workers1": [
+      0.09822509996592999,
+      0.10123020003084093,
+      0.10729850002098829
+     ],
+     "ckdtree_query_1e5_workers4": [
+      0.03348079998977482,
+      0.03370820009149611,
+      0.032809299998916686
+     ],
+     "rtree_build_triangle_boxes": [
+      0.012612000107765198
+     ],
+     "rtree_nearest_bbox_query": [
+      8.04625659994781
+     ],
+     "trimesh_closest_point_1e3_exact": [
+      0.08458740008063614
+     ]
+    },
+    "median_s": {
+     "load_numpy_stl": 0.00014699995517730713,
+     "load_trimesh_process_false": 0.0023339000763371587,
+     "load_trimesh_process_true_merge": 0.004855199949815869,
+     "weld_np_unique_axis0": 0.005158000043593347,
+     "weld_lexsort": 0.0008974000811576843,
+     "edge_face_adjacency": 0.0007703000446781516,
+     "dihedral_angles": 0.00041199999395757914,
+     "connected_components": 0.00028090004343539476,
+     "ckdtree_build_centroids": 0.0003752000629901886,
+     "ckdtree_query_1e5_workers1": 0.10123020003084093,
+     "ckdtree_query_1e5_workers4": 0.03348079998977482,
+     "rtree_build_triangle_boxes": 0.012612000107765198,
+     "rtree_nearest_bbox_query": 8.04625659994781,
+     "trimesh_closest_point_1e3_exact": 0.08458740008063614
+    },
+    "ws_final_mb": 142.69921875,
+    "layout_bytes": {
+     "vertices_f64": 29712,
+     "faces_i32": 30240,
+     "edges_unique_i32": 30240,
+     "edge_counts_i64": 30240,
+     "interior_face_pairs_i32": 30240,
+     "face_normals_f64": 60480,
+     "face_areas_f64": 20160,
+     "dihedrals_f64": 30240
+    },
+    "layout_bytes_per_triangle": {
+     "vertices_f64": 11.790476190476191,
+     "faces_i32": 12.0,
+     "edges_unique_i32": 12.0,
+     "edge_counts_i64": 12.0,
+     "interior_face_pairs_i32": 12.0,
+     "face_normals_f64": 24.0,
+     "face_areas_f64": 8.0,
+     "dihedrals_f64": 12.0
+    },
+    "layout_bytes_per_triangle_total": 103.79047619047618,
+    "provenance": "fusion_recon/132067_15f54522_0000.obj",
+    "repeats_fast_ops": 3,
+    "repeats_slow_ops": 3,
+    "op_memory": {
+     "load_numpy_stl": {
+      "peak_over_start_mb": 0.01953125,
+      "peak_ws_mb": 135.2421875
+     },
+     "load_trimesh_process_false": {
+      "peak_over_start_mb": 1.6171875,
+      "peak_ws_mb": 136.859375
+     },
+     "load_trimesh_process_true_merge": {
+      "peak_over_start_mb": 2.43359375,
+      "peak_ws_mb": 140.5625
+     },
+     "weld_np_unique_axis0": {
+      "peak_over_start_mb": 0.109375,
+      "peak_ws_mb": 141.71484375
+     },
+     "ckdtree_query_1e5_workers1": {
+      "peak_over_start_mb": -0.97265625,
+      "peak_ws_mb": 145.5546875
+     },
+     "ckdtree_query_1e5_workers4": {
+      "peak_over_start_mb": -1.3671875,
+      "peak_ws_mb": 145.69921875
+     },
+     "rtree_build_triangle_boxes": {
+      "peak_over_start_mb": 0.2578125,
+      "peak_ws_mb": 146.13671875
+     },
+     "rtree_nearest_bbox_query": {
+      "peak_over_start_mb": 0.21875,
+      "peak_ws_mb": 146.35546875
+     },
+     "trimesh_closest_point_1e3_exact": {
+      "peak_over_start_mb": 15.75,
+      "peak_ws_mb": 157.96875
+     }
+    },
+    "peak_ws_mb": 157.96875
+   },
+   {
+    "label": "simjeb_394",
+    "file_MB": 15.83279037475586,
+    "ws_after_imports_mb": 134.8359375,
+    "triangles": 332036,
+    "trimesh_vertices_after_merge": 165764,
+    "vertices_welded": 165764,
+    "weld_methods_agree": true,
+    "edges": 498054,
+    "edges_boundary": 0,
+    "edges_manifold": 498054,
+    "edges_nonmanifold": 0,
+    "watertight_and_manifold": true,
+    "euler_characteristic": -254,
+    "dihedral_gt_30deg_fraction": 0.11748324478871769,
+    "components": 14,
+    "degenerate_triangles(area<1e-12)": 0,
+    "rtree_query_count": 100000,
+    "timings_s": {
+     "load_numpy_stl": [
+      0.009684200049377978,
+      0.010899099987000227,
+      0.014084800030104816
+     ],
+     "load_trimesh_process_false": [
+      0.2096328999614343,
+      0.19594090001191944,
+      0.1969921999843791
+     ],
+     "load_trimesh_process_true_merge": [
+      0.5764616999076679,
+      0.5538890999741852,
+      0.590164199937135
+     ],
+     "weld_np_unique_axis0": [
+      1.0812371000647545,
+      1.150750800035894,
+      1.0150211999425665
+     ],
+     "weld_lexsort": [
+      0.29194809996988624,
+      0.32679119997192174,
+      0.31499410001561046
+     ],
+     "edge_face_adjacency": [
+      0.1936746999854222,
+      0.2181857000105083,
+      0.19285649992525578
+     ],
+     "dihedral_angles": [
+      0.11570140009280294,
+      0.11427220003679395,
+      0.0940921000437811
+     ],
+     "connected_components": [
+      0.0306470999494195,
+      0.041415999992750585,
+      0.03735889995004982
+     ],
+     "ckdtree_build_centroids": [
+      0.11565119994338602,
+      0.11418250005226582,
+      0.10491780005395412
+     ],
+     "ckdtree_query_1e5_workers1": [
+      0.27763320005033165,
+      0.28455980005674064,
+      0.2673691000090912
+     ],
+     "ckdtree_query_1e5_workers4": [
+      0.07765550003387034,
+      0.08680799999274313,
+      0.10330970003269613
+     ],
+     "rtree_build_triangle_boxes": [
+      2.251170700066723
+     ],
+     "rtree_nearest_bbox_query": [
+      8.98393870005384
+     ],
+     "trimesh_closest_point_1e3_exact": [
+      1.9885675999103114
+     ]
+    },
+    "median_s": {
+     "load_numpy_stl": 0.010899099987000227,
+     "load_trimesh_process_false": 0.1969921999843791,
+     "load_trimesh_process_true_merge": 0.5764616999076679,
+     "weld_np_unique_axis0": 1.0812371000647545,
+     "weld_lexsort": 0.31499410001561046,
+     "edge_face_adjacency": 0.1936746999854222,
+     "dihedral_angles": 0.11427220003679395,
+     "connected_components": 0.03735889995004982,
+     "ckdtree_build_centroids": 0.11418250005226582,
+     "ckdtree_query_1e5_workers1": 0.27763320005033165,
+     "ckdtree_query_1e5_workers4": 0.08680799999274313,
+     "rtree_build_triangle_boxes": 2.251170700066723,
+     "rtree_nearest_bbox_query": 8.98393870005384,
+     "trimesh_closest_point_1e3_exact": 1.9885675999103114
+    },
+    "ws_final_mb": 268.546875,
+    "layout_bytes": {
+     "vertices_f64": 3978336,
+     "faces_i32": 3984432,
+     "edges_unique_i32": 3984432,
+     "edge_counts_i64": 3984432,
+     "interior_face_pairs_i32": 3984432,
+     "face_normals_f64": 7968864,
+     "face_areas_f64": 2656288,
+     "dihedrals_f64": 3984432
+    },
+    "layout_bytes_per_triangle": {
+     "vertices_f64": 11.981640545001145,
+     "faces_i32": 12.0,
+     "edges_unique_i32": 12.0,
+     "edge_counts_i64": 12.0,
+     "interior_face_pairs_i32": 12.0,
+     "face_normals_f64": 24.0,
+     "face_areas_f64": 8.0,
+     "dihedrals_f64": 12.0
+    },
+    "layout_bytes_per_triangle_total": 103.98164054500114,
+    "provenance": "simjeb/394.obj",
+    "repeats_fast_ops": 3,
+    "repeats_slow_ops": 3,
+    "op_memory": {
+     "load_numpy_stl": {
+      "peak_over_start_mb": 37.90234375,
+      "peak_ws_mb": 172.73828125
+     },
+     "load_trimesh_process_false": {
+      "peak_over_start_mb": 143.140625,
+      "peak_ws_mb": 307.58203125
+     },
+     "load_trimesh_process_true_merge": {
+      "peak_over_start_mb": 179.578125,
+      "peak_ws_mb": 724.06640625
+     },
+     "weld_np_unique_axis0": {
+      "peak_over_start_mb": 59.9296875,
+      "peak_ws_mb": 792.77734375
+     },
+     "weld_lexsort": {
+      "peak_over_start_mb": 19.36328125,
+      "peak_ws_mb": 784.38671875
+     },
+     "edge_face_adjacency": {
+      "peak_over_start_mb": 53.16796875,
+      "peak_ws_mb": 768.79296875
+     },
+     "dihedral_angles": {
+      "peak_over_start_mb": 63.34375,
+      "peak_ws_mb": 786.79296875
+     },
+     "connected_components": {
+      "peak_over_start_mb": -36.5859375,
+      "peak_ws_mb": 745.171875
+     },
+     "ckdtree_build_centroids": {
+      "peak_over_start_mb": 5.86328125,
+      "peak_ws_mb": 754.5234375
+     },
+     "ckdtree_query_1e5_workers1": {
+      "peak_over_start_mb": -6.6015625,
+      "peak_ws_mb": 754.734375
+     },
+     "ckdtree_query_1e5_workers4": {
+      "peak_over_start_mb": -1.63671875,
+      "peak_ws_mb": 754.5
+     },
+     "rtree_build_triangle_boxes": {
+      "peak_over_start_mb": 49.0,
+      "peak_ws_mb": 823.83984375
+     },
+     "rtree_nearest_bbox_query": {
+      "peak_over_start_mb": -3.0546875,
+      "peak_ws_mb": 785.83203125
+     },
+     "trimesh_closest_point_1e3_exact": {
+      "peak_over_start_mb": 115.22265625,
+      "peak_ws_mb": 321.04296875
+     }
+    },
+    "peak_ws_mb": 849.7109375
+   },
+   {
+    "label": "abc_stl_3rd_largest",
+    "file_MB": 26.102909088134766,
+    "ws_after_imports_mb": 134.86328125,
+    "triangles": 547416,
+    "trimesh_vertices_after_merge": 273025,
+    "vertices_welded": 273031,
+    "weld_methods_agree": true,
+    "edges": 820192,
+    "edges_boundary": 0,
+    "edges_manifold": 819260,
+    "edges_nonmanifold": 932,
+    "watertight_and_manifold": false,
+    "euler_characteristic": 255,
+    "dihedral_gt_30deg_fraction": 0.012096282010594928,
+    "components": 613,
+    "degenerate_triangles(area<1e-12)": 50,
+    "rtree_query_count": 100000,
+    "timings_s": {
+     "load_numpy_stl": [
+      0.6494513000361621,
+      0.022627700003795326,
+      0.021295899990946054
+     ],
+     "load_trimesh_process_false": [
+      0.3386748000048101,
+      0.3382270000874996,
+      0.33790899999439716
+     ],
+     "load_trimesh_process_true_merge": [
+      0.8544729000423104,
+      0.8834223999874666,
+      0.9280700000235811
+     ],
+     "weld_np_unique_axis0": [
+      1.4377531999489293,
+      1.5025786000769585,
+      1.4505447000265121
+     ],
+     "weld_lexsort": [
+      0.3376074000261724,
+      0.3628817000426352,
+      0.3999813999980688
+     ],
+     "edge_face_adjacency": [
+      0.2585475998930633,
+      0.206625199993141,
+      0.19906829996034503
+     ],
+     "dihedral_angles": [
+      0.13560899998992682,
+      0.1388768000761047,
+      0.1591924000531435
+     ],
+     "connected_components": [
+      0.027755300048738718,
+      0.03299239999614656,
+      0.029966100002638996
+     ],
+     "ckdtree_build_centroids": [
+      0.12305950000882149,
+      0.1256236000917852,
+      0.13616019999608397
+     ],
+     "ckdtree_query_1e5_workers1": [
+      1.03940660005901,
+      1.16408080002293,
+      1.1009096000343561
+     ],
+     "ckdtree_query_1e5_workers4": [
+      0.3222976000979543,
+      0.32711770001333207,
+      0.30380599992349744
+     ],
+     "rtree_build_triangle_boxes": [
+      3.0927001000382006
+     ],
+     "rtree_nearest_bbox_query": [
+      15.009876500000246
+     ],
+     "trimesh_closest_point_1e3_exact": [
+      3.3660117000108585
+     ]
+    },
+    "median_s": {
+     "load_numpy_stl": 0.022627700003795326,
+     "load_trimesh_process_false": 0.3382270000874996,
+     "load_trimesh_process_true_merge": 0.8834223999874666,
+     "weld_np_unique_axis0": 1.4505447000265121,
+     "weld_lexsort": 0.3628817000426352,
+     "edge_face_adjacency": 0.206625199993141,
+     "dihedral_angles": 0.1388768000761047,
+     "connected_components": 0.029966100002638996,
+     "ckdtree_build_centroids": 0.1256236000917852,
+     "ckdtree_query_1e5_workers1": 1.1009096000343561,
+     "ckdtree_query_1e5_workers4": 0.3222976000979543,
+     "rtree_build_triangle_boxes": 3.0927001000382006,
+     "rtree_nearest_bbox_query": 15.009876500000246,
+     "trimesh_closest_point_1e3_exact": 3.3660117000108585
+    },
+    "ws_final_mb": 350.953125,
+    "layout_bytes": {
+     "vertices_f64": 6552744,
+     "faces_i32": 6568992,
+     "edges_unique_i32": 6561536,
+     "edge_counts_i64": 6561536,
+     "interior_face_pairs_i32": 6554080,
+     "face_normals_f64": 13137984,
+     "face_areas_f64": 4379328,
+     "dihedrals_f64": 6554080
+    },
+    "layout_bytes_per_triangle": {
+     "vertices_f64": 11.970318733833135,
+     "faces_i32": 12.0,
+     "edges_unique_i32": 11.986379645461588,
+     "edge_counts_i64": 11.986379645461588,
+     "interior_face_pairs_i32": 11.972759290923173,
+     "face_normals_f64": 24.0,
+     "face_areas_f64": 8.0,
+     "dihedrals_f64": 11.972759290923173
+    },
+    "layout_bytes_per_triangle_total": 103.88859660660266,
+    "provenance": "abc/00000496_7cc62286d3e04526a9610960_trimesh_000.stl",
+    "repeats_fast_ops": 3,
+    "repeats_slow_ops": 3,
+    "op_memory": {
+     "load_numpy_stl": {
+      "peak_over_start_mb": 56.6484375,
+      "peak_ws_mb": 191.51171875
+     },
+     "load_trimesh_process_false": {
+      "peak_over_start_mb": 243.734375,
+      "peak_ws_mb": 418.94921875
+     },
+     "load_trimesh_process_true_merge": {
+      "peak_over_start_mb": 295.72265625,
+      "peak_ws_mb": 1105.23046875
+     },
+     "weld_np_unique_axis0": {
+      "peak_over_start_mb": 102.73046875,
+      "peak_ws_mb": 1223.625
+     },
+     "weld_lexsort": {
+      "peak_over_start_mb": 42.9453125,
+      "peak_ws_mb": 1205.4375
+     },
+     "edge_face_adjacency": {
+      "peak_over_start_mb": 59.02734375,
+      "peak_ws_mb": 1177.38671875
+     },
+     "dihedral_angles": {
+      "peak_over_start_mb": 104.4296875,
+      "peak_ws_mb": 1206.578125
+     },
+     "connected_components": {
+      "peak_over_start_mb": -7.58984375,
+      "peak_ws_mb": 1139.01171875
+     },
+     "ckdtree_build_centroids": {
+      "peak_over_start_mb": 10.09375,
+      "peak_ws_mb": 1151.578125
+     },
+     "ckdtree_query_1e5_workers1": {
+      "peak_over_start_mb": -6.23046875,
+      "peak_ws_mb": 1152.44921875
+     },
+     "ckdtree_query_1e5_workers4": {
+      "peak_over_start_mb": -1.3203125,
+      "peak_ws_mb": 1152.6015625
+     },
+     "rtree_build_triangle_boxes": {
+      "peak_over_start_mb": 49.71484375,
+      "peak_ws_mb": 1239.12890625
+     },
+     "rtree_nearest_bbox_query": {
+      "peak_over_start_mb": -5.0234375,
+      "peak_ws_mb": 1206.3359375
+     },
+     "trimesh_closest_point_1e3_exact": {
+      "peak_over_start_mb": 381.78515625,
+      "peak_ws_mb": 626.77734375
+     }
+    },
+    "peak_ws_mb": 1312.0
+   },
+   {
+    "label": "thingi_64446_obj",
+    "file_MB": 24.554237365722656,
+    "ws_after_imports_mb": 135.00390625,
+    "triangles": 514938,
+    "trimesh_vertices_after_merge": 260898,
+    "vertices_welded": 260898,
+    "weld_methods_agree": true,
+    "edges": 775958,
+    "edges_boundary": 7115,
+    "edges_manifold": 768836,
+    "edges_nonmanifold": 7,
+    "watertight_and_manifold": false,
+    "euler_characteristic": -122,
+    "dihedral_gt_30deg_fraction": 0.01874782138193321,
+    "components": 11,
+    "degenerate_triangles(area<1e-12)": 8,
+    "rtree_query_count": 100000,
+    "timings_s": {
+     "load_numpy_stl": [
+      0.015584099921397865,
+      0.016962099936790764,
+      0.017308500013314188
+     ],
+     "load_trimesh_process_false": [
+      0.29968359996564686,
+      0.2704856999916956,
+      0.27832559996750206
+     ],
+     "load_trimesh_process_true_merge": [
+      0.7921568000456318,
+      0.8013989999890327,
+      0.7782895999262109
+     ],
+     "weld_np_unique_axis0": [
+      1.1236496000783518,
+      1.2358727001119405,
+      1.2271187000442296
+     ],
+     "weld_lexsort": [
+      0.3420822999905795,
+      0.3652374999364838,
+      0.36395759996958077
+     ],
+     "edge_face_adjacency": [
+      0.2276914999820292,
+      0.2337245000526309,
+      0.22388100007083267
+     ],
+     "dihedral_angles": [
+      0.1267496000509709,
+      0.14569740009028465,
+      0.11841180000919849
+     ],
+     "connected_components": [
+      0.034437499940395355,
+      0.03514050005469471,
+      0.04566490009892732
+     ],
+     "ckdtree_build_centroids": [
+      0.153116500005126,
+      0.12343470007181168,
+      0.11918239993974566
+     ],
+     "ckdtree_query_1e5_workers1": [
+      7.364418099983595,
+      8.198843099991791,
+      8.585655199945904
+     ],
+     "ckdtree_query_1e5_workers4": [
+      2.4361336000729352,
+      2.507438600063324,
+      2.4736444000154734
+     ],
+     "rtree_build_triangle_boxes": [
+      3.9674890000605956
+     ],
+     "rtree_nearest_bbox_query": [
+      25.79970939992927
+     ],
+     "trimesh_closest_point_1e3_exact": [
+      6.187491600052454
+     ]
+    },
+    "median_s": {
+     "load_numpy_stl": 0.016962099936790764,
+     "load_trimesh_process_false": 0.27832559996750206,
+     "load_trimesh_process_true_merge": 0.7921568000456318,
+     "weld_np_unique_axis0": 1.2271187000442296,
+     "weld_lexsort": 0.36395759996958077,
+     "edge_face_adjacency": 0.2276914999820292,
+     "dihedral_angles": 0.1267496000509709,
+     "connected_components": 0.03514050005469471,
+     "ckdtree_build_centroids": 0.12343470007181168,
+     "ckdtree_query_1e5_workers1": 8.198843099991791,
+     "ckdtree_query_1e5_workers4": 2.4736444000154734,
+     "rtree_build_triangle_boxes": 3.9674890000605956,
+     "rtree_nearest_bbox_query": 25.79970939992927,
+     "trimesh_closest_point_1e3_exact": 6.187491600052454
+    },
+    "ws_final_mb": 340.40234375,
+    "layout_bytes": {
+     "vertices_f64": 6261552,
+     "faces_i32": 6179256,
+     "edges_unique_i32": 6207664,
+     "edge_counts_i64": 6207664,
+     "interior_face_pairs_i32": 6150688,
+     "face_normals_f64": 12358512,
+     "face_areas_f64": 4119504,
+     "dihedrals_f64": 6150688
+    },
+    "layout_bytes_per_triangle": {
+     "vertices_f64": 12.159817298393204,
+     "faces_i32": 12.0,
+     "edges_unique_i32": 12.055167806609727,
+     "edge_counts_i64": 12.055167806609727,
+     "interior_face_pairs_i32": 11.944521476371913,
+     "face_normals_f64": 24.0,
+     "face_areas_f64": 8.0,
+     "dihedrals_f64": 11.944521476371913
+    },
+    "layout_bytes_per_triangle_total": 104.15919586435649,
+    "provenance": "thingi/64446.obj",
+    "repeats_fast_ops": 3,
+    "repeats_slow_ops": 3,
+    "op_memory": {
+     "load_numpy_stl": {
+      "peak_over_start_mb": 58.08203125,
+      "peak_ws_mb": 193.0859375
+     },
+     "load_trimesh_process_false": {
+      "peak_over_start_mb": 219.828125,
+      "peak_ws_mb": 402.29296875
+     },
+     "load_trimesh_process_true_merge": {
+      "peak_over_start_mb": 284.62109375,
+      "peak_ws_mb": 1048.2109375
+     },
+     "weld_np_unique_axis0": {
+      "peak_over_start_mb": 98.375,
+      "peak_ws_mb": 1160.3828125
+     },
+     "weld_lexsort": {
+      "peak_over_start_mb": 68.82421875,
+      "peak_ws_mb": 1142.765625
+     },
+     "edge_face_adjacency": {
+      "peak_over_start_mb": 80.0546875,
+      "peak_ws_mb": 1116.70703125
+     },
+     "dihedral_angles": {
+      "peak_over_start_mb": 54.40234375,
+      "peak_ws_mb": 1144.5703125
+     },
+     "connected_components": {
+      "peak_over_start_mb": 12.97265625,
+      "peak_ws_mb": 1080.9375
+     },
+     "ckdtree_build_centroids": {
+      "peak_over_start_mb": 7.66796875,
+      "peak_ws_mb": 1090.7421875
+     },
+     "ckdtree_query_1e5_workers1": {
+      "peak_over_start_mb": -8.06640625,
+      "peak_ws_mb": 1091.9375
+     },
+     "ckdtree_query_1e5_workers4": {
+      "peak_over_start_mb": -0.41015625,
+      "peak_ws_mb": 1092.8046875
+     },
+     "rtree_build_triangle_boxes": {
+      "peak_over_start_mb": 51.9921875,
+      "peak_ws_mb": 1182.86328125
+     },
+     "rtree_nearest_bbox_query": {
+      "peak_over_start_mb": 1.14453125,
+      "peak_ws_mb": 1144.7109375
+     },
+     "trimesh_closest_point_1e3_exact": {
+      "peak_over_start_mb": 1192.69140625,
+      "peak_ws_mb": 1430.04296875
+     }
+    },
+    "peak_ws_mb": 1430.04296875
+   },
+   {
+    "label": "abc_stl_largest",
+    "file_MB": 47.30127716064453,
+    "ws_after_imports_mb": 135.125,
+    "triangles": 991978,
+    "trimesh_vertices_after_merge": 495983,
+    "vertices_welded": 495983,
+    "weld_methods_agree": true,
+    "edges": 1487967,
+    "edges_boundary": 0,
+    "edges_manifold": 1487967,
+    "edges_nonmanifold": 0,
+    "watertight_and_manifold": true,
+    "euler_characteristic": -6,
+    "dihedral_gt_30deg_fraction": 0.008744145535485666,
+    "components": 5,
+    "degenerate_triangles(area<1e-12)": 14,
+    "rtree_query_count": 100000,
+    "timings_s": {
+     "load_numpy_stl": [
+      1.1838718999642879,
+      0.04407929989974946,
+      0.042520000017248094
+     ],
+     "load_trimesh_process_false": [
+      0.6727681999327615,
+      0.6425730000482872,
+      0.6474702999694273
+     ],
+     "load_trimesh_process_true_merge": [
+      2.185250199981965,
+      2.485515799955465,
+      2.1885707000037655
+     ],
+     "weld_np_unique_axis0": [
+      3.6704668999882415,
+      4.084951599943452,
+      3.7338954999577254
+     ],
+     "weld_lexsort": [
+      0.9549220000626519,
+      0.9524407999124378,
+      0.7901385000441223
+     ],
+     "edge_face_adjacency": [
+      0.49709119996987283,
+      0.5197461999487132,
+      0.5476415999000892
+     ],
+     "dihedral_angles": [
+      0.38013970002066344,
+      0.3177683000685647,
+      0.3437160999746993
+     ],
+     "connected_components": [
+      0.05885090003721416,
+      0.054613700020127,
+      0.055777100031264126
+     ],
+     "ckdtree_build_centroids": [
+      0.31110030005220324,
+      0.34419910004362464,
+      0.3309976999880746
+     ],
+     "ckdtree_query_1e5_workers1": [
+      4.112924400018528,
+      3.384816600009799,
+      3.4767985999351367
+     ],
+     "ckdtree_query_1e5_workers4": [
+      1.047103299992159,
+      1.1126475000055507,
+      1.1047177000436932
+     ],
+     "rtree_build_triangle_boxes": [
+      7.307602699962445
+     ],
+     "rtree_nearest_bbox_query": [
+      30.342879900010303
+     ],
+     "trimesh_closest_point_1e3_exact": [
+      8.512481300043873
+     ]
+    },
+    "median_s": {
+     "load_numpy_stl": 0.04407929989974946,
+     "load_trimesh_process_false": 0.6474702999694273,
+     "load_trimesh_process_true_merge": 2.1885707000037655,
+     "weld_np_unique_axis0": 3.7338954999577254,
+     "weld_lexsort": 0.9524407999124378,
+     "edge_face_adjacency": 0.5197461999487132,
+     "dihedral_angles": 0.3437160999746993,
+     "connected_components": 0.055777100031264126,
+     "ckdtree_build_centroids": 0.3309976999880746,
+     "ckdtree_query_1e5_workers1": 3.4767985999351367,
+     "ckdtree_query_1e5_workers4": 1.1047177000436932,
+     "rtree_build_triangle_boxes": 7.307602699962445,
+     "rtree_nearest_bbox_query": 30.342879900010303,
+     "trimesh_closest_point_1e3_exact": 8.512481300043873
+    },
+    "ws_final_mb": 527.06640625,
+    "layout_bytes": {
+     "vertices_f64": 11903592,
+     "faces_i32": 11903736,
+     "edges_unique_i32": 11903736,
+     "edge_counts_i64": 11903736,
+     "interior_face_pairs_i32": 11903736,
+     "face_normals_f64": 23807472,
+     "face_areas_f64": 7935824,
+     "dihedrals_f64": 11903736
+    },
+    "layout_bytes_per_triangle": {
+     "vertices_f64": 11.999854835490304,
+     "faces_i32": 12.0,
+     "edges_unique_i32": 12.0,
+     "edge_counts_i64": 12.0,
+     "interior_face_pairs_i32": 12.0,
+     "face_normals_f64": 24.0,
+     "face_areas_f64": 8.0,
+     "dihedrals_f64": 12.0
+    },
+    "layout_bytes_per_triangle_total": 103.9998548354903,
+    "provenance": "abc/00004575_9515242ae15c4fb08841a579_trimesh_000.stl",
+    "repeats_fast_ops": 3,
+    "repeats_slow_ops": 3,
+    "op_memory": {
+     "load_numpy_stl": {
+      "peak_over_start_mb": 107.44140625,
+      "peak_ws_mb": 242.56640625
+     },
+     "load_trimesh_process_false": {
+      "peak_over_start_mb": 442.0078125,
+      "peak_ws_mb": 649.01953125
+     },
+     "load_trimesh_process_true_merge": {
+      "peak_over_start_mb": 534.78125,
+      "peak_ws_mb": 1891.50390625
+     },
+     "weld_np_unique_axis0": {
+      "peak_over_start_mb": 217.2578125,
+      "peak_ws_mb": 2114.59375
+     },
+     "weld_lexsort": {
+      "peak_over_start_mb": 147.453125,
+      "peak_ws_mb": 2077.03515625
+     },
+     "edge_face_adjacency": {
+      "peak_over_start_mb": 172.53125,
+      "peak_ws_mb": 2025.9765625
+     },
+     "dihedral_angles": {
+      "peak_over_start_mb": 188.92578125,
+      "peak_ws_mb": 2075.3125
+     },
+     "connected_components": {
+      "peak_over_start_mb": -3.19921875,
+      "peak_ws_mb": 1954.875
+     },
+     "ckdtree_build_centroids": {
+      "peak_over_start_mb": 13.10546875,
+      "peak_ws_mb": 1968.515625
+     },
+     "ckdtree_query_1e5_workers1": {
+      "peak_over_start_mb": -15.046875,
+      "peak_ws_mb": 1970.203125
+     },
+     "ckdtree_query_1e5_workers4": {
+      "peak_over_start_mb": -0.9375,
+      "peak_ws_mb": 1970.8828125
+     },
+     "rtree_build_triangle_boxes": {
+      "peak_over_start_mb": 133.08203125,
+      "peak_ws_mb": 2130.80859375
+     },
+     "rtree_nearest_bbox_query": {
+      "peak_over_start_mb": -5.53515625,
+      "peak_ws_mb": 2072.76953125
+     },
+     "trimesh_closest_point_1e3_exact": {
+      "peak_over_start_mb": 850.390625,
+      "peak_ws_mb": 1159.953125
+     }
+    },
+    "peak_ws_mb": 2266.26953125
+   },
+   {
+    "label": "thingi_226669_stl",
+    "file_MB": 53.49033737182617,
+    "ws_after_imports_mb": 134.8203125,
+    "triangles": 1121772,
+    "trimesh_vertices_after_merge": 560894,
+    "vertices_welded": 560894,
+    "weld_methods_agree": true,
+    "edges": 1682658,
+    "edges_boundary": 0,
+    "edges_manifold": 1682658,
+    "edges_nonmanifold": 0,
+    "watertight_and_manifold": true,
+    "euler_characteristic": 8,
+    "dihedral_gt_30deg_fraction": 0.00365968604434175,
+    "components": 5,
+    "degenerate_triangles(area<1e-12)": 0,
+    "rtree_query_count": 100000,
+    "timings_s": {
+     "load_numpy_stl": [
+      0.045012000016868114,
+      0.05910000007133931,
+      0.04733880003914237
+     ],
+     "load_trimesh_process_false": [
+      0.6018322999589145,
+      0.551935900002718,
+      0.5504615000681952
+     ],
+     "load_trimesh_process_true_merge": [
+      2.000745000084862,
+      2.333715600077994,
+      2.118496699957177
+     ],
+     "weld_np_unique_axis0": [
+      4.04942470008973,
+      4.1624936000443995,
+      3.802384900045581
+     ],
+     "weld_lexsort": [
+      0.7648354000411928,
+      0.7137468999717385,
+      0.714512399979867
+     ],
+     "edge_face_adjacency": [
+      0.5954546999419108,
+      0.6163359000347555,
+      0.5318388999439776
+     ],
+     "dihedral_angles": [
+      0.3233654999639839,
+      0.37797909998334944,
+      0.388915800023824
+     ],
+     "connected_components": [
+      0.06338619999587536,
+      0.05034520011395216,
+      0.0726757999509573
+     ],
+     "ckdtree_build_centroids": [
+      0.3217667000135407,
+      0.32751669990830123,
+      0.38376150000840425
+     ],
+     "ckdtree_query_1e5_workers1": [
+      1.7798807000508532,
+      2.034347699955106,
+      2.274189000017941
+     ],
+     "ckdtree_query_1e5_workers4": [
+      0.6323000000556931,
+      0.7234874999849126,
+      1.0237365999491885
+     ],
+     "rtree_build_triangle_boxes": [
+      10.018815399962477
+     ],
+     "rtree_nearest_bbox_query": [
+      33.04330829996616
+     ],
+     "trimesh_closest_point_1e3_exact": [
+      11.011221799999475
+     ]
+    },
+    "median_s": {
+     "load_numpy_stl": 0.04733880003914237,
+     "load_trimesh_process_false": 0.551935900002718,
+     "load_trimesh_process_true_merge": 2.118496699957177,
+     "weld_np_unique_axis0": 4.04942470008973,
+     "weld_lexsort": 0.714512399979867,
+     "edge_face_adjacency": 0.5954546999419108,
+     "dihedral_angles": 0.37797909998334944,
+     "connected_components": 0.06338619999587536,
+     "ckdtree_build_centroids": 0.32751669990830123,
+     "ckdtree_query_1e5_workers1": 2.034347699955106,
+     "ckdtree_query_1e5_workers4": 0.7234874999849126,
+     "rtree_build_triangle_boxes": 10.018815399962477,
+     "rtree_nearest_bbox_query": 33.04330829996616,
+     "trimesh_closest_point_1e3_exact": 11.011221799999475
+    },
+    "ws_final_mb": 583.359375,
+    "layout_bytes": {
+     "vertices_f64": 13461456,
+     "faces_i32": 13461264,
+     "edges_unique_i32": 13461264,
+     "edge_counts_i64": 13461264,
+     "interior_face_pairs_i32": 13461264,
+     "face_normals_f64": 26922528,
+     "face_areas_f64": 8974176,
+     "dihedrals_f64": 13461264
+    },
+    "layout_bytes_per_triangle": {
+     "vertices_f64": 12.000171157775377,
+     "faces_i32": 12.0,
+     "edges_unique_i32": 12.0,
+     "edge_counts_i64": 12.0,
+     "interior_face_pairs_i32": 12.0,
+     "face_normals_f64": 24.0,
+     "face_areas_f64": 8.0,
+     "dihedrals_f64": 12.0
+    },
+    "layout_bytes_per_triangle_total": 104.00017115777538,
+    "provenance": "thingi/226669.stl",
+    "repeats_fast_ops": 3,
+    "repeats_slow_ops": 3,
+    "op_memory": {
+     "load_numpy_stl": {
+      "peak_over_start_mb": 126.60546875,
+      "peak_ws_mb": 261.42578125
+     },
+     "load_trimesh_process_false": {
+      "peak_over_start_mb": 432.86328125,
+      "peak_ws_mb": 690.109375
+     },
+     "load_trimesh_process_true_merge": {
+      "peak_over_start_mb": 579.0,
+      "peak_ws_mb": 2018.01171875
+     },
+     "weld_np_unique_axis0": {
+      "peak_over_start_mb": 217.76953125,
+      "peak_ws_mb": 2216.7109375
+     },
+     "weld_lexsort": {
+      "peak_over_start_mb": 175.5546875,
+      "peak_ws_mb": 2177.7578125
+     },
+     "edge_face_adjacency": {
+      "peak_over_start_mb": 159.45703125,
+      "peak_ws_mb": 2117.65234375
+     },
+     "dihedral_angles": {
+      "peak_over_start_mb": 213.828125,
+      "peak_ws_mb": 2174.515625
+     },
+     "connected_components": {
+      "peak_over_start_mb": 29.46484375,
+      "peak_ws_mb": 2038.30078125
+     },
+     "ckdtree_build_centroids": {
+      "peak_over_start_mb": 28.2421875,
+      "peak_ws_mb": 2063.828125
+     },
+     "ckdtree_query_1e5_workers1": {
+      "peak_over_start_mb": -21.5546875,
+      "peak_ws_mb": 2059.5625
+     },
+     "ckdtree_query_1e5_workers4": {
+      "peak_over_start_mb": -1.19140625,
+      "peak_ws_mb": 2059.92578125
+     },
+     "rtree_build_triangle_boxes": {
+      "peak_over_start_mb": 179.03125,
+      "peak_ws_mb": 2298.3671875
+     },
+     "rtree_nearest_bbox_query": {
+      "peak_over_start_mb": -0.18359375,
+      "peak_ws_mb": 2174.75
+     },
+     "trimesh_closest_point_1e3_exact": {
+      "peak_over_start_mb": 404.10546875,
+      "peak_ws_mb": 754.9609375
+     }
+    },
+    "peak_ws_mb": 2390.4921875
+   },
+   {
+    "label": "synth_simjeb_394_x4",
+    "file_MB": 63.3309211730957,
+    "ws_after_imports_mb": 134.6015625,
+    "triangles": 1328144,
+    "trimesh_vertices_after_merge": 663818,
+    "vertices_welded": 663818,
+    "weld_methods_agree": true,
+    "edges": 1992216,
+    "edges_boundary": 0,
+    "edges_manifold": 1992216,
+    "edges_nonmanifold": 0,
+    "watertight_and_manifold": true,
+    "euler_characteristic": -254,
+    "dihedral_gt_30deg_fraction": 0.058742626301565695,
+    "components": 14,
+    "degenerate_triangles(area<1e-12)": 0,
+    "rtree_query_count": 100000,
+    "timings_s": {
+     "load_numpy_stl": [
+      0.06933299999218434
+     ],
+     "load_trimesh_process_false": [
+      0.6936360999243334
+     ],
+     "load_trimesh_process_true_merge": [
+      2.811725700041279
+     ],
+     "weld_np_unique_axis0": [
+      5.552676200051792
+     ],
+     "weld_lexsort": [
+      1.2425540999975055
+     ],
+     "edge_face_adjacency": [
+      1.0265307000372559
+     ],
+     "dihedral_angles": [
+      0.5127859999192879
+     ],
+     "connected_components": [
+      0.15811940003186464
+     ],
+     "ckdtree_build_centroids": [
+      0.5194643000140786
+     ],
+     "ckdtree_query_1e5_workers1": [
+      0.3880834999727085
+     ],
+     "ckdtree_query_1e5_workers4": [
+      0.14537690009456128
+     ],
+     "rtree_build_triangle_boxes": [
+      9.32691609999165
+     ],
+     "rtree_nearest_bbox_query": [
+      13.831717799999751
+     ],
+     "trimesh_closest_point_1e3_exact": [
+      8.958431900013238
+     ]
+    },
+    "median_s": {
+     "load_numpy_stl": 0.06933299999218434,
+     "load_trimesh_process_false": 0.6936360999243334,
+     "load_trimesh_process_true_merge": 2.811725700041279,
+     "weld_np_unique_axis0": 5.552676200051792,
+     "weld_lexsort": 1.2425540999975055,
+     "edge_face_adjacency": 1.0265307000372559,
+     "dihedral_angles": 0.5127859999192879,
+     "connected_components": 0.15811940003186464,
+     "ckdtree_build_centroids": 0.5194643000140786,
+     "ckdtree_query_1e5_workers1": 0.3880834999727085,
+     "ckdtree_query_1e5_workers4": 0.14537690009456128,
+     "rtree_build_triangle_boxes": 9.32691609999165,
+     "rtree_nearest_bbox_query": 13.831717799999751,
+     "trimesh_closest_point_1e3_exact": 8.958431900013238
+    },
+    "ws_final_mb": 647.26171875,
+    "layout_bytes": {
+     "vertices_f64": 15931632,
+     "faces_i32": 15937728,
+     "edges_unique_i32": 15937728,
+     "edge_counts_i64": 15937728,
+     "interior_face_pairs_i32": 15937728,
+     "face_normals_f64": 31875456,
+     "face_areas_f64": 10625152,
+     "dihedrals_f64": 15937728
+    },
+    "layout_bytes_per_triangle": {
+     "vertices_f64": 11.995410136250285,
+     "faces_i32": 12.0,
+     "edges_unique_i32": 12.0,
+     "edge_counts_i64": 12.0,
+     "interior_face_pairs_i32": 12.0,
+     "face_normals_f64": 24.0,
+     "face_areas_f64": 8.0,
+     "dihedrals_f64": 12.0
+    },
+    "layout_bytes_per_triangle_total": 103.99541013625029,
+    "provenance": "simjeb/394.obj subdivided x1",
+    "repeats_fast_ops": 1,
+    "repeats_slow_ops": 1,
+    "op_memory": {
+     "load_numpy_stl": {
+      "peak_over_start_mb": 148.4375,
+      "peak_ws_mb": 283.0390625
+     },
+     "load_trimesh_process_false": {
+      "peak_over_start_mb": 562.54296875,
+      "peak_ws_mb": 791.8515625
+     },
+     "load_trimesh_process_true_merge": {
+      "peak_over_start_mb": 697.84765625,
+      "peak_ws_mb": 1415.67578125
+     },
+     "weld_np_unique_axis0": {
+      "peak_over_start_mb": 260.89453125,
+      "peak_ws_mb": 1213.06640625
+     },
+     "weld_lexsort": {
+      "peak_over_start_mb": 198.16015625,
+      "peak_ws_mb": 1160.64453125
+     },
+     "edge_face_adjacency": {
+      "peak_over_start_mb": 215.3515625,
+      "peak_ws_mb": 1095.53515625
+     },
+     "dihedral_angles": {
+      "peak_over_start_mb": 253.328125,
+      "peak_ws_mb": 1161.4140625
+     },
+     "connected_components": {
+      "peak_over_start_mb": 117.4609375,
+      "peak_ws_mb": 1085.58203125
+     },
+     "ckdtree_build_centroids": {
+      "peak_over_start_mb": 27.90234375,
+      "peak_ws_mb": 1024.76171875
+     },
+     "ckdtree_query_1e5_workers1": {
+      "peak_over_start_mb": 0.30859375,
+      "peak_ws_mb": 1025.0703125
+     },
+     "ckdtree_query_1e5_workers4": {
+      "peak_over_start_mb": 123.91796875,
+      "peak_ws_mb": 1148.98828125
+     },
+     "rtree_build_triangle_boxes": {
+      "peak_over_start_mb": 176.5078125,
+      "peak_ws_mb": 1295.09765625
+     },
+     "rtree_nearest_bbox_query": {
+      "peak_over_start_mb": -1.0546875,
+      "peak_ws_mb": 1158.25
+     },
+     "trimesh_closest_point_1e3_exact": {
+      "peak_over_start_mb": 458.5625,
+      "peak_ws_mb": 853.1015625
+     }
+    },
+    "peak_ws_mb": 1415.67578125
+   },
+   {
+    "label": "synth_thingi_64446_x4",
+    "file_MB": 98.21670913696289,
+    "ws_after_imports_mb": 135.125,
+    "triangles": 2059752,
+    "trimesh_vertices_after_merge": 1036851,
+    "vertices_welded": 1036851,
+    "weld_methods_agree": true,
+    "edges": 3096712,
+    "edges_boundary": 14223,
+    "edges_manifold": 3082474,
+    "edges_nonmanifold": 15,
+    "watertight_and_manifold": false,
+    "euler_characteristic": -109,
+    "dihedral_gt_30deg_fraction": 0.009356769919227218,
+    "components": 21,
+    "degenerate_triangles(area<1e-12)": 32,
+    "rtree_query_count": 20000,
+    "timings_s": {
+     "load_numpy_stl": [
+      0.0805823999689892
+     ],
+     "load_trimesh_process_false": [
+      1.3075731999706477
+     ],
+     "load_trimesh_process_true_merge": [
+      4.495234999922104
+     ],
+     "weld_np_unique_axis0": [
+      7.486460499931127
+     ],
+     "weld_lexsort": [
+      2.015912000089884
+     ],
+     "edge_face_adjacency": [
+      1.2943694000132382
+     ],
+     "dihedral_angles": [
+      0.625031300005503
+     ],
+     "connected_components": [
+      0.19733330002054572
+     ],
+     "ckdtree_build_centroids": [
+      0.7483116999501362
+     ],
+     "ckdtree_query_1e5_workers1": [
+      31.583638899959624
+     ],
+     "ckdtree_query_1e5_workers4": [
+      9.49451740004588
+     ],
+     "rtree_build_triangle_boxes": [
+      15.768611200037412
+     ],
+     "rtree_nearest_bbox_query": [
+      7.507683800067753
+     ],
+     "trimesh_closest_point_1e3_exact": [
+      21.330672900076024
+     ]
+    },
+    "median_s": {
+     "load_numpy_stl": 0.0805823999689892,
+     "load_trimesh_process_false": 1.3075731999706477,
+     "load_trimesh_process_true_merge": 4.495234999922104,
+     "weld_np_unique_axis0": 7.486460499931127,
+     "weld_lexsort": 2.015912000089884,
+     "edge_face_adjacency": 1.2943694000132382,
+     "dihedral_angles": 0.625031300005503,
+     "connected_components": 0.19733330002054572,
+     "ckdtree_build_centroids": 0.7483116999501362,
+     "ckdtree_query_1e5_workers1": 31.583638899959624,
+     "ckdtree_query_1e5_workers4": 9.49451740004588,
+     "rtree_build_triangle_boxes": 15.768611200037412,
+     "rtree_nearest_bbox_query": 7.507683800067753,
+     "trimesh_closest_point_1e3_exact": 21.330672900076024
+    },
+    "ws_final_mb": 934.20703125,
+    "layout_bytes": {
+     "vertices_f64": 24884424,
+     "faces_i32": 24717024,
+     "edges_unique_i32": 24773696,
+     "edge_counts_i64": 24773696,
+     "interior_face_pairs_i32": 24659792,
+     "face_normals_f64": 49434048,
+     "face_areas_f64": 16478016,
+     "dihedrals_f64": 24659792
+    },
+    "layout_bytes_per_triangle": {
+     "vertices_f64": 12.081271920114654,
+     "faces_i32": 12.0,
+     "edges_unique_i32": 12.027513991975733,
+     "edge_counts_i64": 12.027513991975733,
+     "interior_face_pairs_i32": 11.972214130633203,
+     "face_normals_f64": 24.0,
+     "face_areas_f64": 8.0,
+     "dihedrals_f64": 11.972214130633203
+    },
+    "layout_bytes_per_triangle_total": 104.08072816533253,
+    "provenance": "thingi/64446.obj subdivided x1",
+    "repeats_fast_ops": 1,
+    "repeats_slow_ops": 1,
+    "op_memory": {
+     "load_numpy_stl": {
+      "peak_over_start_mb": 232.97265625,
+      "peak_ws_mb": 368.09765625
+     },
+     "load_trimesh_process_false": {
+      "peak_over_start_mb": 906.640625,
+      "peak_ws_mb": 1200.921875
+     },
+     "load_trimesh_process_true_merge": {
+      "peak_over_start_mb": 1133.35546875,
+      "peak_ws_mb": 2215.94921875
+     },
+     "weld_np_unique_axis0": {
+      "peak_over_start_mb": 406.4140625,
+      "peak_ws_mb": 1898.0625
+     },
+     "weld_lexsort": {
+      "peak_over_start_mb": 289.66015625,
+      "peak_ws_mb": 1829.9765625
+     },
+     "edge_face_adjacency": {
+      "peak_over_start_mb": 288.71484375,
+      "peak_ws_mb": 1718.0625
+     },
+     "dihedral_angles": {
+      "peak_over_start_mb": 390.7890625,
+      "peak_ws_mb": 1819.8828125
+     },
+     "connected_components": {
+      "peak_over_start_mb": 186.46484375,
+      "peak_ws_mb": 1702.140625
+     },
+     "ckdtree_build_centroids": {
+      "peak_over_start_mb": 33.68359375,
+      "peak_ws_mb": 1598.70703125
+     },
+     "ckdtree_query_1e5_workers1": {
+      "peak_over_start_mb": 3.66796875,
+      "peak_ws_mb": 1599.34765625
+     },
+     "ckdtree_query_1e5_workers4": {
+      "peak_over_start_mb": 200.3125,
+      "peak_ws_mb": 1799.234375
+     },
+     "rtree_build_triangle_boxes": {
+      "peak_over_start_mb": 218.984375,
+      "peak_ws_mb": 1942.5234375
+     },
+     "rtree_nearest_bbox_query": {
+      "peak_over_start_mb": -7.9609375,
+      "peak_ws_mb": 1817.66015625
+     },
+     "trimesh_closest_point_1e3_exact": {
+      "peak_over_start_mb": 4319.328125,
+      "peak_ws_mb": 4846.39453125
+     }
+    },
+    "peak_ws_mb": 4846.39453125
+   },
+   {
+    "label": "synth_thingi_226669_x4",
+    "file_MB": 213.96110916137695,
+    "ws_after_imports_mb": 135.0703125,
+    "triangles": 4487088,
+    "trimesh_vertices_after_merge": 2243551,
+    "vertices_welded": 2243551,
+    "weld_methods_agree": true,
+    "edges": 6730632,
+    "edges_boundary": 0,
+    "edges_manifold": 6730632,
+    "edges_nonmanifold": 0,
+    "watertight_and_manifold": true,
+    "euler_characteristic": 7,
+    "dihedral_gt_30deg_fraction": 0.001829843022170875,
+    "components": 5,
+    "degenerate_triangles(area<1e-12)": 0,
+    "rtree_query_count": 20000,
+    "timings_s": {
+     "load_numpy_stl": [
+      0.16451909998431802
+     ],
+     "load_trimesh_process_false": [
+      2.7615284000057727
+     ],
+     "load_trimesh_process_true_merge": [
+      9.085128400009125
+     ],
+     "weld_np_unique_axis0": [
+      14.69306029996369
+     ],
+     "weld_lexsort": [
+      3.5419110999209806
+     ],
+     "edge_face_adjacency": [
+      2.488685699994676
+     ],
+     "dihedral_angles": [
+      1.5332818999886513
+     ],
+     "connected_components": [
+      0.29511900001671165
+     ],
+     "ckdtree_build_centroids": [
+      1.491101699997671
+     ],
+     "ckdtree_query_1e5_workers1": [
+      5.578922100015916
+     ],
+     "ckdtree_query_1e5_workers4": [
+      1.6933820999693125
+     ],
+     "rtree_build_triangle_boxes": [
+      32.96980179997627
+     ],
+     "rtree_nearest_bbox_query": [
+      9.60402269999031
+     ],
+     "trimesh_closest_point_1e3_exact": [
+      34.196765700005926
+     ]
+    },
+    "median_s": {
+     "load_numpy_stl": 0.16451909998431802,
+     "load_trimesh_process_false": 2.7615284000057727,
+     "load_trimesh_process_true_merge": 9.085128400009125,
+     "weld_np_unique_axis0": 14.69306029996369,
+     "weld_lexsort": 3.5419110999209806,
+     "edge_face_adjacency": 2.488685699994676,
+     "dihedral_angles": 1.5332818999886513,
+     "connected_components": 0.29511900001671165,
+     "ckdtree_build_centroids": 1.491101699997671,
+     "ckdtree_query_1e5_workers1": 5.578922100015916,
+     "ckdtree_query_1e5_workers4": 1.6933820999693125,
+     "rtree_build_triangle_boxes": 32.96980179997627,
+     "rtree_nearest_bbox_query": 9.60402269999031,
+     "trimesh_closest_point_1e3_exact": 34.196765700005926
+    },
+    "ws_final_mb": 1897.703125,
+    "layout_bytes": {
+     "vertices_f64": 53845224,
+     "faces_i32": 53845056,
+     "edges_unique_i32": 53845056,
+     "edge_counts_i64": 53845056,
+     "interior_face_pairs_i32": 53845056,
+     "face_normals_f64": 107690112,
+     "face_areas_f64": 35896704,
+     "dihedrals_f64": 53845056
+    },
+    "layout_bytes_per_triangle": {
+     "vertices_f64": 12.000037440763364,
+     "faces_i32": 12.0,
+     "edges_unique_i32": 12.0,
+     "edge_counts_i64": 12.0,
+     "interior_face_pairs_i32": 12.0,
+     "face_normals_f64": 24.0,
+     "face_areas_f64": 8.0,
+     "dihedrals_f64": 12.0
+    },
+    "layout_bytes_per_triangle_total": 104.00003744076336,
+    "provenance": "thingi/226669.stl subdivided x1 (4x triangles)",
+    "repeats_fast_ops": 1,
+    "repeats_slow_ops": 1,
+    "op_memory": {
+     "load_numpy_stl": {
+      "peak_over_start_mb": 517.234375,
+      "peak_ws_mb": 652.3046875
+     },
+     "load_trimesh_process_false": {
+      "peak_over_start_mb": 1995.23046875,
+      "peak_ws_mb": 2455.53515625
+     },
+     "load_trimesh_process_true_merge": {
+      "peak_over_start_mb": 2477.08984375,
+      "peak_ws_mb": 4665.28515625
+     },
+     "weld_np_unique_axis0": {
+      "peak_over_start_mb": 953.765625,
+      "peak_ws_mb": 3983.51171875
+     },
+     "weld_lexsort": {
+      "peak_over_start_mb": 718.27734375,
+      "peak_ws_mb": 3830.9453125
+     },
+     "edge_face_adjacency": {
+      "peak_over_start_mb": 786.14453125,
+      "peak_ws_mb": 3578.265625
+     },
+     "dihedral_angles": {
+      "peak_over_start_mb": 850.8984375,
+      "peak_ws_mb": 3801.06640625
+     },
+     "connected_components": {
+      "peak_over_start_mb": 404.515625,
+      "peak_ws_mb": 3544.48046875
+     },
+     "ckdtree_build_centroids": {
+      "peak_over_start_mb": 126.34375,
+      "peak_ws_mb": 3366.8359375
+     },
+     "ckdtree_query_1e5_workers1": {
+      "peak_over_start_mb": 2.24609375,
+      "peak_ws_mb": 3332.265625
+     },
+     "ckdtree_query_1e5_workers4": {
+      "peak_over_start_mb": 421.12890625,
+      "peak_ws_mb": 3751.24609375
+     },
+     "rtree_build_triangle_boxes": {
+      "peak_over_start_mb": 717.296875,
+      "peak_ws_mb": 4204.984375
+     },
+     "rtree_nearest_bbox_query": {
+      "peak_over_start_mb": 0.3515625,
+      "peak_ws_mb": 3807.5546875
+     },
+     "trimesh_closest_point_1e3_exact": {
+      "peak_over_start_mb": 1524.11328125,
+      "peak_ws_mb": 2514.6796875
+     }
+    },
+    "peak_ws_mb": 4665.28515625
+   }
+  ],
+  "fits": {
+   "load_numpy_stl": {
+    "s_per_Mtri_through_origin": 0.03846947714050767,
+    "loglog_exponent": 0.9518422390281026,
+    "peak_MB_over_start_per_Mtri": 114.25414871016231
+   },
+   "load_trimesh_process_false": {
+    "s_per_Mtri_through_origin": 0.6077868026730173,
+    "loglog_exponent": 0.9350629649042169,
+    "peak_MB_over_start_per_Mtri": 440.00165134514884
+   },
+   "load_trimesh_process_true_merge": {
+    "s_per_Mtri_through_origin": 2.0438323146316257,
+    "loglog_exponent": 1.0129851538745953,
+    "peak_MB_over_start_per_Mtri": 548.0171363837128
+   },
+   "weld_np_unique_axis0": {
+    "s_per_Mtri_through_origin": 3.3985676695523472,
+    "loglog_exponent": 1.0821850890958553,
+    "peak_MB_over_start_per_Mtri": 208.19905470348186
+   },
+   "weld_lexsort": {
+    "s_per_Mtri_through_origin": 0.8236090218627667,
+    "loglog_exponent": 1.1236048455996237
+   },
+   "edge_face_adjacency": {
+    "s_per_Mtri_through_origin": 0.5738396708027058,
+    "loglog_exponent": 1.0961534641702302
+   },
+   "dihedral_angles": {
+    "s_per_Mtri_through_origin": 0.33700331431518565,
+    "loglog_exponent": 1.1049088636068396
+   },
+   "connected_components": {
+    "s_per_Mtri_through_origin": 0.07275203022061466,
+    "loglog_exponent": 0.9397287644891815
+   },
+   "ckdtree_build_centroids": {
+    "s_per_Mtri_through_origin": 0.33684208446340885,
+    "loglog_exponent": 1.120119314426587
+   },
+   "ckdtree_query_1e5_workers1": {
+    "s_per_Mtri_through_origin": 3.4844471429393065,
+    "loglog_exponent": 0.5834698695217513,
+    "peak_MB_over_start_per_Mtri": -1.0606724840966848
+   },
+   "ckdtree_query_1e5_workers4": {
+    "s_per_Mtri_through_origin": 1.0576904254931543,
+    "loglog_exponent": 0.5795510745774921,
+    "peak_MB_over_start_per_Mtri": 84.76399454155028
+   },
+   "rtree_build_triangle_boxes": {
+    "s_per_Mtri_through_origin": 7.425728207342913,
+    "loglog_exponent": 1.0605517552621007,
+    "peak_MB_over_start_per_Mtri": 148.2264305546956
+   },
+   "rtree_nearest_bbox_query": {
+    "s_per_Mtri_through_origin": 5.802202717204552,
+    "loglog_exponent": 0.07080043403602111,
+    "peak_MB_over_start_per_Mtri": -0.8635084539075065
+   },
+   "trimesh_closest_point_1e3_exact": {
+    "s_per_Mtri_through_origin": 8.113552987963583,
+    "loglog_exponent": 0.8038601201462785,
+    "peak_MB_over_start_per_Mtri": 636.7597799075523
+   },
+   "__whole_pipeline__": {
+    "peak_ws_MB_per_Mtri_lstsq": 1023.8787859955393,
+    "peak_ws_intercept_MB": 852.9244985836222
+   }
+  }
+ }
+}

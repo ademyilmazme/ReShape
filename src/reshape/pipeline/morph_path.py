@@ -222,6 +222,14 @@ def run_morph_path(
                                   f"{tr.info['n_artificial_samples']} artificial sample(s) in knot "
                                   "cells without data (interpolated, not data)",
                                   measured=float(tr.info["n_artificial_samples"])))  # fmt: skip
+    fallbacks = up.report.get("edge_fit_fallbacks") or {}
+    if fallbacks:
+        worst = max(v["deviation_at_samples_mm"] for v in fallbacks.values())
+        ctx.diagnostics.add(Issue("KERNEL.EDGE_FIT_FALLBACK", Severity.WARNING, "update",
+                                  f"{len(fallbacks)} edge curve(s) used a coarser interpolation "
+                                  f"(deviation at the samples up to {worst:.3g} mm, part of the "
+                                  "measured edge tolerance)", tuple(sorted(fallbacks))[:20],
+                                  worst, tc.edge_budget_mm, "mm"))  # fmt: skip
     sha_after = _sha(reference)
     converted = sum(a != b for a, b in zip(reference.index.surface_types,
                                            result.index.surface_types, strict=True))  # fmt: skip

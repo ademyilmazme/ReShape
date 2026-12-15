@@ -67,6 +67,10 @@ def build_parser() -> argparse.ArgumentParser:
     morph.add_argument(
         "--unit-factor", type=_positive, help="declared factor from file units to mm (default 1)"
     )
+    morph.add_argument(
+        "--preserve-parametrisation", action="store_true",
+        help="force B-spline morphing of every face (no analytic faces are kept)",
+    )  # fmt: skip
     morph.add_argument("--out", required=True, help="output (job) directory")
     morph.add_argument(
         "--worker", action="store_true",
@@ -133,7 +137,12 @@ class _StderrProgress:
 
 
 def _run_morph(args: argparse.Namespace) -> int:
-    options = {"unit_factor": args.unit_factor} if args.unit_factor else None
+    options: dict = {}
+    if args.unit_factor:
+        options["unit_factor"] = args.unit_factor
+    if args.preserve_parametrisation:
+        options["preserve_parametrisation"] = True
+    options = options or None
     if not args.worker and (args.timeout_s or args.memory_budget_mb):
         raise ConfigError("--timeout-s and --memory-budget-mb need --worker")
     extra: dict = {}

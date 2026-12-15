@@ -336,6 +336,18 @@ _register(
     "a face could not be tessellated",
     "The face is degenerate or invalid; the reference may need repair before use.",
 )
+_register(
+    "KERNEL.TESSELLATION_FALLBACK",
+    "the mesher dropped a face at the requested angular deflection; a larger angle was used",
+    "The linear deflection is unchanged, so the proximity and interference measurements keep "
+    "their stated resolution; the faces are listed in the message.",
+)
+_register(
+    "KERNEL.EDGE_FIT_FALLBACK",
+    "an edge curve could not be interpolated at full resolution; a coarser fit was used",
+    "The deviation of the fallback curve from the face samples is in the edge tolerance, so "
+    "the strict predicate S6 judges it like any other edge.",
+)
 
 # -- PIPELINE, CANCELLED, INTERNAL ---------------------------------------------------------
 _register(

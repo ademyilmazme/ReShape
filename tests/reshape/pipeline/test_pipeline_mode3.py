@@ -188,6 +188,7 @@ def test_kernel_failure_during_import_is_classified(part_step, part_bent):
     assert _codes(r, Severity.FATAL) == ["INPUT.STEP_READ_FAILED"]
 
 
+@pytest.mark.slow
 def test_tolerance_floor_warnings(part_step, part_bent):
     below = _run(part_step, part_bent.csv_path, tolerance=ToleranceSpec(absolute_mm=1e-9))
     assert "TOLERANCE.BELOW_FLOOR" in _codes(below, Severity.WARNING)
@@ -219,6 +220,7 @@ def test_cancelled_before_start_and_between_stages(part_step, part_bent):
     assert "PIPELINE.STAGE_NOT_AVAILABLE" not in _codes(mid)
 
 
+@pytest.mark.slow
 def test_progress_is_monotone_and_ends_at_one(part_step, part_bent):
     seen = []
 
@@ -249,40 +251,87 @@ def test_context_and_job_options_must_agree(part_step, part_bent):
         run_mode3(job, ctx)
 
 
+@pytest.mark.slow
 def test_no_output_dir_writes_nothing(part_step, part_bent, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     r = _run(part_step, part_bent.csv_path)
     assert r.outputs == {} and not list(tmp_path.iterdir()) and r.report.status == "success"
 
 
-def test_two_runs_make_identical_decisions(part_step, part_bent):
-    a = _run(part_step, part_bent.csv_path)
-    b = _run(part_step, part_bent.csv_path)
+def _entity_ids(result):
+    """Entity ids of the result B-Rep (``outputs`` is empty without a job directory, so the ids
+    of the report's face plans and the reference counts stand in when there is no output)."""
+    sec = result.report.sections
+    plans = [p["face"] for p in sec.get("morph", {}).get("face_plans", [])]
+    return plans, sec["reference"]["counts"]
+
+
+def _assert_deterministic(a, b, *, morph):
+    """Criterion 4.12: decisions, ids, plans and issue codes exactly; numbers to 1e-9 relative."""
+    assert a.status is b.status
     assert [(i.code, i.severity, i.message) for i in a.issues] == [
         (i.code, i.severity, i.message) for i in b.issues
     ]
+    assert _entity_ids(a) == _entity_ids(b)
     da, db = a.report.to_dict(), b.report.to_dict()
     assert da["verdicts"] == db["verdicts"] and da["status"] == db["status"]
-    for key in ("affine_test", "nodal_field"):  # no timings or file hashes inside
+    assert da["configuration"] == db["configuration"]
+    for key in ("affine_test", "nodal_field", "reference"):  # no timings or file hashes inside
         assert da["sections"][key] == db["sections"][key]
-    _close(da["sections"]["deviation"], db["sections"]["deviation"])  # last-digit noise only
-    _close(da["sections"]["morph"]["transfer"], db["sections"]["morph"]["transfer"])  # BLAS noise
+    _close(da["sections"]["deviation"], db["sections"]["deviation"], abs_tol=RESIDUAL_ABS)
+    if morph:
+        ma, mb = da["sections"]["morph"], db["sections"]["morph"]
+        assert ma["face_plans"] == mb["face_plans"]  # kinds, reasons, history, evidence: exact
+        assert ma["analytic_faces"] == mb["analytic_faces"]
+        assert ma["analytic_revert_rounds"] == mb["analytic_revert_rounds"]
+        assert ma["surface_types_result"] == mb["surface_types_result"]
+        _close(ma["transfer"], mb["transfer"], abs_tol=RESIDUAL_ABS)  # BLAS noise
+        _close(ma["analytic_slip"], mb["analytic_slip"], abs_tol=RESIDUAL_ABS)
     s4 = [next(c for c in d["sections"]["strict_validation"]["criteria"] if c["id"] == "S4")
           for d in (da, db)]  # fmt: skip
     m0, m1 = (x["details"]["independent"]["margin_mm"] for x in s4)
     assert m0 == pytest.approx(m1, rel=1e-9)
+    s6 = [next(c for c in d["sections"]["strict_validation"]["criteria"] if c["id"] == "S6")
+          for d in (da, db)]  # fmt: skip
+    _close(s6[0]["details"], s6[1]["details"])
 
 
-def _close(x, y):
+@pytest.mark.slow
+def test_two_runs_make_identical_decisions_non_affine_with_kept_analytic_faces(
+    part_step, part_bent
+):
+    a = _run(part_step, part_bent.csv_path)
+    b = _run(part_step, part_bent.csv_path)
+    assert a.report.sections["morph"]["analytic_faces"]["kept"] >= 1
+    _assert_deterministic(a, b, morph=True)
+
+
+@pytest.mark.slow
+def test_two_runs_make_identical_decisions_affine(part_step, part_nodes):
+    a = _run(part_step, part_nodes.csv_path)
+    b = _run(part_step, part_nodes.csv_path)
+    assert a.report.sections["affine_test"]["is_affine"] and a.status is Status.SUCCESS
+    assert "morph" not in a.report.sections  # exact path: nothing converted
+    _assert_deterministic(a, b, morph=False)
+
+
+#: Residual-type numbers (misfits, slips) are differences of O(0.1 mm) values: the last-digit noise
+#: of the threaded BLAS (1e-14 relative) reaches them amplified by the conditioning of the solve
+#: (measured under load: 4e-11 mm on a 9e-5 mm misfit), so they are compared to 1e-9 mm absolute
+#: as well as 1e-9 relative; every other number to 1e-12 mm absolute.
+RESIDUAL_ABS = 1e-9
+
+
+def _close(x, y, path="root", abs_tol=1e-12):
     if isinstance(x, dict):
-        assert set(x) == set(y)
+        assert set(x) == set(y), path
         for k in x:
-            _close(x[k], y[k])
+            _close(x[k], y[k], f"{path}.{k}", abs_tol)
     elif isinstance(x, list) and isinstance(y, list):
-        assert len(x) == len(y)
-        for a, b in zip(x, y, strict=True):
-            _close(a, b)
+        assert len(x) == len(y), path
+        for i, (a, b) in enumerate(zip(x, y, strict=True)):
+            _close(a, b, f"{path}[{i}]", abs_tol)
     elif isinstance(x, float) and isinstance(y, float):
-        assert x == pytest.approx(y, rel=1e-9, abs=1e-12, nan_ok=True)
+        assert x == pytest.approx(y, rel=1e-9, abs=abs_tol, nan_ok=True), path
     else:
-        assert x == y
+        assert x == y, path

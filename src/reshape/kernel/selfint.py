@@ -142,7 +142,23 @@ class SIGeometry:
         return len(self.faces)
 
     def tessellate(self, lin: float, ang: float = 0.35) -> list[tuple[np.ndarray, np.ndarray]]:
-        """Per face ``(uv, tri)`` of a fresh tessellation (triangles flipped on REVERSED faces)."""
+        """Per face ``(uv, tri)`` of a fresh tessellation (triangles flipped on REVERSED faces).
+
+        If the mesher leaves a face without triangulation the angular deflection is raised
+        (0.5, then 1.0 rad; the linear deflection is not relaxed) and the value used is kept in
+        ``tessellation_angle_rad`` (reported in the S4 details by the caller).
+        """
+        self.tessellation_angle_rad = ang
+        for a in (ang, *(x for x in (0.5, 1.0) if x > ang)):
+            out = self._tessellate_once(lin, a)
+            if out is not None:
+                self.tessellation_angle_rad = a
+                return out
+        raise KernelError.create(
+            "KERNEL.TESSELLATION_FAILED", f"selfint: a face has no triangulation at {lin:.3g} mm"
+        )
+
+    def _tessellate_once(self, lin: float, ang: float):
         out = []
         with occ_guard("selfint_sampling"):
             from OCC.Core.BRepTools import breptools
@@ -152,9 +168,7 @@ class SIGeometry:
             for k, f in enumerate(self.faces):
                 tri = BRep_Tool.Triangulation(f, TopLoc_Location())
                 if tri is None or not tri.HasUVNodes():
-                    raise KernelError.create(
-                        "KERNEL.TESSELLATION_FAILED", f"selfint: face {k + 1} has no triangulation"
-                    )
+                    return None
                 uv = np.array([tri.UVNode(i).Coord() for i in range(1, tri.NbNodes() + 1)])
                 t = np.array([tri.Triangle(i).Get() for i in range(1, tri.NbTriangles() + 1)],
                              dtype=np.int64).reshape(-1, 3) - 1  # fmt: skip

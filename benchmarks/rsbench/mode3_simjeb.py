@@ -54,6 +54,7 @@ class SJCase:
     load_case: str
     split: str
     group: str = "simjeb"
+    preserve: bool = False  # VS5: --preserve-parametrisation
 
     @property
     def stage(self) -> str:
@@ -68,6 +69,24 @@ def build_simjeb_cases() -> list[SJCase]:
             raise ValueError(f"simjeb {model} is in the {sp} split: val models only")
         cases += [SJCase(f"simjeb_{model}__{lc}", model, lc, sp) for lc in lcs]
     return cases
+
+
+def build_simjeb_test_cases(load_case: str = "ver") -> tuple[list[SJCase], list[dict[str, str]]]:
+    """VS5: the SimJEB models of the test split whose STEP is valid in OpenCascade, one load case
+    each; the excluded models are returned with the reason."""
+    import json
+
+    items = json.loads((ROOT / "benchmarks" / "manifests" / "subset_simjeb.json")
+                       .read_text(encoding="utf-8"))["items"]  # fmt: skip
+    cases, excluded = [], []
+    for it in items:
+        if it["split"] != "test":
+            continue
+        if not step_is_valid(it["id"]):
+            excluded.append({"model": it["id"], "reason": "STEP invalid (OpenCascade BRepCheck)"})
+            continue
+        cases.append(SJCase(f"simjeb_{it['id']}__{load_case}", it["id"], load_case, "test"))
+    return cases, excluded
 
 
 def step_is_valid(model: str) -> bool:
@@ -150,6 +169,7 @@ def run_case(c: SJCase, root: Path, tier: str = "engineering", timeout_s: float 
             p = _cli(["morph", "--reference", str(work / "reference.step"), "--nodes",
                       str(work / "nodes.csv"), "--tier", tier, "--semantics", "forward",
                       "--direction", "unspecified", "--out", str(work / "job"), "--worker",
+                      *(["--preserve-parametrisation"] if c.preserve else []),
                       "--timeout-s", str(timeout_s), "--memory-budget-mb", str(MEMORY_BUDGET_MB)],
                      timeout_s + 120.0)  # fmt: skip
             row["cli_exit_code"] = p.returncode
@@ -161,6 +181,16 @@ def run_case(c: SJCase, root: Path, tier: str = "engineering", timeout_s: float 
         sec = rep["sections"]
         row["run_status"] = rep["status"]
         row["verdicts"] = rep["verdicts"]
+        row["all_issue_codes"] = sorted({i["code"] for i in rep["issues"]})
+        row["tolerance"] = {k: rep["tolerance"].get(k) for k in ("target_mm", "floor_mm")}
+        s6 = next(
+            (x for x in sec.get("strict_validation", {}).get("criteria", []) if x["id"] == "S6"),
+            None,
+        )
+        if s6:
+            row["s6"] = {k: s6["details"].get(k) for k in
+                         ("excess_max_mm", "edge_max_mm", "limit_mm",
+                          "reference_max_mm")}  # fmt: skip
         row["issue_codes"] = sorted({i["code"] for i in rep["issues"]
                                      if i["severity"] in ("error", "fatal")})  # fmt: skip
         row["resource_exceeded"] = [

@@ -95,6 +95,7 @@ class VS2Case:
     field: str
     amplitude_mm: float
     group: str  # "stage6" (B-spline families), "stage7" (primitives), "diag"
+    preserve: bool = False  # VS5: --preserve-parametrisation (every face a B-spline)
 
     @property
     def stage(self) -> str:
@@ -380,7 +381,8 @@ def run_case(c: VS2Case, root: Path, tier: str = "engineering", cli_timeout: flo
     try:
         info = prepare(c, work)
         row["n_nodes"] = info["n_nodes"]
-        cli = run_cli(work, tier, cli_timeout)
+        cli = run_cli(work, tier, cli_timeout,
+                      ("--preserve-parametrisation",) if c.preserve else ())  # fmt: skip
         row.update({"cli_exit_code": cli["exit_code"], "cli_wall_s": cli["wall_s"]})
         if cli["timeout"]:
             row["status"] = "timeout"
@@ -389,8 +391,12 @@ def run_case(c: VS2Case, root: Path, tier: str = "engineering", cli_timeout: flo
         sec = rep["sections"]
         row["run_status"] = rep["status"]
         row["verdicts"] = rep["verdicts"]
+        row["issue_codes"] = sorted({i["code"] for i in rep["issues"]})
+        row["error_codes"] = sorted({i["code"] for i in rep["issues"]
+                                     if i["severity"] in ("error", "fatal")})  # fmt: skip
         row["peak_working_set_mb"] = rep["peak_working_set_bytes"] / 2**20
         row["stage_seconds"] = {s["name"]: s["seconds"] for s in rep["stages"]}
+        row["tolerance"] = {k: rep["tolerance"].get(k) for k in ("target_mm", "floor_mm")}
         strict = sec.get("strict_validation", {}).get("criteria", [])
         s4 = next((x for x in strict if x["id"] == "S4"), None)
         if s4:
@@ -399,7 +405,14 @@ def run_case(c: VS2Case, root: Path, tier: str = "engineering", cli_timeout: flo
                          "seconds": ind.get("seconds"), "level": ind.get("level"),
                          "reasons": ind.get("reasons"), "witnesses": ind.get("witnesses"),
                          "kernel": s4["details"].get("kernel", {}).get("state")}  # fmt: skip
+        s6 = next((x for x in strict if x["id"] == "S6"), None)
+        if s6:
+            row["s6"] = {k: s6["details"].get(k) for k in
+                         ("excess_max_mm", "edge_max_mm", "vertex_max_mm", "face_max_mm",
+                          "limit_mm", "reference_max_mm")}  # fmt: skip
         dev = sec.get("deviation", {})
+        row["tier_verdicts"] = dev.get("tier_verdicts")
+        row["combined_max_error_mm"] = (dev.get("combined_max_error") or {}).get("upper_mm")
         row["product_misfit_train_mm"] = (dev.get("nodal_misfit_training") or {}).get("upper_mm")
         row["product_misfit_heldout_mm"] = (dev.get("nodal_misfit_heldout") or {}).get("upper_mm")
         cons = dev.get("consistency", {})

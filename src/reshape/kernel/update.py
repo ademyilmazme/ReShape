@@ -84,15 +84,26 @@ def _interp(T: np.ndarray, Q: np.ndarray, step: int):
     for k, j in enumerate(idx):
         pts.SetValue(k + 1, gp_Pnt(*map(float, Q[j])))
         prm.SetValue(k + 1, float(T[j]))
-    it = GeomAPI_Interpolate(pts, prm, False, 1e-9)
-    it.Perform()
+    try:  # the constructor itself raises Standard_ConstructionError for coincident points
+        it = GeomAPI_Interpolate(pts, prm, False, 1e-9)
+        it.Perform()
+    except RuntimeError as exc:
+        raise _fail(f"edge interpolation through {len(idx)} samples: {exc}") from exc
     check_done(it, "edge_interpolation")
     return it.Curve()
 
 
 def fit_edge_curve(T: np.ndarray, Q: np.ndarray, tol_fit: float):
     """B-spline curve through ``Q`` at parameters ``T`` (subset 4, 2, 1 until within
-    ``tol_fit`` at every sample). Returns ``(curve, max deviation at the samples)``."""
+    ``tol_fit`` at every sample). Returns ``(curve, max deviation at the samples, note)``.
+
+    ``note`` is empty unless the full-resolution fits all failed (VS5: SimJEB 183, edge ``E982``,
+    0.028 mm long: ``GeomAPI_Interpolate`` raises when two consecutive interpolation points
+    are closer than its tolerance, which the tapering of the ends onto the vertices can cause on
+    a very short edge). The fallback is a fit through fewer samples (every 8th, 16th, ... up to
+    the two end points); its deviation from the samples is returned and is part of the
+    measured edge tolerance (``CheckSameParameter`` against the faces), so S6 judges it like
+    any other edge."""
     best = None
     for step in (4, 2, 1):
         try:
@@ -104,9 +115,17 @@ def fit_edge_curve(T: np.ndarray, Q: np.ndarray, tol_fit: float):
         best = (c, dev)
         if dev <= tol_fit:
             break
-    if best is None:
-        raise _fail("no interpolating edge curve could be built")
-    return best
+    if best is not None:
+        return best[0], best[1], ""
+    for step in (8, 16, 32, 64, 128, len(T) - 1):
+        try:
+            c = _interp(T, Q, step)
+        except KernelError:
+            continue
+        dev = float(max(np.linalg.norm(np.array(c.Value(float(t)).Coord()) - q)
+                        for t, q in zip(T, Q, strict=True)))  # fmt: skip
+        return c, dev, f"interpolation through every {step}th of {len(T)} samples"
+    raise _fail("no interpolating edge curve could be built")
 
 
 class _Entry:
@@ -231,6 +250,7 @@ def update_geometry(
                 n_snapped_v += 1
     curves: dict[int, Any] = {}
     fit_dev: dict[int, float] = {}
+    fit_fallback: dict[str, dict[str, Any]] = {}
     n_snapped_e = 0
     for e, _ef, deg, _a, _b, v0, v1, T, entries in records:
         if deg:
@@ -251,7 +271,9 @@ def update_geometry(
         w2 = w[::-1].copy()
         Q = Q + w[:, None] * (V[v0] - Q[0]) + w2[:, None] * (V[v1] - Q[-1])
         with occ_guard("edge_curve", entities=(idx.edges[e],)):
-            curves[e], fit_dev[e] = fit_edge_curve(T, Q, fit_tol_mm)
+            curves[e], fit_dev[e], note = fit_edge_curve(T, Q, fit_tol_mm)
+            if note:
+                fit_fallback[idx.edges[e]] = {"note": note, "deviation_at_samples_mm": fit_dev[e]}
     # pcurves of kept analytic faces from the final 3D edge curves
     new_pcs: dict[tuple[int, int], list] = {}
     corners: dict[int, list] = {}
@@ -307,6 +329,7 @@ def update_geometry(
                   "(Phase 3 probe); tolerances measured, never raised to pass a check",
         "edge_curve_fit_tol_mm": fit_tol_mm,
         "edge_curve_fit_dev_max_mm": max(fit_dev.values(), default=0.0),
+        "edge_fit_fallbacks": fit_fallback,
         "edge_tolerance_max_mm": max(edge_tol.values(), default=MIN_TOL),
         "vertex_tolerance_max_mm": float(v_tol.max()) if len(v_tol) else MIN_TOL,
         "face_tolerance_mm": MIN_TOL,

@@ -47,6 +47,7 @@ def stop_at_convert(monkeypatch):
     monkeypatch.setattr(cli, "morph_cad", wrapped)
 
 
+@pytest.mark.slow
 def test_morph_command_exits_0_on_success_and_writes_reports(
     part_step, part_bent, tmp_path, capsys
 ):

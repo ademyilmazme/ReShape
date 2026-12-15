@@ -52,7 +52,9 @@ def _run(case, out, tolerance="engineering"):
 
 
 @pytest.mark.parametrize("motion", MOTIONS)
-@pytest.mark.parametrize("prim", PRIMS)
+@pytest.mark.parametrize(
+    "prim", [pytest.param(p, marks=pytest.mark.slow) if p == "cylinder" else p for p in PRIMS]
+)  # the cylinder cases take about 4 s each
 def test_known_answer_affine_morph(prim, motion, affine_case, tmp_path):
     case = affine_case(prim, motion)
     ref = ShapeHandle.from_shape(case["shape"], "t")
@@ -81,6 +83,7 @@ def test_known_answer_affine_morph(prim, motion, affine_case, tmp_path):
     assert model == ("rigid" if motion == "rigid" else "similarity")
 
 
+@pytest.mark.slow
 def test_outputs_report_and_no_claim_between_nodes(affine_case, tmp_path):
     case = affine_case("cylinder", "expansion")
     r = _run(case, tmp_path / "job")
@@ -172,11 +175,20 @@ def test_cli_end_to_end_on_a_rigid_case(affine_case, tmp_path, capsys):
     assert (tmp_path / "out" / "outputs" / "result.step").is_file()
 
 
-def test_target_below_the_kernel_tolerance_fails_s6_instead_of_relaxing_it(affine_case, tmp_path):
+def test_target_below_the_floor_is_not_resolvable_and_s6_judges_only_the_increase(
+    affine_case, tmp_path
+):
+    """VS5 deviation: S6 compares with the reference's own entity tolerances, so a target below
+    the floor (here the kernel tolerance 1e-7 mm) is NOT_RESOLVABLE, not a S6 failure; nothing
+    is relaxed (the target stays 1e-9 mm, the S6 limit 0.25e-9 mm applies to the increase)."""
     r = _run(
         affine_case("box", "rigid"), tmp_path / "job", tolerance=ToleranceSpec(absolute_mm=1e-9)
     )
-    assert r.status is Status.FAILED and r.report.verdicts["S6"] == "fail"
-    assert "VALIDATION.ENTITY_TOLERANCE_EXCEEDED" in [i.code for i in r.issues]
-    assert (tmp_path / "job" / "outputs" / "partial_result.brep").is_file()
-    assert not (tmp_path / "job" / "outputs" / "result.step").exists()
+    assert r.status is Status.NOT_RESOLVABLE, [(i.code, i.message) for i in r.issues]
+    assert r.report.verdicts["S6"] == "pass" and r.report.verdicts["accuracy_target"] == (
+        "not_resolvable"
+    )
+    s6 = r.report.sections["strict_validation"]["criteria"][5]["details"]
+    assert s6["excess_max_mm"] <= s6["limit_mm"] == pytest.approx(0.25e-9)
+    assert "TOLERANCE.BELOW_FLOOR" in [i.code for i in r.issues]
+    assert (tmp_path / "job" / "outputs" / "result.step").is_file()

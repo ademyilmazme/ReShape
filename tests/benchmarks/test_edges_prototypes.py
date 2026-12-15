@@ -151,6 +151,7 @@ def test_oracle_segmentation_recovers_faces_and_types(fillet_part):
     assert rep.merged_faces == 0
 
 
+@pytest.mark.slow
 def test_region_growing_splits_a_tangent_merged_group(fillet_part):
     part, mesh, table, gt = fillet_part
     cut = gt["cls"] == 1  # tangent edges not cut: plane + fillet cylinder share a group

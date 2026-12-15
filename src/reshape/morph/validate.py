@@ -311,6 +311,18 @@ def _check_geometry(
     diag = box.diagonal
     deflection = th.cad_deflection_rel * diag
     mesh = tessellate(reference, deflection, 0.2)
+    if mesh.angular_deflection_rad != mesh.requested_angular_rad:
+        rb.note(
+            "KERNEL.TESSELLATION_FALLBACK",
+            Severity.WARNING,
+            f"the mesher left face(s) {[f + 1 for f in mesh.fallback_faces][:10] or 'unknown'} "
+            f"without triangulation at the angular deflection "
+            f"{mesh.requested_angular_rad:g} rad; the nodal proximity check used "
+            f"{mesh.angular_deflection_rad:g} rad with the same linear deflection "
+            f"{deflection:.3g} mm",
+            measured=mesh.angular_deflection_rad,
+            limit=mesh.requested_angular_rad,
+        )
     index = TriangleIndex(mesh.vertices, mesh.triangles, th.proximity_method)
     X = field.X
     if len(X) > th.max_check_nodes:

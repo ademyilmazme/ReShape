@@ -5,11 +5,15 @@ reconstruction and deformed-geometry reconstruction, with planned Siemens NX and
 CATIA integrations. The geometry kernel is OpenCascade, used through
 `pythonocc-core`.
 
-**Status: Phase 3 (software architecture).** Phases 0 (environment), 1 and 1B
-(literature review, scientific audit) and 2 (datasets, benchmark framework,
-experiments) are complete. Phase 3 designs the production architecture
-([docs/architecture](docs/architecture/00_index.md)); there is no production
-reconstruction code and no application GUI yet. See [Roadmap](#roadmap).
+**Status: Phase 4: Mode 3 vertical slice implemented (restricted scope), awaiting review.** Phases 0
+(environment), 1 and 1B (literature review, scientific audit), 2 (datasets, benchmark framework,
+experiments) and 3 (software architecture, [docs/architecture](docs/architecture/00_index.md))
+are complete. Phase 4 delivers the production package `src/reshape/` and the Mode 3 (CAD
+morphing) vertical slice: a reference STEP plus an externally computed nodal displacement field
+give a morphed B-Rep with the reference topology and entity ids, a strict validation report and
+STEP/BREP outputs. Scope, limits and open gaps: [docs/api/mode3.md](docs/api/mode3.md) and the
+[implementation log](docs/architecture/18_phase4_implementation_log.md). Modes 1 and 2 and the GUI
+are not implemented yet. See [Roadmap](#roadmap).
 
 ## Technology stack
 
@@ -147,6 +151,71 @@ files only to pytest's temporary directories.
 window for about a second. Use `python -m pytest -m "not gui"` to skip it
 (on a headless machine, for example).
 
+Fast and full test runs (the suite is organised by markers; `slow` marks tests above about 5 s):
+
+```powershell
+python -m pytest -m "not gui and not slow"   # fast suite, about 90 s
+python -m pytest -m "not gui"                # full suite, everything but the desktop test
+python -m pytest                             # everything, including the gui test
+```
+
+`test_native_viewer_in_pyside6_widget` (marker `gui`) needs an interactive desktop session with
+OpenGL; it passed in the development environment and is deselected only on headless machines.
+
+## Quick start (Mode 3)
+
+Mode 3 morphs a reference CAD (STEP) with a nodal displacement file (`Node ID, X, Y, Z, UX, UY,
+UZ`, millimetres). ReShape runs no FEM; the field is an input. The example data under `data/` is
+Git-ignored, so generate it first (a 40 x 30 x 20 mm box with an R5 hole and two analytic fields;
+about 20 s):
+
+```powershell
+conda activate .\.venv
+python benchmarks/scripts/make_mode3_example.py
+```
+
+This writes `data/examples/mode3/reference.step`, `nodes_expansion.csv` (affine: the exact
+transform path) and `nodes_bending.csv` (non-affine: the B-spline morph). The lower-level
+generators of the benchmark framework are `python -m rsbench.deform.examples` (with `benchmarks`
+on `sys.path`), which writes more worked cases to `data/benchmarks/deform_examples/`.
+
+Check the nodal file against the CAD, then morph:
+
+```powershell
+python scripts/reshape.py check-nodes --reference data/examples/mode3/reference.step --nodes data/examples/mode3/nodes_bending.csv
+python scripts/reshape.py morph --reference data/examples/mode3/reference.step --nodes data/examples/mode3/nodes_bending.csv --tier engineering --semantics forward --direction cold_to_hot --out data/examples/mode3/job_bending
+python scripts/reshape.py morph --reference data/examples/mode3/reference.step --nodes data/examples/mode3/nodes_expansion.csv --tier engineering --semantics forward --direction cold_to_hot --out data/examples/mode3/job_expansion
+```
+
+Add `--worker --timeout-s 600 --memory-budget-mb 8000` to run in a cancellable worker process with
+budgets, `--preserve-parametrisation` to force B-spline faces. Each job directory holds
+`report.json`, `report.md` and `outputs/result.step` / `result.brep`. From Python:
+
+```python
+from reshape.api import morph_cad, check_nodal_file
+
+result = morph_cad(
+    "reference.step",
+    "nodes.csv",
+    tolerance="engineering",
+    semantics="forward",
+    direction="cold_to_hot",
+    output_dir="job",
+)
+print(result.status, [i.code for i in result.issues])
+```
+
+| exit code | `morph` | `check-nodes` |
+|---|---|---|
+| 0 | `success`: S1-S6, STEP round trip and accuracy at the target pass | file passed all checks |
+| 1 | `failed` (partial outputs carry a `partial_` prefix) | a check failed |
+| 2 | usage error | usage error |
+| 3 | `not_resolvable` (target below the achievability floor) or `inconclusive` (S4 undecided); results are kept, never reported as success | - |
+| 130 | cancelled | - |
+
+Reference: [docs/api/mode3.md](docs/api/mode3.md) (API, job directory, report schema, issue
+codes, nodal file contract, what is supported and what is not).
+
 ## VS Code
 
 `.vscode/settings.json` points the Python extension at
@@ -163,7 +232,9 @@ environment.yml       portable Conda spec
 conda-win-64.lock     exact win-64 package list
 pyproject.toml        pytest and Ruff configuration (no packaging yet)
 docs/research/        literature review, methodology, benchmark specification, experiments (Phases 1-2)
-docs/architecture/    production architecture, ADRs, risks, roadmap (Phase 3)
+docs/architecture/    production architecture, ADRs, risks, roadmap (Phase 3), Phase 4 log (18)
+docs/api/             API reference (Mode 3)
+src/reshape/          production package (Phase 4: Mode 3 vertical slice)
 benchmarks/rsbench/   benchmark framework: tolerances, ground truth, metrics, datasets (Phase 2)
 research/prototypes/  isolated research prototypes and feasibility probes (Phases 2-3)
 tests/                environment smoke tests and benchmark/prototype tests
@@ -173,7 +244,7 @@ data/                 generated benchmark data and experiment outputs (local onl
 ```
 
 `references/` and `data/` stay local and are never committed. The production
-package will live in `src/reshape/` ([architecture](docs/architecture/02_package_structure.md)).
+package is `src/reshape/` ([architecture](docs/architecture/02_package_structure.md)).
 
 ## Roadmap
 
@@ -189,8 +260,8 @@ thermal or structural analysis. Every phase is gated by review and approval.
 | 0 | environment | done |
 | 1, 1B | literature review, scientific audit, modes | done |
 | 2 | datasets, benchmark framework, experiments E1-E10 | done |
-| 3 | software architecture and implementation plan | in review |
-| 4 | foundation packages + Mode 3 vertical slice | planned |
+| 3 | software architecture and implementation plan | done |
+| 4 | foundation packages + Mode 3 vertical slice | Mode 3 slice implemented (restricted scope) |
 | 5 | Mode 3 completion, Mode 2 | planned |
 | 6 | Mode 1 As-Is (valid B-Rep, analytic recovery) | planned |
 | 7 | Mode 1 Design Intent (constraints, features) | planned |

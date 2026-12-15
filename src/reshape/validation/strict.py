@@ -23,6 +23,7 @@ from ..kernel import (
     analyzer_report,
     check_self_interference,
     closure_report,
+    entity_tolerances,
     solid_report,
     tolerance_report,
     topology_signature,
@@ -211,17 +212,46 @@ def _s5(h: ShapeHandle, ref: ShapeHandle, ordered: bool) -> CriterionResult:
                 f"{a.counts} vs {b.counts}")  # fmt: skip
 
 
-def _s6(h: ShapeHandle, tc: ToleranceContext) -> CriterionResult:
+def _s6(h: ShapeHandle, tc: ToleranceContext, ref: ShapeHandle | None = None) -> CriterionResult:
+    """Entity tolerances within the edge/vertex budget share.
+
+    With a reference (VS5 deviation, 18 VS5 #1): what the morph *adds* is judged. For every
+    entity id, ``max(result tolerance - reference tolerance, 0) <= 0.25 tau``; the reference's
+    own entity tolerances are inherited and cannot be removed by a morph. The absolute maxima
+    are reported as well. Without a reference the absolute maximum is compared (as in VS1).
+    """
     t = tolerance_report(h)
     limit = tc.edge_budget_mm
-    ok = t.max_mm <= limit
     worst = {"vertex": t.vertex_arg, "edge": t.edge_arg, "face": t.face_arg}
-    return _res("S6", "entity tolerances within the edge/vertex budget share", ok,
-                {"vertex_max_mm": t.vertex_max, "edge_max_mm": t.edge_max,
-                 "face_max_mm": t.face_max, "limit_mm": limit, "worst_entities": worst},
-                "VALIDATION.ENTITY_TOLERANCE_EXCEEDED",
-                f"max entity tolerance {t.max_mm:.3g} mm exceeds {limit:.3g} mm",
-                [e for e in worst.values() if e], t.max_mm, limit, unit="mm")  # fmt: skip
+    details: dict[str, Any] = {"vertex_max_mm": t.vertex_max, "edge_max_mm": t.edge_max,
+                               "face_max_mm": t.face_max, "limit_mm": limit,
+                               "worst_entities": worst}  # fmt: skip
+    if ref is None:
+        ok, measured, culprit = t.max_mm <= limit, t.max_mm, [e for e in worst.values() if e]
+        message = f"max entity tolerance {t.max_mm:.3g} mm exceeds {limit:.3g} mm"
+    else:
+        res_t = {k.split(":", 1)[1]: v for k, v in entity_tolerances(h).items()}
+        ref_t = {k.split(":", 1)[1]: v for k, v in entity_tolerances(ref).items()}
+        excess = {k: max(v - ref_t.get(k, 0.0), 0.0) for k, v in res_t.items()}
+        arg = max(excess, key=lambda k: excess[k], default="")
+        measured = excess[arg] if arg else 0.0
+        ok = measured <= limit
+        culprit = [f"{h.index.prefix}:{arg}"] if arg and not ok else []
+        details.update({
+            "criterion": "increase over the reference tolerance of the same entity",
+            "excess_max_mm": measured,
+            "excess_worst_entity": f"{h.index.prefix}:{arg}" if arg else "",
+            "reference_max_mm": max(ref_t.values(), default=0.0),
+            "reference_tolerance_of_worst_mm": ref_t.get(arg, 0.0) if arg else 0.0,
+            "result_tolerance_of_worst_mm": res_t.get(arg, 0.0) if arg else 0.0,
+        })  # fmt: skip
+        message = (
+            f"entity tolerance increase over the reference {measured:.3g} mm exceeds "
+            f"{limit:.3g} mm (absolute maximum {t.max_mm:.3g} mm)"
+        )
+    return _res("S6", "entity tolerances within the edge/vertex budget share", ok, details,
+                "VALIDATION.ENTITY_TOLERANCE_EXCEEDED", message, culprit, measured, limit,
+                unit="mm")  # fmt: skip
 
 
 def evaluate_strict(
@@ -259,7 +289,7 @@ def evaluate_strict(
         elif cid == "S6":
             if tolerance is None:
                 raise ValueError("S6 needs a ToleranceContext")
-            out.append(_s6(handle, tolerance))
+            out.append(_s6(handle, tolerance, reference))
         else:
             raise ValueError(f"unknown criterion {cid!r}")
     return StrictReport(tuple(out))

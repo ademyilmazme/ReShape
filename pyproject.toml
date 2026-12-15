@@ -8,6 +8,7 @@ pythonpath = ["src", "benchmarks", "research/prototypes"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 markers = [
     "gui: needs an interactive desktop session with OpenGL (native OCCT viewer in a PySide6 window)",
+    "slow: takes more than about 5 s; deselect with -m \"not gui and not slow\" for the fast suite",
 ]
 
 [tool.ruff]

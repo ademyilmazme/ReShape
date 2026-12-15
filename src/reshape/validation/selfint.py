@@ -370,6 +370,7 @@ def independent_check(
             break
     res["seconds"] = time.perf_counter() - t0
     res["params"] = p.to_dict()
+    res["tessellation_angle_rad"] = getattr(geo, "tessellation_angle_rad", None)
     res["rule"] = f"si_study frozen rule v3 (sicheck.py sha256 {SICHECK_SHA256[:12]}...)"
     return res
 

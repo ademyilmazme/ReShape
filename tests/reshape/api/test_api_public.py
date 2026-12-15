@@ -30,6 +30,7 @@ def _stop_at_convert():
     return {"cancel": token, "progress": Stop()}
 
 
+@pytest.mark.slow
 def test_morph_cad_end_to_end_on_a_bending_field(part_step, part_bent, tmp_path, capsys):
     handlers_before = list(logging.getLogger("reshape").handlers)
     result = api.morph_cad(

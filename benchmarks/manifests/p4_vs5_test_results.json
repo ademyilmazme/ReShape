@@ -1,0 +1,4343 @@
+{
+ "created_utc": "2026-12-15T12:46:28Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "split": "test",
+ "evaluated_once": true,
+ "timeouts_s": {
+  "synthetic": 300.0,
+  "simjeb": 600.0
+ },
+ "job_budget_min": 60,
+ "max_workers": 2,
+ "stages": {
+  "s1_rigid": "1 rigid",
+  "s2_scaling": "2 expansion / contraction",
+  "s3_primitives": "3 primitives, non-affine fields",
+  "s4_shafts_flanges": "4 shafts and flanges",
+  "s5_disks_cover_plates": "5 disks and cover plates",
+  "s6_bending_torsion_ovalisation": "6 bending / torsion / ovalisation on analytic parts",
+  "s7_bspline_families": "7 B-spline families",
+  "s8_brackets_blocks": "8 brackets and blocks with fillets / features",
+  "s9_simjeb": "9 SimJEB test split (valid STEP only), 1 load case"
+ },
+ "simjeb_excluded": [
+  {
+   "model": "123",
+   "reason": "STEP invalid (OpenCascade BRepCheck)"
+  }
+ ],
+ "n_skipped_by_budget": 0,
+ "skipped": [],
+ "rows_file": "data/benchmarks/experiments/phase4/mode3_vs5_test.jsonl",
+ "per_stage": {
+  "s1_rigid": {
+   "n_cases": 3,
+   "n_timeout": 0,
+   "n_error": 0,
+   "run_status": {
+    "success": 3
+   },
+   "criteria": {
+    "S1": {
+     "pass": 3
+    },
+    "S2": {
+     "pass": 3
+    },
+    "S3": {
+     "pass": 3
+    },
+    "S4": {
+     "pass": 3
+    },
+    "S5": {
+     "pass": 3
+    },
+    "S6": {
+     "pass": 3
+    },
+    "step_roundtrip": {
+     "pass": 3
+    },
+    "accuracy_target": {
+     "pass": 3
+    }
+   },
+   "accuracy_by_tier": {
+    "ultra": {
+     "pass": 3
+    },
+    "high": {
+     "pass": 3
+    },
+    "engineering": {
+     "pass": 3
+    },
+    "standard": {
+     "pass": 3
+    },
+    "coarse": {
+     "pass": 3
+    }
+   },
+   "analytic_faces_kept": 0,
+   "analytic_faces_reference": 0,
+   "runtime_s_median": 3.778475199942477,
+   "runtime_s_max": 3.9086483999853954,
+   "peak_working_set_mb_max": 164.26953125
+  },
+  "s2_scaling": {
+   "n_cases": 5,
+   "n_timeout": 0,
+   "n_error": 0,
+   "run_status": {
+    "success": 5
+   },
+   "criteria": {
+    "S1": {
+     "pass": 5
+    },
+    "S2": {
+     "pass": 5
+    },
+    "S3": {
+     "pass": 5
+    },
+    "S4": {
+     "pass": 5
+    },
+    "S5": {
+     "pass": 5
+    },
+    "S6": {
+     "pass": 5
+    },
+    "step_roundtrip": {
+     "pass": 5
+    },
+    "accuracy_target": {
+     "pass": 5
+    }
+   },
+   "accuracy_by_tier": {
+    "ultra": {
+     "pass": 5
+    },
+    "high": {
+     "pass": 5
+    },
+    "engineering": {
+     "pass": 5
+    },
+    "standard": {
+     "pass": 5
+    },
+    "coarse": {
+     "pass": 5
+    }
+   },
+   "analytic_faces_kept": 0,
+   "analytic_faces_reference": 0,
+   "runtime_s_median": 3.52798170002643,
+   "runtime_s_max": 3.6304836000781506,
+   "peak_working_set_mb_max": 164.328125
+  },
+  "s3_primitives": {
+   "n_cases": 7,
+   "n_timeout": 0,
+   "n_error": 0,
+   "run_status": {
+    "success": 7
+   },
+   "criteria": {
+    "S1": {
+     "pass": 7
+    },
+    "S2": {
+     "pass": 7
+    },
+    "S3": {
+     "pass": 7
+    },
+    "S4": {
+     "pass": 7
+    },
+    "S5": {
+     "pass": 7
+    },
+    "S6": {
+     "pass": 7
+    },
+    "step_roundtrip": {
+     "pass": 7
+    },
+    "accuracy_target": {
+     "pass": 7
+    }
+   },
+   "accuracy_by_tier": {
+    "ultra": {
+     "fail": 3,
+     "pass": 4
+    },
+    "high": {
+     "pass": 7
+    },
+    "engineering": {
+     "pass": 7
+    },
+    "standard": {
+     "pass": 7
+    },
+    "coarse": {
+     "pass": 7
+    }
+   },
+   "analytic_faces_kept": 16,
+   "analytic_faces_reference": 23,
+   "runtime_s_median": 8.649143300019205,
+   "runtime_s_max": 12.227040400030091,
+   "peak_working_set_mb_max": 330.96875
+  },
+  "s4_shafts_flanges": {
+   "n_cases": 4,
+   "n_timeout": 0,
+   "n_error": 0,
+   "run_status": {
+    "success": 4
+   },
+   "criteria": {
+    "S1": {
+     "pass": 4
+    },
+    "S2": {
+     "pass": 4
+    },
+    "S3": {
+     "pass": 4
+    },
+    "S4": {
+     "pass": 4
+    },
+    "S5": {
+     "pass": 4
+    },
+    "S6": {
+     "pass": 4
+    },
+    "step_roundtrip": {
+     "pass": 4
+    },
+    "accuracy_target": {
+     "pass": 4
+    }
+   },
+   "accuracy_by_tier": {
+    "ultra": {
+     "fail": 2,
+     "pass": 2
+    },
+    "high": {
+     "pass": 4
+    },
+    "engineering": {
+     "pass": 4
+    },
+    "standard": {
+     "pass": 4
+    },
+    "coarse": {
+     "pass": 4
+    }
+   },
+   "analytic_faces_kept": 38,
+   "analytic_faces_reference": 45,
+   "runtime_s_median": 13.528713300009258,
+   "runtime_s_max": 19.19533220003359,
+   "peak_working_set_mb_max": 277.65625
+  },
+  "s5_disks_cover_plates": {
+   "n_cases": 4,
+   "n_timeout": 0,
+   "n_error": 0,
+   "run_status": {
+    "failed": 1,
+    "success": 3
+   },
+   "criteria": {
+    "S1": {
+     "pass": 4
+    },
+    "S2": {
+     "pass": 4
+    },
+    "S3": {
+     "pass": 4
+    },
+    "S4": {
+     "pass": 4
+    },
+    "S5": {
+     "pass": 4
+    },
+    "S6": {
+     "pass": 4
+    },
+    "step_roundtrip": {
+     "pass": 4
+    },
+    "accuracy_target": {
+     "fail": 1,
+     "pass": 3
+    }
+   },
+   "accuracy_by_tier": {
+    "ultra": {
+     "fail": 3,
+     "pass": 1
+    },
+    "high": {
+     "fail": 1,
+     "pass": 3
+    },
+    "engineering": {
+     "fail": 1,
+     "pass": 3
+    },
+    "standard": {
+     "pass": 4
+    },
+    "coarse": {
+     "pass": 4
+    }
+   },
+   "analytic_faces_kept": 46,
+   "analytic_faces_reference": 90,
+   "runtime_s_median": 25.91700585000217,
+   "runtime_s_max": 35.385003899922594,
+   "peak_working_set_mb_max": 348.12890625
+  },
+  "s6_bending_torsion_ovalisation": {
+   "n_cases": 3,
+   "n_timeout": 0,
+   "n_error": 0,
+   "run_status": {
+    "failed": 1,
+    "success": 2
+   },
+   "criteria": {
+    "S1": {
+     "pass": 3
+    },
+    "S2": {
+     "pass": 3
+    },
+    "S3": {
+     "pass": 3
+    },
+    "S4": {
+     "pass": 3
+    },
+    "S5": {
+     "pass": 3
+    },
+    "S6": {
+     "pass": 3
+    },
+    "step_roundtrip": {
+     "pass": 3
+    },
+    "accuracy_target": {
+     "fail": 1,
+     "pass": 2
+    }
+   },
+   "accuracy_by_tier": {
+    "ultra": {
+     "fail": 3
+    },
+    "high": {
+     "fail": 1,
+     "pass": 2
+    },
+    "engineering": {
+     "fail": 1,
+     "pass": 2
+    },
+    "standard": {
+     "pass": 3
+    },
+    "coarse": {
+     "pass": 3
+    }
+   },
+   "analytic_faces_kept": 34,
+   "analytic_faces_reference": 56,
+   "runtime_s_median": 14.09255669999402,
+   "runtime_s_max": 40.73829929996282,
+   "peak_working_set_mb_max": 294.4296875
+  },
+  "s7_bspline_families": {
+   "n_cases": 4,
+   "n_timeout": 0,
+   "n_error": 0,
+   "run_status": {
+    "success": 4
+   },
+   "criteria": {
+    "S1": {
+     "pass": 4
+    },
+    "S2": {
+     "pass": 4
+    },
+    "S3": {
+     "pass": 4
+    },
+    "S4": {
+     "pass": 4
+    },
+    "S5": {
+     "pass": 4
+    },
+    "S6": {
+     "pass": 4
+    },
+    "step_roundtrip": {
+     "pass": 4
+    },
+    "accuracy_target": {
+     "pass": 4
+    }
+   },
+   "accuracy_by_tier": {
+    "ultra": {
+     "fail": 4
+    },
+    "high": {
+     "fail": 1,
+     "pass": 3
+    },
+    "engineering": {
+     "pass": 4
+    },
+    "standard": {
+     "pass": 4
+    },
+    "coarse": {
+     "pass": 4
+    }
+   },
+   "analytic_faces_kept": 8,
+   "analytic_faces_reference": 16,
+   "runtime_s_median": 11.689984799944796,
+   "runtime_s_max": 26.566602600039914,
+   "peak_working_set_mb_max": 240.10546875
+  },
+  "s8_brackets_blocks": {
+   "n_cases": 5,
+   "n_timeout": 0,
+   "n_error": 0,
+   "run_status": {
+    "inconclusive": 1,
+    "success": 4
+   },
+   "criteria": {
+    "S1": {
+     "pass": 5
+    },
+    "S2": {
+     "pass": 5
+    },
+    "S3": {
+     "pass": 5
+    },
+    "S4": {
+     "inconclusive": 1,
+     "pass": 4
+    },
+    "S5": {
+     "pass": 5
+    },
+    "S6": {
+     "pass": 5
+    },
+    "step_roundtrip": {
+     "pass": 5
+    },
+    "accuracy_target": {
+     "pass": 5
+    }
+   },
+   "accuracy_by_tier": {
+    "ultra": {
+     "fail": 4,
+     "pass": 1
+    },
+    "high": {
+     "pass": 5
+    },
+    "engineering": {
+     "pass": 5
+    },
+    "standard": {
+     "pass": 5
+    },
+    "coarse": {
+     "pass": 5
+    }
+   },
+   "analytic_faces_kept": 38,
+   "analytic_faces_reference": 102,
+   "runtime_s_median": 15.599596199928783,
+   "runtime_s_max": 51.155845499946736,
+   "peak_working_set_mb_max": 515.609375
+  },
+  "s9_simjeb": {
+   "n_cases": 4,
+   "n_timeout": 0,
+   "n_error": 0,
+   "run_status": {
+    "failed": 3,
+    "inconclusive": 1
+   },
+   "criteria": {
+    "S1": {
+     "fail": 1,
+     "pass": 3
+    },
+    "S2": {
+     "pass": 4
+    },
+    "S3": {
+     "pass": 4
+    },
+    "S4": {
+     "inconclusive": 3,
+     "pass": 1
+    },
+    "S5": {
+     "pass": 4
+    },
+    "S6": {
+     "fail": 2,
+     "pass": 2
+    },
+    "step_roundtrip": {
+     "None": 0,
+     "inconclusive": 1
+    },
+    "accuracy_target": {
+     "None": 0,
+     "pass": 1
+    }
+   },
+   "accuracy_by_tier": {
+    "ultra": {
+     "None": 0,
+     "not_resolvable": 1
+    },
+    "high": {
+     "None": 0,
+     "not_resolvable": 1
+    },
+    "engineering": {
+     "None": 0,
+     "not_resolvable": 1
+    },
+    "standard": {
+     "None": 0,
+     "pass": 1
+    },
+    "coarse": {
+     "None": 0,
+     "pass": 1
+    }
+   },
+   "analytic_faces_kept": 223,
+   "analytic_faces_reference": 746,
+   "runtime_s_median": 193.46093265002128,
+   "runtime_s_max": 529.2657763999887,
+   "peak_working_set_mb_max": 717.65625
+  }
+ },
+ "rows": [
+  {
+   "case_id": "prim_box_003_s2094612638__expansion",
+   "_stage": "s2_scaling",
+   "split": "test",
+   "family": "prim_box",
+   "field": null,
+   "motion": "expansion",
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": null,
+   "error_codes": null,
+   "tolerance": null,
+   "s6": null,
+   "cli_wall_s": 3.023616300080903,
+   "peak_working_set_mb": 160.31640625,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": null,
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": null,
+   "combined_max_error_mm": null,
+   "independent_distance": null,
+   "n_nodes": 400,
+   "evaluation": {
+    "types_kept": true,
+    "max_param_rel_err": 5.422992284336324e-16,
+    "n_faces": [
+     6,
+     6
+    ],
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "max_vertex_distance_mm": 8.862772530609286e-14,
+    "volume_rel_err_vs_gt": 4.440892098500626e-16,
+    "sampled_distance_brep": {
+     "lower_mm": 6.405986852087153e-14,
+     "a_to_b_max_mm": 6.405986852087153e-14,
+     "b_to_a_max_mm": 6.405986852087153e-14,
+     "rms_mm": 3.7070750710272566e-14,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 300
+    },
+    "sampled_distance_step": {
+     "lower_mm": 1.4210854715202004e-14,
+     "a_to_b_max_mm": 1.4210854715202004e-14,
+     "b_to_a_max_mm": 1.4210854715202004e-14,
+     "rms_mm": 8.533639684595953e-15,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 300
+    }
+   },
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  },
+  {
+   "case_id": "prim_box_003_s2094612638__rigid",
+   "_stage": "s1_rigid",
+   "split": "test",
+   "family": "prim_box",
+   "field": null,
+   "motion": "rigid",
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": null,
+   "error_codes": null,
+   "tolerance": null,
+   "s6": null,
+   "cli_wall_s": 3.9086483999853954,
+   "peak_working_set_mb": 160.41796875,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": null,
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": null,
+   "combined_max_error_mm": null,
+   "independent_distance": null,
+   "n_nodes": 400,
+   "evaluation": {
+    "types_kept": true,
+    "max_param_rel_err": 2.0577836990306688e-16,
+    "n_faces": [
+     6,
+     6
+    ],
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "max_vertex_distance_mm": 6.264344258558566e-14,
+    "volume_rel_err_vs_gt": 1.1102230246251565e-16,
+    "sampled_distance_brep": {
+     "lower_mm": 2.842517866562357e-14,
+     "a_to_b_max_mm": 2.842517866562357e-14,
+     "b_to_a_max_mm": 2.842517866562357e-14,
+     "rms_mm": 1.586856059028917e-14,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 300
+    },
+    "sampled_distance_step": {
+     "lower_mm": 1.4521747039627832e-12,
+     "a_to_b_max_mm": 1.4521747039627832e-12,
+     "b_to_a_max_mm": 1.4486372451978038e-12,
+     "rms_mm": 5.643122690467111e-13,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 300
+    }
+   },
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  },
+  {
+   "case_id": "prim_box_003_s2094612638__contraction",
+   "_stage": "s2_scaling",
+   "split": "test",
+   "family": "prim_box",
+   "field": null,
+   "motion": "contraction",
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": null,
+   "error_codes": null,
+   "tolerance": null,
+   "s6": null,
+   "cli_wall_s": 3.028389299986884,
+   "peak_working_set_mb": 160.2890625,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": null,
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": null,
+   "combined_max_error_mm": null,
+   "independent_distance": null,
+   "n_nodes": 400,
+   "evaluation": {
+    "types_kept": true,
+    "max_param_rel_err": 5.197664606100062e-16,
+    "n_faces": [
+     6,
+     6
+    ],
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "max_vertex_distance_mm": 1.4068028429806625e-13,
+    "volume_rel_err_vs_gt": 4.440892098500626e-16,
+    "sampled_distance_brep": {
+     "lower_mm": 5.684341886080802e-14,
+     "a_to_b_max_mm": 5.684341886080802e-14,
+     "b_to_a_max_mm": 5.684341886080802e-14,
+     "rms_mm": 3.9645948981975245e-14,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 300
+    },
+    "sampled_distance_step": {
+     "lower_mm": 2.0483614804334138e-14,
+     "a_to_b_max_mm": 2.0483614804334138e-14,
+     "b_to_a_max_mm": 2.0483614804334138e-14,
+     "rms_mm": 7.431950184308121e-15,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 300
+    }
+   },
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  },
+  {
+   "case_id": "prim_cyl_cone_002_s930367590__rigid",
+   "_stage": "s1_rigid",
+   "split": "test",
+   "family": "prim_cyl_cone",
+   "field": null,
+   "motion": "rigid",
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": null,
+   "error_codes": null,
+   "tolerance": null,
+   "s6": null,
+   "cli_wall_s": 3.778475199942477,
+   "peak_working_set_mb": 163.19140625,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": null,
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": null,
+   "combined_max_error_mm": null,
+   "independent_distance": null,
+   "n_nodes": 400,
+   "evaluation": {
+    "types_kept": true,
+    "max_param_rel_err": 7.029998727973879e-16,
+    "n_faces": [
+     3,
+     3
+    ],
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "max_vertex_distance_mm": 6.328582874241004e-14,
+    "volume_rel_err_vs_gt": 1.1102230246251565e-15,
+    "sampled_distance_brep": {
+     "lower_mm": 4.7006376115629826e-14,
+     "a_to_b_max_mm": 4.7006376115629826e-14,
+     "b_to_a_max_mm": 4.2707385800527305e-14,
+     "rms_mm": 3.7125152816289155e-14,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 150
+    },
+    "sampled_distance_step": {
+     "lower_mm": 5.204969934336489e-13,
+     "a_to_b_max_mm": 5.204969934336489e-13,
+     "b_to_a_max_mm": 5.203454121950377e-13,
+     "rms_mm": 2.837542071144276e-13,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 150
+    }
+   },
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  },
+  {
+   "case_id": "prim_cyl_cone_002_s930367590__expansion",
+   "_stage": "s2_scaling",
+   "split": "test",
+   "family": "prim_cyl_cone",
+   "field": null,
+   "motion": "expansion",
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": null,
+   "error_codes": null,
+   "tolerance": null,
+   "s6": null,
+   "cli_wall_s": 3.6304836000781506,
+   "peak_working_set_mb": 163.72265625,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": null,
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": null,
+   "combined_max_error_mm": null,
+   "independent_distance": null,
+   "n_nodes": 400,
+   "evaluation": {
+    "types_kept": true,
+    "max_param_rel_err": 9.834935218100823e-16,
+    "n_faces": [
+     3,
+     3
+    ],
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "max_vertex_distance_mm": 1.4090779926727738e-14,
+    "volume_rel_err_vs_gt": 4.440892098500626e-16,
+    "sampled_distance_brep": {
+     "lower_mm": 5.745766170276975e-14,
+     "a_to_b_max_mm": 5.745766170276975e-14,
+     "b_to_a_max_mm": 3.9251055373029605e-14,
+     "rms_mm": 1.9612701986315318e-14,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 150
+    },
+    "sampled_distance_step": {
+     "lower_mm": 4.35841377082557e-14,
+     "a_to_b_max_mm": 4.35841377082557e-14,
+     "b_to_a_max_mm": 3.908994210040608e-14,
+     "rms_mm": 1.440562364054362e-14,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 150
+    }
+   },
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  },
+  {
+   "case_id": "prim_cyl_cone_002_s930367590__contraction",
+   "_stage": "s2_scaling",
+   "split": "test",
+   "family": "prim_cyl_cone",
+   "field": null,
+   "motion": "contraction",
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": null,
+   "error_codes": null,
+   "tolerance": null,
+   "s6": null,
+   "cli_wall_s": 3.552925099967979,
+   "peak_working_set_mb": 162.9140625,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": null,
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": null,
+   "combined_max_error_mm": null,
+   "independent_distance": null,
+   "n_nodes": 400,
+   "evaluation": {
+    "types_kept": true,
+    "max_param_rel_err": 2.4473566529666895e-15,
+    "n_faces": [
+     3,
+     3
+    ],
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "max_vertex_distance_mm": 1.080812139689257e-14,
+    "volume_rel_err_vs_gt": 1.7763568394002505e-15,
+    "sampled_distance_brep": {
+     "lower_mm": 3.552713678800501e-14,
+     "a_to_b_max_mm": 3.552713678800501e-14,
+     "b_to_a_max_mm": 3.552713678800501e-14,
+     "rms_mm": 2.503817081356875e-14,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 150
+    },
+    "sampled_distance_step": {
+     "lower_mm": 3.770314776259753e-14,
+     "a_to_b_max_mm": 3.025026694190274e-14,
+     "b_to_a_max_mm": 3.770314776259753e-14,
+     "rms_mm": 1.3797278386897212e-14,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 150
+    }
+   },
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  },
+  {
+   "case_id": "prim_sph_torus_003_s359457133__rigid",
+   "_stage": "s1_rigid",
+   "split": "test",
+   "family": "prim_sph_torus",
+   "field": null,
+   "motion": "rigid",
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": null,
+   "error_codes": null,
+   "tolerance": null,
+   "s6": null,
+   "cli_wall_s": 3.5173305000644177,
+   "peak_working_set_mb": 164.26953125,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": null,
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": null,
+   "combined_max_error_mm": null,
+   "independent_distance": null,
+   "n_nodes": 400,
+   "evaluation": {
+    "types_kept": true,
+    "max_param_rel_err": 1.5679756915002496e-17,
+    "n_faces": [
+     1,
+     1
+    ],
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "max_vertex_distance_mm": 3.672338520999795e-14,
+    "volume_rel_err_vs_gt": 0.0,
+    "sampled_distance_brep": {
+     "lower_mm": 2.0112204133404122e-14,
+     "a_to_b_max_mm": 2.0112204133404122e-14,
+     "b_to_a_max_mm": 7.327471962526033e-15,
+     "rms_mm": 6.481173551746202e-15,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 50
+    },
+    "sampled_distance_step": {
+     "lower_mm": 8.926082647349967e-15,
+     "a_to_b_max_mm": 8.881784197001252e-15,
+     "b_to_a_max_mm": 8.926082647349967e-15,
+     "rms_mm": 5.726297463432077e-15,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 50
+    }
+   },
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  },
+  {
+   "case_id": "prim_sph_torus_003_s359457133__expansion",
+   "_stage": "s2_scaling",
+   "split": "test",
+   "family": "prim_sph_torus",
+   "field": null,
+   "motion": "expansion",
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": null,
+   "error_codes": null,
+   "tolerance": null,
+   "s6": null,
+   "cli_wall_s": 3.52798170002643,
+   "peak_working_set_mb": 164.328125,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": null,
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": null,
+   "combined_max_error_mm": null,
+   "independent_distance": null,
+   "n_nodes": 400,
+   "evaluation": {
+    "types_kept": true,
+    "max_param_rel_err": 5.217535266802318e-16,
+    "n_faces": [
+     1,
+     1
+    ],
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "max_vertex_distance_mm": 1.2002465214106903e-15,
+    "volume_rel_err_vs_gt": 1.3322676295501878e-15,
+    "sampled_distance_brep": {
+     "lower_mm": 1.9860273225978185e-14,
+     "a_to_b_max_mm": 1.9860273225978185e-14,
+     "b_to_a_max_mm": 1.464821375527116e-14,
+     "rms_mm": 1.1586033439262141e-14,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 50
+    },
+    "sampled_distance_step": {
+     "lower_mm": 1.5888218580782548e-14,
+     "a_to_b_max_mm": 1.5888218580782548e-14,
+     "b_to_a_max_mm": 6.4047456679787536e-15,
+     "rms_mm": 5.164019540993752e-15,
+     "upper_mm": null,
+     "basis": "estimated",
+     "n_samples": 50
+    }
+   },
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  },
+  {
+   "case_id": "prim_cyl_cone_002_s930367590__bending_0.1",
+   "_stage": "s3_primitives",
+   "split": "test",
+   "family": "prim_cyl_cone",
+   "field": "bending",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "NODAL.OFFSET_ABOVE_TOLERANCE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000508821834e-07
+   },
+   "s6": {
+    "excess_max_mm": 1.0226095175836816e-05,
+    "edge_max_mm": 1.0326095175836817e-05,
+    "vertex_max_mm": 1.1987537655535612e-06,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 9.664651499944739,
+   "peak_working_set_mb": 239.18359375,
+   "product_misfit_train_mm": 0.00044823928235250874,
+   "product_misfit_heldout_mm": 0.0005544527026195801,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 2,
+    "total_analytic_in_reference": 3,
+    "planned_before_update": 2
+   },
+   "edge_curve_dev_max_mm": 1.0113818799840016e-05,
+   "tier_verdicts": {
+    "ultra": "pass",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.0005544527026195801,
+   "independent_distance": null,
+   "n_nodes": 1389,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 2,
+     "reference_analytic": 3,
+     "total_faces": 3,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "bspline",
+      "plane",
+      "plane"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.00021395598719742628,
+   "correspondence_max_mm": 0.00033358750935051846
+  },
+  {
+   "case_id": "prim_cyl_cone_002_s930367590__torsion_0.1",
+   "_stage": "s3_primitives",
+   "split": "test",
+   "family": "prim_cyl_cone",
+   "field": "torsion",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "NODAL.OFFSET_ABOVE_TOLERANCE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000508821834e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.00014668410985143929,
+    "edge_max_mm": 0.0001467841098514393,
+    "vertex_max_mm": 1e-07,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 8.442235700087622,
+   "peak_working_set_mb": 174.546875,
+   "product_misfit_train_mm": 1.0658141036401503e-14,
+   "product_misfit_heldout_mm": 9.769962616701378e-15,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 3,
+    "total_analytic_in_reference": 3,
+    "planned_before_update": 3
+   },
+   "edge_curve_dev_max_mm": 0.00014389618612886204,
+   "tier_verdicts": {
+    "ultra": "pass",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.00013260698599566417,
+   "independent_distance": null,
+   "n_nodes": 1389,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 3,
+     "reference_analytic": 3,
+     "total_faces": 3,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "cone",
+      "plane",
+      "plane"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 1.1457157353758233e-13,
+   "correspondence_max_mm": 0.0
+  },
+  {
+   "case_id": "prim_box_003_s2094612638__bending_0.1",
+   "_stage": "s3_primitives",
+   "split": "test",
+   "family": "prim_box",
+   "field": "bending",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000953029958e-07
+   },
+   "s6": {
+    "excess_max_mm": 6.692714927625529e-07,
+    "edge_max_mm": 7.692714927625529e-07,
+    "vertex_max_mm": 7.692638964428802e-07,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 6.066442099981941,
+   "peak_working_set_mb": 237.203125,
+   "product_misfit_train_mm": 0.0010848669571529176,
+   "product_misfit_heldout_mm": 0.0013903786342530752,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 2,
+    "total_analytic_in_reference": 6,
+    "planned_before_update": 4
+   },
+   "edge_curve_dev_max_mm": 7.443838164338753e-07,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.0013903786342530752,
+   "independent_distance": null,
+   "n_nodes": 1208,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 2,
+     "reference_analytic": 6,
+     "total_faces": 6,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "bspline",
+      "bspline",
+      "plane",
+      "plane",
+      "bspline",
+      "bspline"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0015710193516994553,
+   "correspondence_max_mm": 0.001583909177059223
+  },
+  {
+   "case_id": "prim_cyl_cone_002_s930367590__ovalisation_0.1",
+   "_stage": "s3_primitives",
+   "split": "test",
+   "family": "prim_cyl_cone",
+   "field": "ovalisation",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "NODAL.OFFSET_ABOVE_TOLERANCE",
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000508821834e-07
+   },
+   "s6": {
+    "excess_max_mm": 2.1585370947715674e-05,
+    "edge_max_mm": 2.1685370947715673e-05,
+    "vertex_max_mm": 1e-07,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 10.915771800093353,
+   "peak_working_set_mb": 330.96875,
+   "product_misfit_train_mm": 0.0027426890701164456,
+   "product_misfit_heldout_mm": 0.0030159838393002025,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 2,
+    "total_analytic_in_reference": 3,
+    "planned_before_update": 2
+   },
+   "edge_curve_dev_max_mm": 2.125036367423105e-05,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.0030159838393002025,
+   "independent_distance": null,
+   "n_nodes": 1389,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 2,
+     "reference_analytic": 3,
+     "total_faces": 3,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "bspline",
+      "plane",
+      "plane"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0019434468713213097,
+   "correspondence_max_mm": 0.0026164322878722245
+  },
+  {
+   "case_id": "prim_box_003_s2094612638__local_bump_0.1",
+   "_stage": "s3_primitives",
+   "split": "test",
+   "family": "prim_box",
+   "field": "local_bump",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "NODAL.DISPLACEMENT_OUTLIERS"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000953029958e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0,
+    "edge_max_mm": 1e-07,
+    "vertex_max_mm": 1e-07,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 3.9133619000203907,
+   "peak_working_set_mb": 163.6171875,
+   "product_misfit_train_mm": 0.0,
+   "product_misfit_heldout_mm": 0.0,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 6,
+    "total_analytic_in_reference": 6,
+    "planned_before_update": 6
+   },
+   "edge_curve_dev_max_mm": 1.4492430022380407e-13,
+   "tier_verdicts": {
+    "ultra": "pass",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.0,
+   "independent_distance": null,
+   "n_nodes": 1208,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 6,
+     "reference_analytic": 6,
+     "total_faces": 6,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "plane",
+      "plane",
+      "plane",
+      "plane",
+      "plane"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0,
+   "correspondence_max_mm": 0.0
+  },
+  {
+   "case_id": "prim_sph_torus_003_s359457133__torsion_0.1",
+   "_stage": "s3_primitives",
+   "split": "test",
+   "family": "prim_sph_torus",
+   "field": "torsion",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "NODAL.OFFSET_ABOVE_TOLERANCE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000252006733e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0,
+    "edge_max_mm": 1e-07,
+    "vertex_max_mm": 1e-07,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 8.649143300019205,
+   "peak_working_set_mb": 165.74609375,
+   "product_misfit_train_mm": 7.105427357601002e-15,
+   "product_misfit_heldout_mm": 7.105427357601002e-15,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 1,
+    "total_analytic_in_reference": 1,
+    "planned_before_update": 1
+   },
+   "edge_curve_dev_max_mm": 8.55750405317201e-08,
+   "tier_verdicts": {
+    "ultra": "pass",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 1.6383220776192e-14,
+   "independent_distance": null,
+   "n_nodes": 1635,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 1,
+     "reference_analytic": 1,
+     "total_faces": 1,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "sphere"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 1.021405182655144e-14,
+   "correspondence_max_mm": 0.0
+  },
+  {
+   "case_id": "prim_sph_torus_003_s359457133__combined_0.1",
+   "_stage": "s3_primitives",
+   "split": "test",
+   "family": "prim_sph_torus",
+   "field": "combined",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "NODAL.OFFSET_ABOVE_TOLERANCE",
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000252006733e-07
+   },
+   "s6": {
+    "excess_max_mm": 3.075277245790947e-06,
+    "edge_max_mm": 3.175277245790947e-06,
+    "vertex_max_mm": 1e-07,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 12.227040400030091,
+   "peak_working_set_mb": 244.5859375,
+   "product_misfit_train_mm": 0.001133635214263989,
+   "product_misfit_heldout_mm": 0.0010304534094897904,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 0,
+    "total_analytic_in_reference": 1,
+    "planned_before_update": 0
+   },
+   "edge_curve_dev_max_mm": 3.103212986069556e-06,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.001133635214263989,
+   "independent_distance": null,
+   "n_nodes": 1635,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 0,
+     "reference_analytic": 1,
+     "total_faces": 1,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "bspline"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.00024426737906863173,
+   "correspondence_max_mm": 0.0026184248907645613
+  },
+  {
+   "case_id": "shaft_000_s807460389__rigid_0.1",
+   "_stage": "s4_shafts_flanges",
+   "split": "test",
+   "family": "shaft",
+   "field": "rigid",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000001227638509e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0,
+    "edge_max_mm": 1e-07,
+    "vertex_max_mm": 1e-07,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 5.197624300024472,
+   "peak_working_set_mb": 170.0703125,
+   "product_misfit_train_mm": 4.395361597054625e-14,
+   "product_misfit_heldout_mm": 4.3556979659482056e-14,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": null,
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": {
+    "ultra": "pass",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 1.0721501867661603e-12,
+   "independent_distance": null,
+   "n_nodes": 1788,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 15,
+     "reference_analytic": 15,
+     "total_faces": 15,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "cone",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "cone",
+      "plane"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 4.263256414560601e-14,
+   "correspondence_max_mm": 0.0
+  },
+  {
+   "case_id": "shaft_000_s807460389__torsion_0.1",
+   "_stage": "s4_shafts_flanges",
+   "split": "test",
+   "family": "shaft",
+   "field": "torsion",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000001227638509e-07
+   },
+   "s6": {
+    "excess_max_mm": 3.8481780822929364e-05,
+    "edge_max_mm": 3.858178082292937e-05,
+    "vertex_max_mm": 1e-07,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 9.809667200082913,
+   "peak_working_set_mb": 179.01171875,
+   "product_misfit_train_mm": 2.810703534927644e-13,
+   "product_misfit_heldout_mm": 2.788245906477364e-13,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 15,
+    "total_analytic_in_reference": 15,
+    "planned_before_update": 15
+   },
+   "edge_curve_dev_max_mm": 3.781547139502879e-05,
+   "tier_verdicts": {
+    "ultra": "pass",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 2.810703534927644e-13,
+   "independent_distance": null,
+   "n_nodes": 1788,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 15,
+     "reference_analytic": 15,
+     "total_faces": 15,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "cone",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "cone",
+      "plane"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 1.4778672396916216e-12,
+   "correspondence_max_mm": 0.0
+  },
+  {
+   "case_id": "flange_004_s1833297767__axial_elongation_0.1",
+   "_stage": "s4_shafts_flanges",
+   "split": "test",
+   "family": "flange",
+   "field": "axial_elongation",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000901261571e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0005041412394189291,
+    "edge_max_mm": 0.000504241239418929,
+    "vertex_max_mm": 1e-07,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 17.247759399935603,
+   "peak_working_set_mb": 203.66015625,
+   "product_misfit_train_mm": 0.004546156362010834,
+   "product_misfit_heldout_mm": 0.004847342135863464,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 11,
+    "total_analytic_in_reference": 15,
+    "planned_before_update": 11
+   },
+   "edge_curve_dev_max_mm": 0.000494344352371499,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.004847342135863464,
+   "independent_distance": null,
+   "n_nodes": 2166,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 11,
+     "reference_analytic": 15,
+     "total_faces": 15,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "bspline",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "bspline",
+      "cylinder",
+      "cylinder",
+      "bspline",
+      "plane",
+      "plane",
+      "bspline"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.004306377922986312,
+   "correspondence_max_mm": 0.0024981482940892963
+  },
+  {
+   "case_id": "flange_004_s1833297767__combined_0.1",
+   "_stage": "s4_shafts_flanges",
+   "split": "test",
+   "family": "flange",
+   "field": "combined",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000901261571e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.001120604202855491,
+    "edge_max_mm": 0.001120704202855491,
+    "vertex_max_mm": 0.0010069325352753348,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 19.19533220003359,
+   "peak_working_set_mb": 277.65625,
+   "product_misfit_train_mm": 0.004277384164419082,
+   "product_misfit_heldout_mm": 0.004278669256229777,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 12,
+    "total_analytic_in_reference": 15,
+    "planned_before_update": 12
+   },
+   "edge_curve_dev_max_mm": 0.0010987198067210697,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.004278669256229777,
+   "independent_distance": null,
+   "n_nodes": 2166,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 12,
+     "reference_analytic": 15,
+     "total_faces": 15,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "bspline",
+      "bspline",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "bspline",
+      "plane",
+      "plane",
+      "cylinder"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0032194198734802827,
+   "correspondence_max_mm": 0.002831927278317152
+  },
+  {
+   "case_id": "disk_005_s581083147__expansion_0.1",
+   "_stage": "s5_disks_cover_plates",
+   "split": "test",
+   "family": "disk",
+   "field": "expansion",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000001339706193e-07
+   },
+   "s6": {
+    "excess_max_mm": 8.086316297302204e-11,
+    "edge_max_mm": 1.0008086316297302e-07,
+    "vertex_max_mm": 1.0008086316297302e-07,
+    "face_max_mm": 1.0008086316297302e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 10.17133639997337,
+   "peak_working_set_mb": 172.15234375,
+   "product_misfit_train_mm": 2.010208941128915e-14,
+   "product_misfit_heldout_mm": 2.0116800053149086e-14,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": null,
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": {
+    "ultra": "pass",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 7.681019570330772e-12,
+   "independent_distance": null,
+   "n_nodes": 2796,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 26,
+     "reference_analytic": 26,
+     "total_faces": 26,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "cylinder",
+      "cone",
+      "plane",
+      "plane",
+      "cone",
+      "cone",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "plane",
+      "plane",
+      "cone",
+      "cone",
+      "plane",
+      "cylinder",
+      "cone"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 7.140866117879973e-14,
+   "correspondence_max_mm": 0.0
+  },
+  {
+   "case_id": "cover_plate_014_s863031188__bending_0.1",
+   "_stage": "s5_disks_cover_plates",
+   "split": "test",
+   "family": "cover_plate",
+   "field": "bending",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000001325714154e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0009726984190003546,
+    "edge_max_mm": 0.0009727984190003546,
+    "vertex_max_mm": 0.0002990371002232088,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 29.59759150003083,
+   "peak_working_set_mb": 303.6328125,
+   "product_misfit_train_mm": 0.0013206148030282985,
+   "product_misfit_heldout_mm": 0.001381206113469858,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 8,
+    "total_analytic_in_reference": 32,
+    "planned_before_update": 23
+   },
+   "edge_curve_dev_max_mm": 0.0009537141362748573,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.001381206113469858,
+   "independent_distance": null,
+   "n_nodes": 1824,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 8,
+     "reference_analytic": 32,
+     "total_faces": 32,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "plane",
+      "bspline",
+      "bspline",
+      "cylinder",
+      "bspline",
+      "bspline",
+      "plane",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "cylinder",
+      "cylinder",
+      "plane",
+      "plane",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "plane"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.001983937905673009,
+   "correspondence_max_mm": 0.0038943616724863685
+  },
+  {
+   "case_id": "disk_005_s581083147__bending_0.1",
+   "_stage": "s5_disks_cover_plates",
+   "split": "test",
+   "family": "disk",
+   "field": "bending",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000001339706193e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0005494773337894634,
+    "edge_max_mm": 0.0005495773337894634,
+    "vertex_max_mm": 1.0087470174627667e-06,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 35.385003899922594,
+   "peak_working_set_mb": 342.8828125,
+   "product_misfit_train_mm": 0.0021274089601677204,
+   "product_misfit_heldout_mm": 0.0043385044315273,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 19,
+    "total_analytic_in_reference": 26,
+    "planned_before_update": 19
+   },
+   "edge_curve_dev_max_mm": 0.0005387915037151601,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.0043385044315273,
+   "independent_distance": null,
+   "n_nodes": 2796,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 19,
+     "reference_analytic": 26,
+     "total_faces": 26,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "cylinder",
+      "bspline",
+      "plane",
+      "plane",
+      "bspline",
+      "bspline",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "plane",
+      "plane",
+      "bspline",
+      "bspline",
+      "plane",
+      "bspline",
+      "bspline"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.004525104258618457,
+   "correspondence_max_mm": 0.00656749415542595
+  },
+  {
+   "case_id": "shaft_000_s807460389__bending_0.1",
+   "_stage": "s6_bending_torsion_ovalisation",
+   "split": "test",
+   "family": "shaft",
+   "field": "bending",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000001227638509e-07
+   },
+   "s6": {
+    "excess_max_mm": 2.147744455747036e-06,
+    "edge_max_mm": 2.2477444557470357e-06,
+    "vertex_max_mm": 1e-07,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 9.032979799900204,
+   "peak_working_set_mb": 179.359375,
+   "product_misfit_train_mm": 0.0029577292178153414,
+   "product_misfit_heldout_mm": 0.0029197468202681875,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 15,
+    "total_analytic_in_reference": 15,
+    "planned_before_update": 15
+   },
+   "edge_curve_dev_max_mm": 2.193867113477486e-06,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.0029577292178153414,
+   "independent_distance": null,
+   "n_nodes": 1788,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 15,
+     "reference_analytic": 15,
+     "total_faces": 15,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "cone",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "plane",
+      "cylinder",
+      "cone",
+      "plane"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.002491530548052072,
+   "correspondence_max_mm": 0.0
+  },
+  {
+   "case_id": "cover_plate_014_s863031188__combined_0.1",
+   "_stage": "s5_disks_cover_plates",
+   "split": "test",
+   "family": "cover_plate",
+   "field": "combined",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "failed",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "fail",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "fail",
+    "accuracy_engineering": "fail",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "VALIDATION.ACCURACY_ABOVE_TARGET",
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE"
+   ],
+   "error_codes": [
+    "VALIDATION.ACCURACY_ABOVE_TARGET"
+   ],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000001325714154e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0013755138589799628,
+    "edge_max_mm": 0.0013756138589799628,
+    "vertex_max_mm": 0.0012941325147652258,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 22.23642019997351,
+   "peak_working_set_mb": 348.12890625,
+   "product_misfit_train_mm": 0.006852553612721911,
+   "product_misfit_heldout_mm": 0.029541553629707895,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 19,
+    "total_analytic_in_reference": 32,
+    "planned_before_update": 23
+   },
+   "edge_curve_dev_max_mm": 0.0013486312342940812,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "fail",
+    "engineering": "fail",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.029541553629707895,
+   "independent_distance": null,
+   "n_nodes": 1824,
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 19,
+     "reference_analytic": 32,
+     "total_faces": 32,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "bspline",
+      "plane",
+      "cylinder",
+      "cylinder",
+      "bspline",
+      "bspline",
+      "cylinder",
+      "cylinder",
+      "plane",
+      "bspline",
+      "bspline",
+      "cylinder",
+      "cylinder",
+      "bspline",
+      "plane",
+      "cylinder",
+      "cylinder",
+      "plane",
+      "bspline",
+      "plane",
+      "cylinder",
+      "cylinder",
+      "plane",
+      "plane",
+      "cylinder",
+      "cylinder",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.004232734611838974,
+   "correspondence_max_mm": 0.027293438765342685
+  },
+  {
+   "case_id": "shaft_000_s807460389__ovalisation_0.1",
+   "_stage": "s6_bending_torsion_ovalisation",
+   "split": "test",
+   "family": "shaft",
+   "field": "ovalisation",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "failed",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "fail",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "fail",
+    "accuracy_engineering": "fail",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "VALIDATION.ACCURACY_ABOVE_TARGET",
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE"
+   ],
+   "error_codes": [
+    "VALIDATION.ACCURACY_ABOVE_TARGET"
+   ],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000001227638509e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.00012887560488024805,
+    "edge_max_mm": 0.00012897560488024805,
+    "vertex_max_mm": 6.38432353139377e-06,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 14.09255669999402,
+   "peak_working_set_mb": 294.4296875,
+   "product_misfit_train_mm": 0.00956079290754993,
+   "product_misfit_heldout_mm": 0.010240378138821497,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 7,
+    "total_analytic_in_reference": 15,
+    "planned_before_update": 7
+   },
+   "edge_curve_dev_max_mm": 0.00012643686752965495,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "fail",
+    "engineering": "fail",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.010240378138821497,
+   "independent_distance": null,
+   "n_nodes": 1788,
+   "evaluation": {
+    "outputs": "partial_result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 7,
+     "reference_analytic": 15,
+     "total_faces": 15,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "bspline",
+      "bspline",
+      "plane",
+      "bspline",
+      "plane",
+      "bspline",
+      "plane",
+      "bspline",
+      "plane",
+      "bspline",
+      "plane",
+      "bspline",
+      "bspline",
+      "plane"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.01490724027046897,
+   "correspondence_max_mm": 0.01897673210407804
+  },
+  {
+   "case_id": "aerofoil_005_s711649212__bending_0.1",
+   "_stage": "s7_bspline_families",
+   "split": "test",
+   "family": "aerofoil",
+   "field": "bending",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "fail",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000968459462e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0013393919711019886,
+    "edge_max_mm": 0.0013394919711019887,
+    "vertex_max_mm": 0.0013394785764031195,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 13.88471579994075,
+   "peak_working_set_mb": 206.40234375,
+   "product_misfit_train_mm": 0.0027709438651646943,
+   "product_misfit_heldout_mm": 0.007871435523451199,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 0,
+    "total_analytic_in_reference": 2,
+    "planned_before_update": 2
+   },
+   "edge_curve_dev_max_mm": 0.00131321761872744,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "fail",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.007871435523451199,
+   "independent_distance": null,
+   "n_nodes": 1792,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 0,
+     "reference_analytic": 2,
+     "total_faces": 4,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0016611956425795036,
+   "correspondence_max_mm": 0.00484394292331416
+  },
+  {
+   "case_id": "disk_005_s581083147__torsion_0.1",
+   "_stage": "s6_bending_torsion_ovalisation",
+   "split": "test",
+   "family": "disk",
+   "field": "torsion",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000001339706193e-07
+   },
+   "s6": {
+    "excess_max_mm": 9.006561144547422e-05,
+    "edge_max_mm": 9.016561144547422e-05,
+    "vertex_max_mm": 3.5202802908414775e-05,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 40.73829929996282,
+   "peak_working_set_mb": 229.10546875,
+   "product_misfit_train_mm": 0.0012774504329622141,
+   "product_misfit_heldout_mm": 0.0018036590549377245,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 12,
+    "total_analytic_in_reference": 26,
+    "planned_before_update": 13
+   },
+   "edge_curve_dev_max_mm": 8.838785435830806e-05,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.0018036590549377245,
+   "independent_distance": null,
+   "n_nodes": 2796,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 12,
+     "reference_analytic": 26,
+     "total_faces": 26,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "cylinder",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0020013753647733744,
+   "correspondence_max_mm": 0.002930447037987088
+  },
+  {
+   "case_id": "aerofoil_005_s711649212__combined_0.1",
+   "_stage": "s7_bspline_families",
+   "split": "test",
+   "family": "aerofoil",
+   "field": "combined",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000968459462e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0014737939321373416,
+    "edge_max_mm": 0.0014738939321373417,
+    "vertex_max_mm": 0.0014738791934532343,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 26.566602600039914,
+   "peak_working_set_mb": 240.10546875,
+   "product_misfit_train_mm": 0.002527922458279602,
+   "product_misfit_heldout_mm": 0.004210533979524424,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 0,
+    "total_analytic_in_reference": 2,
+    "planned_before_update": 2
+   },
+   "edge_curve_dev_max_mm": 0.0014449842471934724,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.004210533979524424,
+   "independent_distance": null,
+   "n_nodes": 1792,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 0,
+     "reference_analytic": 2,
+     "total_faces": 4,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0010824570064703993,
+   "correspondence_max_mm": 0.002739524967928347
+  },
+  {
+   "case_id": "bspline_solid_007_s1355633637__bending_0.1",
+   "_stage": "s7_bspline_families",
+   "split": "test",
+   "family": "bspline_solid",
+   "field": "bending",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0119436812224775e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0007906473139899355,
+    "edge_max_mm": 0.0007907473139899355,
+    "vertex_max_mm": 0.000277002966511612,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1.0119435948752295e-07
+   },
+   "cli_wall_s": 9.016013599932194,
+   "peak_working_set_mb": 202.01171875,
+   "product_misfit_train_mm": 0.004296011363149809,
+   "product_misfit_heldout_mm": 0.003789484461402574,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 4,
+    "total_analytic_in_reference": 6,
+    "planned_before_update": 4
+   },
+   "edge_curve_dev_max_mm": 0.0007752326607744465,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.004296011363149809,
+   "independent_distance": null,
+   "n_nodes": 1328,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 4,
+     "reference_analytic": 6,
+     "total_faces": 7,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "bspline",
+      "bspline",
+      "bspline",
+      "plane",
+      "plane",
+      "cylinder"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0015258423509310597,
+   "correspondence_max_mm": 0.0021136735614491332
+  },
+  {
+   "case_id": "bspline_solid_007_s1355633637__combined_0.1",
+   "_stage": "s7_bspline_families",
+   "split": "test",
+   "family": "bspline_solid",
+   "field": "combined",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0119436812224775e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.00038627285687901284,
+    "edge_max_mm": 0.00038637285687901285,
+    "vertex_max_mm": 9.271971855575088e-05,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1.0119435948752295e-07
+   },
+   "cli_wall_s": 9.495253799948841,
+   "peak_working_set_mb": 202.01171875,
+   "product_misfit_train_mm": 0.002172665795787609,
+   "product_misfit_heldout_mm": 0.0020358082104073513,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 4,
+    "total_analytic_in_reference": 6,
+    "planned_before_update": 4
+   },
+   "edge_curve_dev_max_mm": 0.0003787871145872675,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.002172665795787609,
+   "independent_distance": null,
+   "n_nodes": 1328,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 4,
+     "reference_analytic": 6,
+     "total_faces": 7,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "bspline",
+      "bspline",
+      "bspline",
+      "plane",
+      "plane",
+      "cylinder"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0010415532873481468,
+   "correspondence_max_mm": 0.001415008615011376
+  },
+  {
+   "case_id": "bracket_002_s1797007479__bending_0.1",
+   "_stage": "s8_brackets_blocks",
+   "split": "test",
+   "family": "bracket",
+   "field": "bending",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000722129762e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0004346170297831253,
+    "edge_max_mm": 0.0004347170297831253,
+    "vertex_max_mm": 0.0004347126827563021,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 15.350245299981907,
+   "peak_working_set_mb": 464.04296875,
+   "product_misfit_train_mm": 0.004102601281279039,
+   "product_misfit_heldout_mm": 0.0038960374512644336,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 8,
+    "total_analytic_in_reference": 18,
+    "planned_before_update": 16
+   },
+   "edge_curve_dev_max_mm": 0.0004261833625324758,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.004102601281279039,
+   "independent_distance": null,
+   "n_nodes": 1708,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 8,
+     "reference_analytic": 18,
+     "total_faces": 19,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "plane",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "plane",
+      "plane",
+      "bspline",
+      "bspline",
+      "plane",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "cylinder",
+      "cylinder",
+      "cylinder"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.004646606538617878,
+   "correspondence_max_mm": 0.00465313747610683
+  },
+  {
+   "case_id": "bracket_002_s1797007479__torsion_0.1",
+   "_stage": "s8_brackets_blocks",
+   "split": "test",
+   "family": "bracket",
+   "field": "torsion",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000722129762e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.00043878224949414727,
+    "edge_max_mm": 0.00043888224949414727,
+    "vertex_max_mm": 0.0004388778608300331,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 15.599596199928783,
+   "peak_working_set_mb": 502.08984375,
+   "product_misfit_train_mm": 0.0019391425479801066,
+   "product_misfit_heldout_mm": 0.0020269206762330468,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 7,
+    "total_analytic_in_reference": 18,
+    "planned_before_update": 9
+   },
+   "edge_curve_dev_max_mm": 0.0004302669112687718,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.0020269206762330468,
+   "independent_distance": null,
+   "n_nodes": 1708,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 7,
+     "reference_analytic": 18,
+     "total_faces": 19,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "bspline",
+      "bspline",
+      "bspline",
+      "plane",
+      "bspline",
+      "plane",
+      "bspline",
+      "bspline",
+      "plane",
+      "plane",
+      "plane",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "cylinder"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0017909241697081663,
+   "correspondence_max_mm": 0.0021475889200473232
+  },
+  {
+   "case_id": "bracket_002_s1797007479__combined_0.1",
+   "_stage": "s8_brackets_blocks",
+   "split": "test",
+   "family": "bracket",
+   "field": "combined",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000722129762e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0008443383703156661,
+    "edge_max_mm": 0.000844438370315666,
+    "vertex_max_mm": 0.0008444299261156716,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 17.486123699927703,
+   "peak_working_set_mb": 515.609375,
+   "product_misfit_train_mm": 0.002051470806490041,
+   "product_misfit_heldout_mm": 0.0019480810949730198,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 8,
+    "total_analytic_in_reference": 18,
+    "planned_before_update": 16
+   },
+   "edge_curve_dev_max_mm": 0.0008278709512898686,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.002051470806490041,
+   "independent_distance": null,
+   "n_nodes": 1708,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 8,
+     "reference_analytic": 18,
+     "total_faces": 19,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "plane",
+      "bspline",
+      "plane",
+      "plane",
+      "plane",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "cylinder",
+      "cylinder",
+      "cylinder"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0023115650829164907,
+   "correspondence_max_mm": 0.002316959506353957
+  },
+  {
+   "case_id": "block_features_006_s1969494090__bending_0.1",
+   "_stage": "s8_brackets_blocks",
+   "split": "test",
+   "family": "block_features",
+   "field": "bending",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "success",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "pass",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "fail",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000001130842603e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.001075640828284848,
+    "edge_max_mm": 0.001075740828284848,
+    "vertex_max_mm": 0.0006089822203028438,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 14.288781199953519,
+   "peak_working_set_mb": 237.51171875,
+   "product_misfit_train_mm": 0.001520913225980253,
+   "product_misfit_heldout_mm": 0.0028760373167906277,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 11,
+    "total_analytic_in_reference": 22,
+    "planned_before_update": 20
+   },
+   "edge_curve_dev_max_mm": 0.0010546380669459294,
+   "tier_verdicts": {
+    "ultra": "fail",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.0028760373167906277,
+   "independent_distance": null,
+   "n_nodes": 1431,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 11,
+     "reference_analytic": 22,
+     "total_faces": 22,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "bspline",
+      "bspline",
+      "plane",
+      "bspline",
+      "plane",
+      "plane",
+      "plane",
+      "plane",
+      "plane",
+      "plane",
+      "cylinder",
+      "cylinder",
+      "bspline",
+      "bspline",
+      "bspline",
+      "plane",
+      "plane",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0024145067329750755,
+   "correspondence_max_mm": 0.0024219190166165677
+  },
+  {
+   "case_id": "block_fillets_002_s1719849216__combined_0.1",
+   "_stage": "s8_brackets_blocks",
+   "split": "test",
+   "family": "block_fillets",
+   "field": "combined",
+   "motion": null,
+   "model": null,
+   "load_case": null,
+   "tier": "engineering",
+   "run_status": "inconclusive",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "inconclusive",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "pass",
+    "accuracy_high": "pass",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ],
+   "error_codes": [],
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 1.0000000651050725e-07
+   },
+   "s6": {
+    "excess_max_mm": 0.0005047060969534436,
+    "edge_max_mm": 0.0005048060969534435,
+    "vertex_max_mm": 0.000504801049042953,
+    "face_max_mm": 1e-07,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 1e-07
+   },
+   "cli_wall_s": 51.155845499946736,
+   "peak_working_set_mb": 421.43359375,
+   "product_misfit_train_mm": 0.0008554688175310687,
+   "product_misfit_heldout_mm": 0.0006325530984826612,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": null,
+   "analytic_plan": {
+    "kept": 4,
+    "total_analytic_in_reference": 26,
+    "planned_before_update": 20
+   },
+   "edge_curve_dev_max_mm": 0.0004948981342680818,
+   "tier_verdicts": {
+    "ultra": "pass",
+    "high": "pass",
+    "engineering": "pass",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.0008554688175310687,
+   "independent_distance": null,
+   "n_nodes": 1888,
+   "evaluation": {
+    "outputs": "result.*",
+    "valid_brep": true,
+    "valid_step": true,
+    "topology_counts_equal": true,
+    "n_solids": 1,
+    "n_shells": 1,
+    "analytic_faces": {
+     "kept": 4,
+     "reference_analytic": 26,
+     "total_faces": 26,
+     "basis": "surface types of the result BREP read independently (BRepAdaptor_Surface)",
+     "types_result": [
+      "plane",
+      "cylinder",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "cylinder",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "bspline",
+      "plane",
+      "bspline",
+      "bspline"
+     ]
+    }
+   },
+   "gt_to_pred_lower_mm": 0.0005987864506955239,
+   "correspondence_max_mm": 0.0006991774590525886
+  },
+  {
+   "case_id": "simjeb_329__ver",
+   "_stage": "s9_simjeb",
+   "split": "test",
+   "family": null,
+   "field": null,
+   "motion": null,
+   "model": "329",
+   "load_case": "ver",
+   "tier": "engineering",
+   "run_status": "failed",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "fail",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "issue_codes": [
+    "VALIDATION.ENTITY_TOLERANCE_EXCEEDED"
+   ],
+   "error_codes": null,
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 0.009741585918215442
+   },
+   "s6": {
+    "excess_max_mm": 0.015371303677483562,
+    "edge_max_mm": 0.017518947133371904,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 0.009741585918197331
+   },
+   "cli_wall_s": 89.86688900005538,
+   "peak_working_set_mb": 421.390625,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": 0.33658069489918774,
+   "analytic_plan": {
+    "kept": 24,
+    "total_analytic_in_reference": 116,
+    "planned_before_update": 74
+   },
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": null,
+   "combined_max_error_mm": null,
+   "independent_distance": {
+    "max_mm": 0.009380909331935831,
+    "rms_mm": 0.0004227161207771764,
+    "upper_mm": null,
+    "basis": "estimated",
+    "n_samples": 3000,
+    "outputs": "partial_result.brep",
+    "method": "exact distance of target nodes X+U (even sample, all nodes in the sample, training and held-out) to the result B-Rep; sampled lower bound of the maximum"
+   },
+   "n_nodes": 20413,
+   "evaluation": {},
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  },
+  {
+   "case_id": "simjeb_329__ver@coarse",
+   "_stage": "s9_simjeb",
+   "split": "test",
+   "family": null,
+   "field": null,
+   "motion": null,
+   "model": "329",
+   "load_case": "ver",
+   "tier": "coarse",
+   "run_status": "failed",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "fail",
+    "S1": "fail",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "pass"
+   },
+   "issue_codes": [
+    "VALIDATION.INVALID_SHAPE"
+   ],
+   "error_codes": null,
+   "tolerance": {
+    "target_mm": 0.1,
+    "floor_mm": 0.009741585918215442
+   },
+   "s6": {
+    "excess_max_mm": 0.0234639482959317,
+    "edge_max_mm": 0.0234640482959317,
+    "limit_mm": 0.025,
+    "reference_max_mm": 0.009741585918197331
+   },
+   "cli_wall_s": 97.96112180000637,
+   "peak_working_set_mb": 288.921875,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": 0.33658069489918774,
+   "analytic_plan": {
+    "kept": 84,
+    "total_analytic_in_reference": 116,
+    "planned_before_update": 105
+   },
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": null,
+   "combined_max_error_mm": null,
+   "independent_distance": {
+    "max_mm": 0.020703013127644953,
+    "rms_mm": 0.002225310753457385,
+    "upper_mm": null,
+    "basis": "estimated",
+    "n_samples": 3000,
+    "outputs": "partial_result.brep",
+    "method": "exact distance of target nodes X+U (even sample, all nodes in the sample, training and held-out) to the result B-Rep; sampled lower bound of the maximum"
+   },
+   "n_nodes": 20413,
+   "evaluation": {},
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  },
+  {
+   "case_id": "simjeb_552__ver",
+   "_stage": "s9_simjeb",
+   "split": "test",
+   "family": null,
+   "field": null,
+   "motion": null,
+   "model": "552",
+   "load_case": "ver",
+   "tier": "engineering",
+   "run_status": "failed",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "fail",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "issue_codes": [
+    "VALIDATION.ENTITY_TOLERANCE_EXCEEDED"
+   ],
+   "error_codes": null,
+   "tolerance": {
+    "target_mm": 0.01,
+    "floor_mm": 0.019688363252222587
+   },
+   "s6": {
+    "excess_max_mm": 0.021249871229781413,
+    "edge_max_mm": 0.028191645787028496,
+    "limit_mm": 0.0025,
+    "reference_max_mm": 0.019688363252204542
+   },
+   "cli_wall_s": 288.9607435000362,
+   "peak_working_set_mb": 654.8046875,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": null,
+   "heldout_rel_to_umax": null,
+   "train_misfit_mm": null,
+   "u_max_mm": 1.6024690080686865,
+   "analytic_plan": {
+    "kept": 16,
+    "total_analytic_in_reference": 257,
+    "planned_before_update": 93
+   },
+   "edge_curve_dev_max_mm": null,
+   "tier_verdicts": null,
+   "combined_max_error_mm": null,
+   "independent_distance": {
+    "max_mm": 0.011183924309673918,
+    "rms_mm": 0.0008854184754281785,
+    "upper_mm": null,
+    "basis": "estimated",
+    "n_samples": 3000,
+    "outputs": "partial_result.brep",
+    "method": "exact distance of target nodes X+U (even sample, all nodes in the sample, training and held-out) to the result B-Rep; sampled lower bound of the maximum"
+   },
+   "n_nodes": 39295,
+   "evaluation": {},
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  },
+  {
+   "case_id": "simjeb_552__ver@coarse",
+   "_stage": "s9_simjeb",
+   "split": "test",
+   "family": null,
+   "field": null,
+   "motion": null,
+   "model": "552",
+   "load_case": "ver",
+   "tier": "coarse",
+   "run_status": "inconclusive",
+   "status": "ok",
+   "verdicts": {
+    "strict_predicate": "inconclusive",
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "pass",
+    "step_roundtrip": "inconclusive",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "not_resolvable",
+    "accuracy_high": "not_resolvable",
+    "accuracy_engineering": "not_resolvable",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [],
+   "error_codes": null,
+   "tolerance": {
+    "target_mm": 0.1,
+    "floor_mm": 0.019688363252222587
+   },
+   "s6": {
+    "excess_max_mm": 0.0218519770705192,
+    "edge_max_mm": 0.028191645787028496,
+    "limit_mm": 0.025,
+    "reference_max_mm": 0.019688363252204542
+   },
+   "cli_wall_s": 529.2657763999887,
+   "peak_working_set_mb": 717.65625,
+   "product_misfit_train_mm": null,
+   "product_misfit_heldout_mm": null,
+   "heldout_misfit_mm": 0.019454288545694833,
+   "heldout_rel_to_umax": 0.01214019643920687,
+   "train_misfit_mm": 0.026393455862598652,
+   "u_max_mm": 1.6024690080686865,
+   "analytic_plan": {
+    "kept": 99,
+    "total_analytic_in_reference": 257,
+    "planned_before_update": 185
+   },
+   "edge_curve_dev_max_mm": 0.021423595167175683,
+   "tier_verdicts": {
+    "ultra": "not_resolvable",
+    "high": "not_resolvable",
+    "engineering": "not_resolvable",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "combined_max_error_mm": 0.026393455862598652,
+   "independent_distance": {
+    "max_mm": 0.015697455644250034,
+    "rms_mm": 0.0019473144811222153,
+    "upper_mm": null,
+    "basis": "estimated",
+    "n_samples": 3000,
+    "outputs": "result.brep",
+    "method": "exact distance of target nodes X+U (even sample, all nodes in the sample, training and held-out) to the result B-Rep; sampled lower bound of the maximum"
+   },
+   "n_nodes": 39295,
+   "evaluation": {},
+   "gt_to_pred_lower_mm": null,
+   "correspondence_max_mm": null
+  }
+ ],
+ "freeze": {
+  "created_utc": "2026-12-15T12:25:12Z",
+  "environment": {
+   "python": "3.14.11",
+   "platform": "Windows-10-10.0.19045-SP0",
+   "numpy": "2.5.5",
+   "scipy": "1.18.1",
+   "trimesh": "5.2.5",
+   "rtree": "1.4.1",
+   "pythonocc-core": "8.0.1.2"
+  },
+  "frozen_utc": "2026-12-15T12:25:12Z",
+  "git_head": {
+   "ref": "refs/heads/Development",
+   "commit": "2b020dd28f42a0be8861d22db35ebb571f336a33"
+  },
+  "git_note": "HEAD is the last commit (VS4); the VS5 changes are not committed, so the source-tree hash below is the authoritative identification of the code",
+  "default_options_sha256": "e2c2bb48d1d670d5b5261306756d44364723aff45448e64510cc38c36106509e",
+  "default_options": {
+   "semantics": "unknown",
+   "direction": "unspecified",
+   "holdout_fraction": 0.2,
+   "smoothing": 0.1,
+   "refinement_max_rounds": 6,
+   "nodes_per_pole": 4.0,
+   "coupling_weight_g0": 10.0,
+   "coupling_weight_g1": 1.0,
+   "keep_analytic": true,
+   "preserve_parametrisation": false,
+   "require_certified_accuracy": false,
+   "unit_factor": null,
+   "input_uncertainty_mm": 0.0,
+   "budget": {
+    "surface_share": 0.5,
+    "edge_share": 0.25
+   },
+   "thresholds": {
+    "unit_ratio_pass": [
+     0.8,
+     1.25
+    ],
+    "unit_hint_rel_tol": 0.15,
+    "offset_pass_mm": 0.01,
+    "offset_pass_rel": 0.0001,
+    "offset_fail_mm": 0.5,
+    "offset_fail_rel": 0.005,
+    "centre_offset_warn_rel": 0.001,
+    "axes_angle_warn_deg": 5.0,
+    "node_far_mm": 0.5,
+    "node_far_rel": 0.005,
+    "far_fraction_warn": 0.0,
+    "far_fraction_fail": 0.05,
+    "face_min_nodes": 1,
+    "face_coverage_warn": 1.0,
+    "face_coverage_fail": 0.5,
+    "disp_warn_rel": 0.05,
+    "disp_fail_rel": 0.5,
+    "disp_outlier_mads": 10.0,
+    "neighbour_jump_warn": 0.5,
+    "cad_deflection_rel": 0.0005,
+    "exact_sample": 20,
+    "max_check_nodes": 100000,
+    "proximity_method": "rtree",
+    "seed": 0
+   },
+   "seed": 0
+  },
+  "src_tree_sha256": "27c8c095cebe085b8dd2c21e13406a7ac3731476a6bb5c5bcccec5f30e835151",
+  "src_files": 57,
+  "rule": "no change in src/ after this record; bugs found by the test runs are reported, not fixed and re-run",
+  "src_tree_sha256_after_runs": "27c8c095cebe085b8dd2c21e13406a7ac3731476a6bb5c5bcccec5f30e835151",
+  "src_unchanged_during_runs": true
+ }
+}

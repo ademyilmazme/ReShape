@@ -1,0 +1,1836 @@
+{
+ "created_utc": "2026-12-15T12:46:39Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "purpose": "Phase 4 summary per split and stage, from the VS1-VS5 JSONL rows (no re-runs)",
+ "sources": [
+  "mode3_vs1.jsonl",
+  "mode3_vs2.jsonl",
+  "mode3_vs3.jsonl",
+  "mode3_vs4.jsonl",
+  "mode3_vs5_verify.jsonl",
+  "mode3_vs5_diag.jsonl",
+  "mode3_vs5_heldout.jsonl",
+  "mode3_vs5_test.jsonl"
+ ],
+ "n_rows_counted": 184,
+ "dedup": "one row per (case, tier, preserve flag); the latest source wins",
+ "superseded_rows": [
+  {
+   "case_id": "aerofoil_000_s811637165__combined_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs3.jsonl",
+   "superseded": "mode3_vs2.jsonl"
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__bending_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs3.jsonl",
+   "superseded": "mode3_vs2.jsonl"
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__bending_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs3.jsonl",
+   "superseded": "mode3_vs2.jsonl"
+  },
+  {
+   "case_id": "bspline_solid_000_s683876943__bending_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs3.jsonl",
+   "superseded": "mode3_vs2.jsonl"
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__local_bump_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs3.jsonl",
+   "superseded": "mode3_vs2.jsonl"
+  },
+  {
+   "case_id": "bspline_solid_002_s638029417__combined_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs3.jsonl",
+   "superseded": "mode3_vs2.jsonl"
+  },
+  {
+   "case_id": "disk_002_s178727751__bending_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs4.jsonl",
+   "superseded": "mode3_vs3.jsonl"
+  },
+  {
+   "case_id": "disk_001_s2080721508__combined_0.1_diag",
+   "tier": "engineering",
+   "kept": "mode3_vs4.jsonl",
+   "superseded": "mode3_vs2.jsonl"
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__bending_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs4.jsonl",
+   "superseded": "mode3_vs3.jsonl"
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__combined_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs4.jsonl",
+   "superseded": "mode3_vs3.jsonl"
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__bending_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs4.jsonl",
+   "superseded": "mode3_vs3.jsonl"
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__local_bump_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs4.jsonl",
+   "superseded": "mode3_vs3.jsonl"
+  },
+  {
+   "case_id": "bspline_solid_000_s683876943__bending_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs4.jsonl",
+   "superseded": "mode3_vs3.jsonl"
+  },
+  {
+   "case_id": "bspline_solid_002_s638029417__combined_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs4.jsonl",
+   "superseded": "mode3_vs3.jsonl"
+  },
+  {
+   "case_id": "simjeb_121__ver",
+   "tier": "engineering",
+   "kept": "mode3_vs5_verify.jsonl",
+   "superseded": "mode3_vs4.jsonl"
+  },
+  {
+   "case_id": "simjeb_183__ver",
+   "tier": "engineering",
+   "kept": "mode3_vs5_verify.jsonl",
+   "superseded": "mode3_vs4.jsonl"
+  },
+  {
+   "case_id": "simjeb_280__hor",
+   "tier": "engineering",
+   "kept": "mode3_vs5_diag.jsonl",
+   "superseded": "mode3_vs4.jsonl"
+  },
+  {
+   "case_id": "simjeb_290__ver",
+   "tier": "engineering",
+   "kept": "mode3_vs5_diag.jsonl",
+   "superseded": "mode3_vs4.jsonl"
+  },
+  {
+   "case_id": "bracket_002_s1797007479__combined_0.1",
+   "tier": "engineering",
+   "kept": "mode3_vs5_test.jsonl",
+   "superseded": "mode3_vs5_heldout.jsonl"
+  }
+ ],
+ "caveats": [
+  "VS1-VS4 rows were produced before the VS5 fixes; their S6 is the absolute maximum entity tolerance (the VS5 S6 judges the increase over the reference). Synthetic references carry 1e-7 mm entity tolerances, so both definitions agree there. SimJEB val rows of models 121, 183, 280, 290 (engineering) are the VS5 re-runs.",
+  "split 'fixed' = the named known-answer solids of VS1 (no dataset split).",
+  "stage names are those of the VS1-VS4 harness; the VS5 test groups map onto them (s3 -> stage7 primitives non-affine; s4, s5, s6 -> stage4_5; s7 -> stage6 B-spline families; s8 -> stage8).",
+  "SimJEB rows exist for two tiers (engineering, coarse) per model; the tier is part of the row key, so models appear twice."
+ ],
+ "summary": {
+  "dev": {
+   "regression_bspline_families": {
+    "n_cases": 3,
+    "n_with_verdicts": 3,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "failed": 1,
+     "success": 2
+    },
+    "n_success": 2,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 3
+     },
+     "S2": {
+      "pass": 3
+     },
+     "S3": {
+      "pass": 3
+     },
+     "S4": {
+      "pass": 3
+     },
+     "S5": {
+      "pass": 3
+     },
+     "S6": {
+      "pass": 3
+     },
+     "step_roundtrip": {
+      "pass": 3
+     },
+     "accuracy_target": {
+      "fail": 1,
+      "pass": 2
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 3
+     },
+     "high": {
+      "fail": 2,
+      "pass": 1
+     },
+     "engineering": {
+      "fail": 1,
+      "pass": 2
+     },
+     "standard": {
+      "pass": 3
+     },
+     "coarse": {
+      "pass": 3
+     }
+    },
+    "analytic_faces_kept": 5,
+    "analytic_faces_total_in_reference": 9,
+    "n_cases_with_face_counts": 3,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 14.32672160002403,
+    "runtime_s_max": 48.310027400031686,
+    "peak_working_set_mb_max": 270.10546875
+   },
+   "s4_diagnostic_shaft_disk": {
+    "n_cases": 1,
+    "n_with_verdicts": 1,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "failed": 1
+    },
+    "n_success": 0,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 1
+     },
+     "S2": {
+      "pass": 1
+     },
+     "S3": {
+      "pass": 1
+     },
+     "S4": {
+      "pass": 1
+     },
+     "S5": {
+      "pass": 1
+     },
+     "S6": {
+      "fail": 1
+     },
+     "step_roundtrip": {
+      "None": 1
+     },
+     "accuracy_target": {
+      "None": 1
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "None": 1
+     },
+     "high": {
+      "None": 1
+     },
+     "engineering": {
+      "None": 1
+     },
+     "standard": {
+      "None": 1
+     },
+     "coarse": {
+      "None": 1
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 18.7198958999943,
+    "runtime_s_max": 18.7198958999943,
+    "peak_working_set_mb_max": 215.10546875
+   },
+   "stage1_rigid": {
+    "n_cases": 3,
+    "n_with_verdicts": 3,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 3
+    },
+    "n_success": 3,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 3
+     },
+     "S2": {
+      "pass": 3
+     },
+     "S3": {
+      "pass": 3
+     },
+     "S4": {
+      "pass": 3
+     },
+     "S5": {
+      "pass": 3
+     },
+     "S6": {
+      "pass": 3
+     },
+     "step_roundtrip": {
+      "pass": 3
+     },
+     "accuracy_target": {
+      "pass": 3
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "pass": 3
+     },
+     "high": {
+      "pass": 3
+     },
+     "engineering": {
+      "pass": 3
+     },
+     "standard": {
+      "pass": 3
+     },
+     "coarse": {
+      "pass": 3
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": {
+     "cases": 3,
+     "all_kept": 3
+    },
+    "runtime_s_median": 1.890218700049445,
+    "runtime_s_max": 2.9430325999855995,
+    "peak_working_set_mb_max": 139.98046875
+   },
+   "stage2_scaling": {
+    "n_cases": 6,
+    "n_with_verdicts": 6,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 6
+    },
+    "n_success": 6,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 6
+     },
+     "S2": {
+      "pass": 6
+     },
+     "S3": {
+      "pass": 6
+     },
+     "S4": {
+      "pass": 6
+     },
+     "S5": {
+      "pass": 6
+     },
+     "S6": {
+      "pass": 6
+     },
+     "step_roundtrip": {
+      "pass": 6
+     },
+     "accuracy_target": {
+      "pass": 6
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "pass": 6
+     },
+     "high": {
+      "pass": 6
+     },
+     "engineering": {
+      "pass": 6
+     },
+     "standard": {
+      "pass": 6
+     },
+     "coarse": {
+      "pass": 6
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": {
+     "cases": 6,
+     "all_kept": 6
+    },
+    "runtime_s_median": 1.851522799988743,
+    "runtime_s_max": 2.9630743000889197,
+    "peak_working_set_mb_max": 140.3828125
+   },
+   "stage4_5_analytic_parts": {
+    "n_cases": 29,
+    "n_with_verdicts": 29,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "failed": 2,
+     "inconclusive": 2,
+     "success": 25
+    },
+    "n_success": 25,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 29
+     },
+     "S2": {
+      "pass": 29
+     },
+     "S3": {
+      "pass": 29
+     },
+     "S4": {
+      "inconclusive": 2,
+      "pass": 27
+     },
+     "S5": {
+      "pass": 29
+     },
+     "S6": {
+      "pass": 29
+     },
+     "step_roundtrip": {
+      "inconclusive": 2,
+      "pass": 27
+     },
+     "accuracy_target": {
+      "fail": 2,
+      "pass": 27
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 18,
+      "pass": 11
+     },
+     "high": {
+      "fail": 6,
+      "pass": 23
+     },
+     "engineering": {
+      "fail": 2,
+      "pass": 27
+     },
+     "standard": {
+      "pass": 29
+     },
+     "coarse": {
+      "pass": 29
+     }
+    },
+    "analytic_faces_kept": 499,
+    "analytic_faces_total_in_reference": 637,
+    "n_cases_with_face_counts": 29,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 16.416860800003633,
+    "runtime_s_max": 43.339826399926096,
+    "peak_working_set_mb_max": 445.6015625
+   },
+   "stage6_bspline_families": {
+    "n_cases": 9,
+    "n_with_verdicts": 9,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "failed": 4,
+     "success": 5
+    },
+    "n_success": 5,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 9
+     },
+     "S2": {
+      "pass": 9
+     },
+     "S3": {
+      "pass": 9
+     },
+     "S4": {
+      "pass": 9
+     },
+     "S5": {
+      "pass": 9
+     },
+     "S6": {
+      "fail": 1,
+      "pass": 8
+     },
+     "step_roundtrip": {
+      "None": 1,
+      "pass": 8
+     },
+     "accuracy_target": {
+      "None": 1,
+      "fail": 3,
+      "pass": 5
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "None": 1,
+      "fail": 8
+     },
+     "high": {
+      "None": 1,
+      "fail": 5,
+      "pass": 3
+     },
+     "engineering": {
+      "None": 1,
+      "fail": 3,
+      "pass": 5
+     },
+     "standard": {
+      "None": 1,
+      "fail": 2,
+      "pass": 6
+     },
+     "coarse": {
+      "None": 1,
+      "pass": 8
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 7.852270700037479,
+    "runtime_s_max": 148.66082489991095,
+    "peak_working_set_mb_max": 334.70703125
+   },
+   "stage7_primitives_nonaffine": {
+    "n_cases": 7,
+    "n_with_verdicts": 7,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "failed": 1,
+     "success": 6
+    },
+    "n_success": 6,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 7
+     },
+     "S2": {
+      "pass": 7
+     },
+     "S3": {
+      "pass": 7
+     },
+     "S4": {
+      "pass": 7
+     },
+     "S5": {
+      "pass": 7
+     },
+     "S6": {
+      "pass": 7
+     },
+     "step_roundtrip": {
+      "pass": 7
+     },
+     "accuracy_target": {
+      "fail": 1,
+      "pass": 6
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 4,
+      "pass": 3
+     },
+     "high": {
+      "fail": 2,
+      "pass": 5
+     },
+     "engineering": {
+      "fail": 1,
+      "pass": 6
+     },
+     "standard": {
+      "fail": 1,
+      "pass": 6
+     },
+     "coarse": {
+      "pass": 7
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 12.659241499961354,
+    "runtime_s_max": 15.17887589999009,
+    "peak_working_set_mb_max": 250.17578125
+   },
+   "stage8_complex": {
+    "n_cases": 6,
+    "n_with_verdicts": 6,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 6
+    },
+    "n_success": 6,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 6
+     },
+     "S2": {
+      "pass": 6
+     },
+     "S3": {
+      "pass": 6
+     },
+     "S4": {
+      "pass": 6
+     },
+     "S5": {
+      "pass": 6
+     },
+     "S6": {
+      "pass": 6
+     },
+     "step_roundtrip": {
+      "pass": 6
+     },
+     "accuracy_target": {
+      "pass": 6
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 5,
+      "pass": 1
+     },
+     "high": {
+      "fail": 2,
+      "pass": 4
+     },
+     "engineering": {
+      "pass": 6
+     },
+     "standard": {
+      "pass": 6
+     },
+     "coarse": {
+      "pass": 6
+     }
+    },
+    "analytic_faces_kept": 52,
+    "analytic_faces_total_in_reference": 91,
+    "n_cases_with_face_counts": 6,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 12.121433950029314,
+    "runtime_s_max": 15.913211800041609,
+    "peak_working_set_mb_max": 468.578125
+   }
+  },
+  "fixed": {
+   "stage1_rigid": {
+    "n_cases": 5,
+    "n_with_verdicts": 5,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 5
+    },
+    "n_success": 5,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 5
+     },
+     "S2": {
+      "pass": 5
+     },
+     "S3": {
+      "pass": 5
+     },
+     "S4": {
+      "pass": 5
+     },
+     "S5": {
+      "pass": 5
+     },
+     "S6": {
+      "pass": 5
+     },
+     "step_roundtrip": {
+      "pass": 5
+     },
+     "accuracy_target": {
+      "pass": 5
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "pass": 5
+     },
+     "high": {
+      "pass": 5
+     },
+     "engineering": {
+      "pass": 5
+     },
+     "standard": {
+      "pass": 5
+     },
+     "coarse": {
+      "pass": 5
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": {
+     "cases": 5,
+     "all_kept": 5
+    },
+    "runtime_s_median": 1.9098194000544026,
+    "runtime_s_max": 2.8565866999560967,
+    "peak_working_set_mb_max": 143.34765625
+   },
+   "stage2_scaling": {
+    "n_cases": 10,
+    "n_with_verdicts": 10,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 10
+    },
+    "n_success": 10,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 10
+     },
+     "S2": {
+      "pass": 10
+     },
+     "S3": {
+      "pass": 10
+     },
+     "S4": {
+      "pass": 10
+     },
+     "S5": {
+      "pass": 10
+     },
+     "S6": {
+      "pass": 10
+     },
+     "step_roundtrip": {
+      "pass": 10
+     },
+     "accuracy_target": {
+      "pass": 10
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "pass": 10
+     },
+     "high": {
+      "pass": 10
+     },
+     "engineering": {
+      "pass": 10
+     },
+     "standard": {
+      "pass": 10
+     },
+     "coarse": {
+      "pass": 10
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": {
+     "cases": 10,
+     "all_kept": 10
+    },
+    "runtime_s_median": 1.877555199956987,
+    "runtime_s_max": 2.858322099898942,
+    "peak_working_set_mb_max": 143.78125
+   }
+  },
+  "test": {
+   "heldout24_phase2_3_inputs": {
+    "n_cases": 15,
+    "n_with_verdicts": 15,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 15
+    },
+    "n_success": 15,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 15
+     },
+     "S2": {
+      "pass": 15
+     },
+     "S3": {
+      "pass": 15
+     },
+     "S4": {
+      "pass": 15
+     },
+     "S5": {
+      "pass": 15
+     },
+     "S6": {
+      "pass": 15
+     },
+     "step_roundtrip": {
+      "pass": 15
+     },
+     "accuracy_target": {
+      "pass": 15
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 14,
+      "pass": 1
+     },
+     "high": {
+      "pass": 15
+     },
+     "engineering": {
+      "pass": 15
+     },
+     "standard": {
+      "pass": 15
+     },
+     "coarse": {
+      "pass": 15
+     }
+    },
+    "analytic_faces_kept": 101,
+    "analytic_faces_total_in_reference": 256,
+    "n_cases_with_face_counts": 15,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 17.736639600014314,
+    "runtime_s_max": 33.252534799976274,
+    "peak_working_set_mb_max": 521.73828125
+   },
+   "stage1_rigid": {
+    "n_cases": 3,
+    "n_with_verdicts": 3,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 3
+    },
+    "n_success": 3,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 3
+     },
+     "S2": {
+      "pass": 3
+     },
+     "S3": {
+      "pass": 3
+     },
+     "S4": {
+      "pass": 3
+     },
+     "S5": {
+      "pass": 3
+     },
+     "S6": {
+      "pass": 3
+     },
+     "step_roundtrip": {
+      "pass": 3
+     },
+     "accuracy_target": {
+      "pass": 3
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "pass": 3
+     },
+     "high": {
+      "pass": 3
+     },
+     "engineering": {
+      "pass": 3
+     },
+     "standard": {
+      "pass": 3
+     },
+     "coarse": {
+      "pass": 3
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": {
+     "cases": 3,
+     "all_kept": 3
+    },
+    "runtime_s_median": 3.778475199942477,
+    "runtime_s_max": 3.9086483999853954,
+    "peak_working_set_mb_max": 164.26953125
+   },
+   "stage2_scaling": {
+    "n_cases": 5,
+    "n_with_verdicts": 5,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 5
+    },
+    "n_success": 5,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 5
+     },
+     "S2": {
+      "pass": 5
+     },
+     "S3": {
+      "pass": 5
+     },
+     "S4": {
+      "pass": 5
+     },
+     "S5": {
+      "pass": 5
+     },
+     "S6": {
+      "pass": 5
+     },
+     "step_roundtrip": {
+      "pass": 5
+     },
+     "accuracy_target": {
+      "pass": 5
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "pass": 5
+     },
+     "high": {
+      "pass": 5
+     },
+     "engineering": {
+      "pass": 5
+     },
+     "standard": {
+      "pass": 5
+     },
+     "coarse": {
+      "pass": 5
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": {
+     "cases": 5,
+     "all_kept": 5
+    },
+    "runtime_s_median": 3.52798170002643,
+    "runtime_s_max": 3.6304836000781506,
+    "peak_working_set_mb_max": 164.328125
+   },
+   "stage4_5_analytic_parts": {
+    "n_cases": 11,
+    "n_with_verdicts": 11,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "failed": 2,
+     "success": 9
+    },
+    "n_success": 9,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 11
+     },
+     "S2": {
+      "pass": 11
+     },
+     "S3": {
+      "pass": 11
+     },
+     "S4": {
+      "pass": 11
+     },
+     "S5": {
+      "pass": 11
+     },
+     "S6": {
+      "pass": 11
+     },
+     "step_roundtrip": {
+      "pass": 11
+     },
+     "accuracy_target": {
+      "fail": 2,
+      "pass": 9
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 8,
+      "pass": 3
+     },
+     "high": {
+      "fail": 2,
+      "pass": 9
+     },
+     "engineering": {
+      "fail": 2,
+      "pass": 9
+     },
+     "standard": {
+      "pass": 11
+     },
+     "coarse": {
+      "pass": 11
+     }
+    },
+    "analytic_faces_kept": 159,
+    "analytic_faces_total_in_reference": 232,
+    "n_cases_with_face_counts": 11,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 17.247759399935603,
+    "runtime_s_max": 40.73829929996282,
+    "peak_working_set_mb_max": 348.12890625
+   },
+   "stage6_bspline_families": {
+    "n_cases": 4,
+    "n_with_verdicts": 4,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 4
+    },
+    "n_success": 4,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 4
+     },
+     "S2": {
+      "pass": 4
+     },
+     "S3": {
+      "pass": 4
+     },
+     "S4": {
+      "pass": 4
+     },
+     "S5": {
+      "pass": 4
+     },
+     "S6": {
+      "pass": 4
+     },
+     "step_roundtrip": {
+      "pass": 4
+     },
+     "accuracy_target": {
+      "pass": 4
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 4
+     },
+     "high": {
+      "fail": 1,
+      "pass": 3
+     },
+     "engineering": {
+      "pass": 4
+     },
+     "standard": {
+      "pass": 4
+     },
+     "coarse": {
+      "pass": 4
+     }
+    },
+    "analytic_faces_kept": 8,
+    "analytic_faces_total_in_reference": 16,
+    "n_cases_with_face_counts": 4,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 11.689984799944796,
+    "runtime_s_max": 26.566602600039914,
+    "peak_working_set_mb_max": 240.10546875
+   },
+   "stage7_primitives_nonaffine": {
+    "n_cases": 7,
+    "n_with_verdicts": 7,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 7
+    },
+    "n_success": 7,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 7
+     },
+     "S2": {
+      "pass": 7
+     },
+     "S3": {
+      "pass": 7
+     },
+     "S4": {
+      "pass": 7
+     },
+     "S5": {
+      "pass": 7
+     },
+     "S6": {
+      "pass": 7
+     },
+     "step_roundtrip": {
+      "pass": 7
+     },
+     "accuracy_target": {
+      "pass": 7
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 3,
+      "pass": 4
+     },
+     "high": {
+      "pass": 7
+     },
+     "engineering": {
+      "pass": 7
+     },
+     "standard": {
+      "pass": 7
+     },
+     "coarse": {
+      "pass": 7
+     }
+    },
+    "analytic_faces_kept": 16,
+    "analytic_faces_total_in_reference": 23,
+    "n_cases_with_face_counts": 7,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 8.649143300019205,
+    "runtime_s_max": 12.227040400030091,
+    "peak_working_set_mb_max": 330.96875
+   },
+   "stage8_complex": {
+    "n_cases": 5,
+    "n_with_verdicts": 5,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "inconclusive": 1,
+     "success": 4
+    },
+    "n_success": 4,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 5
+     },
+     "S2": {
+      "pass": 5
+     },
+     "S3": {
+      "pass": 5
+     },
+     "S4": {
+      "inconclusive": 1,
+      "pass": 4
+     },
+     "S5": {
+      "pass": 5
+     },
+     "S6": {
+      "pass": 5
+     },
+     "step_roundtrip": {
+      "pass": 5
+     },
+     "accuracy_target": {
+      "pass": 5
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 4,
+      "pass": 1
+     },
+     "high": {
+      "pass": 5
+     },
+     "engineering": {
+      "pass": 5
+     },
+     "standard": {
+      "pass": 5
+     },
+     "coarse": {
+      "pass": 5
+     }
+    },
+    "analytic_faces_kept": 38,
+    "analytic_faces_total_in_reference": 102,
+    "n_cases_with_face_counts": 5,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 15.599596199928783,
+    "runtime_s_max": 51.155845499946736,
+    "peak_working_set_mb_max": 515.609375
+   },
+   "stage9_simjeb": {
+    "n_cases": 4,
+    "n_with_verdicts": 4,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "failed": 3,
+     "inconclusive": 1
+    },
+    "n_success": 0,
+    "strict_by_criterion": {
+     "S1": {
+      "fail": 1,
+      "pass": 3
+     },
+     "S2": {
+      "pass": 4
+     },
+     "S3": {
+      "pass": 4
+     },
+     "S4": {
+      "inconclusive": 3,
+      "pass": 1
+     },
+     "S5": {
+      "pass": 4
+     },
+     "S6": {
+      "fail": 2,
+      "pass": 2
+     },
+     "step_roundtrip": {
+      "None": 3,
+      "inconclusive": 1
+     },
+     "accuracy_target": {
+      "None": 3,
+      "pass": 1
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "None": 3,
+      "not_resolvable": 1
+     },
+     "high": {
+      "None": 3,
+      "not_resolvable": 1
+     },
+     "engineering": {
+      "None": 3,
+      "not_resolvable": 1
+     },
+     "standard": {
+      "None": 3,
+      "pass": 1
+     },
+     "coarse": {
+      "None": 3,
+      "pass": 1
+     }
+    },
+    "analytic_faces_kept": 223,
+    "analytic_faces_total_in_reference": 746,
+    "n_cases_with_face_counts": 4,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 193.46093265002128,
+    "runtime_s_max": 529.2657763999887,
+    "peak_working_set_mb_max": 717.65625
+   }
+  },
+  "val": {
+   "regression_bspline_families": {
+    "n_cases": 3,
+    "n_with_verdicts": 3,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 3
+    },
+    "n_success": 3,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 3
+     },
+     "S2": {
+      "pass": 3
+     },
+     "S3": {
+      "pass": 3
+     },
+     "S4": {
+      "pass": 3
+     },
+     "S5": {
+      "pass": 3
+     },
+     "S6": {
+      "pass": 3
+     },
+     "step_roundtrip": {
+      "pass": 3
+     },
+     "accuracy_target": {
+      "pass": 3
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 3
+     },
+     "high": {
+      "fail": 2,
+      "pass": 1
+     },
+     "engineering": {
+      "pass": 3
+     },
+     "standard": {
+      "pass": 3
+     },
+     "coarse": {
+      "pass": 3
+     }
+    },
+    "analytic_faces_kept": 4,
+    "analytic_faces_total_in_reference": 10,
+    "n_cases_with_face_counts": 3,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 12.735649499925785,
+    "runtime_s_max": 18.75965359993279,
+    "peak_working_set_mb_max": 277.38671875
+   },
+   "s4_diagnostic_shaft_disk": {
+    "n_cases": 2,
+    "n_with_verdicts": 2,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "failed": 2
+    },
+    "n_success": 0,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 2
+     },
+     "S2": {
+      "pass": 2
+     },
+     "S3": {
+      "pass": 2
+     },
+     "S4": {
+      "pass": 2
+     },
+     "S5": {
+      "pass": 2
+     },
+     "S6": {
+      "fail": 1,
+      "pass": 1
+     },
+     "step_roundtrip": {
+      "None": 1,
+      "fail": 1
+     },
+     "accuracy_target": {
+      "None": 1,
+      "pass": 1
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "None": 1,
+      "fail": 1
+     },
+     "high": {
+      "None": 1,
+      "pass": 1
+     },
+     "engineering": {
+      "None": 1,
+      "pass": 1
+     },
+     "standard": {
+      "None": 1,
+      "pass": 1
+     },
+     "coarse": {
+      "None": 1,
+      "pass": 1
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 27.294156350020785,
+    "runtime_s_max": 36.80457060004119,
+    "peak_working_set_mb_max": 330.7890625
+   },
+   "stage1_rigid": {
+    "n_cases": 3,
+    "n_with_verdicts": 3,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 3
+    },
+    "n_success": 3,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 3
+     },
+     "S2": {
+      "pass": 3
+     },
+     "S3": {
+      "pass": 3
+     },
+     "S4": {
+      "pass": 3
+     },
+     "S5": {
+      "pass": 3
+     },
+     "S6": {
+      "pass": 3
+     },
+     "step_roundtrip": {
+      "pass": 3
+     },
+     "accuracy_target": {
+      "pass": 3
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "pass": 3
+     },
+     "high": {
+      "pass": 3
+     },
+     "engineering": {
+      "pass": 3
+     },
+     "standard": {
+      "pass": 3
+     },
+     "coarse": {
+      "pass": 3
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": {
+     "cases": 3,
+     "all_kept": 3
+    },
+    "runtime_s_median": 2.2332273999927565,
+    "runtime_s_max": 2.6389649000484496,
+    "peak_working_set_mb_max": 146.12109375
+   },
+   "stage2_scaling": {
+    "n_cases": 6,
+    "n_with_verdicts": 6,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 6
+    },
+    "n_success": 6,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 6
+     },
+     "S2": {
+      "pass": 6
+     },
+     "S3": {
+      "pass": 6
+     },
+     "S4": {
+      "pass": 6
+     },
+     "S5": {
+      "pass": 6
+     },
+     "S6": {
+      "pass": 6
+     },
+     "step_roundtrip": {
+      "pass": 6
+     },
+     "accuracy_target": {
+      "pass": 6
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "pass": 6
+     },
+     "high": {
+      "pass": 6
+     },
+     "engineering": {
+      "pass": 6
+     },
+     "standard": {
+      "pass": 6
+     },
+     "coarse": {
+      "pass": 6
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": {
+     "cases": 6,
+     "all_kept": 6
+    },
+    "runtime_s_median": 2.360331750009209,
+    "runtime_s_max": 2.643107600044459,
+    "peak_working_set_mb_max": 146.4296875
+   },
+   "stage4_5_analytic_parts": {
+    "n_cases": 8,
+    "n_with_verdicts": 8,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "failed": 1,
+     "success": 7
+    },
+    "n_success": 7,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 8
+     },
+     "S2": {
+      "pass": 8
+     },
+     "S3": {
+      "pass": 8
+     },
+     "S4": {
+      "pass": 8
+     },
+     "S5": {
+      "pass": 8
+     },
+     "S6": {
+      "pass": 8
+     },
+     "step_roundtrip": {
+      "pass": 8
+     },
+     "accuracy_target": {
+      "fail": 1,
+      "pass": 7
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 7,
+      "pass": 1
+     },
+     "high": {
+      "fail": 4,
+      "pass": 4
+     },
+     "engineering": {
+      "fail": 1,
+      "pass": 7
+     },
+     "standard": {
+      "pass": 8
+     },
+     "coarse": {
+      "pass": 8
+     }
+    },
+    "analytic_faces_kept": 104,
+    "analytic_faces_total_in_reference": 188,
+    "n_cases_with_face_counts": 8,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 32.71823985001538,
+    "runtime_s_max": 48.58413660002407,
+    "peak_working_set_mb_max": 570.28515625
+   },
+   "stage6_bspline_families": {
+    "n_cases": 9,
+    "n_with_verdicts": 9,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "failed": 4,
+     "success": 5
+    },
+    "n_success": 5,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 9
+     },
+     "S2": {
+      "pass": 9
+     },
+     "S3": {
+      "pass": 9
+     },
+     "S4": {
+      "pass": 9
+     },
+     "S5": {
+      "pass": 9
+     },
+     "S6": {
+      "fail": 1,
+      "pass": 8
+     },
+     "step_roundtrip": {
+      "None": 1,
+      "pass": 8
+     },
+     "accuracy_target": {
+      "None": 1,
+      "fail": 3,
+      "pass": 5
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "None": 1,
+      "fail": 7,
+      "pass": 1
+     },
+     "high": {
+      "None": 1,
+      "fail": 4,
+      "pass": 4
+     },
+     "engineering": {
+      "None": 1,
+      "fail": 3,
+      "pass": 5
+     },
+     "standard": {
+      "None": 1,
+      "fail": 2,
+      "pass": 6
+     },
+     "coarse": {
+      "None": 1,
+      "pass": 8
+     }
+    },
+    "analytic_faces_kept": 0,
+    "analytic_faces_total_in_reference": 0,
+    "n_cases_with_face_counts": 0,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 10.5164316999726,
+    "runtime_s_max": 38.84698669996578,
+    "peak_working_set_mb_max": 376.953125
+   },
+   "stage8_complex": {
+    "n_cases": 4,
+    "n_with_verdicts": 4,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "success": 4
+    },
+    "n_success": 4,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 4
+     },
+     "S2": {
+      "pass": 4
+     },
+     "S3": {
+      "pass": 4
+     },
+     "S4": {
+      "pass": 4
+     },
+     "S5": {
+      "pass": 4
+     },
+     "S6": {
+      "pass": 4
+     },
+     "step_roundtrip": {
+      "pass": 4
+     },
+     "accuracy_target": {
+      "pass": 4
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "fail": 3,
+      "pass": 1
+     },
+     "high": {
+      "pass": 4
+     },
+     "engineering": {
+      "pass": 4
+     },
+     "standard": {
+      "pass": 4
+     },
+     "coarse": {
+      "pass": 4
+     }
+    },
+    "analytic_faces_kept": 45,
+    "analytic_faces_total_in_reference": 72,
+    "n_cases_with_face_counts": 4,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 34.84052885003621,
+    "runtime_s_max": 43.35452149994671,
+    "peak_working_set_mb_max": 653.953125
+   },
+   "stage9_simjeb": {
+    "n_cases": 16,
+    "n_with_verdicts": 10,
+    "n_timeout": 0,
+    "n_error": 0,
+    "run_status": {
+     "failed": 13,
+     "inconclusive": 3
+    },
+    "n_success": 0,
+    "strict_by_criterion": {
+     "S1": {
+      "pass": 10
+     },
+     "S2": {
+      "pass": 10
+     },
+     "S3": {
+      "pass": 10
+     },
+     "S4": {
+      "inconclusive": 10
+     },
+     "S5": {
+      "pass": 10
+     },
+     "S6": {
+      "fail": 7,
+      "pass": 3
+     },
+     "step_roundtrip": {
+      "None": 7,
+      "inconclusive": 3
+     },
+     "accuracy_target": {
+      "None": 7,
+      "not_resolvable": 1,
+      "pass": 2
+     }
+    },
+    "accuracy_by_tier": {
+     "ultra": {
+      "None": 7,
+      "not_resolvable": 3
+     },
+     "high": {
+      "None": 7,
+      "not_resolvable": 3
+     },
+     "engineering": {
+      "None": 7,
+      "not_resolvable": 3
+     },
+     "standard": {
+      "None": 7,
+      "fail": 1,
+      "pass": 2
+     },
+     "coarse": {
+      "None": 7,
+      "pass": 3
+     }
+    },
+    "analytic_faces_kept": 321,
+    "analytic_faces_total_in_reference": 1098,
+    "n_cases_with_face_counts": 10,
+    "affine_path_types_kept": null,
+    "runtime_s_median": 194.13885099999607,
+    "runtime_s_max": 601.5159575000871,
+    "peak_working_set_mb_max": 1510.48828125
+   }
+  }
+ }
+}

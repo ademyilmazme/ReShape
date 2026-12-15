@@ -251,6 +251,23 @@ def tolerance_report(handle: ShapeHandle) -> ToleranceReport:
     )  # fmt: skip
 
 
+def entity_tolerances(handle: ShapeHandle) -> dict[str, float]:
+    """``BRep_Tool.Tolerance`` of every vertex, edge and face by entity id (S6 vs a reference)."""
+    out: dict[str, float] = {}
+    with occ_guard("entity_tolerances"):
+        for name, kind, fn in (
+            ("vertex", TopAbs_VERTEX, topods.Vertex),
+            ("edge", TopAbs_EDGE, topods.Edge),
+            ("face", TopAbs_FACE, topods.Face),
+        ):
+            m = _map(handle.shape, kind)
+            for i in range(1, m.Size() + 1):
+                out[f"{handle.index.prefix}:{_LETTER[name]}{i}"] = float(
+                    BRep_Tool.Tolerance(fn(m.FindKey(i)))
+                )
+    return out
+
+
 def far_point_of(handle: ShapeHandle) -> np.ndarray:
     box = bounding_box(handle)
     return box.hi + max(box.diagonal, 1.0)

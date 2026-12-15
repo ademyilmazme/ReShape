@@ -488,3 +488,259 @@ independent check).
 - `Heartbeat` entity granularity (face/edge ids) from `kernel.update` and the solver.
 - The summary of memory per stage in the worker (the supervisor samples at 50 ms; stage peaks need
   a stage-boundary report, already in the report).
+
+## VS5
+
+Hardening, freeze, the one-time held-out evaluation and the documentation of the Mode 3 slice.
+Fixes before the freeze (dev/val only): S6 against the reference, two robustness fixes, a small
+SimJEB diagnostic. Then the source tree was frozen and the Phase 2/3 held-out inputs and the
+test split were run once. Harness: `benchmarks/rsbench/mode3_vs5.py` (case builders),
+`benchmarks/scripts/run_mode3_vs5.py` (`--part verify|diag|heldout|test`, `--freeze`),
+`compare_heldout24.py`, `build_p4_summary.py`; manifests `p4_vs5_freeze.json`,
+`p4_vs5_test_results.json`, `p4_vs5_heldout24.json`, `p4_summary.json`; rows in
+`data/benchmarks/experiments/phase4/mode3_vs5_*.jsonl`.
+
+### Deviations
+
+| # | Document | Deviation | Reason |
+|---|---|---|---|
+| 1 | 06 section 1 S6, 07 section 3, VS1 table #7 | **S6 judges what the morph adds.** S6 passes iff, for every entity id, `max(result tolerance - reference tolerance of the same entity, 0) <= 0.25 tau`. The absolute maxima and the reference maximum are reported next to it (`details`: `excess_max_mm`, `edge_max_mm`, `reference_max_mm`, `excess_worst_entity`). The floor already took the reference's maximum entity tolerance as its shape-tolerance term (`InputCharacteristics.shape_tolerance_mm`, 07 section 2), so a target below the reference tolerance is `NOT_RESOLVABLE` (VS1 deviation #7 is withdrawn: a target of 1e-9 mm is now `NOT_RESOLVABLE`, no longer an S6 failure). Nothing else is relaxed: the vertex round-trip limit, the edge-curve consistency measurement, S1-S5, the accuracy verdict and every limit stay as they were | the SimJEB STEP files carry their own entity tolerances (0.012-0.19 mm); a morph inherits them and cannot remove them, so an absolute S6 failed every real part for a reason that is not the morph's. Decided by the coordinator. For the synthetic parts (reference tolerance 1e-7 mm) both definitions coincide |
+| 2 | VS2 deviation #2 (S4 parameters) | S4's tessellation (`SIGeometry.tessellate`) retries with angular deflection 0.5 then 1.0 rad when the mesher leaves a face without triangulation; the angle used is in the S4 result (`tessellation_angle_rad`). Linear deflection and every S4 parameter are unchanged | see robustness (a) |
+| 3 | 08 section 1 | new codes `KERNEL.TESSELLATION_FALLBACK` (warning), `KERNEL.EDGE_FIT_FALLBACK` (warning) | fallbacks are always issues |
+| 4 | CLI | new flag `--preserve-parametrisation` (the option existed in `Mode3Options`; the benchmark harness runs the CLI) | needed for the diagnostic and the held-out comparison |
+| 5 | test tolerances | the determinism test compares residual-type numbers (misfits, slips, transfer statistics) to 1e-9 relative **or** 1e-9 mm absolute, every other number to 1e-9 relative and 1e-12 absolute | a misfit of 9e-5 mm differed by 4e-11 mm between two runs under machine load (threaded BLAS in a solve with condition number about 1e6); 1e-9 mm is 6 orders below the finest tier |
+| 6 | README | the Phase 3 status row says `done` (it said `in review`) and the layout table lists `docs/api` and `src/reshape` | the status line had to change; these two were wrong after it |
+
+### Robustness
+
+**(a) SimJEB 121, `KERNEL.TESSELLATION_FAILED` on face 68.** Root cause: face 68 is a B-spline
+surface (u in [0.18, 0.92], v in [0.12, 0.92], two wires) that `BRepMesh_IncrementalMesh` leaves
+**without triangulation** at angular deflection 0.2 rad (the setting of the nodal check) and at
+0.1-0.5 mm linear deflection; at 0.5 rad it meshes (59 nodes at 1 mm). Whole-shape meshing at 0.2
+rad drops exactly this face. Fix: `kernel.tessellate.tessellate` retries the whole shape with
+0.35, 0.5, 1.0 rad (never relaxing the linear deflection) and records the used angle
+(`FaceMesh.requested_angular_rad`, `fallback_faces`); the nodal validation reports
+`KERNEL.TESSELLATION_FALLBACK` (warning) with the faces. S4 has the same retry (deviation #2),
+and the S4 result stays three-valued. Result on 121 (engineering): the run now completes in 143
+s (before: `FAILED` at 3 s); S1-S3, S5 pass, S4 inconclusive (normals change by 102 degrees
+between samples), **S6 fails: increase 0.037 mm over the reference (limit 0.0025 mm)**, status
+`FAILED`. The model reaches the end and fails for a real reason, not by a crash.
+
+**(b) SimJEB 183, `GeomAPI_Interpolate` on short edge `ref:E982`.** Root cause, measured by
+instrumenting `_interp`: the edge is 0.028 mm long; after the ends are tapered onto the new
+vertices two consecutive interpolation points are 4.8e-11 mm apart (below the interpolator's
+1e-9 tolerance). `GeomAPI_Interpolate`'s *constructor* raises `Standard_ConstructionError`,
+which `_interp` did not convert (only `Perform` was checked), so the exception escaped the
+`except KernelError` of `fit_edge_curve` and aborted the update. Fix: the constructor error is a
+`KernelError`; `fit_edge_curve` tries every 4th/2nd/1st sample as before and, only if all fail,
+every 8th ... 256th sample down to the two end points. It returns a note and the deviation at
+the samples; the measured edge tolerance (`CheckSameParameter` against the faces) already
+contains that deviation, so S6 judges it; the pipeline raises `KERNEL.EDGE_FIT_FALLBACK`
+(warning, entity ids, deviation). On 183 the full-resolution subsets 2 or 1 succeed after step 4
+fails, so no fallback fires; the update now passes (125 s to the start of the strict
+validation). **183 does not finish within the 600 s budget**: the strict validation (S4, the
+independent check) did not complete in the remaining 475 s (`RESOURCE.TIME_BUDGET`, status
+`FAILED`, no verdicts). This is a runtime limit of the frozen S4 on a model with 31 000 nodes
+and 3e-6 mm edges, not diagnosed further (open gap).
+
+### SimJEB diagnostic (val models 280 and 290, `engineering`, 5 runs)
+
+| run | kept analytic (planned) | S6 increase (limit 0.0025) | held-out / train mm, rel. to max U | status |
+|---|---|---|---|---|
+| 280 hor, default | 11 of 112 (40) | 0.0015 pass | 0.0111 / 0.0094 (1.7 %) | `INCONCLUSIVE` (S4, round trip), accuracy `not_resolvable` at 0.01 (floor 0.0150), pass at standard and coarse |
+| 280 hor, preserve (1500 s budget) | 0 | 0.0007 pass | 0.0111 / 0.0094 (1.7 %) | `INCONCLUSIVE`, same verdicts |
+| 290 ver, default | 0 of 158 (96 planned, all reverted) | **0.0071 fail** | not computed (strict predicate failed first) | `FAILED` |
+| 290 ver, preserve | 0 | **0.0071 fail** | not computed | `FAILED` |
+| (VS4, `coarse`, default) 280 / 290 | 72 / 112, 112 / 158 | pass | 0.0413 (6.3 %) / 0.0639 (22.7 %) | (VS4) |
+
+The first 280/preserve run hit the 600 s budget in the strict validation and the round trip (all
+B-spline: 312 s + more than 245 s) and was repeated with 1500 s; its numbers are in the table.
+
+Reading. (1) **At the same tier, analytic preservation does not change the held-out error**: 280
+gives 0.01110 mm with 11 kept faces and 0.01107 mm with none; training 0.00938 mm in both. The
+error is a property of the node set (held-out nodes between training nodes), not of the kept
+faces. (2) **What changed against VS4 is the tier**: at `coarse` the plan limit `0.5 tau` is
+0.05 mm and 72 faces were kept (their refit residual may reach 0.05 mm); at `engineering` the
+limit is 0.005 mm and 11 faces are kept. The coarse held-out error (0.041 mm) is the analytic
+budget of the *coarse* target (the run stops at the target), the engineering error (0.011 mm)
+is the node-density floor. So the 6-23 % of VS4 are the budget of `coarse`, not a defect of
+analytic preservation; for 290 this is not shown, because S6 fails at the update before the
+deviation (the same 0.0071 mm increase with and without analytic faces, hence it comes from the
+B-spline edge update, not from the kept faces). Diagnosis only; nothing was tuned.
+
+The cross-validation criterion for keeping analytic faces was **not implemented** (it stays an
+open gap; the related accuracy failures stay explicit).
+
+### Hardening
+
+- **Test speed.** `slow` marker registered in `pyproject.toml`; 29 tests marked (all tests of
+  `test_vs3_path.py` and `test_morph_path.py`, whose module fixtures run a full morph, and the
+  single tests above about 4-5 s). No test deleted.
+- **Determinism (criterion 4.12).** `test_pipeline_mode3.py`: two runs of one affine case and
+  two runs of one non-affine case with kept analytic faces compare status, issue codes and
+  messages, verdicts, configuration hash, entity ids of the face plans and the reference counts,
+  the face plans (kind, reason, history, evidence) and the revert rounds exactly, and every
+  number to 1e-9 relative (residual-type numbers also 1e-9 mm absolute, deviation #5). It extends
+  the VS2 test; there is no second copy.
+- **Issue-code coverage.** Of 73 registered codes, 18 had no test naming them at the start of
+  VS5. Added: `VALIDATION.INVALID_SHAPE`, `VALIDATION.ACCURACY_ABOVE_TARGET` / `_INCONCLUSIVE` /
+  `_NOT_RESOLVABLE`, `INPUT.WRITE_FAILED`, `REFERENCE.MUTATED`, `KERNEL.TESSELLATION_FAILED`
+  (when no angle works), `KERNEL.TESSELLATION_FALLBACK`, `KERNEL.EDGE_FIT_FALLBACK` (unit and
+  pipeline level). The units, nodal, `KERNEL.CRASH`, `RESOURCE.*`, `IO.*` families were already
+  covered. **Remaining without a test that names them** (they are produced by end-to-end runs
+  but not asserted): `MORPH.AFFINE_DEGENERATE`, `MORPH.AFFINE_MODEL_SELECTED`,
+  `MORPH.ARTIFICIAL_SAMPLES`, `MORPH.FACES_WITHOUT_NODES`, `MORPH.NODES_UNASSOCIATED`,
+  `MORPH.SURFACE_TYPE_CHANGED`, `MORPH.TYPES_CONVERTED`, `NODAL.NEIGHBOUR_JUMP`,
+  `NODAL.OFFSET_ABOVE_TOLERANCE`, `VALIDATION.SELF_INTERFERENCE_ERROR`.
+
+### Freeze
+
+`benchmarks/manifests/p4_vs5_freeze.json` (written by `run_mode3_vs5.py --freeze` after the full
+suite and before any held-out or test run; the held-out and test parts refuse to start without
+it): git HEAD `2b020dd28f42a0be8861d22db35ebb571f336a33` (branch `Development`, the VS4 commit;
+read from `.git`, no git process; the VS5 changes are uncommitted, so the tree hash identifies the
+code), SHA-256 of the canonical JSON of the default `Mode3Options`
+`e2c2bb48d1d670d5b5261306756d44364723aff45448e64510cc38c36106509e`, SHA-256 over the relative
+names and file hashes of all `src/reshape/**/*.py` in the freeze record. The test manifest
+repeats the record and the tree hash after the runs (`src_unchanged_during_runs`). Nothing in
+`src/` was changed after the freeze; a bug found by the runs is reported below, not fixed.
+
+### The 24 Phase 2/3 held-out cases (8 inputs x production {default plan, `preserve_parametrisation`})
+
+Inputs: the 8 test-split (part, field) inputs of `p3_test.jsonl` (combined field, 0.1 mm;
+bracket 002, 006; shaft 000 (two seeds), 002 (two seeds), 003; disk 006), rebuilt by
+`generate_part` (volume equal to the stored STEP where it exists on disk) and run at
+`engineering` through the CLI. Production has **one algorithm** (the joint solve with edge
+coupling) and **one switch** (`preserve_parametrisation`), so the 3 Phase 2 variants map onto 2
+runs per input. **The uncoupled "none" variant does not exist in production**: the coupling is
+part of the solve and cannot be switched off. The nodal files differ from the E8 "medium"
+density files (tessellation + 1200 surface samples); the field and amplitude are those of E8.
+Table: `benchmarks/manifests/p4_vs5_heldout24.json`.
+
+| | n | E8 assembly valid | Phase 3 probe strict result | Phase 4 production status | production S1-S6 / round trip / accuracy at 0.01 mm |
+|---|---|---|---|---|---|
+| J / convert (Phase 2) | 8 | 4 | 5 | - | - |
+| J / refit (Phase 2) | 8 | 0 | 7 | - | - |
+| none / convert (Phase 2) | 8 | 4 | 3 | does not exist | - |
+| production, default plan | 8 | - | - | 8 `success` | all pass (S4 `pass` on all 8), round trip pass 8, accuracy pass 8 |
+| production, `preserve_parametrisation` | 8 | - | - | 8 `success` | all pass, round trip pass 8, accuracy pass 8 |
+
+Per input (kept analytic faces / reference analytic faces, held-out misfit in mm, default;
+preserve in brackets): bracket 002 8/18, 0.0020 (0.0014); shaft 000 s807 14/15, 0.0024 (0.0027);
+shaft 002 s662 13/13, 0.0028 (0.0033); bracket 006 10/18, 0.0017 (0.0009); shaft 000 s464
+15/15, 0.0016 (0.0018); disk 006 18/26, 0.0035 (0.0038); shaft 002 s214 16/17, 0.0018 (0.0020);
+shaft 003 15/15, 0.0039 (0.0012). Every result is also a valid closed solid with the reference
+topology by the independent evaluator. Runtime 8-33 s per run.
+
+Reading. The Phase 2 E8 assembly was valid on 4 (J/convert, none/convert) and 0 (J/refit) of 8
+inputs, the Phase 3 probe passed its strict result on 3-7 of 8 (its failures were not
+re-analysed here; VS2 found that the kernel self-interference check, which the probe used,
+flags valid shaft and disk parts). The production runs pass the strict predicate S1-S6 (S4 =
+the independent three-valued check, S6 against the reference), the STEP round trip and the
+accuracy verdict at the target in 16 of 16 runs, on parts with entity tolerances of 1e-7 mm
+(so the S6 definition does not matter here). The comparison is not like for like: different
+strict predicate (independent S4, S6 over the increase), different nodal files, one algorithm
+instead of three. Preserving the parametrisation (no analytic face) changes the held-out misfit by at most
+0.0027 mm at this target and passes everything the default plan passes; it is better on bracket 006 (0.0009 against 0.0017 mm)
+and shaft 003 (0.0012 against 0.0039 mm), the cases where the kept analytic faces next to
+B-spline faces cost held-out accuracy (the VS3/VS4 observation), and slightly worse (by 0.0002-0.0005 mm) on 5
+inputs (four shafts and the disk).
+
+### Test split, evaluated once (`benchmarks/manifests/p4_vs5_test_results.json`)
+
+Same harness, tier `engineering`, 2 workers, timeouts 300 s (synthetic) / 600 s (SimJEB worker
+budget), job budget 60 min; 39 runs, none skipped by the budget, no timeout in the synthetic
+cases, the source-tree hash is unchanged after the runs (`src_unchanged_during_runs: true`). The
+first test part of each family (deterministic split); 35 synthetic cases and the SimJEB test
+models with a valid STEP (**329 and 552**; **123 is excluded: its STEP is invalid in
+OpenCascade**) at `engineering` and `coarse`, load case `ver`.
+
+| stage (user list) | cases | `success` | other | strict S1-S6 / round trip | accuracy at 0.01 mm | analytic kept / reference analytic | median / max s | peak MiB |
+|---|---|---|---|---|---|---|---|---|
+| 1 rigid (3 primitive families) | 3 | 3 | - | all pass | pass | affine exact path | 4 / 4 | 164 |
+| 2 expansion / contraction | 5 | 5 | - | all pass | pass | affine exact path | 4 / 4 | 164 |
+| 3 primitives, non-affine (bending, torsion, ovalisation, local bump, combined) | 7 | 7 | - | all pass | pass | 16 / 23 | 9 / 12 | 331 |
+| 4 shafts and flanges (rigid, torsion, axial elongation, combined) | 4 | 4 | - | all pass | pass | 38 / 45 | 14 / 19 | 278 |
+| 5 disks and cover plates (expansion, bending, combined) | 4 | 3 | 1 `failed`: `cover_plate` combined, accuracy (held-out 0.0295 mm > 0.01) | strict pass in all 4 | 3 pass, 1 fail | 46 / 90 | 26 / 35 | 348 |
+| 6 bending / torsion / ovalisation on shaft, disk | 3 | 2 | 1 `failed`: shaft ovalisation, accuracy (held-out 0.0102 mm) | strict pass in all 3 | 2 pass, 1 fail | 34 / 56 | 14 / 41 | 294 |
+| 7 B-spline families (aerofoil, bspline_solid: bending, combined) | 4 | 4 | - | all pass | pass | 8 / 16 | 12 / 27 | 240 |
+| 8 brackets and blocks (bending, torsion, combined) | 5 | 4 | 1 `inconclusive`: `block_fillets` combined, S4 | S4 inconclusive in 1, rest pass | pass | 38 / 102 | 16 / 51 | 516 |
+| 9 SimJEB test split, valid STEP (329, 552 x engineering, coarse) | 4 | 0 | 3 `failed`, 1 `inconclusive` | see below | see below | 223 / 746 | 193 / 529 | 718 |
+
+The shaft ovalisation failure is the known one (the test field is discontinuous on its axis,
+VS2). The independent evaluator (BRepCheck of BREP and STEP, one solid, one shell, topology
+counts equal) accepts every synthetic result, including the 2 accuracy failures. The sampled
+GT-to-result distance (lower bound, basis `estimated`) is at most 0.0149 mm (shaft ovalisation) and
+below 0.01 mm in every other case, `cover_plate` combined included: its failure is the held-out
+nodal misfit (0.0295 mm at a held-out node), not a sampled distance to the ground truth.
+
+**SimJEB test split.** Nodal check passes for 329 and 552 (units mm, no factor). Floors: 329
+0.0097 mm, 552 0.0197 mm.
+
+| case | status | what decided it |
+|---|---|---|
+| 329 engineering | `FAILED` | S6: increase over the reference tolerance 0.0154 mm (limit 0.0025 mm); S4 `pass` (the first real part with an independent `clear`) |
+| 329 coarse | `FAILED` | **S1 fails: `BRepCheck` reports self-intersecting wires on `ref:W93`, `ref:W104` and unorientable faces `ref:F80`, `ref:F88`** in the morphed shape (84 of 116 analytic faces kept, 1 revert round); S4 inconclusive; S6 passes (increase 0.0235 mm, limit 0.025 mm) |
+| 552 engineering | `FAILED` | S6: increase 0.0212 mm (limit 0.0025 mm); S4 inconclusive |
+| 552 coarse | `INCONCLUSIVE` | S1-S3, S5, S6 pass (increase 0.0219 mm of 0.025 mm), S4 and the round trip inconclusive; accuracy at 0.1 mm `pass` (held-out 0.0195 mm = 1.2 % of the largest displacement 1.60 mm; ultra/high/engineering `not_resolvable`) |
+
+**Findings, not fixed (the tree is frozen).** (1) 329 at `coarse`: the morph produced a shape
+that `BRepCheck` rejects (self-intersecting wires), with 84 analytic faces kept; the same model
+at `engineering` has S1 pass, so the cause is in the coarse-tier plan (many kept faces, loose
+tolerances 0.025 mm), not in the model; it needs an investigation of the wire/pcurve update in
+VS6. The strict predicate caught it and the run is `FAILED`, never `SUCCESS`. (2) The S6
+increase of the real parts (0.015-0.024 mm) is far above the synthetic one (at most 0.0017 mm):
+the edge-curve update leaves edges 0.01-0.02 mm away from the converted faces on real
+B-spline-heavy parts; at `engineering` S6 is therefore the gate for every real part, at `coarse`
+it passes. (3) S4 is `clear` for the first time on a real part (329 engineering) and
+inconclusive on the other three.
+
+### Summary manifest (`benchmarks/manifests/p4_summary.json`)
+
+Built by `build_p4_summary.py` from the VS1-VS5 JSONL rows without re-running anything: per
+split (dev, val, test; `fixed` = the VS1 named solids), per stage: cases, strict outcome per
+criterion, success count, accuracy verdicts per tier, analytic faces kept / total, runtime
+(median, max) and peak memory. One row per (case, tier, preserve flag); the latest source wins
+(regression cases repeated in VS2-VS4, the SimJEB val models re-run in VS5; the superseded rows
+are listed). Highlights (cases after de-duplication, `success`): dev 64 cases, 53 `success`; val 51 cases,
+28 `success`, of which 16 SimJEB rows (2 tiers) with 0 `success` (13 `failed`, 3
+`inconclusive`); test 54 cases, 47 `success`; fixed (named solids) 15 / 15. The test count is the
+35 stage cases, the 4 SimJEB rows and 15 held-out rows (`bracket_002 combined` with the default
+plan is one case in the stage list and the held-out list; the held-out row it replaced is
+listed as superseded). 19 rows were superseded in total. VS1-VS4 rows keep the verdicts they were run with (S6 absolute); the SimJEB val rows of 121, 183,
+280, 290 at `engineering` are the VS5 runs.
+
+### Gaps for VS6 / remaining open
+
+- **Cross-validation criterion for keeping analytic faces: not implemented** (documented gap;
+  the held-out accuracy failures of `cover_plate` combined (test) and the VS3/VS4 cases remain).
+- S4 (independent check) is inconclusive on 3 of 4 completed real test runs and on every real val
+  run, and takes 80-300 s per real part; on SimJEB 183 it did not finish within 475 s.
+- Real-part S6 gate: the edge update adds 0.007-0.024 mm of entity tolerance to real
+  B-spline-heavy parts (the target tier `engineering` fails, `coarse` passes).
+- SimJEB 329 coarse: `BRepCheck`-invalid result (self-intersecting wires, unorientable faces).
+- 290 (val): no held-out number at `engineering` (S6 fails before the deviation).
+- The analytic-plan limit scales with the tier (`0.5 tau`): the 6-23 % of VS4 were a `coarse`
+  budget effect (diagnostic above); a tier-independent accuracy report per kept face would make
+  this visible to users.
+- `Heartbeat` granularity (face/edge ids) and per-stage memory peaks: unchanged from VS4.
+- STEP files with coarse entity tolerances: the floor equals the reference's maximum tolerance,
+  so most real parts are `NOT_RESOLVABLE` below `standard`.
+
+### Suites and effort
+
+Full suite (`-m "not gui"`, once, before the freeze, 2 SimJEB runs competing for the CPU): 589
+passed in 294 s; one test (edge-fit fallback at pipeline level) was added after that run and
+passed on its own, so the suite has 591 tests (590 without the `gui` test, which passed in this
+environment earlier and needs an interactive desktop). After the documentation the fast suite
+(`-m "not gui and not slow"`, idle machine): **561 passed in 89 s**; 29 tests are marked `slow`.
+`ruff check` and `ruff format --check` are clean on `src/reshape`, `tests`, and the new or changed
+`benchmarks` files. Coordinator verification at the VS5 boundary (idle machine, after the
+documentation edits): full suite `-m "not gui"` **590 passed, 1 deselected in 295 s**; `ruff
+check` and `ruff format --check` clean repo-wide (one README code block reformatted); the
+source-tree hash recomputed equal to the freeze record; the README quick start run end to end
+(bending in worker mode and expansion at `ultra`: both `success`, reference SHA-256 unchanged). Compute of VS5: verify 2 runs, diagnostic 5 runs, held-out 16 runs, test 39
+runs (about 65 min of wall time in total, above the 50 min target, mainly the SimJEB runs: 80-600
+s each, S4 and the STEP round trip dominate). One slip is recorded: an early `python -` heredoc
+was started with the bare interpreter (the MKL conflict), it hung and was stopped; no output of
+it was used.

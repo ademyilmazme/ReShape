@@ -137,12 +137,12 @@ def prepare(c: CaseSpec, work: Path) -> dict[str, Any]:
     return {"n_nodes": len(inp.ids), "field": fld.spec()}
 
 
-def run_cli(work: Path, tier: str, timeout: float) -> dict[str, Any]:
+def run_cli(work: Path, tier: str, timeout: float, extra: tuple[str, ...] = ()) -> dict[str, Any]:
     root = Path(__file__).resolve().parents[2]
     env = {**os.environ, "PYTHONPATH": str(root / "src")}
     cmd = [sys.executable, "-m", "reshape", "morph", "--reference", str(work / "reference.step"),
            "--nodes", str(work / "nodes.csv"), "--tier", tier, "--semantics", "forward",
-           "--direction", "cold_to_hot", "--out", str(work / "job")]  # fmt: skip
+           "--direction", "cold_to_hot", "--out", str(work / "job"), *extra]  # fmt: skip
     t0 = time.perf_counter()
     try:
         p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)

@@ -44,6 +44,7 @@ def _supervise(job, *, fault=None, cancel=None, on_event=None, **execution):
     return sup, sup.run()
 
 
+@pytest.mark.slow
 def test_a_full_job_streams_events_with_monotone_progress_and_writes_to_the_job_dir(
     part_step, part_bent, tmp_path
 ):
@@ -140,6 +141,7 @@ def test_an_abnormal_exit_is_a_kernel_crash_with_the_last_heartbeat(
     assert RunReport.from_dict(json.loads((tmp_path / "job" / "report.json").read_text()))
 
 
+@pytest.mark.slow
 def test_the_wall_time_budget_terminates_the_worker(part_step, part_nodes, tmp_path):
     fault = {"stage": "validate_nodes", "action": "sleep", "seconds": 120}
     t0 = time.monotonic()
@@ -162,6 +164,7 @@ def test_the_memory_budget_terminates_the_worker(part_step, part_nodes, tmp_path
     assert issue.measured > 500.0 and sup.stats["peak_working_set_bytes"] > 500 * 2**20
 
 
+@pytest.mark.slow
 def test_cli_worker_end_to_end(part_step, part_nodes, tmp_path, capsys):
     from reshape import cli
 

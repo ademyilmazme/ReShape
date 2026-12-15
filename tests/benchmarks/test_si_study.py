@@ -33,6 +33,7 @@ def test_looped_face_is_intersecting_with_witness():
     assert sicheck.check_shape(loop.shape)["verdict"] == sicheck.INTERSECTING
 
 
+@pytest.mark.slow
 def test_never_clear_without_margin():
     case = corpus.tube_bulge_case(2, 0.5)
     r = sicheck.check_shape(case.shape)

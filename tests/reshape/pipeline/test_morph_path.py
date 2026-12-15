@@ -13,6 +13,8 @@ import reshape.api as api
 from reshape.kernel import inject_fault, read_brep, read_step
 from reshape.pipeline import Status
 
+pytestmark = pytest.mark.slow  # module fixtures run a full morph (about 10-17 s)
+
 FAULT = RuntimeError("OpenCASCADE Error [Standard_Failure]: forced by the test")
 
 
@@ -96,3 +98,44 @@ def test_inconclusive_s4_gives_status_inconclusive_and_keeps_the_result(
     assert "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE" in [i.code for i in r.issues]
     assert (tmp_path / "job" / "outputs" / "result.step").is_file()  # kept, not partial_
     assert not np.isnan(r.report.sections["deviation"]["combined_max_error"]["upper_mm"])
+
+
+@pytest.mark.slow
+def test_a_changed_reference_checksum_is_fatal_reference_mutated(part_step, part_bent, monkeypatch):
+    """REFERENCE.MUTATED: the BinTools checksum of the reference before and after the update
+    must agree; the run stops without a result when it does not (the checksum is faked here)."""
+    import reshape.pipeline.morph_path as morph_path
+
+    calls = iter(["before", "after"])
+    monkeypatch.setattr(morph_path, "_sha", lambda handle: next(calls))
+    r = api.morph_cad(part_step, part_bent.csv_path, tolerance="engineering",
+                      semantics="forward", direction="cold_to_hot")  # fmt: skip
+    assert r.status is Status.FAILED
+    assert [i.code for i in r.issues if i.severity.value == "fatal"] == ["REFERENCE.MUTATED"]
+    assert r.report.sections["morph"]["reference_unchanged"] is False
+
+
+@pytest.mark.slow
+def test_an_edge_fit_fallback_is_reported_and_validated_like_any_other_edge(
+    part_step, part_bent, monkeypatch
+):
+    """KERNEL.EDGE_FIT_FALLBACK: a coarser edge interpolation is a warning with the entity ids;
+    the strict predicate (S6 included) still judges the result."""
+    import reshape.kernel.update as update
+
+    real = update.fit_edge_curve
+    forced = {"n": 0}
+
+    def fit(T, Q, tol):
+        curve, dev, _ = real(T, Q, tol)
+        forced["n"] += 1
+        return curve, dev, "forced by the test" if forced["n"] == 1 else ""
+
+    monkeypatch.setattr(update, "fit_edge_curve", fit)
+    r = api.morph_cad(
+        part_step, part_bent.csv_path, tolerance="engineering",
+        semantics="forward", direction="cold_to_hot",
+    )  # fmt: skip
+    (issue,) = r.issues_with("KERNEL.EDGE_FIT_FALLBACK")
+    assert issue.severity.value == "warning" and issue.entities[0].startswith("ref:E")
+    assert "S6" in r.report.verdicts and r.report.verdicts["strict_predicate"] == "pass"

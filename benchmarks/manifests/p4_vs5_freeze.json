@@ -1,0 +1,71 @@
+{
+ "created_utc": "2026-12-15T12:25:12Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "frozen_utc": "2026-12-15T12:25:12Z",
+ "git_head": {
+  "ref": "refs/heads/Development",
+  "commit": "2b020dd28f42a0be8861d22db35ebb571f336a33"
+ },
+ "git_note": "HEAD is the last commit (VS4); the VS5 changes are not committed, so the source-tree hash below is the authoritative identification of the code",
+ "default_options_sha256": "e2c2bb48d1d670d5b5261306756d44364723aff45448e64510cc38c36106509e",
+ "default_options": {
+  "semantics": "unknown",
+  "direction": "unspecified",
+  "holdout_fraction": 0.2,
+  "smoothing": 0.1,
+  "refinement_max_rounds": 6,
+  "nodes_per_pole": 4.0,
+  "coupling_weight_g0": 10.0,
+  "coupling_weight_g1": 1.0,
+  "keep_analytic": true,
+  "preserve_parametrisation": false,
+  "require_certified_accuracy": false,
+  "unit_factor": null,
+  "input_uncertainty_mm": 0.0,
+  "budget": {
+   "surface_share": 0.5,
+   "edge_share": 0.25
+  },
+  "thresholds": {
+   "unit_ratio_pass": [
+    0.8,
+    1.25
+   ],
+   "unit_hint_rel_tol": 0.15,
+   "offset_pass_mm": 0.01,
+   "offset_pass_rel": 0.0001,
+   "offset_fail_mm": 0.5,
+   "offset_fail_rel": 0.005,
+   "centre_offset_warn_rel": 0.001,
+   "axes_angle_warn_deg": 5.0,
+   "node_far_mm": 0.5,
+   "node_far_rel": 0.005,
+   "far_fraction_warn": 0.0,
+   "far_fraction_fail": 0.05,
+   "face_min_nodes": 1,
+   "face_coverage_warn": 1.0,
+   "face_coverage_fail": 0.5,
+   "disp_warn_rel": 0.05,
+   "disp_fail_rel": 0.5,
+   "disp_outlier_mads": 10.0,
+   "neighbour_jump_warn": 0.5,
+   "cad_deflection_rel": 0.0005,
+   "exact_sample": 20,
+   "max_check_nodes": 100000,
+   "proximity_method": "rtree",
+   "seed": 0
+  },
+  "seed": 0
+ },
+ "src_tree_sha256": "27c8c095cebe085b8dd2c21e13406a7ac3731476a6bb5c5bcccec5f30e835151",
+ "src_files": 57,
+ "rule": "no change in src/ after this record; bugs found by the test runs are reported, not fixed and re-run"
+}

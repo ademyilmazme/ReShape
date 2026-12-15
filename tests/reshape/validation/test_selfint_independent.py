@@ -70,6 +70,7 @@ def test_kernel_failure_makes_s4_inconclusive_never_clear():
     assert rep.outcome == "pass"
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("fault_at", ["selfint_exact_distance"])
 def test_failure_in_an_exact_query_is_inconclusive(fault_at):
     h = ShapeHandle.from_shape(_overlapping_boxes(), "x")

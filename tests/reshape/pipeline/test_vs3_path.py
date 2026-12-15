@@ -14,6 +14,8 @@ import reshape.pipeline.morph_path as morph_path
 from reshape.kernel import read_brep
 from reshape.pipeline import Status
 
+pytestmark = pytest.mark.slow  # module fixtures run a full morph (about 10-17 s)
+
 PID = part_id_of("flange", 0)
 CASE = VS2Case(f"{PID}__torsion", "flange", 0, 0, PID, "dev", "torsion", 0.1, "test")
 

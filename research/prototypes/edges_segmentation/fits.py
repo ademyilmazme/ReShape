@@ -1,0 +1,319 @@
+"""Simple analytic fits on exact mesh vertices: plane, sphere, cylinder, cone, torus.
+
+Seeds are closed-form (SVD, algebraic sphere, Gauss-map axis, Pluecker axis of the normal
+lines); cylinder, cone and torus are then refined by Levenberg-Marquardt on the exact
+orthogonal distance. A fit is accepted by the caller through the maximum vertex distance.
+Types are ordered by parameter count: plane (3) < sphere (4) < cylinder (5) < cone (6) <
+torus (7).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.optimize import least_squares
+
+TYPE_ORDER = ("plane", "sphere", "cylinder", "cone", "torus")
+
+
+@dataclass
+class Fit:
+    kind: str
+    params: dict
+    max_resid: float
+    rms: float
+
+
+def _unit(v):
+    n = np.linalg.norm(v)
+    return v / n if n > 0 else v
+
+
+def _frame(a):
+    h = np.array([1.0, 0, 0]) if abs(a[0]) < 0.9 else np.array([0, 1.0, 0])
+    e1 = _unit(np.cross(a, h))
+    return e1, np.cross(a, e1)
+
+
+def _axis(a0, u, v):
+    e1, e2 = _frame(a0)
+    return _unit(a0 + u * e1 + v * e2)
+
+
+# ---------------------------------------------------------------- distances ------------------
+def dist_plane(P, g):
+    return P @ g["n"] - g["d"]
+
+
+def dist_sphere(P, g):
+    return np.linalg.norm(P - g["c"], axis=1) - g["R"]
+
+
+def dist_cylinder(P, g):
+    q = P - g["p0"]
+    return np.linalg.norm(q - np.outer(q @ g["a"], g["a"]), axis=1) - g["R"]
+
+
+def dist_cone(P, g):
+    q = P - g["apex"]
+    h = q @ g["a"]
+    r = np.linalg.norm(q - np.outer(h, g["a"]), axis=1)
+    return r * np.cos(g["beta"]) - h * np.sin(g["beta"])
+
+
+def dist_torus(P, g):
+    q = P - g["c"]
+    z = q @ g["a"]
+    rho = np.linalg.norm(q - np.outer(z, g["a"]), axis=1)
+    return np.hypot(rho - g["R"], z) - g["r"]
+
+
+DIST = {
+    "plane": dist_plane,
+    "sphere": dist_sphere,
+    "cylinder": dist_cylinder,
+    "cone": dist_cone,
+    "torus": dist_torus,
+}
+
+
+def residuals(kind: str, g: dict, P: np.ndarray) -> np.ndarray:
+    return DIST[kind](P, g)
+
+
+def _finish(kind, g, P):
+    r = np.abs(residuals(kind, g, P))
+    if not np.all(np.isfinite(r)):
+        return None
+    return Fit(kind, g, float(r.max()), float(np.sqrt(np.mean(r * r))))
+
+
+# ---------------------------------------------------------------- fits -----------------------
+def fit_plane(P):
+    c = P.mean(axis=0)
+    _, _, vt = np.linalg.svd(P - c, full_matrices=False)
+    n = vt[-1]
+    return _finish("plane", {"n": n, "d": float(n @ c)}, P)
+
+
+def fit_sphere(P):
+    c0 = P.mean(axis=0)
+    q = P - c0
+    A = np.c_[2 * q, np.ones(len(q))]
+    b = (q * q).sum(axis=1)
+    try:
+        x, *_ = np.linalg.lstsq(A, b, rcond=None)
+    except np.linalg.LinAlgError:
+        return None
+    c = x[:3]
+    r2 = x[3] + c @ c
+    if r2 <= 0:
+        return None
+    return _finish("sphere", {"c": c + c0, "R": float(np.sqrt(r2))}, P)
+
+
+def _circle_kasa(x, y):
+    A = np.c_[2 * x, 2 * y, np.ones(len(x))]
+    b = x * x + y * y
+    sol, *_ = np.linalg.lstsq(A, b, rcond=None)
+    r2 = sol[2] + sol[0] ** 2 + sol[1] ** 2
+    return sol[0], sol[1], float(np.sqrt(max(r2, 0.0)))
+
+
+def _refine(kind, x0, P, build, tol):
+    def fun(x):
+        return residuals(kind, build(x), P)
+
+    try:
+        sol = least_squares(fun, x0, method="lm", xtol=1e-14, ftol=1e-14, max_nfev=120)
+    except ValueError, np.linalg.LinAlgError:
+        return None
+    return _finish(kind, build(sol.x), P)
+
+
+def fit_cylinder(P, FN):
+    c0 = P.mean(axis=0)
+    q = P - c0
+    w, v = np.linalg.eigh(FN.T @ FN)
+    a0 = v[:, 0]
+    e1, e2 = _frame(a0)
+    cx, cy, R = _circle_kasa(q @ e1, q @ e2)
+    if R <= 0:
+        return None
+    p0 = c0 + cx * e1 + cy * e2
+
+    def build(x):
+        a = _axis(a0, x[0], x[1])
+        return {"p0": p0 + x[2] * e1 + x[3] * e2, "a": a, "R": x[4]}
+
+    return _refine("cylinder", np.array([0, 0, 0, 0, R]), P, build, 1e-10)
+
+
+def fit_cone(P, FN, TC):
+    """Seeds: Gauss-map axis (facet normals on a small circle), apex from the facet planes."""
+    c0 = P.mean(axis=0)
+    nc = FN - FN.mean(axis=0)
+    _, v = np.linalg.eigh(nc.T @ nc)
+    a = v[:, 0]
+    try:
+        apex_ls, *_ = np.linalg.lstsq(FN, np.einsum("ij,ij->i", FN, TC), rcond=1e-6)
+    except np.linalg.LinAlgError:
+        apex_ls = c0 - 2.0 * np.ptp(P) * a
+    ext = float(np.ptp(P, axis=0).max())
+    seeds = []
+    for sign in (1.0, -1.0):
+        aa = sign * a
+        beta = float(np.arcsin(np.clip(abs(np.mean(FN @ aa)), 1e-3, 0.99)))
+        if (c0 - apex_ls) @ aa > 0:
+            seeds.append((apex_ls, aa, beta))
+        seeds.append((c0 - 2.0 * ext * aa, aa, beta))
+    best = None
+    for apex, aa, be in seeds:
+        e1, e2 = _frame(aa)
+
+        def build(x, aa=aa, apex=apex, e1=e1, e2=e2):
+            return {
+                "apex": apex + x[0] * aa + x[1] * e1 + x[2] * e2,
+                "a": _axis(aa, x[3], x[4]),
+                "beta": x[5],
+            }
+
+        f = _refine("cone", np.array([0, 0, 0, 0, 0, be]), P, build, 1e-10)
+        if f is not None and (best is None or f.max_resid < best.max_resid):
+            best = f
+        if best is not None and best.max_resid < 1e-8:
+            break
+    return best
+
+
+def fit_torus(P, VN):
+    if VN is None or len(VN) < 8:
+        return None
+    c0 = P.mean(axis=0)
+    q = P - c0
+    rows = np.c_[np.cross(q, VN), VN]
+    _, _, vt = np.linalg.svd(rows, full_matrices=False)
+    sol = vt[-1]
+    a, m = sol[:3], sol[3:]
+    na = np.linalg.norm(a)
+    if na < 1e-9:
+        return None
+    a = a / na
+    m = m / na
+    cax = np.cross(a, m)  # closest point of the axis to the (centred) origin
+    z = (q - cax) @ a
+    rho = np.linalg.norm((q - cax) - np.outer(z, a), axis=1)
+    cx, cy, r = _circle_kasa(rho, z)
+    if r <= 0 or cx <= 0:
+        return None
+    e1, e2 = _frame(a)
+    cen = c0 + cax + cy * a
+    seeds = [(cen, a, float(cx), r)]
+    best = None
+    for cen_, a_, R_, r_ in seeds:
+        f1, f2 = _frame(a_)
+
+        def build(x, cen_=cen_, a_=a_, f1=f1, f2=f2):
+            return {
+                "c": cen_ + x[0] * f1 + x[1] * f2 + x[2] * a_,
+                "a": _axis(a_, x[3], x[4]),
+                "R": x[5],
+                "r": x[6],
+            }
+
+        f = _refine("torus", np.array([0, 0, 0, 0, 0, R_, r_]), P, build, 1e-10)
+        if f is not None and (best is None or f.max_resid < best.max_resid):
+            best = f
+    return best
+
+
+MAX_FIT_POINTS = 300
+
+
+def _stride(n: int, k: int) -> np.ndarray:
+    return np.unique(np.linspace(0, n - 1, k).astype(np.int64))
+
+
+def fit_type(kind, P, FN, TC, VN):
+    """Fit one type. Large regions are fitted on a deterministic subsample (at most
+    ``MAX_FIT_POINTS`` vertices / triangles) and the residual is then evaluated on all vertices.
+    """
+    if len(P) < {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}[kind]:
+        return None
+    if kind == "plane":
+        return fit_plane(P)
+    sub = len(P) > MAX_FIT_POINTS
+    Ps, VNs, FNs, TCs = P, VN, FN, TC
+    if sub:
+        iv = _stride(len(P), MAX_FIT_POINTS)
+        it = _stride(len(FN), MAX_FIT_POINTS)
+        Ps, VNs, FNs, TCs = P[iv], VN[iv], FN[it], TC[it]
+    if kind == "sphere":
+        f = fit_sphere(Ps)
+    elif kind == "cylinder":
+        f = fit_cylinder(Ps, FNs)
+    elif kind == "cone":
+        f = fit_cone(Ps, FNs, TCs)
+    else:
+        f = fit_torus(Ps, VNs)
+    if f is None or not sub:
+        return f
+    return _finish(kind, f.params, P)
+
+
+def fit_simplest(P, FN, TC, VN, tau: float, types=TYPE_ORDER):
+    """Simplest type whose maximum vertex distance is within ``tau``; else the best-fitting one.
+
+    Returns (fit or None, accepted flag).
+    """
+    best = None
+    for kind in types:
+        f = fit_type(kind, P, FN, TC, VN)
+        if f is None:
+            continue
+        if f.max_resid <= tau:
+            return f, True
+        if best is None or f.rms < best.rms:
+            best = f
+    return best, False
+
+
+# ---------------------------------------------------------------- facet consistency ----------
+def kappa_max(kind: str, g: dict, pts: np.ndarray) -> np.ndarray:
+    """Upper bound of the principal curvature of the surface at ``pts`` (zero for a plane)."""
+    n = len(pts)
+    if kind == "plane":
+        return np.zeros(n)
+    if kind == "sphere":
+        return np.full(n, 1.0 / g["R"])
+    if kind == "cylinder":
+        return np.full(n, 1.0 / g["R"])
+    if kind == "cone":
+        q = pts - g["apex"]
+        h = q @ g["a"]
+        r = np.maximum(np.linalg.norm(q - np.outer(h, g["a"]), axis=1), 1e-9)
+        return abs(np.cos(g["beta"])) / r
+    return np.full(n, max(1.0 / g["r"], 1.0 / max(abs(g["R"] - g["r"]), 1e-9)))
+
+
+def facet_ok(kind: str, g: dict, V: np.ndarray, tris: np.ndarray, tau: float) -> np.ndarray:
+    """Facet consistency of docs/research/02 section 9.3, per triangle.
+
+    The distance of the centroid and of the three edge midpoints from the surface must not
+    exceed c^2 kappa / 8 + tau (c: longest edge, kappa: surface curvature at the centroid).
+    """
+    a, b, c = V[tris[:, 0]], V[tris[:, 1]], V[tris[:, 2]]
+    longest = np.max(
+        [
+            np.linalg.norm(b - a, axis=1),
+            np.linalg.norm(c - b, axis=1),
+            np.linalg.norm(a - c, axis=1),
+        ],
+        axis=0,
+    )
+    cen = (a + b + c) / 3
+    pts = np.concatenate([cen, 0.5 * (a + b), 0.5 * (b + c), 0.5 * (c + a)])
+    d = np.abs(residuals(kind, g, pts)).reshape(4, -1).max(axis=0)
+    kap = kappa_max(kind, g, cen)
+    return d <= longest**2 * kap / 8.0 + tau

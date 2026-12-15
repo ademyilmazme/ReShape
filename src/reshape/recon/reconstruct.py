@@ -95,7 +95,7 @@ def reconstruct(
         try:
             handle, binfo = analytic_solid(V, T, labels, fits, sew_tolerance_mm=sew_tol_mm,
                                            origin="mode1")  # fmt: skip
-        except (ValueError, RuntimeError, ReShapeError) as exc:  # assembly failed: faceted
+        except (ValueError, RuntimeError, IndexError, ReShapeError) as exc:  # faceted
             msg = exc.issue.message if isinstance(exc, ReShapeError) else str(exc)
             handle, binfo = None, {"failed": f"{type(exc).__name__}: {msg}"}
         info["analytic_build"] = binfo

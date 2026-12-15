@@ -41,7 +41,7 @@ from OCC.Core.gp import gp_Ax3, gp_Dir, gp_Pnt
 from OCC.Core.ShapeFix import ShapeFix_Face, ShapeFix_Shape
 from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCC.Core.TColgp import TColgp_HArray1OfPnt
-from OCC.Core.TopAbs import TopAbs_SHELL
+from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import TopoDS_Shell, topods
 
@@ -55,9 +55,18 @@ def _pnt(p) -> gp_Pnt:
 
 def _solid_from_shell_shape(sewn) -> Any:
     ex = TopExp_Explorer(sewn, TopAbs_SHELL)
-    if not ex.More():
-        return None
-    mk = BRepBuilderAPI_MakeSolid(topods.Shell(ex.Current()))
+    if ex.More():
+        shell = topods.Shell(ex.Current())
+    else:  # sewing one closed face (a whole sphere) returns the face: wrap it in a shell
+        shell, bld = TopoDS_Shell(), BRep_Builder()
+        bld.MakeShell(shell)
+        fx = TopExp_Explorer(sewn, TopAbs_FACE)
+        if not fx.More():
+            return None
+        while fx.More():
+            bld.Add(shell, fx.Current())
+            fx.Next()
+    mk = BRepBuilderAPI_MakeSolid(shell)
     if not mk.IsDone():
         return None
     fix = ShapeFix_Shape(mk.Solid())
@@ -289,9 +298,12 @@ def analytic_solid(
             inward = bool(n_s @ n_mesh < 0)
             if inward:
                 wires = [topods.Wire(w.Reversed()) for w in wires]
-            mf = BRepBuilderAPI_MakeFace(surf[r], wires[0], True)
-            for w in wires[1:]:
-                mf.Add(w)
+            if not wires:  # a closed region (a whole sphere or torus): the natural bounds
+                mf = BRepBuilderAPI_MakeFace(surf[r], 1e-7)
+            else:
+                mf = BRepBuilderAPI_MakeFace(surf[r], wires[0], True)
+                for w in wires[1:]:
+                    mf.Add(w)
             if not mf.IsDone():
                 return None, {**info, "failed": f"face of region {r}"}
             fix = ShapeFix_Face(mf.Face())

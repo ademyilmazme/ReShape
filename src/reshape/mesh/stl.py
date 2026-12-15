@@ -84,6 +84,10 @@ def read_stl(path: str | Path, unit_factor: float = 1.0) -> StlMesh:
     if unit_factor != 1.0:
         m.apply_scale(unit_factor)
     binary = _is_binary(data)
+    # zero-area triangles (a tessellated sphere pole) and duplicates are not surface: drop them
+    m.update_faces(m.nondegenerate_faces())
+    m.update_faces(m.unique_faces())
+    m.remove_unreferenced_vertices()
     watertight, winding = bool(m.is_watertight), bool(m.is_winding_consistent)
     flipped = False
     if watertight and winding and m.volume < 0:

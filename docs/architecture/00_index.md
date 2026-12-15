@@ -3,7 +3,9 @@
 Phase 3 designs ReShape's production architecture from the evidence of Phases 1, 1B and 2
 ([research index](../research/00_research_index.md)). It is documentation plus three isolated
 feasibility probes; no production code exists yet. Status: **complete, awaiting review**
-(2026-12-15). The phase report is [17](17_phase3_report.md).
+(2026-12-15). The phase report is [17](17_phase3_report.md). Phase 4 (production foundation
+and the Mode 3 vertical slice) is recorded in [18](18_phase4_implementation_log.md) and
+reported in [19](19_phase4_report.md).
 
 ## 1. Documents and deliverables
 
@@ -26,6 +28,8 @@ feasibility probes; no production code exists yet. Status: **complete, awaiting 
 | [15 Mode 3 vertical slice](15_mode3_vertical_slice.md) | increments VS0–VS5 for the first production code | 14 |
 | [16 Open questions](16_open_questions.md) | research questions after Phase 3; architectural questions A1–A12 | 15 |
 | [17 Phase 3 report](17_phase3_report.md) | decisions, justification, alternatives, risks, limitations, order, criteria, commits | completion report |
+| [18 Phase 4 implementation log](18_phase4_implementation_log.md) | per-increment record of VS0–VS5: deviations with reasons, decisions, findings, benchmarks | Phase 4 |
+| [19 Phase 4 report](19_phase4_report.md) | Mode 3 slice: functionality, results per split, accuracy, runtime, failures, risks, acceptance, commits | Phase 4 completion report |
 
 Feasibility probes (isolated research code, `research/prototypes/`):
 

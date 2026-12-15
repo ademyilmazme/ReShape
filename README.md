@@ -11,7 +11,8 @@ experiments) and 3 (software architecture, [docs/architecture](docs/architecture
 are complete. Phase 4 delivers the production package `src/reshape/` and the Mode 3 (CAD
 morphing) vertical slice: a reference STEP plus an externally computed nodal displacement field
 give a morphed B-Rep with the reference topology and entity ids, a strict validation report and
-STEP/BREP outputs. Scope, limits and open gaps: [docs/api/mode3.md](docs/api/mode3.md) and the
+STEP/BREP outputs. Scope, limits and open gaps: [docs/api/mode3.md](docs/api/mode3.md), the
+[Phase 4 report](docs/architecture/19_phase4_report.md) and the
 [implementation log](docs/architecture/18_phase4_implementation_log.md). Modes 1 and 2 and the GUI
 are not implemented yet. See [Roadmap](#roadmap).
 

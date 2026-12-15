@@ -1,0 +1,181 @@
+"""Mode 1 As-Is pipeline: closed triangle mesh (STL) -> valid B-Rep solid (R1), with analytic
+faces recovered where the mesh allows (R2).
+
+Stages: ``read_mesh`` (closed, consistently oriented 2-manifold required), ``characterise``
+(the mesh's quantisation and faceting error enter the floor), ``reconstruct`` (sharp edges,
+segmentation, analytic fits, assembly; faceted fallback), ``validate`` (S1-S4 without a
+reference), ``export`` (STEP round trip), ``deviation`` (two-sided distance to the mesh).
+The claim is the shape of the mesh within the target, as a valid solid; feature intent
+(constraints, features) is Mode 1 Design Intent and not part of this pipeline.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from ..core.context import RunContext
+from ..core.errors import Cancelled, ReShapeError
+from ..core.files import FileRecord
+from ..core.issues import Issue, Severity
+from ..core.tolerance import EPS64, InputCharacteristics, ToleranceContext, Verdict
+from ..kernel import write_brep
+from ..mesh import TriangleIndex
+from ..mesh.stl import read_stl
+from ..recon.reconstruct import reconstruct, solid_checks
+from ..reference.estimate import sample_spacing, shape_measure
+from ..validation.roundtrip import check_step_roundtrip
+from ..validation.summary import ValidationSummary
+from .job import Job
+from .report import RunReport, environment_record
+from .resources import StageRecorder
+from .result import RunResult, Status
+
+_LOG = logging.getLogger("reshape.pipeline.mode1")
+
+
+def _tolerance(job: Job, ctx: RunContext, stl) -> ToleranceContext:
+    lo, hi = stl.vertices.min(axis=0), stl.vertices.max(axis=0)
+    diag = float(math.dist(lo.tolist(), hi.tolist()))
+    sigma = math.hypot(stl.quantisation_mm, stl.sagitta_mm) + ctx.config.input_uncertainty_mm
+    ch = InputCharacteristics(
+        max_abs_coordinate_mm=float(abs(stl.vertices).max()),
+        diagonal_mm=diag,
+        coordinate_epsilon=EPS64,
+        input_uncertainty_mm=sigma,
+    )
+    return ToleranceContext.from_spec(job.tolerance, ch, ctx.config.budget)
+
+
+def run_mode1(job: Job, ctx: RunContext) -> RunResult:
+    """Run Mode 1 As-Is in-process; never raises for a failed run."""
+    if job.mesh_file is None or job.reference is not None:
+        raise ValueError("a Mode 1 job has a mesh_file and no reference")
+    recorder = StageRecorder()
+    status = Status.FAILED
+    sections: dict[str, Any] = {}
+    verdicts: dict[str, str] = {}
+    outputs: dict[str, Path] = {}
+    inputs: list[FileRecord] = []
+    tolerance: dict[str, Any] = {}
+    layout = job.layout()
+    cancel = ctx.cancel
+    try:
+        cancel.check("start")
+        ctx.report("read_mesh", 0.0, "reading the mesh")
+        with recorder.stage("read_mesh"):
+            stl = read_stl(job.mesh_file, ctx.config.unit_factor or 1.0)
+            inputs.append(FileRecord(stl.name, stl.sha256, stl.size_bytes))
+            sections["mesh"] = stl.summary()
+        if not (stl.watertight and stl.winding_consistent):
+            ctx.diagnostics.add(Issue(
+                "MESH.NOT_CLOSED", Severity.ERROR, "read_mesh",
+                "the mesh is not a closed, consistently oriented 2-manifold: a solid cannot be "
+                f"built (watertight {stl.watertight}, winding consistent "
+                f"{stl.winding_consistent})"))  # fmt: skip
+            raise _Stop
+        with recorder.stage("characterise"):
+            tc = _tolerance(job, ctx, stl)
+            tolerance = {"target_mm": tc.target_mm, "floor_mm": tc.floor_mm,
+                         "resolvable": tc.resolvable, "floor_terms_mm": tc.floor_terms_mm,
+                         "diagonal_mm": tc.diagonal_mm}  # fmt: skip
+        cancel.check("reconstruct")
+        ctx.report("reconstruct", 0.2, "edges, segmentation, fits, assembly")
+        with recorder.stage("reconstruct"):
+            result, info = reconstruct(
+                stl.vertices, stl.triangles, fit_tol_mm=tc.surface_budget_mm,
+                sew_tol_mm=max(1e-4, 0.1 * tc.target_mm),
+                cancel_check=lambda: cancel.check("reconstruct"),
+            )  # fmt: skip
+            sections["reconstruction"] = info
+        if info["level"] == "faceted":
+            ctx.diagnostics.add(Issue(
+                "BREP.FACETED_FALLBACK", Severity.WARNING, "reconstruct",
+                f"no analytic solid: {info.get('fallback_reason')}; the result is the faceted "
+                "solid (coplanar facets merged)"))  # fmt: skip
+        cancel.check("validate")
+        ctx.report("validate", 0.6, "solid checks S1-S4")
+        with recorder.stage("validate"):
+            checks = solid_checks(result)
+            sections["strict_validation"] = {"criteria": checks}
+            verdicts.update({c["id"]: c["status"] for c in checks})
+        cancel.check("export")
+        ctx.report("export", 0.75, "writing result.step and result.brep")
+        with recorder.stage("export"):
+            scratch = None
+            if layout is not None:
+                layout.ensure()
+                step, brep = layout.outputs / "result.step", layout.outputs / "result.brep"
+            else:
+                scratch = tempfile.TemporaryDirectory(prefix="reshape_m1_")
+                step, brep = Path(scratch.name) / "result.step", Path(scratch.name) / "result.brep"
+            rt = check_step_roundtrip(result, step, cancel_check=lambda: cancel.check("export"),
+                                      criteria=("S1", "S2", "S3", "S5"))  # fmt: skip
+            write_brep(result, brep)
+            sections["roundtrip"] = rt.to_dict()
+            verdicts["step_roundtrip"] = "pass" if rt.passed else "fail"
+            if scratch is not None:
+                scratch.cleanup()
+        cancel.check("deviation")
+        ctx.report("deviation", 0.85, "two-sided distance to the mesh")
+        with recorder.stage("deviation"):
+            index = TriangleIndex(stl.vertices, stl.triangles)
+            dev = shape_measure(stl, index, lambda: tc, sample_spacing(result),
+                                lambda: cancel.check("deviation"))(result)  # fmt: skip
+            sections["deviation"] = dev.to_dict()
+            verdicts["accuracy_target"] = dev.verdict.value
+            verdicts.update({f"accuracy_{k}": v.value for k, v in dev.tier_verdicts.items()})
+        failed = any(c["status"] == "fail" for c in checks) or not rt.passed
+        if failed or dev.verdict is Verdict.FAIL:
+            status = Status.FAILED
+        elif any(c["status"] == "inconclusive" for c in checks):
+            status = Status.INCONCLUSIVE
+        elif dev.verdict is Verdict.PASS:
+            status = Status.SUCCESS
+        else:
+            status = Status.NOT_RESOLVABLE
+        if layout is not None:
+            prefix = "partial_" if status is Status.FAILED else ""
+            for key, p in (("step", step), ("brep", brep)):
+                q = p.with_name(prefix + p.name)
+                if q != p:
+                    p.replace(q)
+                outputs[prefix + key] = q
+        ctx.report("done", 1.0, "finished")
+    except _Stop:
+        pass
+    except Cancelled as exc:
+        ctx.diagnostics.add(exc.issue)
+        status = Status.CANCELLED
+    except ReShapeError as exc:
+        ctx.diagnostics.add(exc.issue)
+    except Exception as exc:  # bug barrier: a run always ends in a RunResult
+        _LOG.exception("unexpected exception")
+        ctx.diagnostics.add(Issue("INTERNAL.UNEXPECTED", Severity.FATAL, "pipeline",
+                                  f"{type(exc).__name__}: {exc}"))  # fmt: skip
+    report = RunReport(
+        status=status.value, mode="mode1", environment=environment_record(),
+        inputs=tuple(r.to_dict() for r in inputs),
+        configuration={"hash": ctx.config.fingerprint(), "values": ctx.config.to_dict()},
+        tolerance=tolerance, stages=tuple(r.to_dict() for r in recorder.records),
+        peak_working_set_bytes=recorder.peak_working_set_bytes, issues=ctx.diagnostics.issues,
+        verdicts=verdicts, sections=sections,
+    )  # fmt: skip
+    if layout is not None:
+        layout.ensure()
+        layout.report_json.write_text(report.to_json(), encoding="utf-8")
+        layout.report_md.write_text(report.to_markdown(), encoding="utf-8")
+        outputs.update({"report": layout.report_json, "report_md": layout.report_md})
+    return RunResult(status=status, outputs=outputs,
+                     validation=ValidationSummary(dict(verdicts), {}),
+                     issues=ctx.diagnostics.issues, report=report)  # fmt: skip
+
+
+class _Stop(Exception):
+    """End the run early (its issue is already recorded)."""
+
+
+__all__ = ["run_mode1"]

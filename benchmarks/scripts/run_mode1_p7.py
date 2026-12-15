@@ -1,0 +1,173 @@
+"""Phase 7: Mode 1 As-Is (closed STL -> valid B-Rep) on the synthetic families.
+
+    python benchmarks/scripts/run_mode1_p7.py --split devval --tier standard
+    python benchmarks/scripts/run_mode1_p7.py --split test --tier standard   # once, at the end
+
+Cases: the first dev and the first val part of each of the 12 synthetic families (or the first
+test part). The STL is a 0.01 mm / 0.1 rad tessellation of the exact part (float32). Each case
+runs in its own process (timeout 600 s, tree kill). Recorded: status, level (analytic or
+faceted), the product's shape verdict (two-sided distance to the STL), the true error against
+the original CAD (area samples of each to the other, exact B-Rep distance), face counts and
+surface types of the original and the result. Rows: ``data/benchmarks/experiments/phase7/``;
+summary: ``benchmarks/manifests/p7_mode1_<split>_<tier>.json``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "benchmarks"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+OUT = ROOT / "data" / "benchmarks" / "experiments" / "phase7"
+TIMEOUT_S = 600.0
+
+
+def _cases(split: str) -> list[dict]:
+    from rsbench.mode3_vs2 import _first
+    from rsbench.mode3_vs5 import first_test_index
+    from rsbench.synth.families import FAMILIES
+    from rsbench.synth.generate import part_id_of
+
+    out = []
+    for fam in FAMILIES:
+        idx = {"test": first_test_index(fam)} if split == "test" else _first(fam)
+        for sp, i in sorted(idx.items()):
+            out.append({"case_id": part_id_of(fam, i), "family": fam, "index": i, "split": sp})
+    return out
+
+
+def run_one(spec: dict, root: str, tier: str) -> dict:
+    import numpy as np
+    from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
+    from rsbench.deform import UniformExpansion, make_mode2_input
+    from rsbench.synth.generate import generate_part
+
+    from reshape.api import reconstruct_mesh
+    from reshape.kernel import BRepDistance, ShapeHandle, read_step
+    from reshape.kernel.sampling import area_samples
+
+    work = Path(root) / spec["case_id"]
+    work.mkdir(parents=True, exist_ok=True)
+    shape = generate_part(spec["family"], spec["index"]).shape
+    ref = ShapeHandle.from_shape(shape, "orig")
+    make_mode2_input(BRepBuilderAPI_Copy(shape, True, False).Shape(), UniformExpansion(0.0, 10.0),
+                     work / "part.stl", deflection_mm=0.01, angular_rad=0.1)  # fmt: skip
+    t0 = time.perf_counter()
+    r = reconstruct_mesh(work / "part.stl", tolerance=tier, output_dir=work / "job")
+    wall = time.perf_counter() - t0
+    rec = r.report.sections.get("reconstruction") or {}
+    row = {**spec, "tier": tier, "status": r.status.value, "wall_s": wall,
+           "issue_codes": sorted({i.code for i in r.issues}), "verdicts": dict(r.report.verdicts),
+           "level": rec.get("level"), "region_types": rec.get("region_types"),
+           "fallback_reason": rec.get("fallback_reason"),
+           "deviation": (r.report.sections.get("deviation") or {}).get("combined_max_error"),
+           "original_faces": len(ref.index.faces),
+           "original_types": ref.index.surface_type_counts()}  # fmt: skip
+    res = r.outputs.get("step") or r.outputs.get("partial_step")
+    if res is not None:
+        out = read_step(res).handle
+        row["result_faces"] = len(out.index.faces)
+        row["result_types"] = out.index.surface_type_counts()
+        rng = np.random.default_rng(0)
+
+        def sub(P):
+            return P[rng.choice(len(P), 20000, replace=False)] if len(P) > 20000 else P
+
+        d1 = BRepDistance(out).distance(sub(area_samples(ref, 0.5)[0])).distance
+        d2 = BRepDistance(ref).distance(sub(area_samples(out, 0.5)[0])).distance
+        row["true_error_max_mm"] = float(max(d1.max(), d2.max()))
+    return row
+
+
+def _worker(spec: dict, root: Path, tier: str) -> dict:
+    from rsbench.mode3_simjeb import run_tree
+
+    cmd = [sys.executable, __file__, "--one", json.dumps(spec), str(root), tier]
+    env = {**os.environ, "PYTHONPATH": f"{ROOT / 'benchmarks'};{ROOT / 'src'}"}
+    t0 = time.perf_counter()
+    try:
+        p = run_tree(cmd, TIMEOUT_S, env)
+    except subprocess.TimeoutExpired:
+        return {**spec, "tier": tier, "status": "timeout", "wall_s": time.perf_counter() - t0}
+    line = next((x for x in p.stdout.splitlines() if x.startswith("ROW:")), None)
+    if line:
+        return json.loads(line[4:])
+    return {**spec, "tier": tier, "status": "error", "error": (p.stderr or p.stdout)[-600:]}
+
+
+def summarise(rows: list[dict], split: str, tier: str) -> dict:
+    from run_mode3_vs5 import git_head, sha_tree
+
+    target = {"standard": 0.05, "coarse": 0.1, "engineering": 0.01}.get(tier, 1e9)
+    walls = sorted(r["wall_s"] for r in rows if r.get("wall_s"))
+    by: dict[str, int] = {}
+    for r in rows:
+        by[r["status"]] = by.get(r["status"], 0) + 1
+    ok = [r for r in rows if r["status"] == "success"]
+    return {"increment": "P7 Mode 1 As-Is", "split": split, "tier": tier,
+            "code": {"git_head": git_head(), "src_tree_sha256": sha_tree(ROOT / "src" / "reshape")},
+            "n_cases": len(rows), "status_counts": by, "success": len(ok),
+            "valid_solid_rate": sum(r.get("verdicts", {}).get("S1") == "pass" and
+                                    r.get("verdicts", {}).get("S3") == "pass" for r in rows)
+                                / len(rows) if rows else None,
+            "analytic_level": sum(r.get("level") == "analytic" for r in rows),
+            "success_with_true_error_within_target": sum(
+                (r.get("true_error_max_mm") or 1e9) <= target for r in ok),
+            "wall_s_median": walls[len(walls) // 2] if walls else None,
+            "wall_s_max": walls[-1] if walls else None,
+            "cases": [{k: r.get(k) for k in ("case_id", "split", "status", "level",
+                                             "fallback_reason", "original_faces",
+                                             "result_faces", "true_error_max_mm", "wall_s")}
+                      for r in rows]}  # fmt: skip
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--one":
+        print("ROW:" + json.dumps(run_one(json.loads(sys.argv[2]), sys.argv[3], sys.argv[4]),
+                                  default=str))  # fmt: skip
+        return 0
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--split", choices=["devval", "test"], required=True)
+    ap.add_argument("--tier", default="standard")
+    ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--budget-min", type=float, default=60.0)
+    a = ap.parse_args()
+    from rsbench.manifest import write_manifest
+    from run_mode3_bench import _jsonl
+
+    path = OUT / f"mode1_{a.split}_{a.tier}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    done = {r["case_id"] for r in _jsonl(path)} if path.exists() else set()
+    todo = [c for c in _cases(a.split) if c["case_id"] not in done]
+    root = OUT / f"mode1_{a.split}_{a.tier}"
+    t_end = time.perf_counter() + 60 * a.budget_min
+
+    def job(c):
+        if time.perf_counter() > t_end:
+            return
+        row = _worker(c, root, a.tier)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, default=str) + "\n")
+        print(c["case_id"], row.get("status"), row.get("level"),
+              f"{row.get('wall_s') or 0:.0f}s", row.get("true_error_max_mm"),
+              flush=True)  # fmt: skip
+
+    with ThreadPoolExecutor(max(1, min(a.workers, 2))) as ex:
+        list(ex.map(job, todo))
+    rows = _jsonl(path)
+    out = write_manifest(ROOT / "benchmarks" / "manifests" / f"p7_mode1_{a.split}_{a.tier}.json",
+                         summarise(rows, a.split, a.tier))  # fmt: skip
+    print("manifest:", out, f"{len(rows)} rows")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

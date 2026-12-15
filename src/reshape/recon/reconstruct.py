@@ -1,0 +1,119 @@
+"""Mode 1 As-Is reconstruction (R1 valid B-Rep, R2 analytic recovery) from a closed mesh.
+
+Sharp edges (tessellation-aware classifier, E2) and region growing with analytic fits (E3) give
+regions with a plane, sphere, cylinder, cone or torus within ``fit_tol_mm``; the analytic solid
+is assembled from them (``kernel.build.analytic_solid``). When a region has no analytic fit
+(freeform) or the assembly fails, the faceted solid with coplanar faces merged is the result
+(R1 only), labelled as such. The solid checks of Mode 1 (no reference CAD): BRepCheck, closure,
+one solid, and the self-interference rule restricted to a time cap (three-valued).
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any
+
+import numpy as np
+
+from ..kernel import ShapeHandle, analyzer_report, closure_report, solid_report
+from ..kernel.build import analytic_solid, faceted_solid
+from ..validation.selfint import CLEAR, INTERSECTING, restricted_check
+from . import fits as F
+from .edges import classify_ta
+from .meshgraph import build_edge_table
+from .segment import FREEFORM, SegParams, segment
+
+
+def _fits(V, T, table, labels, types) -> tuple[dict[int, tuple[str, dict]], list[int], dict]:
+    fits, free = {}, []
+    maxres: dict[str, float] = {}
+    for r, kind in types.items():
+        tris = np.flatnonzero(labels == r)
+        if kind == FREEFORM:
+            free.append(r)
+            continue
+        P = V[np.unique(T[tris])]
+        f = F.fit_type(kind, P, table.tri_normal[tris], V[T[tris]].mean(axis=1), None)
+        if f is None:
+            free.append(r)
+            continue
+        fits[r] = (f.kind, f.params)
+        maxres[f.kind] = max(maxres.get(f.kind, 0.0), f.max_resid)
+    return fits, free, maxres
+
+
+def reconstruct(
+    V: np.ndarray,
+    T: np.ndarray,
+    *,
+    fit_tol_mm: float,
+    sew_tol_mm: float,
+    deadline_s: float = 120.0,
+    cancel_check: Callable[[], None] | None = None,
+) -> tuple[ShapeHandle, dict[str, Any]]:
+    """The reconstructed solid and what was done (level ``analytic`` or ``faceted``)."""
+    cancel = cancel_check or (lambda: None)
+    t0 = time.perf_counter()
+    table = build_edge_table(V, T)
+    cut = np.asarray(classify_ta(table), bool)
+    cancel()
+    labels, types, seg = segment(table, cut, SegParams(tau_mm=fit_tol_mm, deadline_s=deadline_s))
+    cancel()
+    fits, free, maxres = _fits(V, T, table, labels, types)
+    counts: dict[str, int] = {}
+    for k in types.values():
+        counts[k] = counts.get(k, 0) + 1
+    info: dict[str, Any] = {
+        "n_sharp_edges": int(cut.sum()), "segmentation": seg, "region_types": counts,
+        "fit_tolerance_mm": fit_tol_mm, "fit_max_residual_mm": maxres,
+        "freeform_regions": len(free),
+    }  # fmt: skip
+    if not free:
+        try:
+            handle, binfo = analytic_solid(V, T, labels, fits, sew_tolerance_mm=sew_tol_mm,
+                                           origin="mode1")  # fmt: skip
+        except (ValueError, RuntimeError) as exc:
+            handle, binfo = None, {"failed": f"{type(exc).__name__}: {exc}"}
+        info["analytic_build"] = binfo
+        if handle is not None and analyzer_report(handle).valid:
+            info.update(level="analytic", seconds=time.perf_counter() - t0)
+            return handle, info
+    info["level"] = "faceted"
+    failed = info.get("analytic_build", {}).get("failed", "analytic solid invalid")
+    info["fallback_reason"] = (
+        f"{len(free)} freeform region(s) without an analytic fit" if free else failed
+    )
+    handle = faceted_solid(V, T, origin="mode1")
+    info["seconds"] = time.perf_counter() - t0
+    return handle, info
+
+
+def solid_checks(handle: ShapeHandle, *, si_time_cap_s: float = 90.0) -> list[dict[str, Any]]:
+    """S1-S4 of a solid without a reference: id, name, status (pass/fail/inconclusive), details."""
+    out = []
+    an = analyzer_report(handle)
+    out.append({"id": "S1", "name": "kernel validity (BRepCheck)",
+                "status": "pass" if an.valid else "fail",
+                "details": {"statuses": {k: list(v)
+                                         for k, v in list(an.statuses.items())[:20]}}})  # fmt: skip
+    cl = closure_report(handle)
+    closed = not cl.free_edges and not cl.non_manifold_edges
+    out.append({"id": "S2", "name": "closed shell", "status": "pass" if closed else "fail",
+                "details": {"free_edges": len(cl.free_edges),
+                            "non_manifold_edges": len(cl.non_manifold_edges)}})  # fmt: skip
+    so = solid_report(handle)
+    one = so.n_solids == 1 and all(so.shells_closed) and so.far_point_outside
+    out.append({"id": "S3", "name": "one solid", "status": "pass" if one else "fail",
+                "details": {"n_solids": so.n_solids, "n_shells": so.n_shells}})  # fmt: skip
+    n = len(handle.index.faces)
+    pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
+    si = restricted_check(handle, list(range(n)), pairs, time_cap_s=si_time_cap_s)
+    st = {CLEAR: "pass", INTERSECTING: "fail"}.get(si["verdict"], "inconclusive")
+    out.append({"id": "S4", "name": "no self-interference (frozen rule, absolute)", "status": st,
+                "details": {k: si.get(k) for k in ("verdict", "level", "seconds", "reasons",
+                                                   "witnesses")}})  # fmt: skip
+    return out
+
+
+__all__ = ["reconstruct", "solid_checks"]

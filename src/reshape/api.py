@@ -27,6 +27,7 @@ from .pipeline import (
     Status,
     check_nodes,
     run_in_worker,
+    run_mode1,
     run_mode2,
     run_mode3,
 )
@@ -44,6 +45,7 @@ __all__ = [
     "check_nodal_file",
     "morph_cad",
     "morph_to_mesh",
+    "reconstruct_mesh",
 ]
 
 
@@ -175,6 +177,43 @@ def morph_to_mesh(
         **({} if progress is None else {"progress": progress}),
     )
     return run_mode2(job, ctx)
+
+
+def reconstruct_mesh(
+    mesh_file: str | os.PathLike[str],
+    *,
+    tolerance: ToleranceSpec | str,
+    options: Mode3Options | Mapping[str, Any] | None = None,
+    output_dir: str | os.PathLike[str] | None = None,
+    cancel: CancelToken | None = None,
+    progress: ProgressSink | None = None,
+    execution: Execution | None = None,
+) -> RunResult:
+    """Mode 1 As-Is: a closed triangle mesh (STL) to a valid B-Rep solid, with analytic faces
+    (plane, cylinder, cone, sphere, torus) recovered where the mesh allows and a faceted solid
+    otherwise (``BREP.FACETED_FALLBACK``). The accuracy claim is the two-sided distance to the
+    mesh. Other arguments as ``morph_cad``."""
+    opts = _options(options, "unknown", "unspecified")
+    job = Job(
+        reference=None,
+        nodal_file=None,
+        tolerance=_tolerance(tolerance),
+        options=opts,
+        output_dir=None if output_dir is None else _path(output_dir, "output_dir"),
+        mesh_file=_path(mesh_file, "mesh_file"),
+    )
+    if execution is not None and execution.mode == "worker":
+        if job.output_dir is None:
+            job = replace(job, output_dir=Path(tempfile.mkdtemp(prefix="reshape_job_")))
+        return run_in_worker(job, execution, progress=progress, cancel=cancel)
+    ctx = RunContext(
+        config=opts,
+        cancel=cancel or CancelToken(),
+        diagnostics=DiagnosticsSink(),
+        seed=opts.seed,
+        **({} if progress is None else {"progress": progress}),
+    )
+    return run_mode1(job, ctx)
 
 
 def check_nodal_file(

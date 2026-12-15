@@ -147,8 +147,10 @@ def _relative_after_roundtrip(result: ShapeHandle, back: ShapeHandle, rel: Relat
 def check_step_roundtrip(
     result: ShapeHandle, path: str | Path, *, cancel_check=None,
     s4_relative: RelativeS4 | None = None,
+    criteria: tuple[str, ...] = ("S1", "S2", "S3", "S4", "S5"),
 ) -> RoundtripReport:  # fmt: skip
-    """Write ``result`` to ``path`` as STEP, re-import it and run the comparison."""
+    """Write ``result`` to ``path`` as STEP, re-import it and run the comparison (``criteria``
+    of the strict predicate on the re-imported shape; Mode 1 checks S4 itself)."""
     info = write_step(result, path)
     back = read_step(path, stage="roundtrip").handle
     dev, how = _vertex_deviation(vertex_positions(result), vertex_positions(back))
@@ -156,7 +158,7 @@ def check_step_roundtrip(
     if s4_relative is not None:
         rel, s4_mode = _relative_after_roundtrip(result, back, s4_relative, how)
     strict = evaluate_strict(
-        back, result, criteria=("S1", "S2", "S3", "S4", "S5"), ordered_topology=False,
+        back, result, criteria=criteria, ordered_topology=False,
         cancel_check=cancel_check, s4_relative=rel,
     )  # fmt: skip
     equal = back.index.counts == result.index.counts

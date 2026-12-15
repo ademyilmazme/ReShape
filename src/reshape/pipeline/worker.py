@@ -38,6 +38,7 @@ from ..core.issues import DiagnosticsSink, Issue, Severity
 from ..validation.summary import ValidationSummary
 from ._jobobject import KillOnCloseJob
 from .job import Job, JobLayout
+from .mode1 import run_mode1
 from .mode2 import run_mode2
 from .mode3 import run_mode3
 from .report import RunReport, environment_record
@@ -255,7 +256,8 @@ def worker_main(
         seed=job.options.seed,
     )
     try:
-        result = (run_mode2 if job.mode == "mode2" else run_mode3)(job, ctx)
+        run = {"mode1": run_mode1, "mode2": run_mode2, "mode3": run_mode3}[job.mode]
+        result = run(job, ctx)
     except BaseException as exc:  # bug barrier: the supervisor always finds a result file
         message = f"{type(exc).__name__}: {exc}"
         issue = Issue("INTERNAL.UNEXPECTED", Severity.FATAL, "worker", message)

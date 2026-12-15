@@ -61,7 +61,7 @@ class Job:
     ``register`` (Mode 2): rigid registration of the mesh onto the reference first.
     """
 
-    reference: Path
+    reference: Path | None
     nodal_file: Path | None
     tolerance: ToleranceSpec
     options: Mode3Options
@@ -70,11 +70,12 @@ class Job:
     register: bool = False
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "reference", Path(self.reference))
         if (self.nodal_file is None) == (self.mesh_file is None):
-            raise ValueError(
-                "a job needs exactly one of nodal_file (Mode 3) and mesh_file (Mode 2)"
-            )
+            raise ValueError("a job needs one of nodal_file (Mode 3) and mesh_file (Modes 1, 2)")
+        if self.nodal_file is not None and self.reference is None:
+            raise ValueError("a Mode 3 job needs a reference")
+        if self.reference is not None:
+            object.__setattr__(self, "reference", Path(self.reference))
         if self.nodal_file is not None:
             object.__setattr__(self, "nodal_file", Path(self.nodal_file))
         if self.mesh_file is not None:
@@ -84,7 +85,9 @@ class Job:
 
     @property
     def mode(self) -> str:
-        return "mode2" if self.mesh_file is not None else "mode3"
+        if self.mesh_file is None:
+            return "mode3"
+        return "mode2" if self.reference is not None else "mode1"
 
     def layout(self) -> JobLayout | None:
         return None if self.output_dir is None else JobLayout(self.output_dir)

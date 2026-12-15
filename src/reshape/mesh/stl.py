@@ -25,6 +25,9 @@ class StlMesh:
     binary: bool
     quantisation_mm: float  # largest float32 rounding of a coordinate (binary STL), else 0
     sagitta_mm: float  # estimated chordal error of the faceting (feature edges excluded)
+    watertight: bool = False  # every edge shared by exactly two triangles
+    winding_consistent: bool = False
+    flipped: bool = False  # triangles reversed so that the enclosed volume is positive
 
     @property
     def n_triangles(self) -> int:
@@ -34,6 +37,8 @@ class StlMesh:
         return {"file": self.name, "sha256": self.sha256, "size_bytes": self.size_bytes,
                 "binary": self.binary, "n_vertices": int(len(self.vertices)),
                 "n_triangles": int(self.n_triangles), "quantisation_mm": self.quantisation_mm,
+                "watertight": self.watertight, "winding_consistent": self.winding_consistent,
+                "flipped_to_outward": self.flipped,
                 "sagitta_estimate_mm": self.sagitta_mm,
                 "sagitta_method": "99.5th percentile over adjacent facets (0 < dihedral < 15 "
                                   "deg) of d_perp * angle / 8 (estimated)"}  # fmt: skip
@@ -79,6 +84,11 @@ def read_stl(path: str | Path, unit_factor: float = 1.0) -> StlMesh:
     if unit_factor != 1.0:
         m.apply_scale(unit_factor)
     binary = _is_binary(data)
+    watertight, winding = bool(m.is_watertight), bool(m.is_winding_consistent)
+    flipped = False
+    if watertight and winding and m.volume < 0:
+        m.invert()
+        flipped = True
     v = np.asarray(m.vertices, float)
     quant = float(np.abs(v).max() * 2.0**-24) if binary else 0.0
     return StlMesh(
@@ -91,6 +101,9 @@ def read_stl(path: str | Path, unit_factor: float = 1.0) -> StlMesh:
         binary=binary,
         quantisation_mm=quant,
         sagitta_mm=_sagitta(m),
+        watertight=watertight,
+        winding_consistent=winding,
+        flipped=flipped,
     )
 
 

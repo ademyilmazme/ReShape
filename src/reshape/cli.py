@@ -15,7 +15,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
 from . import __version__
-from .api import Execution, check_nodal_file, morph_cad, morph_to_mesh
+from .api import Execution, check_nodal_file, morph_cad, morph_to_mesh, reconstruct_mesh
 from .core.config import ConfigError, FieldSemantics
 from .core.tolerance import TIERS_MM, ToleranceSpec
 from .pipeline import RunResult, Status
@@ -102,6 +102,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--memory-budget-mb", type=_positive, help="working-set budget (needs --worker)"
     )
     m2.add_argument("--grace-s", type=_positive, default=5.0, help="grace after cancel")
+
+    m1 = sub.add_parser("mode1", help="reconstruct a B-Rep solid from a closed mesh (STL)")
+    m1.add_argument("--mesh", required=True, help="closed triangle mesh as STL")
+    t1 = m1.add_mutually_exclusive_group(required=True)
+    t1.add_argument("--tier", choices=sorted(TIERS_MM, key=TIERS_MM.get), help="named target")
+    t1.add_argument("--target-mm", type=_positive, help="absolute target in mm")
+    t1.add_argument("--target-rel", type=_positive, help="target as fraction of the diagonal")
+    m1.add_argument("--unit-factor", type=_positive, help="mesh units to mm (default 1)")
+    m1.add_argument("--out", required=True, help="output (job) directory")
+    m1.add_argument("--worker", action="store_true", help="run in a worker process")
+    m1.add_argument("--timeout-s", type=_positive, help="wall-time budget (needs --worker)")
+    m1.add_argument("--memory-budget-mb", type=_positive, help="memory budget (needs --worker)")
+    m1.add_argument("--grace-s", type=_positive, default=5.0, help="grace after cancel")
 
     check = sub.add_parser("check-nodes", help="validate a nodal file against a reference CAD")
     check.add_argument("--reference", required=True, help="reference STEP file")
@@ -194,7 +207,7 @@ def _best_tier(result: RunResult) -> str | None:
     """Finest named tier whose accuracy verdict passes while S1-S5 and the STEP round trip pass
     and the S6 tolerance increase stays within 0.25 of that tier; ``None`` if there is none."""
     v = dict(getattr(getattr(result, "report", None), "verdicts", None) or {})
-    if any(v.get(c) != "pass" for c in _CRITERIA[:5]) or v.get("step_roundtrip") != "pass":
+    if any(v.get(c, "pass") != "pass" for c in _CRITERIA[:5]) or v.get("step_roundtrip") != "pass":
         return None
     sections = getattr(getattr(result, "report", None), "sections", None) or {}
     crit = (sections.get("strict_validation") or {}).get("criteria") or []
@@ -301,6 +314,27 @@ def _run_mode2(args: argparse.Namespace) -> int:
     return _EXIT[result.status]
 
 
+def _run_mode1(args: argparse.Namespace) -> int:
+    if not args.worker and (args.timeout_s or args.memory_budget_mb):
+        raise ConfigError("--timeout-s and --memory-budget-mb need --worker")
+    extra: dict = {}
+    if args.worker:
+        extra["execution"] = Execution(
+            mode="worker", timeout_s=args.timeout_s, memory_budget_mb=args.memory_budget_mb,
+            grace_s=args.grace_s,
+        )  # fmt: skip
+        extra["progress"] = _StderrProgress()
+    result = reconstruct_mesh(
+        args.mesh,
+        tolerance=_tolerance(args),
+        options={"unit_factor": args.unit_factor} if args.unit_factor else None,
+        output_dir=args.out,
+        **extra,
+    )
+    _print_result(result)
+    return _EXIT[result.status]
+
+
 def _run_check(args: argparse.Namespace) -> int:
     report = check_nodal_file(args.reference, args.nodes, unit_factor=args.unit_factor)
     print(report.summary())
@@ -322,7 +356,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
     try:
         with _console_logging(args.verbose):
-            run = {"morph": _run_morph, "mode2": _run_mode2}.get(args.command, _run_check)
+            run = {"morph": _run_morph, "mode1": _run_mode1, "mode2": _run_mode2}.get(
+                args.command, _run_check
+            )
             return run(args)
     except ConfigError as exc:
         print(f"reshape: error: {exc}", file=sys.stderr)

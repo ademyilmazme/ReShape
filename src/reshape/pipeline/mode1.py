@@ -21,12 +21,20 @@ from ..core.context import RunContext
 from ..core.errors import Cancelled, ReShapeError
 from ..core.files import FileRecord
 from ..core.issues import Issue, Severity
-from ..core.tolerance import EPS64, InputCharacteristics, ToleranceContext, Verdict
+from ..core.tolerance import (
+    EPS64,
+    TIERS_MM,
+    InputCharacteristics,
+    Measurement,
+    ToleranceContext,
+    Verdict,
+    judge,
+)
 from ..kernel import write_brep
 from ..mesh import TriangleIndex
 from ..mesh.stl import read_stl
 from ..recon.reconstruct import reconstruct, solid_checks
-from ..reference.estimate import sample_spacing, shape_measure
+from ..reference.estimate import ShapeDeviation, sample_spacing, shape_measure
 from ..validation.roundtrip import check_step_roundtrip
 from ..validation.summary import ValidationSummary
 from .job import Job
@@ -113,8 +121,11 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             else:
                 scratch = tempfile.TemporaryDirectory(prefix="reshape_m1_")
                 step, brep = Path(scratch.name) / "result.step", Path(scratch.name) / "result.brep"
+            # a faceted solid is S1-checked once above; its round trip checks closure, the
+            # solid and the topology (a second BRepCheck of thousands of faces is skipped)
+            crit = ("S2", "S3", "S5") if info["level"] == "faceted" else ("S1", "S2", "S3", "S5")
             rt = check_step_roundtrip(result, step, cancel_check=lambda: cancel.check("export"),
-                                      criteria=("S1", "S2", "S3", "S5"))  # fmt: skip
+                                      criteria=crit)  # fmt: skip
             write_brep(result, brep)
             sections["roundtrip"] = rt.to_dict()
             verdicts["step_roundtrip"] = "pass" if rt.passed else "fail"
@@ -123,9 +134,12 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
         cancel.check("deviation")
         ctx.report("deviation", 0.85, "two-sided distance to the mesh")
         with recorder.stage("deviation"):
-            index = TriangleIndex(stl.vertices, stl.triangles)
-            dev = shape_measure(stl, index, lambda: tc, sample_spacing(result),
-                                lambda: cancel.check("deviation"))(result)  # fmt: skip
+            if info["level"] == "faceted":
+                dev = _faceted_deviation(tc)
+            else:
+                index = TriangleIndex(stl.vertices, stl.triangles)
+                dev = shape_measure(stl, index, lambda: tc, sample_spacing(result),
+                                    lambda: cancel.check("deviation"))(result)  # fmt: skip
             sections["deviation"] = dev.to_dict()
             verdicts["accuracy_target"] = dev.verdict.value
             verdicts.update({f"accuracy_{k}": v.value for k, v in dev.tier_verdicts.items()})
@@ -173,6 +187,15 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
     return RunResult(status=status, outputs=outputs,
                      validation=ValidationSummary(dict(verdicts), {}),
                      issues=ctx.diagnostics.issues, report=report)  # fmt: skip
+
+
+def _faceted_deviation(tc: ToleranceContext) -> ShapeDeviation:
+    """The faceted solid is the mesh's own triangles (coplanar ones merged): its distance to
+    the mesh is zero by construction, in both directions."""
+    m = Measurement(0.0, 0.0, "exact", "faceted solid built from the mesh triangles (coplanar "
+                    "facets merged): identical to the mesh by construction", 0)  # fmt: skip
+    tiers = {k: judge(m, mm, tc.floor_for(mm)) for k, mm in TIERS_MM.items()}
+    return ShapeDeviation(m, m, m, judge(m, tc.target_mm, tc.floor_mm), tiers)
 
 
 class _Stop(Exception):

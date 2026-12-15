@@ -116,12 +116,105 @@ def _tolerance(args: argparse.Namespace) -> ToleranceSpec:
     return ToleranceSpec(relative=args.target_rel, name="target-rel")
 
 
+_CRITERIA = ("S1", "S2", "S3", "S4", "S5", "S6")
+_NAMES = {
+    "S1": "kernel validity (BRepCheck)", "S2": "closed shell", "S3": "one solid",
+    "S4": "self-interference", "S5": "topology and ids", "S6": "entity tolerances",
+}  # fmt: skip
+_ACTIONS = {
+    "time budget": "raise --timeout-s or use a coarser tier",
+    "memory budget": "raise --memory-budget-mb or use a coarser tier",
+    "internal error": "a defect of ReShape: keep report.json and report the case",
+    "nodal input": "fix the nodal file (see the NODAL issues; 'check-nodes' repeats the checks)",
+    "floor": "the reference's entity tolerances are above the target: use a coarser tier or "
+    "a reference with tighter tolerances",
+    "S4": "self-interference was not ruled out: inspect the faces named in report.json (S4); "
+    "small faces with few nodes are the usual cause",
+    "accuracy": "the morphed surfaces miss the nodes by more than the target: use a coarser "
+    "tier, or check the nodal field near the worst nodes",
+    "step round trip": "the exported STEP differs from the in-memory result: keep report.json "
+    "and report the case",
+}  # fmt: skip
+
+
+_GEOMETRY_ACTION = (
+    "the morphed geometry failed validation at this tier: try a coarser tier; keep report.json "
+    "if it persists"
+)
+
+
+def _deciding(result: RunResult) -> str | None:
+    """The criterion that decides a non-successful run (first of: budgets, crash, nodal input,
+    floor, S1-S6, STEP round trip, accuracy); ``None`` for a successful run."""
+    if result.status is Status.SUCCESS:
+        return None
+    codes = {i.code for i in result.issues}
+    v = dict(getattr(getattr(result, "report", None), "verdicts", None) or {})
+    if "RESOURCE.TIME_BUDGET" in codes:
+        return "time budget"
+    if "RESOURCE.MEMORY_BUDGET" in codes:
+        return "memory budget"
+    if any(c.startswith("INTERNAL.") for c in codes):
+        return "internal error"
+    nodal = getattr(result, "nodal", None)
+    if nodal is not None and not nodal.passed:
+        return "nodal input"
+    if v.get("accuracy_target") == "not_resolvable":
+        return "floor"
+    for c in _CRITERIA:
+        if v.get(c) not in (None, "pass"):
+            return c
+    if v.get("step_roundtrip") not in (None, "pass"):
+        return "step round trip"
+    if v.get("accuracy_target") not in (None, "pass"):
+        return "accuracy"
+    return "other"
+
+
+def _best_tier(result: RunResult) -> str | None:
+    """Finest named tier whose accuracy verdict passes while S1-S5 and the STEP round trip pass
+    and the S6 tolerance increase stays within 0.25 of that tier; ``None`` if there is none."""
+    v = dict(getattr(getattr(result, "report", None), "verdicts", None) or {})
+    if any(v.get(c) != "pass" for c in _CRITERIA[:5]) or v.get("step_roundtrip") != "pass":
+        return None
+    sections = getattr(getattr(result, "report", None), "sections", None) or {}
+    crit = (sections.get("strict_validation") or {}).get("criteria") or []
+    s6 = next((c for c in crit if c.get("id") == "S6"), {})
+    excess = (s6.get("details") or {}).get("excess_max_mm")
+    for name, mm in sorted(TIERS_MM.items(), key=lambda kv: kv[1]):
+        s6_ok = excess <= 0.25 * mm if isinstance(excess, int | float) else v.get("S6") == "pass"
+        if v.get(f"accuracy_{name}") == "pass" and s6_ok:
+            return name
+    return None
+
+
+def _summary_lines(result: RunResult) -> list[str]:
+    deciding = _deciding(result)
+    best = _best_tier(result)
+    lines = ["summary:", f"  status: {result.status.value}"]
+    if deciding is not None:
+        name = _NAMES.get(deciding, "")
+        lines.append(f"  deciding criterion: {deciding}" + (f" ({name})" if name else ""))
+    lines.append(f"  best tier passed: {f'{best} ({TIERS_MM[best]:g} mm)' if best else 'none'}")
+    if deciding is not None:
+        if deciding in ("accuracy", "S6") and best is not None:
+            action = f"the result meets {best}: re-run with --tier {best} to accept it there"
+        elif deciding in _CRITERIA:
+            action = _ACTIONS.get(deciding, _GEOMETRY_ACTION)
+        else:
+            action = _ACTIONS.get(deciding, "see the issues above and report.json")
+        lines.append(f"  suggested action: {action}")
+    return lines
+
+
 def _print_result(result: RunResult) -> None:
     print(f"status: {result.status.value}")
     for issue in result.issues:
         print(f"  [{issue.severity.value}] {issue.code}: {issue.message}")
     for label, path in result.outputs.items():
         print(f"{label}: {path}")
+    for line in _summary_lines(result):
+        print(line)
 
 
 class _StderrProgress:

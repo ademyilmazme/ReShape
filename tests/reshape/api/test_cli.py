@@ -55,6 +55,7 @@ def test_morph_command_exits_0_on_success_and_writes_reports(
     out = capsys.readouterr().out
     assert code == cli.EXIT_OK == 0
     assert "status: success" in out and "PIPELINE.STAGE_NOT_AVAILABLE" not in out
+    assert "summary:" in out and "best tier passed:" in out
     assert (tmp_path / "out" / "report.json").is_file()
     assert (tmp_path / "out" / "outputs" / "result.step").is_file()
 
@@ -175,3 +176,40 @@ def test_launcher_script_and_module_entry_point():
             cmd, capture_output=True, text=True, env=_subprocess_env(), timeout=120
         )
         assert done.returncode == 0 and __version__ in done.stdout, done.stderr
+
+
+def _fake(status, verdicts, *, codes=(), s6_excess=0.0, nodal_ok=True):
+    from types import SimpleNamespace
+
+    from reshape.pipeline import Status
+
+    crit = [{"id": "S6", "details": {"excess_max_mm": s6_excess}}]
+    report = SimpleNamespace(verdicts=verdicts, sections={"strict_validation": {"criteria": crit}})
+    issues = tuple(SimpleNamespace(code=c) for c in codes)
+    return SimpleNamespace(status=getattr(Status, status), issues=issues, report=report,
+                           nodal=SimpleNamespace(passed=nodal_ok))  # fmt: skip
+
+
+_PASS = {c: "pass" for c in ("S1", "S2", "S3", "S4", "S5", "S6", "step_roundtrip")}
+
+
+def test_summary_names_the_deciding_criterion_best_tier_and_action():
+    acc = {"accuracy_target": "fail", "accuracy_standard": "fail", "accuracy_coarse": "pass"}
+    lines = "\n".join(cli._summary_lines(_fake("FAILED", {**_PASS, **acc}, s6_excess=0.011)))
+    assert "deciding criterion: accuracy" in lines
+    assert "best tier passed: coarse (0.1 mm)" in lines and "--tier coarse" in lines
+    # S6 excess above 0.25 x 0.1 mm: no tier passes
+    lines = "\n".join(cli._summary_lines(_fake("FAILED", {**_PASS, **acc}, s6_excess=0.03)))
+    assert "best tier passed: none" in lines
+    s4 = {**_PASS, "S4": "inconclusive", "accuracy_target": "pass"}
+    lines = "\n".join(cli._summary_lines(_fake("INCONCLUSIVE", s4)))
+    assert "deciding criterion: S4 (self-interference)" in lines
+    assert "best tier passed: none" in lines
+    lines = "\n".join(cli._summary_lines(_fake("FAILED", {}, codes=("RESOURCE.TIME_BUDGET",))))
+    assert "deciding criterion: time budget" in lines and "--timeout-s" in lines
+    acc_ok = {"accuracy_target": "pass", "accuracy_standard": "pass", "accuracy_coarse": "pass"}
+    ok = {**_PASS, **acc_ok}
+    lines = "\n".join(cli._summary_lines(_fake("SUCCESS", ok)))
+    assert "deciding criterion" not in lines and "best tier passed: standard" in lines
+    nr = {**_PASS, "accuracy_target": "not_resolvable"}
+    assert "deciding criterion: floor" in "\n".join(cli._summary_lines(_fake("NOT_RESOLVABLE", nr)))

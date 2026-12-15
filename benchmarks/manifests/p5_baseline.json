@@ -1,0 +1,1274 @@
+{
+ "created_utc": "2026-12-15T14:43:57Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "increment": "P5.0 baseline",
+ "tier": "standard",
+ "split": "dev",
+ "code": {
+  "git_head": {
+   "ref": "refs/heads/Development",
+   "commit": "fe25acf585d932e65af937612edfdbe52f1b8545"
+  },
+  "src_tree_sha256": "27c8c095cebe085b8dd2c21e13406a7ac3731476a6bb5c5bcccec5f30e835151"
+ },
+ "timeout_s": 600.0,
+ "max_workers": 2,
+ "job_budget_min": 45,
+ "subset": [
+  {
+   "model": "459",
+   "load_case": "ver",
+   "faces": 118,
+   "reference_max_tolerance_mm": 0.0187
+  },
+  {
+   "model": "417",
+   "load_case": "ver",
+   "faces": 138,
+   "reference_max_tolerance_mm": 0.0099
+  },
+  {
+   "model": "576",
+   "load_case": "ver",
+   "faces": 219,
+   "reference_max_tolerance_mm": 0.0126
+  },
+  {
+   "model": "166",
+   "load_case": "ver",
+   "faces": 252,
+   "reference_max_tolerance_mm": 0.0196
+  },
+  {
+   "model": "192",
+   "load_case": "ver",
+   "faces": 339,
+   "reference_max_tolerance_mm": 0.0193
+  },
+  {
+   "model": "275",
+   "load_case": "ver",
+   "faces": 381,
+   "reference_max_tolerance_mm": 0.0201
+  },
+  {
+   "model": "345",
+   "load_case": "ver",
+   "faces": 419,
+   "reference_max_tolerance_mm": 0.0106
+  },
+  {
+   "model": "270",
+   "load_case": "ver",
+   "faces": 650,
+   "reference_max_tolerance_mm": 0.02
+  },
+  {
+   "model": "560",
+   "load_case": "ver",
+   "faces": 830,
+   "reference_max_tolerance_mm": 0.0197
+  },
+  {
+   "model": "394",
+   "load_case": "ver",
+   "faces": 2808,
+   "reference_max_tolerance_mm": 0.0126
+  },
+  {
+   "model": "473",
+   "load_case": "ver",
+   "faces": 106,
+   "reference_max_tolerance_mm": 0.12
+  },
+  {
+   "model": "9",
+   "load_case": "ver",
+   "faces": 371,
+   "reference_max_tolerance_mm": 0.0501
+  }
+ ],
+ "excluded_dev_models": [
+  {
+   "model": "21",
+   "reason": "STEP invalid (OpenCascade BRepCheck)"
+  },
+  {
+   "model": "22",
+   "reason": "not selected (even spacing by face count)"
+  },
+  {
+   "model": "55",
+   "reason": "not selected (even spacing by face count)"
+  },
+  {
+   "model": "148",
+   "reason": "not selected (even spacing by face count)"
+  },
+  {
+   "model": "169",
+   "reason": "reference tolerance >= 0.05 mm (not selected as loose reference)"
+  },
+  {
+   "model": "205",
+   "reason": "not selected (even spacing by face count)"
+  },
+  {
+   "model": "220",
+   "reason": "not selected (even spacing by face count)"
+  },
+  {
+   "model": "248",
+   "reason": "reference tolerance >= 0.05 mm (not selected as loose reference)"
+  },
+  {
+   "model": "259",
+   "reason": "STEP invalid (OpenCascade BRepCheck)"
+  },
+  {
+   "model": "268",
+   "reason": "reference tolerance >= 0.05 mm (not selected as loose reference)"
+  },
+  {
+   "model": "316",
+   "reason": "STEP invalid (OpenCascade BRepCheck)"
+  },
+  {
+   "model": "332",
+   "reason": "STEP invalid (OpenCascade BRepCheck)"
+  },
+  {
+   "model": "337",
+   "reason": "not selected (even spacing by face count)"
+  },
+  {
+   "model": "348",
+   "reason": "reference tolerance >= 0.05 mm (not selected as loose reference)"
+  },
+  {
+   "model": "446",
+   "reason": "not selected (even spacing by face count)"
+  },
+  {
+   "model": "466",
+   "reason": "reference tolerance >= 0.05 mm (not selected as loose reference)"
+  },
+  {
+   "model": "479",
+   "reason": "not selected (even spacing by face count)"
+  },
+  {
+   "model": "515",
+   "reason": "not selected (even spacing by face count)"
+  },
+  {
+   "model": "580",
+   "reason": "STEP invalid (OpenCascade BRepCheck)"
+  },
+  {
+   "model": "630",
+   "reason": "reference tolerance >= 0.05 mm (not selected as loose reference)"
+  }
+ ],
+ "deciding_criterion_rule": "first of: timeout, crash, floor (tier not resolvable), S1..S6 not pass, accuracy at the tier not pass; none = success",
+ "failure_causes": {
+  "S4": 4,
+  "accuracy": 1,
+  "crash": 1,
+  "floor": 1,
+  "memory": 1,
+  "timeout": 4
+ },
+ "n_cases": 12,
+ "n_run_success": 0,
+ "wall_s_median": 390.2475017499528,
+ "wall_s_max": 720.0480029999744,
+ "peak_mib_median": 994.20703125,
+ "peak_mib_max": 8114.390625,
+ "rows_file": "data/benchmarks/experiments/phase5/p5_baseline.jsonl",
+ "cases": [
+  {
+   "case_id": "simjeb_459__ver",
+   "model": "459",
+   "load_case": "ver",
+   "faces": 118,
+   "reference_max_tolerance_mm": 0.0187,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "S4",
+   "failing_criteria": [
+    "S4",
+    "S6"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "fail",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "s6_excess_max_mm": 0.1262561491774177,
+   "s6_worst_entity": "ref:V104",
+   "s4": {
+    "verdict": "intersecting",
+    "seconds": 7.304361500078812,
+    "level": 0,
+    "reasons": [
+     {
+      "face": 65,
+      "how": "normals change by 177 deg between samples",
+      "margin": 0.47165062406437475
+     },
+     {
+      "face": 78,
+      "how": "normals change by 155 deg between samples",
+      "margin": 0.5510000394229913
+     },
+     {
+      "pair": [
+       18,
+       19
+      ],
+      "notes": [
+       "whole pair within the near-edge band"
+      ],
+      "margin": null
+     },
+     {
+      "pair": [
+       19,
+       20
+      ],
+      "notes": [
+       "whole pair within the near-edge band"
+      ],
+      "margin": null
+     },
+     {
+      "pair": [
+       39,
+       40
+      ],
+      "notes": [
+       "whole pair within the near-edge band"
+      ],
+      "margin": null
+     }
+    ],
+    "margin_mm": null,
+    "kernel_state": "flagged"
+   },
+   "accuracy": {
+    "ultra": null,
+    "high": null,
+    "engineering": null,
+    "standard": null,
+    "coarse": null
+   },
+   "heldout_misfit_mm": null,
+   "heldout_pct_of_umax": null,
+   "train_misfit_mm": null,
+   "train_pct_of_umax": null,
+   "u_max_mm": 3.524225449093652,
+   "floor_mm": 0.018659791996916093,
+   "floor_terms_mm": {
+    "quantisation": 1.811050913099521e-14,
+    "conditioning": 2.4172280222621054e-11,
+    "input_uncertainty": 0.0,
+    "measurement": 0.018659791996897983,
+    "tessellation": 0.0
+   },
+   "floor_resolvable_tiers": {
+    "ultra": false,
+    "high": false,
+    "engineering": false,
+    "standard": true,
+    "coarse": true
+   },
+   "analytic_faces_kept": 14,
+   "analytic_faces_total": 77,
+   "stage_seconds": {
+    "import": 0.174039,
+    "characterise": 0.078096,
+    "read_nodes": 0.052341,
+    "validate_nodes": 24.694551,
+    "affine_test": 0.008928,
+    "convert": 1.023958,
+    "associate": 14.73584,
+    "plan": 0.821264,
+    "morph": 2.79672,
+    "update": 3.035504,
+    "neighbour_check": 2.426238,
+    "strict_validation": 48.584562
+   },
+   "wall_s": 103.48909679998178,
+   "peak_mib": 366.5703125,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.FACES_WITHOUT_NODES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "TOLERANCE.NEAR_FLOOR",
+    "VALIDATION.ENTITY_TOLERANCE_EXCEEDED",
+    "VALIDATION.SELF_INTERFERENCE_FLAGGED"
+   ]
+  },
+  {
+   "case_id": "simjeb_417__ver",
+   "model": "417",
+   "load_case": "ver",
+   "faces": 138,
+   "reference_max_tolerance_mm": 0.0099,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "S4",
+   "failing_criteria": [
+    "S4",
+    "S6"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "s6_excess_max_mm": 0.10355925062905083,
+   "s6_worst_entity": "ref:V16",
+   "s4": {
+    "verdict": "inconclusive",
+    "seconds": 84.9564992999658,
+    "level": 2,
+    "reasons": [
+     {
+      "face": 17,
+      "how": "normals change by 178 deg between samples",
+      "margin": 0.15421434091731068
+     },
+     {
+      "face": 34,
+      "how": "far sample pairs closer than twice the cover radius",
+      "margin": -0.37667196675185255
+     },
+     {
+      "face": 117,
+      "how": "far sample pairs closer than twice the cover radius",
+      "margin": -0.5390462520908796
+     },
+     {
+      "pair": [
+       1,
+       2
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.6036987347637557
+     },
+     {
+      "pair": [
+       5,
+       14
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.14379766838391272
+     },
+     {
+      "pair": [
+       14,
+       16
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.030586147329747407
+     },
+     {
+      "pair": [
+       21,
+       59
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.2933037406886652
+     },
+     {
+      "pair": [
+       24,
+       60
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.3351087242210331
+     }
+    ],
+    "margin_mm": null,
+    "kernel_state": "flagged"
+   },
+   "accuracy": {
+    "ultra": null,
+    "high": null,
+    "engineering": null,
+    "standard": null,
+    "coarse": null
+   },
+   "heldout_misfit_mm": null,
+   "heldout_pct_of_umax": null,
+   "train_misfit_mm": null,
+   "train_pct_of_umax": null,
+   "u_max_mm": 0.45942583170959117,
+   "floor_mm": 0.009890078028386267,
+   "floor_terms_mm": {
+    "quantisation": 1.8137269958498433e-14,
+    "conditioning": 2.425066610822586e-11,
+    "input_uncertainty": 0.0,
+    "measurement": 0.00989007802836813,
+    "tessellation": 0.0
+   },
+   "floor_resolvable_tiers": {
+    "ultra": false,
+    "high": false,
+    "engineering": true,
+    "standard": true,
+    "coarse": true
+   },
+   "analytic_faces_kept": 56,
+   "analytic_faces_total": 89,
+   "stage_seconds": {
+    "import": 0.225975,
+    "characterise": 0.2547,
+    "read_nodes": 0.041019,
+    "validate_nodes": 20.351654,
+    "affine_test": 0.006018,
+    "convert": 1.545277,
+    "associate": 12.101608,
+    "plan": 0.91407,
+    "morph": 1.890743,
+    "update": 9.941291,
+    "neighbour_check": 0.035734,
+    "strict_validation": 109.402754
+   },
+   "wall_s": 178.61804970004596,
+   "peak_mib": 660.109375,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "TOLERANCE.NEAR_FLOOR",
+    "VALIDATION.ENTITY_TOLERANCE_EXCEEDED",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ]
+  },
+  {
+   "case_id": "simjeb_576__ver",
+   "model": "576",
+   "load_case": "ver",
+   "faces": 219,
+   "reference_max_tolerance_mm": 0.0126,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "accuracy",
+   "failing_criteria": [
+    "accuracy"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "S5": "pass",
+    "S6": "pass"
+   },
+   "s6_excess_max_mm": 0.010760922533366697,
+   "s6_worst_entity": "ref:E182",
+   "s4": {
+    "verdict": "clear",
+    "seconds": 86.48060899996199,
+    "level": 2,
+    "reasons": [],
+    "margin_mm": 0.0017466451275291966,
+    "kernel_state": "flagged"
+   },
+   "accuracy": {
+    "ultra": "not_resolvable",
+    "high": "not_resolvable",
+    "engineering": "not_resolvable",
+    "standard": "fail",
+    "coarse": "pass"
+   },
+   "heldout_misfit_mm": 0.06476993872583879,
+   "heldout_pct_of_umax": 2.3512219418967106,
+   "train_misfit_mm": 0.025124409132573373,
+   "train_pct_of_umax": 0.9120444328308509,
+   "u_max_mm": 2.75473521115533,
+   "floor_mm": 0.012631834912681102,
+   "floor_terms_mm": {
+    "quantisation": 1.75731629422049e-14,
+    "conditioning": 2.3050980670207524e-11,
+    "input_uncertainty": 0.0,
+    "measurement": 0.01263183491266353,
+    "tessellation": 0.0
+   },
+   "floor_resolvable_tiers": {
+    "ultra": false,
+    "high": false,
+    "engineering": false,
+    "standard": true,
+    "coarse": true
+   },
+   "analytic_faces_kept": 54,
+   "analytic_faces_total": 154,
+   "stage_seconds": {
+    "import": 0.244232,
+    "characterise": 0.019638,
+    "read_nodes": 0.0285,
+    "validate_nodes": 16.397931,
+    "affine_test": 0.005139,
+    "convert": 1.130979,
+    "associate": 7.768616,
+    "plan": 1.381646,
+    "morph": 4.881182,
+    "update": 4.48855,
+    "neighbour_check": 0.052931,
+    "strict_validation": 138.671017,
+    "export": 150.301698,
+    "deviation": 23.633193
+   },
+   "wall_s": 372.389067000011,
+   "peak_mib": 620.80859375,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "TOLERANCE.NEAR_FLOOR",
+    "VALIDATION.ACCURACY_ABOVE_TARGET",
+    "VALIDATION.KERNEL_SI_FALSE_POSITIVE"
+   ]
+  },
+  {
+   "case_id": "simjeb_166__ver",
+   "model": "166",
+   "load_case": "ver",
+   "faces": 252,
+   "reference_max_tolerance_mm": 0.0196,
+   "status": "ok",
+   "run_status": "inconclusive",
+   "deciding_criterion": "S4",
+   "failing_criteria": [
+    "S4"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "pass"
+   },
+   "s6_excess_max_mm": 0.012141813770584826,
+   "s6_worst_entity": "ref:E82",
+   "s4": {
+    "verdict": "inconclusive",
+    "seconds": 153.17912929994054,
+    "level": 2,
+    "reasons": [
+     {
+      "pair": [
+       27,
+       63
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.6581558546320174
+     },
+     {
+      "pair": [
+       158,
+       223
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.5670412987287897
+     }
+    ],
+    "margin_mm": null,
+    "kernel_state": "clear"
+   },
+   "accuracy": {
+    "ultra": "not_resolvable",
+    "high": "not_resolvable",
+    "engineering": "not_resolvable",
+    "standard": "pass",
+    "coarse": "pass"
+   },
+   "heldout_misfit_mm": 0.03083549874722456,
+   "heldout_pct_of_umax": 2.479331730638611,
+   "train_misfit_mm": 0.01442806489021834,
+   "train_pct_of_umax": 1.1600901735779765,
+   "u_max_mm": 1.2437020172077635,
+   "floor_mm": 0.01957059096880729,
+   "floor_terms_mm": {
+    "quantisation": 1.8136995729257643e-14,
+    "conditioning": 2.425315312597632e-11,
+    "input_uncertainty": 0.0,
+    "measurement": 0.019570590968789152,
+    "tessellation": 0.0
+   },
+   "floor_resolvable_tiers": {
+    "ultra": false,
+    "high": false,
+    "engineering": false,
+    "standard": true,
+    "coarse": true
+   },
+   "analytic_faces_kept": 77,
+   "analytic_faces_total": 169,
+   "stage_seconds": {
+    "import": 0.295113,
+    "characterise": 0.397,
+    "read_nodes": 0.101109,
+    "validate_nodes": 43.107009,
+    "affine_test": 0.016965,
+    "convert": 0.935834,
+    "associate": 17.306423,
+    "plan": 1.842966,
+    "morph": 5.669701,
+    "update": 10.533804,
+    "neighbour_check": 0.084254,
+    "strict_validation": 202.620352,
+    "export": 218.330196,
+    "deviation": 56.215615
+   },
+   "wall_s": 588.7862456999719,
+   "peak_mib": 941.2265625,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "TOLERANCE.NEAR_FLOOR",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ]
+  },
+  {
+   "case_id": "simjeb_192__ver",
+   "model": "192",
+   "load_case": "ver",
+   "faces": 339,
+   "reference_max_tolerance_mm": 0.0193,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "crash",
+   "failing_criteria": [
+    "crash"
+   ],
+   "verdicts": {
+    "S1": null,
+    "S2": null,
+    "S3": null,
+    "S4": null,
+    "S5": null,
+    "S6": null
+   },
+   "s6_excess_max_mm": null,
+   "s6_worst_entity": null,
+   "s4": {
+    "verdict": null,
+    "seconds": null,
+    "level": null,
+    "reasons": null,
+    "margin_mm": null,
+    "kernel_state": null
+   },
+   "accuracy": {
+    "ultra": null,
+    "high": null,
+    "engineering": null,
+    "standard": null,
+    "coarse": null
+   },
+   "heldout_misfit_mm": null,
+   "heldout_pct_of_umax": null,
+   "train_misfit_mm": null,
+   "train_pct_of_umax": null,
+   "u_max_mm": 0.5879944176859944,
+   "floor_mm": 0.01929484521093033,
+   "floor_terms_mm": {
+    "quantisation": 1.813699579017669e-14,
+    "conditioning": 2.4255727117541077e-11,
+    "input_uncertainty": 0.0,
+    "measurement": 0.019294845210912192,
+    "tessellation": 0.0
+   },
+   "floor_resolvable_tiers": {
+    "ultra": false,
+    "high": false,
+    "engineering": false,
+    "standard": true,
+    "coarse": true
+   },
+   "analytic_faces_kept": null,
+   "analytic_faces_total": null,
+   "stage_seconds": {
+    "import": 0.348068,
+    "characterise": 0.561447,
+    "read_nodes": 0.103835,
+    "validate_nodes": 29.557933,
+    "affine_test": 0.014048,
+    "convert": 2.126213,
+    "associate": 14.531766,
+    "plan": 5.715412,
+    "morph": 0.028516
+   },
+   "wall_s": 55.656786200008355,
+   "peak_mib": 186.3359375,
+   "issue_codes": [
+    "INTERNAL.UNEXPECTED",
+    "MORPH.FACES_WITHOUT_NODES",
+    "MORPH.NON_AFFINE_FIELD",
+    "TOLERANCE.NEAR_FLOOR"
+   ]
+  },
+  {
+   "case_id": "simjeb_275__ver",
+   "model": "275",
+   "load_case": "ver",
+   "faces": 381,
+   "reference_max_tolerance_mm": 0.0201,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "timeout",
+   "failing_criteria": [
+    "timeout"
+   ],
+   "verdicts": {
+    "S1": null,
+    "S2": null,
+    "S3": null,
+    "S4": null,
+    "S5": null,
+    "S6": null
+   },
+   "s6_excess_max_mm": null,
+   "s6_worst_entity": null,
+   "s4": {
+    "verdict": null,
+    "seconds": null,
+    "level": null,
+    "reasons": null,
+    "margin_mm": null,
+    "kernel_state": null
+   },
+   "accuracy": {
+    "ultra": null,
+    "high": null,
+    "engineering": null,
+    "standard": null,
+    "coarse": null
+   },
+   "heldout_misfit_mm": null,
+   "heldout_pct_of_umax": null,
+   "train_misfit_mm": null,
+   "train_pct_of_umax": null,
+   "u_max_mm": 1.100473200049079,
+   "floor_mm": null,
+   "floor_terms_mm": null,
+   "floor_resolvable_tiers": null,
+   "analytic_faces_kept": null,
+   "analytic_faces_total": null,
+   "stage_seconds": {},
+   "wall_s": 601.4807242000243,
+   "peak_mib": 1047.1875,
+   "issue_codes": [
+    "RESOURCE.TIME_BUDGET"
+   ]
+  },
+  {
+   "case_id": "simjeb_345__ver",
+   "model": "345",
+   "load_case": "ver",
+   "faces": 419,
+   "reference_max_tolerance_mm": 0.0106,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "S4",
+   "failing_criteria": [
+    "S4"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "fail",
+    "S5": "pass",
+    "S6": "pass"
+   },
+   "s6_excess_max_mm": 0.012052608534911554,
+   "s6_worst_entity": "ref:E539",
+   "s4": {
+    "verdict": "intersecting",
+    "seconds": 164.99114990001544,
+    "level": 2,
+    "reasons": [
+     {
+      "face": 38,
+      "how": "normals change by 164 deg between samples",
+      "margin": 0.06603656106193634
+     },
+     {
+      "face": 94,
+      "how": "normals change by 138 deg between samples",
+      "margin": 0.0034332328496733677
+     },
+     {
+      "face": 97,
+      "how": "normals change by 156 deg between samples",
+      "margin": 0.0037119154550414243
+     },
+     {
+      "face": 137,
+      "how": "normals change by 147 deg between samples",
+      "margin": 0.0650370079420205
+     },
+     {
+      "face": 155,
+      "how": "normals change by 96 deg between samples",
+      "margin": 0.0024523547372409023
+     },
+     {
+      "face": 320,
+      "how": "normals change by 165 deg between samples",
+      "margin": 0.032933465119808714
+     },
+     {
+      "pair": [
+       2,
+       19
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.705995437286321
+     },
+     {
+      "pair": [
+       7,
+       36
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.04080847518994123
+     }
+    ],
+    "margin_mm": null,
+    "kernel_state": "flagged"
+   },
+   "accuracy": {
+    "ultra": null,
+    "high": null,
+    "engineering": null,
+    "standard": null,
+    "coarse": null
+   },
+   "heldout_misfit_mm": null,
+   "heldout_pct_of_umax": null,
+   "train_misfit_mm": null,
+   "train_pct_of_umax": null,
+   "u_max_mm": 1.150319210959931,
+   "floor_mm": 0.010649894049098971,
+   "floor_terms_mm": {
+    "quantisation": 1.8137141310974326e-14,
+    "conditioning": 2.425220784996901e-11,
+    "input_uncertainty": 0.0,
+    "measurement": 0.010649894049080835,
+    "tessellation": 0.0
+   },
+   "floor_resolvable_tiers": {
+    "ultra": false,
+    "high": false,
+    "engineering": false,
+    "standard": true,
+    "coarse": true
+   },
+   "analytic_faces_kept": 114,
+   "analytic_faces_total": 276,
+   "stage_seconds": {
+    "import": 0.536087,
+    "characterise": 0.198541,
+    "read_nodes": 0.100714,
+    "validate_nodes": 46.145555,
+    "affine_test": 0.014317,
+    "convert": 2.522095,
+    "associate": 20.593758,
+    "plan": 2.470755,
+    "morph": 8.981166,
+    "update": 11.566202,
+    "neighbour_check": 0.11067,
+    "strict_validation": 258.067485
+   },
+   "wall_s": 387.4874776999932,
+   "peak_mib": 1098.9453125,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.FACES_WITHOUT_NODES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "TOLERANCE.NEAR_FLOOR",
+    "VALIDATION.SELF_INTERFERENCE_FLAGGED"
+   ]
+  },
+  {
+   "case_id": "simjeb_270__ver",
+   "model": "270",
+   "load_case": "ver",
+   "faces": 650,
+   "reference_max_tolerance_mm": 0.02,
+   "status": "timeout",
+   "run_status": null,
+   "deciding_criterion": "timeout",
+   "failing_criteria": [
+    "timeout"
+   ],
+   "verdicts": {
+    "S1": null,
+    "S2": null,
+    "S3": null,
+    "S4": null,
+    "S5": null,
+    "S6": null
+   },
+   "s6_excess_max_mm": null,
+   "s6_worst_entity": null,
+   "s4": null,
+   "accuracy": {
+    "ultra": null,
+    "high": null,
+    "engineering": null,
+    "standard": null,
+    "coarse": null
+   },
+   "heldout_misfit_mm": null,
+   "heldout_pct_of_umax": null,
+   "train_misfit_mm": null,
+   "train_pct_of_umax": null,
+   "u_max_mm": null,
+   "floor_mm": null,
+   "floor_terms_mm": null,
+   "floor_resolvable_tiers": null,
+   "analytic_faces_kept": null,
+   "analytic_faces_total": null,
+   "stage_seconds": null,
+   "wall_s": 720.0456142999465,
+   "peak_mib": null,
+   "issue_codes": null
+  },
+  {
+   "case_id": "simjeb_560__ver",
+   "model": "560",
+   "load_case": "ver",
+   "faces": 830,
+   "reference_max_tolerance_mm": 0.0197,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "timeout",
+   "failing_criteria": [
+    "timeout"
+   ],
+   "verdicts": {
+    "S1": null,
+    "S2": null,
+    "S3": null,
+    "S4": null,
+    "S5": null,
+    "S6": null
+   },
+   "s6_excess_max_mm": null,
+   "s6_worst_entity": null,
+   "s4": {
+    "verdict": null,
+    "seconds": null,
+    "level": null,
+    "reasons": null,
+    "margin_mm": null,
+    "kernel_state": null
+   },
+   "accuracy": {
+    "ultra": null,
+    "high": null,
+    "engineering": null,
+    "standard": null,
+    "coarse": null
+   },
+   "heldout_misfit_mm": null,
+   "heldout_pct_of_umax": null,
+   "train_misfit_mm": null,
+   "train_pct_of_umax": null,
+   "u_max_mm": 0.6409471608607843,
+   "floor_mm": null,
+   "floor_terms_mm": null,
+   "floor_resolvable_tiers": null,
+   "analytic_faces_kept": null,
+   "analytic_faces_total": null,
+   "stage_seconds": {},
+   "wall_s": 601.4958874000004,
+   "peak_mib": 1319.9921875,
+   "issue_codes": [
+    "RESOURCE.TIME_BUDGET"
+   ]
+  },
+  {
+   "case_id": "simjeb_394__ver",
+   "model": "394",
+   "load_case": "ver",
+   "faces": 2808,
+   "reference_max_tolerance_mm": 0.0126,
+   "status": "timeout",
+   "run_status": null,
+   "deciding_criterion": "timeout",
+   "failing_criteria": [
+    "timeout"
+   ],
+   "verdicts": {
+    "S1": null,
+    "S2": null,
+    "S3": null,
+    "S4": null,
+    "S5": null,
+    "S6": null
+   },
+   "s6_excess_max_mm": null,
+   "s6_worst_entity": null,
+   "s4": null,
+   "accuracy": {
+    "ultra": null,
+    "high": null,
+    "engineering": null,
+    "standard": null,
+    "coarse": null
+   },
+   "heldout_misfit_mm": null,
+   "heldout_pct_of_umax": null,
+   "train_misfit_mm": null,
+   "train_pct_of_umax": null,
+   "u_max_mm": null,
+   "floor_mm": null,
+   "floor_terms_mm": null,
+   "floor_resolvable_tiers": null,
+   "analytic_faces_kept": null,
+   "analytic_faces_total": null,
+   "stage_seconds": null,
+   "wall_s": 720.0480029999744,
+   "peak_mib": null,
+   "issue_codes": null
+  },
+  {
+   "case_id": "simjeb_473__ver",
+   "model": "473",
+   "load_case": "ver",
+   "faces": 106,
+   "reference_max_tolerance_mm": 0.12,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "memory",
+   "failing_criteria": [
+    "memory"
+   ],
+   "verdicts": {
+    "S1": null,
+    "S2": null,
+    "S3": null,
+    "S4": null,
+    "S5": null,
+    "S6": null
+   },
+   "s6_excess_max_mm": null,
+   "s6_worst_entity": null,
+   "s4": {
+    "verdict": null,
+    "seconds": null,
+    "level": null,
+    "reasons": null,
+    "margin_mm": null,
+    "kernel_state": null
+   },
+   "accuracy": {
+    "ultra": null,
+    "high": null,
+    "engineering": null,
+    "standard": null,
+    "coarse": null
+   },
+   "heldout_misfit_mm": null,
+   "heldout_pct_of_umax": null,
+   "train_misfit_mm": null,
+   "train_pct_of_umax": null,
+   "u_max_mm": 2.2932765315914776,
+   "floor_mm": null,
+   "floor_terms_mm": null,
+   "floor_resolvable_tiers": null,
+   "analytic_faces_kept": null,
+   "analytic_faces_total": null,
+   "stage_seconds": {},
+   "wall_s": 191.1872127999086,
+   "peak_mib": 8114.390625,
+   "issue_codes": [
+    "RESOURCE.MEMORY_BUDGET"
+   ]
+  },
+  {
+   "case_id": "simjeb_9__ver",
+   "model": "9",
+   "load_case": "ver",
+   "faces": 371,
+   "reference_max_tolerance_mm": 0.0501,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "floor",
+   "failing_criteria": [
+    "floor",
+    "S1",
+    "S4",
+    "S6"
+   ],
+   "verdicts": {
+    "S1": "fail",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "s6_excess_max_mm": 103.34694868271814,
+   "s6_worst_entity": "ref:E133",
+   "s4": {
+    "verdict": "inconclusive",
+    "seconds": 182.1739351999713,
+    "level": 2,
+    "reasons": [
+     {
+      "face": 1,
+      "how": "normals change by 51 deg between samples",
+      "margin": 0.13306753340254662
+     },
+     {
+      "face": 18,
+      "how": "normals change by 166 deg between samples",
+      "margin": 0.1361245523119312
+     },
+     {
+      "face": 21,
+      "how": "too many sample pairs",
+      "margin": null
+     },
+     {
+      "face": 35,
+      "how": "normals change by 61 deg between samples",
+      "margin": 0.13169564988048243
+     },
+     {
+      "face": 37,
+      "how": "normals change by 61 deg between samples",
+      "margin": 0.12885009700708716
+     },
+     {
+      "face": 44,
+      "how": "normals change by 93 deg between samples",
+      "margin": 0.14863205616690744
+     },
+     {
+      "face": 57,
+      "how": "normals change by 66 deg between samples",
+      "margin": 0.14170145804299916
+     },
+     {
+      "face": 58,
+      "how": "normals change by 74 deg between samples",
+      "margin": 0.14709526807626916
+     }
+    ],
+    "margin_mm": null,
+    "kernel_state": "flagged"
+   },
+   "accuracy": {
+    "ultra": null,
+    "high": null,
+    "engineering": null,
+    "standard": null,
+    "coarse": null
+   },
+   "heldout_misfit_mm": null,
+   "heldout_pct_of_umax": null,
+   "train_misfit_mm": null,
+   "train_pct_of_umax": null,
+   "u_max_mm": 2.1833060327786873,
+   "floor_mm": 0.05009374901779095,
+   "floor_terms_mm": {
+    "quantisation": 1.8052115110838444e-14,
+    "conditioning": 2.4153090717938887e-11,
+    "input_uncertainty": 0.0,
+    "measurement": 0.050093749017772894,
+    "tessellation": 0.0
+   },
+   "floor_resolvable_tiers": {
+    "ultra": false,
+    "high": false,
+    "engineering": false,
+    "standard": false,
+    "coarse": true
+   },
+   "analytic_faces_kept": 0,
+   "analytic_faces_total": 4,
+   "stage_seconds": {
+    "import": 0.976103,
+    "characterise": 0.841318,
+    "read_nodes": 0.11063,
+    "validate_nodes": 74.196277,
+    "affine_test": 0.014864,
+    "convert": 3.844118,
+    "associate": 42.316236,
+    "plan": 0.039068,
+    "morph": 6.855044,
+    "update": 8.714944,
+    "strict_validation": 250.488058
+   },
+   "wall_s": 393.0075257999124,
+   "peak_mib": 6608.03515625,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.FACES_WITHOUT_NODES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "TOLERANCE.BELOW_FLOOR",
+    "UNITS.COORDINATE_SYSTEM",
+    "VALIDATION.ENTITY_TOLERANCE_EXCEEDED",
+    "VALIDATION.INVALID_SHAPE",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ]
+  }
+ ]
+}

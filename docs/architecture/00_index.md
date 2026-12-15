@@ -1,0 +1,52 @@
+# 00 — Architecture index (Phase 3)
+
+Phase 3 designs ReShape's production architecture from the evidence of Phases 1, 1B and 2
+([research index](../research/00_research_index.md)). It is documentation plus three isolated
+feasibility probes; no production code exists yet. Status: **complete, awaiting review**
+(2026-12-15). The phase report is [17](17_phase3_report.md).
+
+## 1. Documents and deliverables
+
+| Doc | Content | Phase 3 deliverable |
+|---|---|---|
+| [01 Context and principles](01_context_and_principles.md) | established decisions, modes and intents, recovery levels R1–R4, quality attributes, principles | — |
+| [02 Package structure](02_package_structure.md) | directory layout, components, ownership, dependency rules | 1, 2 |
+| [03 Data models and contracts](03_data_models_and_contracts.md) | core types, IR, feature graph, kernel handles, stage contract, public API | 3 |
+| [04 Pipelines](04_pipelines.md) | end-to-end pipelines of Modes 1–3; tangent-boundary recovery; Mode 2 observability | 4 |
+| [05 Geometry ownership](05_geometry_ownership.md) | ownership, lifetime, threading, determinism with OpenCascade | 5 |
+| [06 B-Rep strategy](06_brep_reconstruction_strategy.md) | strict success predicate, topology-preserving update, analytic preservation, Mode 1 construction, healing policy, probe evidence | requirement 5.1, 5.2 |
+| [07 Tolerances](07_tolerance_strategy.md) | quantities, floor, error budget, propagation, kernel tolerances | 6 |
+| [08 Errors and diagnostics](08_errors_and_diagnostics.md) | failure classes, exceptions, recovery ladders, logging, crash isolation | 7 |
+| [09 Validation and measurement](09_validation_and_measurement.md) | self-validation vs benchmark, exact vs sampled, metrics, benchmark integration, evaluation protocol per tier | 8, requirement 5.6 |
+| [10 Execution, performance, memory](10_execution_performance_memory.md) | worker processes, cancellation, progress, parallelism, measured budgets | 9 |
+| [11 Decisions (ADRs)](11_architecture_decisions.md) | 25 decision records with alternatives and trade-offs | 10 |
+| [12 Prototype reuse](12_prototype_reuse.md) | what to promote, re-implement, keep in benchmarks, retire | 11 |
+| [13 Risk register](13_risk_register.md) | 22 risks with evidence, mitigation and status | 12 |
+| [14 Roadmap](14_implementation_roadmap.md) | Phases 4–9 with measurable acceptance criteria | 13 |
+| [15 Mode 3 vertical slice](15_mode3_vertical_slice.md) | increments VS0–VS5 for the first production code | 14 |
+| [16 Open questions](16_open_questions.md) | research questions after Phase 3; architectural questions A1–A12 | 15 |
+| [17 Phase 3 report](17_phase3_report.md) | decisions, justification, alternatives, risks, limitations, order, criteria, commits | completion report |
+
+Feasibility probes (isolated research code, `research/prototypes/`):
+
+| Probe | Question | Report |
+|---|---|---|
+| `brep_update` | Does a topology-preserving geometry update give valid solids after morphing? | [README](../../research/prototypes/brep_update/README.md), [06 §8](06_brep_reconstruction_strategy.md) |
+| `exact_eval` | Can accuracy be measured reliably down to 0.001 mm? | [README](../../research/prototypes/exact_eval/README.md), [09 §7](09_validation_and_measurement.md) |
+| `runtime_probe` | How do progress, cancellation, threads, processes and memory behave with OpenCascade? | [README](../../research/prototypes/runtime_probe/README.md), [10 §1](10_execution_performance_memory.md) |
+
+## 2. Reading order
+
+- **Decision makers:** 17 → 01 → 06 → 13 → 14 → 15.
+- **Implementers:** 01 → 02 → 03 → 05 → the pipeline section of their mode in 04 → 07 → 08 →
+  09 → 12.
+- **Reviewers of the evidence:** 06 §8, 09 §7, 10 §1, then the probe READMEs.
+
+## 3. Conventions
+
+- Research documents are cited as `[NN](../research/NN_...md)`; architecture documents by
+  number.
+- ADRs are cited as ADR-NNN, risks as R-NN, architectural questions as A1–A12, acceptance
+  criteria as phase.number (e.g. 4.5).
+- *Validated* means measured in Phases 2–3 under the stated conditions; *provisional* means a
+  design value to be calibrated on dev/val data before the held-out test evaluation.

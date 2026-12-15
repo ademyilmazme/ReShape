@@ -41,7 +41,7 @@ from OCC.Core.gp import gp_Ax3, gp_Dir, gp_Pnt
 from OCC.Core.ShapeFix import ShapeFix_Face, ShapeFix_Shape
 from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCC.Core.TColgp import TColgp_HArray1OfPnt
-from OCC.Core.TopAbs import TopAbs_REVERSED, TopAbs_SHELL
+from OCC.Core.TopAbs import TopAbs_SHELL
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import TopoDS_Shell, topods
 
@@ -278,6 +278,17 @@ def analytic_solid(
                 if not mw.IsDone():
                     return None, {**info, "failed": f"wire of region {r}"}
                 wires.append(mw.Wire())
+            # the wires follow the mesh (material on the left of the outward normal); on a
+            # concave region the surface's own normal points inward, so the wires are reversed
+            # for the surface (else the face would be the complement of the region) and the
+            # face is reversed afterwards
+            tri = np.flatnonzero(labels == r)
+            t = V[T[tri[len(tri) // 2]]]
+            n_mesh = np.cross(t[1] - t[0], t[2] - t[0])
+            _q, n_s = _project(surf[r], t.mean(axis=0))
+            inward = bool(n_s @ n_mesh < 0)
+            if inward:
+                wires = [topods.Wire(w.Reversed()) for w in wires]
             mf = BRepBuilderAPI_MakeFace(surf[r], wires[0], True)
             for w in wires[1:]:
                 mf.Add(w)
@@ -286,14 +297,7 @@ def analytic_solid(
             fix = ShapeFix_Face(mf.Face())
             fix.Perform()
             face = topods.Face(fix.Face())
-            # outward orientation: the surface normal against the region's triangle normals
-            tri = np.flatnonzero(labels == r)
-            t = V[T[tri[0]]]
-            n_mesh = np.cross(t[1] - t[0], t[2] - t[0])
-            _q, n_s = _project(surf[r], t.mean(axis=0))
-            if face.Orientation() == TopAbs_REVERSED:
-                n_s = -n_s
-            if n_s @ n_mesh < 0:
+            if inward:
                 face.Reverse()
             faces.append(face)
         sew = BRepBuilderAPI_Sewing(sew_tolerance_mm)

@@ -88,6 +88,7 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             result, info = reconstruct(
                 stl.vertices, stl.triangles, fit_tol_mm=tc.surface_budget_mm,
                 sew_tol_mm=max(1e-4, 0.1 * tc.target_mm),
+                facet_cap_mm=2.0 * stl.sagitta_mm + 1e-4,
                 cancel_check=lambda: cancel.check("reconstruct"),
             )  # fmt: skip
             sections["reconstruction"] = info

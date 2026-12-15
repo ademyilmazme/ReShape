@@ -20,13 +20,19 @@ from ..core.errors import ReShapeError
 from ..kernel import ShapeHandle, analyzer_report, closure_report, solid_report
 from ..kernel.build import analytic_solid, faceted_solid
 from ..validation.selfint import CLEAR, INTERSECTING, restricted_check
+from . import fits as F
 from .edges import classify_ta
 from .meshgraph import build_edge_table
-from .segment import FREEFORM, SegParams, segment
+from .segment import FREEFORM, SegParams, _Ctx, segment
 
 
-def _fits(seg_fits: dict, types: dict) -> tuple[dict[int, tuple[str, dict]], list[int], dict]:
-    """The fits the segmentation accepted (each within the fit tolerance on its region)."""
+def _fits(
+    seg_fits: dict, types: dict, table, labels, tol: float, cap: float | None
+) -> tuple[dict[int, tuple[str, dict]], list[int], dict]:
+    """The fits the segmentation accepted, each re-tested on its whole region (vertices within
+    ``tol``, facets consistent with the mesh's faceting error ``cap``); a region that fails
+    gets the simplest type that passes, or none (freeform)."""
+    ctx = _Ctx(table)
     fits, free = {}, []
     maxres: dict[str, float] = {}
     for r, kind in types.items():
@@ -34,6 +40,23 @@ def _fits(seg_fits: dict, types: dict) -> tuple[dict[int, tuple[str, dict]], lis
         if kind == FREEFORM or f is None:
             free.append(r)
             continue
+        tris = np.flatnonzero(labels == r)
+        tri_v = table.triangles[tris]
+        if not F.facet_ok(f.kind, f.params, table.vertices, tri_v, tol, cap=cap).all():
+            _, P, FN, TC, VN = ctx.region_data(tris)
+            f = None
+            for k in F.TYPE_ORDER:
+                g = F.fit_type(k, P, FN, TC, VN)
+                if (
+                    g is not None
+                    and g.max_resid <= tol
+                    and F.facet_ok(k, g.params, table.vertices, tri_v, tol, cap=cap).all()
+                ):
+                    f = g
+                    break
+            if f is None:
+                free.append(r)
+                continue
         fits[r] = (f.kind, f.params)
         maxres[f.kind] = max(maxres.get(f.kind, 0.0), f.max_resid)
     return fits, free, maxres
@@ -45,6 +68,7 @@ def reconstruct(
     *,
     fit_tol_mm: float,
     sew_tol_mm: float,
+    facet_cap_mm: float | None = None,
     deadline_s: float = 120.0,
     cancel_check: Callable[[], None] | None = None,
 ) -> tuple[ShapeHandle, dict[str, Any]]:
@@ -54,9 +78,11 @@ def reconstruct(
     table = build_edge_table(V, T)
     cut = np.asarray(classify_ta(table), bool)
     cancel()
-    labels, types, seg = segment(table, cut, SegParams(tau_mm=fit_tol_mm, deadline_s=deadline_s))
+    labels, types, seg = segment(
+        table, cut, SegParams(tau_mm=fit_tol_mm, deadline_s=deadline_s, facet_cap_mm=facet_cap_mm)
+    )
     cancel()
-    fits, free, maxres = _fits(seg.pop("fits"), types)
+    fits, free, maxres = _fits(seg.pop("fits"), types, table, labels, fit_tol_mm, facet_cap_mm)
     counts: dict[str, int] = {}
     for k in types.values():
         counts[k] = counts.get(k, 0) + 1

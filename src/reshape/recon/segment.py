@@ -35,6 +35,7 @@ class SegParams:
     max_regions_per_group: int = 80
     refit_rounds: int = 4
     deadline_s: float = 120.0
+    facet_cap_mm: float | None = None  # the mesh's faceting error bounds the facet test
     type_order: tuple[str, ...] = F.TYPE_ORDER  # parameter-count order (docs 04 section 7.1B)
     facet_check: bool = True  # facet consistency of docs 02 section 9.3
 
@@ -42,6 +43,7 @@ class SegParams:
 class _Ctx:
     def __init__(self, table: EdgeTable):
         self.V, self.T = table.vertices, table.triangles
+        self.facet_cap: float | None = None
         self.m = len(self.T)
         self.fn = table.tri_normal
         self.area = table.tri_area
@@ -77,7 +79,7 @@ def _tri_resid_ok(ctx: _Ctx, tris: np.ndarray, fit: F.Fit, tau: float, facet: bo
     r = np.abs(F.residuals(fit.kind, fit.params, P)).reshape(-1, 3).max(axis=1)
     ok = r <= tau
     if facet and ok.any():
-        ok[ok] = F.facet_ok(fit.kind, fit.params, ctx.V, ctx.T[tris[ok]], tau)
+        ok[ok] = F.facet_ok(fit.kind, fit.params, ctx.V, ctx.T[tris[ok]], tau, cap=ctx.facet_cap)
     return ok
 
 
@@ -91,7 +93,9 @@ def _simplest(ctx: _Ctx, tris: np.ndarray, params: SegParams):
             continue
         if f.max_resid <= params.tau_mm and (
             not params.facet_check
-            or F.facet_ok(kind, f.params, ctx.V, ctx.T[tris], params.tau_mm).all()
+            or F.facet_ok(
+                kind, f.params, ctx.V, ctx.T[tris], params.tau_mm, cap=ctx.facet_cap
+            ).all()
         ):
             return f, True
         if best is None or f.rms < best.rms:
@@ -123,7 +127,10 @@ def _grow(ctx, seed_tris, group_mask, assigned, fit, tau, params):
         nf = F.fit_type(fit.kind, P, FN, TC, VN)
         if nf is None or nf.max_resid > tau:
             break
-        if params.facet_check and not F.facet_ok(nf.kind, nf.params, ctx.V, ctx.T[tris], tau).all():
+        if (
+            params.facet_check
+            and not F.facet_ok(nf.kind, nf.params, ctx.V, ctx.T[tris], tau, cap=ctx.facet_cap).all()
+        ):
             break
         fit = nf
     return np.nonzero(region)[0], fit
@@ -231,7 +238,7 @@ def _merge_regions(ctx, regions, params, deadline):
                 and f.max_resid <= tau
                 and (
                     not params.facet_check
-                    or F.facet_ok(ki, f.params, ctx.V, ctx.T[tris], tau).all()
+                    or F.facet_ok(ki, f.params, ctx.V, ctx.T[tris], tau, cap=ctx.facet_cap).all()
                 )
             ):
                 regions[i] = (tris, ki, f)
@@ -247,6 +254,7 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
     t0 = time.perf_counter()
     deadline = t0 + params.deadline_s
     ctx = _Ctx(table)
+    ctx.facet_cap = params.facet_cap_mm
     rng = np.random.default_rng(seed)
     keep = ~cut
     tri = table.tri[keep]

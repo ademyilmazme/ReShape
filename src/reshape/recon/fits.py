@@ -297,11 +297,16 @@ def kappa_max(kind: str, g: dict, pts: np.ndarray) -> np.ndarray:
     return np.full(n, max(1.0 / g["r"], 1.0 / max(abs(g["R"] - g["r"]), 1e-9)))
 
 
-def facet_ok(kind: str, g: dict, V: np.ndarray, tris: np.ndarray, tau: float) -> np.ndarray:
+def facet_ok(
+    kind: str, g: dict, V: np.ndarray, tris: np.ndarray, tau: float, cap: float | None = None
+) -> np.ndarray:
     """Facet consistency of docs/research/02 section 9.3, per triangle.
 
     The distance of the centroid and of the three edge midpoints from the surface must not
     exceed c^2 kappa / 8 + tau (c: longest edge, kappa: surface curvature at the centroid).
+    ``cap`` bounds the sagitta term by the mesh's own faceting error: on a long thin triangle
+    c^2 kappa / 8 is far larger than any real chord error, which let a sphere through two
+    boundary circles pass for the cone between them.
     """
     a, b, c = V[tris[:, 0]], V[tris[:, 1]], V[tris[:, 2]]
     longest = np.max(
@@ -316,4 +321,7 @@ def facet_ok(kind: str, g: dict, V: np.ndarray, tris: np.ndarray, tau: float) ->
     pts = np.concatenate([cen, 0.5 * (a + b), 0.5 * (b + c), 0.5 * (c + a)])
     d = np.abs(residuals(kind, g, pts)).reshape(4, -1).max(axis=0)
     kap = kappa_max(kind, g, cen)
-    return d <= longest**2 * kap / 8.0 + tau
+    sag = longest**2 * kap / 8.0
+    if cap is not None:
+        sag = np.minimum(sag, cap)
+    return d <= sag + tau

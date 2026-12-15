@@ -111,3 +111,8 @@ secrets.*
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# packaging outputs
+build/
+dist/
+*.egg-info/

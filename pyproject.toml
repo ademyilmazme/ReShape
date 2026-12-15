@@ -1,5 +1,27 @@
-# Tool configuration only. ReShape is not packaged yet; dependencies are
-# managed by Conda (environment.yml / conda-win-64.lock), not by this file.
+# Packaging metadata and tool configuration. Runtime dependencies (pythonocc-core, numpy,
+# scipy, trimesh, rtree, pyside6) come from the Conda environment (environment.yml /
+# conda-win-64.lock); pythonocc-core is not on PyPI, so they are not declared here.
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reshape"
+version = "1.0.0"
+description = "Mesh-to-CAD reconstruction and CAD morphing on OpenCascade"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = []
+
+[project.scripts]
+reshape = "reshape.cli:main"
+reshape-gui = "reshape_gui.app:main"
+reshape-adapters = "reshape_adapters.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["reshape*", "reshape_gui*", "reshape_adapters*"]
 
 [tool.pytest.ini_options]
 minversion = "9.0"

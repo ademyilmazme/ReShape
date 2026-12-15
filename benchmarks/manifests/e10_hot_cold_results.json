@@ -1,0 +1,854 @@
+{
+ "created_utc": "2026-12-15T01:32:46Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "experiment": "E10 hot/cold (Mode 3 morph in both directions, same algorithm)",
+ "status": "provisional research prototype",
+ "n_parts": 3,
+ "parts": [
+  {
+   "part": "bracket_002_s1797007479",
+   "family": "bracket",
+   "runtime_s": 187.85874510009307,
+   "round_trip": [
+    {
+     "field": "uniform_expansion",
+     "amplitude_mm": 1.0,
+     "angle_deg": null,
+     "inverse_record": {
+      "generated_test_data": true,
+      "method": "exact_affine_inverse",
+      "residual_max_mm": 1.0087767680389479e-14
+     },
+     "forward": {
+      "hausdorff": 0.010155820791769205,
+      "gt_to_pred_max": 0.008170797958080643,
+      "gt_to_pred_rms": 0.0005376757182882929,
+      "pred_to_gt_max": 0.010155820791769205,
+      "holdout_nodes_to_pred_max": 0.00832916884011761,
+      "holdout_nodes_to_pred_rms": 0.0012175403782213664
+     },
+     "exact_inverse": {
+      "hausdorff": 0.018765623842473846,
+      "gt_to_pred_max": 0.018765623842473846,
+      "gt_to_pred_rms": 0.0012534993644388215,
+      "pred_to_gt_max": 0.009483154507280794,
+      "holdout_nodes_to_pred_max": 0.011707113908105258,
+      "holdout_nodes_to_pred_rms": 0.00163230600123941
+     },
+     "naive_reversal_TEST_DATA_ONLY": {
+      "hausdorff": 0.0319076153766842,
+      "gt_to_pred_max": 0.0319076153766842,
+      "gt_to_pred_rms": 0.01170374801668452,
+      "pred_to_gt_max": 0.024244578171748972,
+      "holdout_nodes_to_pred_max": 0.026399342151102637,
+      "holdout_nodes_to_pred_rms": 0.011578867431175673
+     }
+    },
+    {
+     "field": "torsion",
+     "amplitude_mm": 0.5106920666524655,
+     "angle_deg": 1.0,
+     "inverse_record": {
+      "generated_test_data": true,
+      "method": "fixed_point_iteration",
+      "max_iter": 200,
+      "tol_mm": 1e-13,
+      "residual_max_mm": 7.105427357601002e-15,
+      "roundtrip_error_max_mm": 1.0048591735576161e-14
+     },
+     "forward": {
+      "hausdorff": 0.009445432933400682,
+      "gt_to_pred_max": 0.00815012455040829,
+      "gt_to_pred_rms": 0.0005252619060456077,
+      "pred_to_gt_max": 0.009445432933400682,
+      "holdout_nodes_to_pred_max": 0.007902174762913943,
+      "holdout_nodes_to_pred_rms": 0.0011517214198054355
+     },
+     "exact_inverse": {
+      "hausdorff": 0.01875446530327728,
+      "gt_to_pred_max": 0.01875446530327728,
+      "gt_to_pred_rms": 0.0012556040563334564,
+      "pred_to_gt_max": 0.009497351278408263,
+      "holdout_nodes_to_pred_max": 0.011601138189396613,
+      "holdout_nodes_to_pred_rms": 0.001631045765247176
+     },
+     "naive_reversal_TEST_DATA_ONLY": {
+      "hausdorff": 0.02545778540487616,
+      "gt_to_pred_max": 0.02545778540487616,
+      "gt_to_pred_rms": 0.003411896253465748,
+      "pred_to_gt_max": 0.01629726885581147,
+      "holdout_nodes_to_pred_max": 0.015686579750467503,
+      "holdout_nodes_to_pred_rms": 0.00331509020492828
+     }
+    },
+    {
+     "field": "torsion",
+     "amplitude_mm": 2.553460333262327,
+     "angle_deg": 5.0,
+     "inverse_record": {
+      "generated_test_data": true,
+      "method": "fixed_point_iteration",
+      "max_iter": 200,
+      "tol_mm": 1e-13,
+      "residual_max_mm": 1.4210854715202004e-14,
+      "roundtrip_error_max_mm": 1.0048591735576161e-14
+     },
+     "forward": {
+      "hausdorff": 0.03213601520301696,
+      "gt_to_pred_max": 0.03176290532359928,
+      "gt_to_pred_rms": 0.002565430208710666,
+      "pred_to_gt_max": 0.03213601520301696,
+      "holdout_nodes_to_pred_max": 0.02941298417603017,
+      "holdout_nodes_to_pred_rms": 0.0028719758787518076
+     },
+     "exact_inverse": {
+      "hausdorff": 0.1597768783211822,
+      "gt_to_pred_max": 0.15970023843800302,
+      "gt_to_pred_rms": 0.02070533356519345,
+      "pred_to_gt_max": 0.1597768783211822,
+      "holdout_nodes_to_pred_max": 0.11801870156509595,
+      "holdout_nodes_to_pred_rms": 0.017438160706777044
+     },
+     "naive_reversal_TEST_DATA_ONLY": {
+      "hausdorff": 0.2880507737732615,
+      "gt_to_pred_max": 0.2334057383222309,
+      "gt_to_pred_rms": 0.08207189580728119,
+      "pred_to_gt_max": 0.2880507737732615,
+      "holdout_nodes_to_pred_max": 0.2288225129277472,
+      "holdout_nodes_to_pred_rms": 0.07722733772461926
+     }
+    }
+   ],
+   "repeated": [
+    {
+     "field": "bending",
+     "total_amplitude_mm": 2.0,
+     "steps": 4,
+     "chained": [
+      {
+       "k": 1,
+       "hausdorff": 0.011623179030783944,
+       "gt_to_pred_max": 0.011621522856572551,
+       "gt_to_pred_rms": 0.0007804531252524249,
+       "pred_to_gt_max": 0.011623179030783944,
+       "holdout_nodes_to_pred_max": 0.009722038275035644,
+       "holdout_nodes_to_pred_rms": 0.0013358261350479958
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.2904343892567962,
+       "gt_to_pred_max": 0.2903077726803296,
+       "gt_to_pred_rms": 0.014753465546502753,
+       "pred_to_gt_max": 0.2904343892567962,
+       "holdout_nodes_to_pred_max": 0.23894997058349,
+       "holdout_nodes_to_pred_rms": 0.024392264613603467
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.636369941971374,
+       "gt_to_pred_max": 0.6341597269554755,
+       "gt_to_pred_rms": 0.03207293292760763,
+       "pred_to_gt_max": 0.636369941971374,
+       "holdout_nodes_to_pred_max": 0.534069663724157,
+       "holdout_nodes_to_pred_rms": 0.05328909377131294
+      },
+      {
+       "k": 4,
+       "hausdorff": 1.0039654704035321,
+       "gt_to_pred_max": 0.9959962461413537,
+       "gt_to_pred_rms": 0.049965790026254404,
+       "pred_to_gt_max": 1.0039654704035321,
+       "holdout_nodes_to_pred_max": 0.8510378188005747,
+       "holdout_nodes_to_pred_rms": 0.08422445896423789
+      }
+     ],
+     "single_from_original": [
+      {
+       "k": 1,
+       "hausdorff": 0.011623179030783944,
+       "gt_to_pred_max": 0.011621522856572551,
+       "gt_to_pred_rms": 0.0007804531579051225,
+       "pred_to_gt_max": 0.011623179030783944,
+       "holdout_nodes_to_pred_max": 0.009722038275035882,
+       "holdout_nodes_to_pred_rms": 0.001335826135048124
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.022731961046991777,
+       "gt_to_pred_max": 0.022724970259595613,
+       "gt_to_pred_rms": 0.0015498617166248643,
+       "pred_to_gt_max": 0.022731961046991777,
+       "holdout_nodes_to_pred_max": 0.019003586141169714,
+       "holdout_nodes_to_pred_rms": 0.0020090688774778774
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.033312705794449005,
+       "gt_to_pred_max": 0.03329644573524756,
+       "gt_to_pred_rms": 0.002323518237599852,
+       "pred_to_gt_max": 0.033312705794449005,
+       "holdout_nodes_to_pred_max": 0.02783388393827938,
+       "holdout_nodes_to_pred_rms": 0.002775438141595587
+      },
+      {
+       "k": 4,
+       "hausdorff": 0.043357654807597096,
+       "gt_to_pred_max": 0.0433282648046072,
+       "gt_to_pred_rms": 0.0031007574452571185,
+       "pred_to_gt_max": 0.043357654807597096,
+       "holdout_nodes_to_pred_max": 0.03620727020697901,
+       "holdout_nodes_to_pred_rms": 0.003554990800966607
+      }
+     ]
+    },
+    {
+     "field": "torsion",
+     "total_amplitude_mm": 2.0,
+     "steps": 4,
+     "chained": [
+      {
+       "k": 1,
+       "hausdorff": 0.00944555492618742,
+       "gt_to_pred_max": 0.008150348949639745,
+       "gt_to_pred_rms": 0.0005147390815694251,
+       "pred_to_gt_max": 0.00944555492618742,
+       "holdout_nodes_to_pred_max": 0.00790287189768278,
+       "holdout_nodes_to_pred_rms": 0.0011464575995911877
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.019288321054165322,
+       "gt_to_pred_max": 0.019288321054165322,
+       "gt_to_pred_rms": 0.0016063288522745148,
+       "pred_to_gt_max": 0.013675268550073134,
+       "holdout_nodes_to_pred_max": 0.011637103774618532,
+       "holdout_nodes_to_pred_rms": 0.0019087526141579672
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.020391948433911785,
+       "gt_to_pred_max": 0.020342226826431244,
+       "gt_to_pred_rms": 0.0024003062032573715,
+       "pred_to_gt_max": 0.020391948433911785,
+       "holdout_nodes_to_pred_max": 0.017067396700900475,
+       "holdout_nodes_to_pred_rms": 0.0026527148408999556
+      },
+      {
+       "k": 4,
+       "hausdorff": 0.056912866675592304,
+       "gt_to_pred_max": 0.05675252888417228,
+       "gt_to_pred_rms": 0.0047991965480470135,
+       "pred_to_gt_max": 0.056912866675592304,
+       "holdout_nodes_to_pred_max": 0.041561481751257824,
+       "holdout_nodes_to_pred_rms": 0.005073445403395092
+      }
+     ],
+     "single_from_original": [
+      {
+       "k": 1,
+       "hausdorff": 0.009445554926180261,
+       "gt_to_pred_max": 0.008150348949646863,
+       "gt_to_pred_rms": 0.0005147391014148517,
+       "pred_to_gt_max": 0.009445554926180261,
+       "holdout_nodes_to_pred_max": 0.00790287189768278,
+       "holdout_nodes_to_pred_rms": 0.0011464575995913634
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.012722319153615326,
+       "gt_to_pred_max": 0.012697955133026042,
+       "gt_to_pred_rms": 0.001011814859808413,
+       "pred_to_gt_max": 0.012722319153615326,
+       "holdout_nodes_to_pred_max": 0.01179621692056364,
+       "holdout_nodes_to_pred_rms": 0.0014683296811420661
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.019020773350192654,
+       "gt_to_pred_max": 0.0189267837506784,
+       "gt_to_pred_rms": 0.0015119461267093517,
+       "pred_to_gt_max": 0.019020773350192654,
+       "holdout_nodes_to_pred_max": 0.017565287157895657,
+       "holdout_nodes_to_pred_rms": 0.0018854301220980812
+      },
+      {
+       "k": 4,
+       "hausdorff": 0.025272997446987678,
+       "gt_to_pred_max": 0.025069357402254463,
+       "gt_to_pred_rms": 0.0020122419735442263,
+       "pred_to_gt_max": 0.025272997446987678,
+       "holdout_nodes_to_pred_max": 0.023242081264773205,
+       "holdout_nodes_to_pred_rms": 0.002343661062792063
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "part": "shaft_002_s662697161",
+   "family": "shaft",
+   "runtime_s": 95.21946860000025,
+   "round_trip": [
+    {
+     "field": "uniform_expansion",
+     "amplitude_mm": 1.0,
+     "angle_deg": null,
+     "inverse_record": {
+      "generated_test_data": true,
+      "method": "exact_affine_inverse",
+      "residual_max_mm": 1.434896150467636e-14
+     },
+     "forward": {
+      "hausdorff": 0.006316574625183637,
+      "gt_to_pred_max": 0.006316574625183637,
+      "gt_to_pred_rms": 0.0003864513252023289,
+      "pred_to_gt_max": 0.0038008026301008524,
+      "holdout_nodes_to_pred_max": 0.011188512109971923,
+      "holdout_nodes_to_pred_rms": 0.0016078650917821802
+     },
+     "exact_inverse": {
+      "hausdorff": 0.013881900446536689,
+      "gt_to_pred_max": 0.013881900446536689,
+      "gt_to_pred_rms": 0.0013192908786488632,
+      "pred_to_gt_max": 0.005297432361004596,
+      "holdout_nodes_to_pred_max": 0.014727579040553072,
+      "holdout_nodes_to_pred_rms": 0.002588176058164831
+     },
+     "naive_reversal_TEST_DATA_ONLY": {
+      "hausdorff": 0.03013710710118929,
+      "gt_to_pred_max": 0.03013710710118929,
+      "gt_to_pred_rms": 0.009273224929100115,
+      "pred_to_gt_max": 0.020386359647709785,
+      "holdout_nodes_to_pred_max": 0.025357313077694614,
+      "holdout_nodes_to_pred_rms": 0.012857334040732927
+     }
+    },
+    {
+     "field": "torsion",
+     "amplitude_mm": 0.25979225915935594,
+     "angle_deg": 1.0,
+     "inverse_record": {
+      "generated_test_data": true,
+      "method": "fixed_point_iteration",
+      "max_iter": 200,
+      "tol_mm": 1e-13,
+      "residual_max_mm": 1.776573666601473e-15,
+      "roundtrip_error_max_mm": 1.7763568394002505e-15
+     },
+     "forward": {
+      "hausdorff": 0.003207484142284386,
+      "gt_to_pred_max": 0.003207484142284386,
+      "gt_to_pred_rms": 0.00021730654574249328,
+      "pred_to_gt_max": 0.00319409457543847,
+      "holdout_nodes_to_pred_max": 0.00513792066473506,
+      "holdout_nodes_to_pred_rms": 0.0014711020443991792
+     },
+     "exact_inverse": {
+      "hausdorff": 0.011216185843696477,
+      "gt_to_pred_max": 0.011216185843696477,
+      "gt_to_pred_rms": 0.0012855430246741326,
+      "pred_to_gt_max": 0.006160259718076507,
+      "holdout_nodes_to_pred_max": 0.00832473788188796,
+      "holdout_nodes_to_pred_rms": 0.0024867981380346524
+     },
+     "naive_reversal_TEST_DATA_ONLY": {
+      "hausdorff": 0.00902655824191378,
+      "gt_to_pred_max": 0.00874464781165317,
+      "gt_to_pred_rms": 0.0015717929349874165,
+      "pred_to_gt_max": 0.00902655824191378,
+      "holdout_nodes_to_pred_max": 0.00813843380737526,
+      "holdout_nodes_to_pred_rms": 0.0020207405010153772
+     }
+    },
+    {
+     "field": "torsion",
+     "amplitude_mm": 1.2989612957967798,
+     "angle_deg": 5.0,
+     "inverse_record": {
+      "generated_test_data": true,
+      "method": "fixed_point_iteration",
+      "max_iter": 200,
+      "tol_mm": 1e-13,
+      "residual_max_mm": 3.614624287906422e-15,
+      "roundtrip_error_max_mm": 3.66205343881779e-15
+     },
+     "forward": {
+      "hausdorff": 0.016135530171285762,
+      "gt_to_pred_max": 0.015989458587381225,
+      "gt_to_pred_rms": 0.0010912977531270702,
+      "pred_to_gt_max": 0.016135530171285762,
+      "holdout_nodes_to_pred_max": 0.007157651060294468,
+      "holdout_nodes_to_pred_rms": 0.001818953345134939
+     },
+     "exact_inverse": {
+      "hausdorff": 0.012958824059441178,
+      "gt_to_pred_max": 0.011282879726486878,
+      "gt_to_pred_rms": 0.0012857630832226398,
+      "pred_to_gt_max": 0.012958824059441178,
+      "holdout_nodes_to_pred_max": 0.008403089085449686,
+      "holdout_nodes_to_pred_rms": 0.0024723556919795503
+     },
+     "naive_reversal_TEST_DATA_ONLY": {
+      "hausdorff": 0.10625041345490276,
+      "gt_to_pred_max": 0.09326445667031139,
+      "gt_to_pred_rms": 0.039475297591065786,
+      "pred_to_gt_max": 0.10625041345490276,
+      "holdout_nodes_to_pred_max": 0.09906259604563047,
+      "holdout_nodes_to_pred_rms": 0.03732897486706098
+     }
+    }
+   ],
+   "repeated": [
+    {
+     "field": "bending",
+     "total_amplitude_mm": 2.0,
+     "steps": 4,
+     "chained": [
+      {
+       "k": 1,
+       "hausdorff": 0.0037547145768181958,
+       "gt_to_pred_max": 0.0032967451577991884,
+       "gt_to_pred_rms": 0.0005772202091085951,
+       "pred_to_gt_max": 0.0037547145768181958,
+       "holdout_nodes_to_pred_max": 0.005323857977873375,
+       "holdout_nodes_to_pred_rms": 0.001540706255732579
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.012361095775829063,
+       "gt_to_pred_max": 0.012361095775829063,
+       "gt_to_pred_rms": 0.0017310074981809291,
+       "pred_to_gt_max": 0.00887008557460301,
+       "holdout_nodes_to_pred_max": 0.00964503066539281,
+       "holdout_nodes_to_pred_rms": 0.0026671535761216354
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.015153499697398091,
+       "gt_to_pred_max": 0.015153499697398091,
+       "gt_to_pred_rms": 0.0023341702485332357,
+       "pred_to_gt_max": 0.012380466673067947,
+       "holdout_nodes_to_pred_max": 0.010403809001083206,
+       "holdout_nodes_to_pred_rms": 0.0029530945947105927
+      },
+      {
+       "k": 4,
+       "hausdorff": 0.042500096443242,
+       "gt_to_pred_max": 0.04231656692257619,
+       "gt_to_pred_rms": 0.006891126262835856,
+       "pred_to_gt_max": 0.042500096443242,
+       "holdout_nodes_to_pred_max": 0.036126666404012305,
+       "holdout_nodes_to_pred_rms": 0.006085889859185592
+      }
+     ],
+     "single_from_original": [
+      {
+       "k": 1,
+       "hausdorff": 0.0037547145768181958,
+       "gt_to_pred_max": 0.0032967451577991095,
+       "gt_to_pred_rms": 0.000577220160544027,
+       "pred_to_gt_max": 0.0037547145768181958,
+       "holdout_nodes_to_pred_max": 0.005323857977873375,
+       "holdout_nodes_to_pred_rms": 0.0015407062557324719
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.007560881336340489,
+       "gt_to_pred_max": 0.006702140365001402,
+       "gt_to_pred_rms": 0.0011536699306873544,
+       "pred_to_gt_max": 0.007560881336340489,
+       "holdout_nodes_to_pred_max": 0.006082052524381612,
+       "holdout_nodes_to_pred_rms": 0.0017772111645246672
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.011418426792904642,
+       "gt_to_pred_max": 0.01021237012017264,
+       "gt_to_pred_rms": 0.0017300205974651402,
+       "pred_to_gt_max": 0.011418426792904642,
+       "holdout_nodes_to_pred_max": 0.008952681393588778,
+       "holdout_nodes_to_pred_rms": 0.0021233883301618665
+      },
+      {
+       "k": 4,
+       "hausdorff": 0.015327229431919729,
+       "gt_to_pred_max": 0.01382317582950987,
+       "gt_to_pred_rms": 0.0023061922841180766,
+       "pred_to_gt_max": 0.015327229431919729,
+       "holdout_nodes_to_pred_max": 0.011850450323842332,
+       "holdout_nodes_to_pred_rms": 0.002534518828529558
+      }
+     ]
+    },
+    {
+     "field": "torsion",
+     "total_amplitude_mm": 2.0,
+     "steps": 4,
+     "chained": [
+      {
+       "k": 1,
+       "hausdorff": 0.006169637859632105,
+       "gt_to_pred_max": 0.006169637859632105,
+       "gt_to_pred_rms": 0.00041863830831075587,
+       "pred_to_gt_max": 0.006149757941753059,
+       "holdout_nodes_to_pred_max": 0.005568214883125338,
+       "holdout_nodes_to_pred_rms": 0.0015094587868396453
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.017196858248578105,
+       "gt_to_pred_max": 0.017196858248578105,
+       "gt_to_pred_rms": 0.0015324151590958338,
+       "pred_to_gt_max": 0.014709321875014947,
+       "holdout_nodes_to_pred_max": 0.013378832582347363,
+       "holdout_nodes_to_pred_rms": 0.0026987139079659235
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.023023908839718502,
+       "gt_to_pred_max": 0.023023908839718502,
+       "gt_to_pred_rms": 0.0017924540154222847,
+       "pred_to_gt_max": 0.021048046969650274,
+       "holdout_nodes_to_pred_max": 0.01603604348284151,
+       "holdout_nodes_to_pred_rms": 0.0028937382322419287
+      },
+      {
+       "k": 4,
+       "hausdorff": 0.02881978407715876,
+       "gt_to_pred_max": 0.02881978407715876,
+       "gt_to_pred_rms": 0.0021028788388967237,
+       "pred_to_gt_max": 0.0274765192466174,
+       "holdout_nodes_to_pred_max": 0.01872251877504894,
+       "holdout_nodes_to_pred_rms": 0.0031405096804758897
+      }
+     ],
+     "single_from_original": [
+      {
+       "k": 1,
+       "hausdorff": 0.006169637859632105,
+       "gt_to_pred_max": 0.006169637859632105,
+       "gt_to_pred_rms": 0.00041863830831075587,
+       "pred_to_gt_max": 0.006149757941753059,
+       "holdout_nodes_to_pred_max": 0.005568214883125338,
+       "holdout_nodes_to_pred_rms": 0.0015094587868396453
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.01236220959251034,
+       "gt_to_pred_max": 0.012321729969015002,
+       "gt_to_pred_rms": 0.0008390525633291165,
+       "pred_to_gt_max": 0.01236220959251034,
+       "holdout_nodes_to_pred_max": 0.006563873188727523,
+       "holdout_nodes_to_pred_rms": 0.0016773259048655
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.018691663361743927,
+       "gt_to_pred_max": 0.01845056766832308,
+       "gt_to_pred_rms": 0.0012612886995247586,
+       "pred_to_gt_max": 0.018691663361743927,
+       "holdout_nodes_to_pred_max": 0.008220786193424512,
+       "holdout_nodes_to_pred_rms": 0.0019268150473647058
+      },
+      {
+       "k": 4,
+       "hausdorff": 0.025111188857467433,
+       "gt_to_pred_max": 0.024550508680939376,
+       "gt_to_pred_rms": 0.0016853628408686648,
+       "pred_to_gt_max": 0.025111188857467433,
+       "holdout_nodes_to_pred_max": 0.010927759726436283,
+       "holdout_nodes_to_pred_rms": 0.0022287880822995047
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "part": "disk_006_s701737418",
+   "family": "disk",
+   "runtime_s": 380.8831200998975,
+   "round_trip": [
+    {
+     "field": "uniform_expansion",
+     "amplitude_mm": 1.0,
+     "angle_deg": null,
+     "inverse_record": {
+      "generated_test_data": true,
+      "method": "exact_affine_inverse",
+      "residual_max_mm": 1.5987211554602254e-14
+     },
+     "forward": {
+      "hausdorff": 0.01949391359794257,
+      "gt_to_pred_max": 0.01949391359794257,
+      "gt_to_pred_rms": 0.0005209441439043652,
+      "pred_to_gt_max": 0.01607264531864419,
+      "holdout_nodes_to_pred_max": 0.018611285229413615,
+      "holdout_nodes_to_pred_rms": 0.001665233869161571
+     },
+     "exact_inverse": {
+      "hausdorff": 0.01646823305672762,
+      "gt_to_pred_max": 0.008261092779451452,
+      "gt_to_pred_rms": 0.0009781951214543638,
+      "pred_to_gt_max": 0.01646823305672762,
+      "holdout_nodes_to_pred_max": 0.005701019235293459,
+      "holdout_nodes_to_pred_rms": 0.0011463192980147932
+     },
+     "naive_reversal_TEST_DATA_ONLY": {
+      "hausdorff": 0.0186783898582029,
+      "gt_to_pred_max": 0.012263022891730126,
+      "gt_to_pred_rms": 0.00336961671875026,
+      "pred_to_gt_max": 0.0186783898582029,
+      "holdout_nodes_to_pred_max": 0.010470277308886604,
+      "holdout_nodes_to_pred_rms": 0.0032860744310591844
+     }
+    },
+    {
+     "field": "torsion",
+     "amplitude_mm": 1.5074583282400222,
+     "angle_deg": 1.0,
+     "inverse_record": {
+      "generated_test_data": true,
+      "method": "fixed_point_iteration",
+      "max_iter": 200,
+      "tol_mm": 1e-13,
+      "residual_max_mm": 2.220446049250313e-16,
+      "roundtrip_error_max_mm": 7.105427357601002e-15
+     },
+     "forward": {
+      "hausdorff": 0.0324568397638459,
+      "gt_to_pred_max": 0.025826795217224315,
+      "gt_to_pred_rms": 0.0024256266171938353,
+      "pred_to_gt_max": 0.0324568397638459,
+      "holdout_nodes_to_pred_max": 0.021144555688124296,
+      "holdout_nodes_to_pred_rms": 0.003448833375943595
+     },
+     "exact_inverse": {
+      "hausdorff": 0.03318168227930937,
+      "gt_to_pred_max": 0.03287895245357816,
+      "gt_to_pred_rms": 0.0018844134828151897,
+      "pred_to_gt_max": 0.03318168227930937,
+      "holdout_nodes_to_pred_max": 0.017721895170776606,
+      "holdout_nodes_to_pred_rms": 0.002523955842207489
+     },
+     "naive_reversal_TEST_DATA_ONLY": {
+      "hausdorff": 0.02834789226509283,
+      "gt_to_pred_max": 0.028042475546402306,
+      "gt_to_pred_rms": 0.00237797299619412,
+      "pred_to_gt_max": 0.02834789226509283,
+      "holdout_nodes_to_pred_max": 0.017538621140927486,
+      "holdout_nodes_to_pred_rms": 0.0026456595170564565
+     }
+    },
+    {
+     "field": "torsion",
+     "amplitude_mm": 7.537291641200111,
+     "angle_deg": 5.0,
+     "inverse_record": {
+      "generated_test_data": true,
+      "method": "fixed_point_iteration",
+      "max_iter": 200,
+      "tol_mm": 1e-13,
+      "residual_max_mm": 7.105427357601002e-15,
+      "roundtrip_error_max_mm": 7.160723346098895e-15
+     },
+     "forward": {
+      "hausdorff": 0.16201137763705764,
+      "gt_to_pred_max": 0.1284392039443564,
+      "gt_to_pred_rms": 0.012060619951552326,
+      "pred_to_gt_max": 0.16201137763705764,
+      "holdout_nodes_to_pred_max": 0.10448075937075595,
+      "holdout_nodes_to_pred_rms": 0.016400514014798764
+     },
+     "exact_inverse": {
+      "hausdorff": 0.24283957343425835,
+      "gt_to_pred_max": 0.21696586376401586,
+      "gt_to_pred_rms": 0.010143272013583284,
+      "pred_to_gt_max": 0.24283957343425835,
+      "holdout_nodes_to_pred_max": 0.18603732867819478,
+      "holdout_nodes_to_pred_rms": 0.015129131068819827
+     },
+     "naive_reversal_TEST_DATA_ONLY": {
+      "hausdorff": 0.33445703343583905,
+      "gt_to_pred_max": 0.28656426415065106,
+      "gt_to_pred_rms": 0.04790298279709825,
+      "pred_to_gt_max": 0.33445703343583905,
+      "holdout_nodes_to_pred_max": 0.24976376926793745,
+      "holdout_nodes_to_pred_rms": 0.03943907737107782
+     }
+    }
+   ],
+   "repeated": [
+    {
+     "field": "bending",
+     "total_amplitude_mm": 2.0,
+     "steps": 4,
+     "chained": [
+      {
+       "k": 1,
+       "hausdorff": 0.014453571329041563,
+       "gt_to_pred_max": 0.014113263815704982,
+       "gt_to_pred_rms": 0.0006338811974842445,
+       "pred_to_gt_max": 0.014453571329041563,
+       "holdout_nodes_to_pred_max": 0.009135686866093203,
+       "holdout_nodes_to_pred_rms": 0.0014205834065208218
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.029693681878812283,
+       "gt_to_pred_max": 0.0282317061088537,
+       "gt_to_pred_rms": 0.0015400450230972941,
+       "pred_to_gt_max": 0.029693681878812283,
+       "holdout_nodes_to_pred_max": 0.011655179401216326,
+       "holdout_nodes_to_pred_rms": 0.0020576451305974425
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.04432068484393324,
+       "gt_to_pred_max": 0.04183481810768578,
+       "gt_to_pred_rms": 0.0020136097348649106,
+       "pred_to_gt_max": 0.04432068484393324,
+       "holdout_nodes_to_pred_max": 0.016591704282041875,
+       "holdout_nodes_to_pred_rms": 0.0025460058911150646
+      },
+      {
+       "k": 4,
+       "hausdorff": 0.05874475342902123,
+       "gt_to_pred_max": 0.05490566927759653,
+       "gt_to_pred_rms": 0.002523092589752697,
+       "pred_to_gt_max": 0.05874475342902123,
+       "holdout_nodes_to_pred_max": 0.02193186056523585,
+       "holdout_nodes_to_pred_rms": 0.003071145017429723
+      }
+     ],
+     "single_from_original": [
+      {
+       "k": 1,
+       "hausdorff": 0.014453571329041563,
+       "gt_to_pred_max": 0.014113263815704982,
+       "gt_to_pred_rms": 0.0006338811974842445,
+       "pred_to_gt_max": 0.014453571329041563,
+       "holdout_nodes_to_pred_max": 0.009135686866093203,
+       "holdout_nodes_to_pred_rms": 0.0014205834065208218
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.028696865079339193,
+       "gt_to_pred_max": 0.027523277714244912,
+       "gt_to_pred_rms": 0.0012631920416895787,
+       "pred_to_gt_max": 0.028696865079339193,
+       "holdout_nodes_to_pred_max": 0.01705626905727338,
+       "holdout_nodes_to_pred_rms": 0.0022346856120248333
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.04273141975625124,
+       "gt_to_pred_max": 0.04026509397191378,
+       "gt_to_pred_rms": 0.0018883922987532934,
+       "pred_to_gt_max": 0.04273141975625124,
+       "holdout_nodes_to_pred_max": 0.02626852855489265,
+       "holdout_nodes_to_pred_rms": 0.0031245163618155328
+      },
+      {
+       "k": 4,
+       "hausdorff": 0.056558820112741846,
+       "gt_to_pred_max": 0.05237256760728537,
+       "gt_to_pred_rms": 0.0025098677753712544,
+       "pred_to_gt_max": 0.056558820112741846,
+       "holdout_nodes_to_pred_max": 0.03534095273020897,
+       "holdout_nodes_to_pred_rms": 0.004039527950202137
+      }
+     ]
+    },
+    {
+     "field": "torsion",
+     "total_amplitude_mm": 2.0,
+     "steps": 4,
+     "chained": [
+      {
+       "k": 1,
+       "hausdorff": 0.010766642838522512,
+       "gt_to_pred_max": 0.008603773772700279,
+       "gt_to_pred_rms": 0.0008052486954756276,
+       "pred_to_gt_max": 0.010766642838522512,
+       "holdout_nodes_to_pred_max": 0.006811140191453571,
+       "holdout_nodes_to_pred_rms": 0.0014434563380549506
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.021460969909399483,
+       "gt_to_pred_max": 0.016869705618056577,
+       "gt_to_pred_rms": 0.0016124544848621226,
+       "pred_to_gt_max": 0.021460969909399483,
+       "holdout_nodes_to_pred_max": 0.013909760030319792,
+       "holdout_nodes_to_pred_rms": 0.002241313390280889
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.031920343465317316,
+       "gt_to_pred_max": 0.025182777026253236,
+       "gt_to_pred_rms": 0.0020496464849703903,
+       "pred_to_gt_max": 0.031920343465317316,
+       "holdout_nodes_to_pred_max": 0.021271598374406706,
+       "holdout_nodes_to_pred_rms": 0.002927502748023094
+      },
+      {
+       "k": 4,
+       "hausdorff": 0.04240372849156751,
+       "gt_to_pred_max": 0.03349312579349008,
+       "gt_to_pred_rms": 0.002517276643973381,
+       "pred_to_gt_max": 0.04240372849156751,
+       "holdout_nodes_to_pred_max": 0.028597542229686225,
+       "holdout_nodes_to_pred_rms": 0.0036504988010196506
+      }
+     ],
+     "single_from_original": [
+      {
+       "k": 1,
+       "hausdorff": 0.010766642838522512,
+       "gt_to_pred_max": 0.008603773772700279,
+       "gt_to_pred_rms": 0.0008052486954756276,
+       "pred_to_gt_max": 0.010766642838522512,
+       "holdout_nodes_to_pred_max": 0.006811140191453571,
+       "holdout_nodes_to_pred_rms": 0.0014434563380549506
+      },
+      {
+       "k": 2,
+       "hausdorff": 0.021532194033023186,
+       "gt_to_pred_max": 0.01717047433406279,
+       "gt_to_pred_rms": 0.0016097342047382151,
+       "pred_to_gt_max": 0.021532194033023186,
+       "holdout_nodes_to_pred_max": 0.013939098459504324,
+       "holdout_nodes_to_pred_rms": 0.002392723453338695
+      },
+      {
+       "k": 3,
+       "hausdorff": 0.03229628834926588,
+       "gt_to_pred_max": 0.025699849256693698,
+       "gt_to_pred_rms": 0.0024136398840639986,
+       "pred_to_gt_max": 0.03229628834926588,
+       "holdout_nodes_to_pred_max": 0.021038865194223037,
+       "holdout_nodes_to_pred_rms": 0.003433047175770988
+      },
+      {
+       "k": 4,
+       "hausdorff": 0.043058561138001675,
+       "gt_to_pred_max": 0.03419165332086209,
+       "gt_to_pred_rms": 0.0032169070709122892,
+       "pred_to_gt_max": 0.043058561138001675,
+       "holdout_nodes_to_pred_max": 0.028110266621680487,
+       "holdout_nodes_to_pred_rms": 0.004497171875983344
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,1 @@
+{"analytic": "convert", "edge": "J", "smooth": 0.1, "rcond": 1e-8, "rho": 4.0, "lam0": 10.0, "lam1": 1.0, "assoc_tol": 0.01}

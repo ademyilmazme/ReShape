@@ -436,7 +436,8 @@ Units: mm for coordinates and displacements, no factor applied. Evidence: the pr
 N). Nodal files: the CSV rows with `surf > 0` (vertex i = row i), the CSV `id` as node id.
 
 The STEP files carry large entity tolerances (the floor of the target is the maximum entity
-tolerance of the reference: 121 0.192, 183 0.101, 280 0.015, 290 0.012, 518 0.184 mm). Every tier finer than
+tolerance of the reference: 121 0.192, 183 0.101, 280 0.015, 290 0.012, 518 0.012 mm; corrected after Phase 4,
+the entry first read 518 0.184 mm, which is the *result's* edge tolerance, see below). Every tier finer than
 the floor is `not_resolvable` by definition, and S6 (entity tolerance below `0.25 tau`) fails at
 `engineering` for every model because the *reference* entities already exceed it. Therefore every
 case ran twice: `engineering` (the benchmark default) and `coarse` (0.1 mm, the only tier that
@@ -448,7 +449,7 @@ lets S6 pass on the models with a floor below 0.1 mm).
 | 183 ver | 31257, 0.785 | FAILED `KERNEL.OCC_ERROR` (edge curve interpolation of `ref:E982`, `GeomAPI_Interpolate`) in `update` | same | - | - | - | 130-144 s, 1511 |
 | 280 hor | 22637, 0.655 | FAILED, S6 0.015 mm > 0.0025, S4 inconclusive | INCONCLUSIVE: S1-S3, S5, S6 pass, S4 and round trip inconclusive, accuracy pass at 0.1 | 72 / 112 | 0.0413 / 6.3 % (train 0.048) | ultra-engineering not_resolvable, standard pass, coarse pass | 265 s, 552 |
 | 290 ver | 28879, 0.281 | FAILED, S6 0.015 mm, S4 inconclusive | INCONCLUSIVE (same pattern) | 112 / 158 | 0.0639 / 22.7 % (train 0.021) | standard **fail**, coarse pass | 486 s, 814 |
-| 518 ver, dia | 31486, 4.24 / 3.04 | FAILED, S6 | FAILED, S6: max entity tolerance 0.184 mm > 0.025 | (40, 57 of 100 planned) | not computed (the strict predicate failed first) | - | 196 s, 406 |
+| 518 ver, dia | 31486, 4.24 / 3.04 | FAILED, S6 | FAILED, S6: max entity tolerance 0.184 mm > 0.025 (result edge `ref:E75`; the reference maximum is 0.0122 mm, so the morph added about 0.17 mm: an S6 failure under the VS5 definition too) | (40, 57 of 100 planned) | not computed (the strict predicate failed first) | - | 196 s, 406 |
 
 Independent measure (exact distance of an even 3000-node sample of the target to the result, basis
 `estimated`, lower bound of the maximum, over training and held-out nodes): 280 0.017 mm, 290 0.016
@@ -716,7 +717,8 @@ listed as superseded). 19 rows were superseded in total. VS1-VS4 rows keep the v
   the held-out accuracy failures of `cover_plate` combined (test) and the VS3/VS4 cases remain).
 - S4 (independent check) is inconclusive on 3 of 4 completed real test runs and on every real val
   run, and takes 80-300 s per real part; on SimJEB 183 it did not finish within 475 s.
-- Real-part S6 gate: the edge update adds 0.007-0.024 mm of entity tolerance to real
+- Real-part S6 gate: the edge update adds 0.007-0.024 mm of entity tolerance to real (518, VS4
+  rows: about 0.17 mm)
   B-spline-heavy parts (the target tier `engineering` fails, `coarse` passes).
 - SimJEB 329 coarse: `BRepCheck`-invalid result (self-intersecting wires, unorientable faces).
 - 290 (val): no held-out number at `engineering` (S6 fails before the deviation).

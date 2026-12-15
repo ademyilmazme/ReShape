@@ -22,7 +22,7 @@ and judges the result against the Phase 4 criteria of [14 §2](14_implementation
   - 10 of the rows ran on the final code (val 6, test 4); all 10 failed or were inconclusive.
   - The other 10 val rows are VS4 rows that were not re-run (section 7).
   - The gates are S6 (the edge update adds 0.007–0.037 mm of entity tolerance on B-spline-heavy
-    real parts) and S4 (the independent self-interference check is inconclusive on most real
+    real parts, about 0.17 mm on 518) and S4 (the independent self-interference check is inconclusive on most real
     parts).
   - One result is BRepCheck-invalid (329 at `coarse`, caught by S1 and reported `failed`).
 - **The non-affine dev/val strict-success rate is 75 % (55/73).** That is below the provisional
@@ -242,17 +242,18 @@ re-run: their crashes are fixed in VS5, and their S6 is the old absolute definit
 | 183 (ver) | `failed`: 600 s budget hit in S4, no verdicts (VS5; the edge-interpolation crash is fixed) | VS4: edge-interpolation crash |
 | 280 (hor) | `inconclusive`: S4 and round trip; accuracy `not_resolvable` at 0.01 mm, floor 0.015 mm (VS5). With `preserve_parametrisation` the run hit the 600 s budget; a repeat with 1500 s outside the harness gave the same verdicts | VS4: `inconclusive` (S4), held-out 6.3 % |
 | 290 (ver) | `failed`: S6 +0.0071 mm, also with `preserve_parametrisation` (VS5) | VS4: `inconclusive` (S4), held-out 22.7 % |
-| 518 (ver, dia) | VS4: S6 absolute (reference 0.184 mm), S4 `inconclusive` | VS4: same |
+| 518 (ver, dia) | VS4: S6 fails, result edge tolerance 0.184 mm against a reference maximum of 0.0122 mm (the morph added about 0.17 mm), S4 `inconclusive` | VS4: same |
 | 329 (ver, test) | `failed`: S6 +0.0154 mm, S4 `clear` | **`failed`: S1 invalid shape** (self-intersecting wires, unorientable faces; 84 analytic faces kept). A defect found after the freeze, not fixed |
 | 552 (ver, test) | `failed`: S6 +0.0212 mm, S4 `inconclusive` | `inconclusive`: S4 and round trip; accuracy pass at 0.1 mm |
 
-518 was S4-inconclusive in all four rows, so under the VS5 S6 it would at best be
-`inconclusive`, not `success`.
+Correction made after the report was pushed: an earlier version of this report and of log 18
+attributed 518's 0.184 mm to the reference. The reference maximum is 0.0122 mm, so 518 fails
+S6 under the VS5 definition as well; it is the largest S6 increase measured.
 
 ## 8. Unresolved risks and limitations
 
 1. **Real parts.**
-   - The edge-curve update adds 0.007–0.037 mm of entity tolerance on B-spline-heavy real
+   - The edge-curve update adds 0.007–0.037 mm (518: about 0.17 mm) of entity tolerance on B-spline-heavy real
      parts, so S6 fails at `engineering`.
    - 329 at `coarse` produced a BRepCheck-invalid shape (wire/pcurve update with many kept faces).
 2. **S4 on real parts.** The independent check is inconclusive on most real parts and costs
@@ -267,7 +268,7 @@ re-run: their crashes are fixed in VS5, and their S6 is the old absolute definit
    points, and G2 is not evaluated.
 5. **Dev/val rows mix code versions.** Only the test rows and 6 SimJEB val rows come from the
    frozen code. The dev/val success rate of the final code is not re-measured; this includes 10
-   VS4 SimJEB rows, of which the crashes are fixed and the 518 S6 used the old definition.
+   VS4 SimJEB rows, of which the crashes are fixed (518 fails S6 under either definition).
 6. **Granularity.** The heartbeat entity is the stage message (no face or edge ids), and peak
    memory per stage is not reported.
 7. **Coarse STEP tolerances.** With real STEP files the floor is the reference's own maximum

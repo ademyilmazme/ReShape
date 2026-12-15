@@ -257,7 +257,7 @@ Not supported or not claimed:
   training data alone (cross-validation) is **not implemented** and remains an open gap.
   Accuracy failures are reported, not hidden.
 * **Real parts (SimJEB) did not reach `SUCCESS` in any of the 20 SimJEB rows (val 16, test 4) at
-  `engineering` or `coarse`** (S6 increase of the edge tolerances 0.007-0.037 mm; S4
+  `engineering` or `coarse`** (S6 increase of the edge tolerances 0.007-0.17 mm; S4
   inconclusive; one `BRepCheck`-invalid result at `coarse`; one model exceeds a 600 s budget in
   the strict validation). Synthetic parts in the test split: 47 of 50 `success` (32 of 35 stage
   cases, 15 of 15 held-out rows; log 18, VS5).

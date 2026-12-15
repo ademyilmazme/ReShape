@@ -33,7 +33,7 @@ from ..core.tolerance import (
 from ..kernel import write_brep
 from ..mesh import TriangleIndex
 from ..mesh.stl import read_stl
-from ..recon.reconstruct import reconstruct, solid_checks
+from ..recon.reconstruct import design_intent, reconstruct, solid_checks
 from ..reference.estimate import ShapeDeviation, sample_spacing, shape_measure
 from ..validation.roundtrip import check_step_roundtrip
 from ..validation.summary import ValidationSummary
@@ -93,13 +93,36 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
         cancel.check("reconstruct")
         ctx.report("reconstruct", 0.2, "edges, segmentation, fits, assembly")
         with recorder.stage("reconstruct"):
-            result, info = reconstruct(
+            result, info, model = reconstruct(
                 stl.vertices, stl.triangles, fit_tol_mm=tc.surface_budget_mm,
                 sew_tol_mm=max(1e-4, 0.1 * tc.target_mm),
                 facet_cap_mm=2.0 * stl.sagitta_mm + 1e-4,
                 cancel_check=lambda: cancel.check("reconstruct"),
             )  # fmt: skip
             sections["reconstruction"] = info
+        graph = None
+        if job.design_intent:
+            cancel.check("design_intent")
+            ctx.report("design_intent", 0.5, "relations, features, replay")
+            with recorder.stage("design_intent"):
+                if model is None:
+                    sections["design_intent"] = {"level": "R1", "note": "faceted solid: no "
+                                                 "analytic faces to constrain"}  # fmt: skip
+                else:
+                    solid, graph, dinfo = design_intent(
+                        model, result, fit_tol_mm=tc.surface_budget_mm, target_mm=tc.target_mm,
+                        sew_tol_mm=max(1e-4, 0.1 * tc.target_mm),
+                        spacing_mm=sample_spacing(result),
+                    )  # fmt: skip
+                    sections["design_intent"] = {**dinfo, "level": graph.level,
+                                                 "graph": graph.to_dict()}  # fmt: skip
+                    if solid is not None:
+                        result = solid
+                    else:
+                        why = dinfo["replay"]["reason"]
+                        ctx.diagnostics.add(Issue(
+                            "RECOGNITION.INTENT_NOT_VERIFIED", Severity.WARNING, "design_intent",
+                            f"the constrained model was not used: {why}"))  # fmt: skip
         if info["level"] == "faceted":
             ctx.diagnostics.add(Issue(
                 "BREP.FACETED_FALLBACK", Severity.WARNING, "reconstruct",
@@ -152,6 +175,10 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             status = Status.SUCCESS
         else:
             status = Status.NOT_RESOLVABLE
+        if layout is not None and graph is not None:
+            fg = layout.outputs / "feature_graph.json"
+            fg.write_text(graph.to_json(), encoding="utf-8")
+            outputs["feature_graph"] = fg
         if layout is not None:
             prefix = "partial_" if status is Status.FAILED else ""
             for key, p in (("step", step), ("brep", brep)):

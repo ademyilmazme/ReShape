@@ -110,6 +110,8 @@ def build_parser() -> argparse.ArgumentParser:
     t1.add_argument("--target-mm", type=_positive, help="absolute target in mm")
     t1.add_argument("--target-rel", type=_positive, help="target as fraction of the diagonal")
     m1.add_argument("--unit-factor", type=_positive, help="mesh units to mm (default 1)")
+    m1.add_argument("--design-intent", action="store_true",
+                    help="relations, features and replay check (feature_graph.json)")  # fmt: skip
     m1.add_argument("--out", required=True, help="output (job) directory")
     m1.add_argument("--worker", action="store_true", help="run in a worker process")
     m1.add_argument("--timeout-s", type=_positive, help="wall-time budget (needs --worker)")
@@ -327,6 +329,7 @@ def _run_mode1(args: argparse.Namespace) -> int:
     result = reconstruct_mesh(
         args.mesh,
         tolerance=_tolerance(args),
+        design_intent=args.design_intent,
         options={"unit_factor": args.unit_factor} if args.unit_factor else None,
         output_dir=args.out,
         **extra,

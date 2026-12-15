@@ -183,6 +183,7 @@ def reconstruct_mesh(
     mesh_file: str | os.PathLike[str],
     *,
     tolerance: ToleranceSpec | str,
+    design_intent: bool = False,
     options: Mode3Options | Mapping[str, Any] | None = None,
     output_dir: str | os.PathLike[str] | None = None,
     cancel: CancelToken | None = None,
@@ -192,7 +193,10 @@ def reconstruct_mesh(
     """Mode 1 As-Is: a closed triangle mesh (STL) to a valid B-Rep solid, with analytic faces
     (plane, cylinder, cone, sphere, torus) recovered where the mesh allows and a faceted solid
     otherwise (``BREP.FACETED_FALLBACK``). The accuracy claim is the two-sided distance to the
-    mesh. Other arguments as ``morph_cad``."""
+    mesh. ``design_intent`` adds relations (axis alignment, parallelism, coaxiality, equal
+    radii), features (holes, fillets, circular patterns) and a replay check; the constrained solid
+    is delivered with ``feature_graph.json`` when it stays within the target of the As-Is solid.
+    Other arguments as ``morph_cad``."""
     opts = _options(options, "unknown", "unspecified")
     job = Job(
         reference=None,
@@ -201,6 +205,7 @@ def reconstruct_mesh(
         options=opts,
         output_dir=None if output_dir is None else _path(output_dir, "output_dir"),
         mesh_file=_path(mesh_file, "mesh_file"),
+        design_intent=design_intent,
     )
     if execution is not None and execution.mode == "worker":
         if job.output_dir is None:

@@ -68,6 +68,7 @@ class Job:
     output_dir: Path | None = None
     mesh_file: Path | None = None
     register: bool = False
+    design_intent: bool = False  # Mode 1: relations, features and replay (R3)
 
     def __post_init__(self) -> None:
         if (self.nodal_file is None) == (self.mesh_file is None):

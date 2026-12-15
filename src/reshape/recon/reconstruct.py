@@ -17,11 +17,13 @@ from typing import Any
 import numpy as np
 
 from ..core.errors import ReShapeError
-from ..kernel import ShapeHandle, analyzer_report, closure_report, solid_report
+from ..kernel import BRepDistance, ShapeHandle, analyzer_report, closure_report, solid_report
 from ..kernel.build import analytic_solid, faceted_solid
+from ..kernel.sampling import area_samples
 from ..validation.selfint import CLEAR, INTERSECTING, restricted_check
 from . import fits as F
-from .edges import classify_ta
+from .edges import INTERIOR, SHARP, classify_ta
+from .intent import infer_intent, sharp_shares, to_graph
 from .meshgraph import build_edge_table
 from .segment import FREEFORM, SegParams, _Ctx, segment
 
@@ -71,12 +73,14 @@ def reconstruct(
     facet_cap_mm: float | None = None,
     deadline_s: float = 120.0,
     cancel_check: Callable[[], None] | None = None,
-) -> tuple[ShapeHandle, dict[str, Any]]:
-    """The reconstructed solid and what was done (level ``analytic`` or ``faceted``)."""
+) -> tuple[ShapeHandle, dict[str, Any], dict[str, Any] | None]:
+    """The reconstructed solid, what was done (level ``analytic`` or ``faceted``) and, for an
+    analytic solid, its model (mesh, labels, fits, sharp-boundary shares) for Design Intent."""
     cancel = cancel_check or (lambda: None)
     t0 = time.perf_counter()
     table = build_edge_table(V, T)
-    cut = np.asarray(classify_ta(table), bool)
+    edge_label = np.asarray(classify_ta(table))
+    cut = edge_label != INTERIOR  # sharp and tangent boundaries both separate regions
     cancel()
     labels, types, seg = segment(
         table, cut, SegParams(tau_mm=fit_tol_mm, deadline_s=deadline_s, facet_cap_mm=facet_cap_mm)
@@ -101,7 +105,11 @@ def reconstruct(
         info["analytic_build"] = binfo
         if handle is not None and analyzer_report(handle).valid:
             info.update(level="analytic", seconds=time.perf_counter() - t0)
-            return handle, info
+            model = {"V": V, "T": T, "labels": labels, "fits": fits,
+                     "tri_normals": table.tri_normal,
+                     "sharp_share": sharp_shares(table, edge_label == SHARP,
+                                                 labels)}  # fmt: skip
+            return handle, info, model
     info["level"] = "faceted"
     failed = info.get("analytic_build", {}).get("failed", "analytic solid invalid")
     info["fallback_reason"] = (
@@ -109,7 +117,67 @@ def reconstruct(
     )
     handle = faceted_solid(V, T, origin="mode1")
     info["seconds"] = time.perf_counter() - t0
-    return handle, info
+    return handle, info, None
+
+
+def design_intent(
+    model: dict[str, Any],
+    as_is: ShapeHandle,
+    *,
+    fit_tol_mm: float,
+    target_mm: float,
+    sew_tol_mm: float,
+    spacing_mm: float,
+) -> tuple[ShapeHandle | None, Any, dict[str, Any]]:
+    """Constrained model of an analytic reconstruction (``recon.intent``), rebuilt and verified
+    against the As-Is solid: ``(solid or None, FeatureGraph, info)``. The solid is returned only
+    when it is valid and within ``target_mm`` of the As-Is solid both ways (sampled)."""
+    V, T, labels = model["V"], model["T"], model["labels"]
+    face_ids = {r: f"region:{r + 1}" for r in model["fits"]}
+    new, rels, feats = infer_intent(
+        V,
+        T,
+        labels,
+        model["fits"],
+        model["tri_normals"],
+        model["sharp_share"],
+        face_ids,
+        fit_tol_mm=fit_tol_mm,
+    )
+    info: dict[str, Any] = {"relations_accepted": sum(r["accepted"] for r in rels),
+                            "relations_rejected": sum(not r["accepted"] for r in rels)}  # fmt: skip
+    solid = None
+    if info["relations_accepted"]:
+        try:
+            solid, _ = analytic_solid(V, T, labels, new, sew_tolerance_mm=sew_tol_mm,
+                                      origin="mode1_intent")  # fmt: skip
+        except ValueError, RuntimeError:
+            solid = None
+    if solid is None:
+        solid_ok, dist = False, None
+        reason = "no accepted relation" if not info["relations_accepted"] else "rebuild failed"
+    else:
+        dist = solid_distance(as_is, solid, spacing_mm)
+        solid_ok = analyzer_report(solid).valid and dist <= target_mm
+        reason = "" if solid_ok else f"replay deviates {dist:.3g} mm from the As-Is solid"
+    replay = {"method": "the constrained faces rebuilt on the mesh topology and compared with "
+                        "the As-Is solid (area samples both ways, exact B-Rep distance)",
+              "distance_mm": dist, "verified": solid_ok, "reason": reason}  # fmt: skip
+    graph = to_graph(rels, feats, solid_ok, "R3" if solid_ok else "R2", replay)
+    info.update(replay=replay, n_features=len(feats))
+    return (solid if solid_ok else None), graph, info
+
+
+def solid_distance(a: ShapeHandle, b: ShapeHandle, spacing_mm: float) -> float:
+    """Largest distance of area samples of each solid to the other (exact at the samples)."""
+    rng = np.random.default_rng(0)
+
+    def sub(P):
+        return P[rng.choice(len(P), 20000, replace=False)] if len(P) > 20000 else P
+
+    d1 = BRepDistance(b).distance(sub(area_samples(a, spacing_mm)[0])).distance
+    d2 = BRepDistance(a).distance(sub(area_samples(b, spacing_mm)[0])).distance
+    return float(max(d1.max(), d2.max()))
 
 
 MAX_S4_FACES = 2000  # above this the frozen rule cannot finish within its cap: not evaluated
@@ -149,4 +217,4 @@ def solid_checks(handle: ShapeHandle, *, si_time_cap_s: float = 90.0) -> list[di
     return out
 
 
-__all__ = ["reconstruct", "solid_checks"]
+__all__ = ["design_intent", "reconstruct", "solid_checks", "solid_distance"]

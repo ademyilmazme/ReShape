@@ -61,7 +61,9 @@ def run_one(spec: dict, root: str, tier: str) -> dict:
     make_mode2_input(BRepBuilderAPI_Copy(shape, True, False).Shape(), UniformExpansion(0.0, 10.0),
                      work / "part.stl", deflection_mm=0.01, angular_rad=0.1)  # fmt: skip
     t0 = time.perf_counter()
-    r = reconstruct_mesh(work / "part.stl", tolerance=tier, output_dir=work / "job")
+    intent = os.environ.get("RESHAPE_BENCH_INTENT") == "1"
+    r = reconstruct_mesh(work / "part.stl", tolerance=tier, output_dir=work / "job",
+                         design_intent=intent)  # fmt: skip
     wall = time.perf_counter() - t0
     rec = r.report.sections.get("reconstruction") or {}
     row = {**spec, "tier": tier, "status": r.status.value, "wall_s": wall,
@@ -70,6 +72,10 @@ def run_one(spec: dict, root: str, tier: str) -> dict:
            "fallback_reason": rec.get("fallback_reason"),
            "deviation": (r.report.sections.get("deviation") or {}).get("combined_max_error"),
            "original_faces": len(ref.index.faces),
+           "design_intent": {k: v for k, v in (r.report.sections.get("design_intent") or {}).items()
+                             if k != "graph"} or None,
+           "features": [f["kind"] for f in ((r.report.sections.get("design_intent") or {})
+                                            .get("graph") or {}).get("features", [])],
            "original_types": ref.index.surface_type_counts()}  # fmt: skip
     res = r.outputs.get("step") or r.outputs.get("partial_step")
     if res is not None:
@@ -119,6 +125,7 @@ def summarise(rows: list[dict], split: str, tier: str) -> dict:
                                     r.get("verdicts", {}).get("S3") == "pass" for r in rows)
                                 / len(rows) if rows else None,
             "analytic_level": sum(r.get("level") == "analytic" for r in rows),
+            "r3_verified": sum((r.get("design_intent") or {}).get("level") == "R3" for r in rows),
             "success_with_true_error_within_target": sum(
                 (r.get("true_error_max_mm") or 1e9) <= target for r in ok),
             "wall_s_median": walls[len(walls) // 2] if walls else None,
@@ -139,15 +146,19 @@ def main() -> int:
     ap.add_argument("--tier", default="standard")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--budget-min", type=float, default=60.0)
+    ap.add_argument("--design-intent", action="store_true", help="Phase 8: Mode 1 + intent")
     a = ap.parse_args()
+    if a.design_intent:
+        os.environ["RESHAPE_BENCH_INTENT"] = "1"
+    tag = "_intent" if a.design_intent else ""
     from rsbench.manifest import write_manifest
     from run_mode3_bench import _jsonl
 
-    path = OUT / f"mode1_{a.split}_{a.tier}.jsonl"
+    path = OUT / f"mode1{tag}_{a.split}_{a.tier}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     done = {r["case_id"] for r in _jsonl(path)} if path.exists() else set()
     todo = [c for c in _cases(a.split) if c["case_id"] not in done]
-    root = OUT / f"mode1_{a.split}_{a.tier}"
+    root = OUT / f"mode1{tag}_{a.split}_{a.tier}"
     t_end = time.perf_counter() + 60 * a.budget_min
 
     def job(c):
@@ -163,7 +174,8 @@ def main() -> int:
     with ThreadPoolExecutor(max(1, min(a.workers, 2))) as ex:
         list(ex.map(job, todo))
     rows = _jsonl(path)
-    out = write_manifest(ROOT / "benchmarks" / "manifests" / f"p7_mode1_{a.split}_{a.tier}.json",
+    name = f"p8_intent_{a.split}_{a.tier}.json" if tag else f"p7_mode1_{a.split}_{a.tier}.json"
+    out = write_manifest(ROOT / "benchmarks" / "manifests" / name,
                          summarise(rows, a.split, a.tier))  # fmt: skip
     print("manifest:", out, f"{len(rows)} rows")
     return 0

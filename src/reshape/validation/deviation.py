@@ -52,6 +52,7 @@ class DeviationReport:
     n_nodes: int
     n_distance_nodes: int
     n_misfit_nodes: int = -1  # nodes with a predicted position (-1: all)
+    n_unresolvable_nodes: int = 0  # excluded by the per-node floor (decision D1)
 
     def to_dict(self) -> dict[str, Any]:
         def m(x: Measurement | None) -> dict[str, Any] | None:
@@ -73,6 +74,7 @@ class DeviationReport:
             "n_nodes": self.n_nodes,
             "n_distance_nodes": self.n_distance_nodes,
             "n_misfit_nodes": self.n_nodes if self.n_misfit_nodes < 0 else self.n_misfit_nodes,
+            "n_unresolvable_nodes_excluded": self.n_unresolvable_nodes,
         }
 
 
@@ -132,6 +134,10 @@ def measure_deviation(
         miss = np.linalg.norm(np.asarray(predicted, float) - target, axis=1)
     else:
         miss = np.asarray(misfit, float)
+    n = len(X)
+    keep = np.ones(n, bool)  # per-node floor (D1): nodes in loose entity zones are not judged
+    keep[list(tolerance.unresolvable_nodes)] = False
+    miss = np.where(keep, miss, np.nan)
     have = np.isfinite(miss)
     mf_train = _exact_max(miss[~holdout & have], f"{misfit_method}, training nodes")
     mf_hold = (
@@ -139,15 +145,15 @@ def measure_deviation(
         if (holdout & have).any()
         else None
     )
-    n = len(X)
-    if n > max_distance_nodes:
-        sel = np.sort(np.random.default_rng(seed).choice(n, max_distance_nodes, replace=False))
+    judged = np.flatnonzero(keep)
+    if len(judged) > max_distance_nodes:
+        sel = np.sort(np.random.default_rng(seed).choice(judged, max_distance_nodes, replace=False))
     else:
-        sel = np.arange(n)
+        sel = judged
     dist = BRepDistance(result).distance(target[sel], cancel_check=cancel_check).distance
     sd = _exact_max(
         dist, "distance of X+U to the result surface (exact B-Rep projection)",
-        complete=len(sel) == n,
+        complete=len(sel) == len(judged),
     )  # fmt: skip
     lo = max(mf_train.lower_mm, mf_hold.lower_mm if mf_hold else 0.0, sd.lower_mm)
     hi = max(mf_train.upper_mm, mf_hold.upper_mm if mf_hold else 0.0, sd.upper_mm)
@@ -155,10 +161,10 @@ def measure_deviation(
         lo, hi, "exact", "max of nodal misfit and node-to-surface distance (exact at the nodes)", n
     )
     verdict = judge(combined, tolerance.target_mm, tolerance.floor_mm)
-    tiers = {k: judge(combined, mm, tolerance.floor_mm) for k, mm in TIERS_MM.items()}
+    tiers = {k: judge(combined, mm, tolerance.floor_for(mm)) for k, mm in TIERS_MM.items()}
     return DeviationReport(
         mf_train, mf_hold, sd, combined, verdict, tiers, mass_report(reference, result, det_a),
-        n, len(sel), int(have.sum()),
+        n, len(sel), int(have.sum()), int((~keep).sum()),
     )  # fmt: skip
 
 

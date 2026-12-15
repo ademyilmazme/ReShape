@@ -254,6 +254,12 @@ _register(
     "The target cannot be verified for this input; the run can end NOT_RESOLVABLE at best.",
 )
 _register(
+    "TOLERANCE.NODES_NOT_RESOLVABLE",
+    "nodes in the tolerance zones of loose reference entities are not judged (per-node floor)",
+    "Their accuracy is not verified; they are listed. A tighter reference (smaller entity "
+    "tolerances) or a looser target makes them judgeable.",
+)
+_register(
     "TOLERANCE.NEAR_FLOOR",
     "the target is within 10x of the achievability floor",
     "Verification will be uncertain; consider a looser target or better-conditioned inputs.",

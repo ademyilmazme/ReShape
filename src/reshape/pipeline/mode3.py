@@ -29,6 +29,7 @@ from ..kernel import ShapeHandle, bounding_box, max_entity_tolerance, read_step
 from ..morph.nodal_io import NodalField, read_nodal_file
 from ..morph.nodal_report import NodalValidationReport
 from ..morph.validate import validate_nodal
+from ..validation.nodefloor import NodeFloor, apply, loose_entities, node_floor
 from ..validation.summary import ValidationSummary
 from .affine_path import AffineOutcome, run_affine_path
 from .job import Job
@@ -39,7 +40,7 @@ from .result import RunResult, Status
 
 _LOG = logging.getLogger("reshape.pipeline.mode3")
 STAGES = (
-    "import", "characterise", "read_nodes", "validate_nodes",
+    "import", "characterise", "read_nodes", "validate_nodes", "node_floor",
     "affine_test", "transform", "convert", "associate", "morph", "update",
     "strict_validation", "export", "deviation",
 )  # fmt: skip
@@ -56,6 +57,8 @@ class _State:
         self.field: NodalField | None = None
         self.nodal: NodalValidationReport | None = None
         self.affine: AffineOutcome | None = None
+        self.loose: tuple[dict[str, float], float] | None = None  # D1 decided after the nodes
+        self.node_floor: NodeFloor | None = None
 
 
 def _stage_import(job: Job, ctx: RunContext, state: _State) -> None:
@@ -88,17 +91,11 @@ def _stage_characterise(job: Job, ctx: RunContext, state: _State) -> RunContext:
     state.tolerance = tc
     state.reference_info["bbox_mm"] = {"lo": box.lo.tolist(), "hi": box.hi.tolist()}
     if not tc.resolvable:
-        ctx.diagnostics.add(
-            Issue(
-                "TOLERANCE.BELOW_FLOOR",
-                Severity.WARNING,
-                "characterise",
-                f"target {tc.target_mm:.3g} mm is below the floor {tc.floor_mm:.3g} mm",
-                measured=tc.target_mm,
-                limit=tc.floor_mm,
-                unit="mm",
-            )
-        )
+        loose, core = loose_entities(state.reference, characteristics, tc.target_mm)
+        if loose and tc.target_mm >= core:
+            state.loose = (loose, core)  # per-node floor (D1), decided after the nodes
+        else:
+            ctx.diagnostics.add(_below_floor(tc, "characterise"))
     elif tc.target_mm < 10.0 * tc.floor_mm:
         ctx.diagnostics.add(
             Issue(
@@ -111,6 +108,51 @@ def _stage_characterise(job: Job, ctx: RunContext, state: _State) -> RunContext:
                 unit="mm",
             )
         )
+    return replace(ctx, tolerances=tc)
+
+
+def _below_floor(tc: ToleranceContext, stage: str, note: str = "") -> Issue:
+    return Issue(
+        "TOLERANCE.BELOW_FLOOR",
+        Severity.WARNING,
+        stage,
+        f"target {tc.target_mm:.3g} mm is below the floor {tc.floor_mm:.3g} mm{note}",
+        measured=tc.target_mm,
+        limit=tc.floor_mm,
+        unit="mm",
+    )
+
+
+def _stage_node_floor(ctx: RunContext, state: _State) -> RunContext:
+    """Decision D1: judge the run without the nodes in loose entity zones, or keep it
+    NOT_RESOLVABLE when they are more than 5 % of the nodes."""
+    assert state.loose is not None
+    assert state.field is not None
+    assert state.tolerance is not None
+    loose, core = state.loose
+    nf = node_floor(state.reference, loose, core, state.field.X,
+                    cancel_check=lambda: ctx.cancel.check("node_floor"))  # fmt: skip
+    state.node_floor = nf
+    tc = state.tolerance
+    if not nf.applied:
+        ctx.diagnostics.add(_below_floor(tc, "node_floor", (
+            f"; {100 * nf.fraction:.1f} % of the nodes lie in the zones of {len(loose)} loose "
+            f"entities (more than {100 * 0.05:.0f} %)")))  # fmt: skip
+        return ctx
+    tc = apply(tc, nf)
+    state.tolerance = tc
+    ctx.diagnostics.add(
+        Issue(
+            "TOLERANCE.NODES_NOT_RESOLVABLE",
+            Severity.WARNING,
+            "node_floor",
+            f"{int(nf.mask.sum())} node(s) ({100 * nf.fraction:.2f} %) in the tolerance zones of "
+            f"{len(loose)} loose reference entities (up to {max(loose.values()):.3g} mm) are not "
+            f"judged; floor without them {core:.3g} mm",
+            measured=nf.fraction,
+            limit=0.05,
+        )
+    )
     return replace(ctx, tolerances=tc)
 
 
@@ -187,6 +229,8 @@ def _build_report(
             "resolvable_tiers": tc.resolvable_tiers(),
             "tiers_mm": dict(TIERS_MM),
         }
+        if state.node_floor is not None and state.field is not None:
+            tolerance["node_floor"] = state.node_floor.summary(state.field.node_ids)
     sections: dict[str, Any] = {"reference": state.reference_info}
     if state.field is not None:
         sections["nodal_field"] = state.field.summary()
@@ -237,6 +281,10 @@ def run_mode3(job: Job, ctx: RunContext) -> RunResult:
         ctx.report("validate_nodes", 0.5, "validating nodal data")
         with recorder.stage("validate_nodes"):
             passed = _stage_validate_nodes(job, ctx, state)
+        if passed and state.loose is not None:
+            ctx.cancel.check("node_floor")
+            with recorder.stage("node_floor"):
+                ctx = _stage_node_floor(ctx, state)
         if passed:
             assert state.reference is not None
             assert state.field is not None

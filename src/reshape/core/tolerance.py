@@ -252,6 +252,13 @@ class ToleranceContext:
     diagonal_mm: float = 0.0
     spec: ToleranceSpec | None = None
     floor_terms_mm: dict[str, float] = field(default_factory=dict)
+    #: per-node floor (decision D1): reference entities whose own tolerance puts the floor above
+    #: the target ("loose", id -> mm), the nodes inside their tolerance zones (indices into the
+    #: nodal field; excluded from the accuracy verdict and listed) and the floor of the whole
+    #: reference, used for tiers finer than the target. Empty / equal to ``floor_mm`` without D1.
+    loose_entities_mm: dict[str, float] = field(default_factory=dict)
+    unresolvable_nodes: tuple[int, ...] = ()
+    full_floor_mm: float | None = None
 
     @classmethod
     def from_spec(
@@ -293,6 +300,13 @@ class ToleranceContext:
         """Allowed entity tolerance of edges and vertices (default 0.25 tau)."""
         return self.budget.edge_share * self.target_mm
 
+    def floor_for(self, target_mm: float) -> float:
+        """Floor that applies to ``target_mm``: below the run's target the loose entities count
+        again (their zones were only excluded for the run's target): the whole-reference floor.
+        """
+        full = self.floor_mm if self.full_floor_mm is None else self.full_floor_mm
+        return self.floor_mm if target_mm >= self.target_mm else full
+
     def resolvable_tiers(self) -> dict[str, bool]:
         """For information: which of the five named tiers are above the floor."""
-        return {name: mm >= self.floor_mm for name, mm in TIERS_MM.items()}
+        return {name: mm >= self.floor_for(mm) for name, mm in TIERS_MM.items()}

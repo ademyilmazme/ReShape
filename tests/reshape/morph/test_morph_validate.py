@@ -297,4 +297,19 @@ def test_statuses_reproduce_the_phase2_validator(name, write_nodes, nodes_arrays
     assert {"units", "coordinate_system", "nodes_far_from_cad", "face_coverage",
             "displacement_magnitude", "declared_units", "finite"} <= common  # fmt: skip
     for check in sorted(common):
+        if check == "coordinate_system" and name in ("metres", "inches"):
+            # VS1 fix: with a scale mismatch the coordinate-system check is not evaluated
+            assert new.get(check).status == "skipped", (name, check)
+            assert new.get(check).message == "not evaluated: scale mismatch"
+            continue
         assert new.get(check).status == old.get(check).status, (name, check)
+
+
+def test_scale_mismatch_skips_the_coordinate_system_check(write_nodes, nodes_arrays, part_handle):
+    ids, X, U = nodes_arrays
+    report = validate_nodal(_field(write_nodes, ids, X / 1000, U / 1000, units="mm"), part_handle)
+    cs = report.get("coordinate_system")
+    assert cs.status == "skipped" and "scale mismatch" in cs.message
+    assert "bbox-centre shift" not in cs.message
+    assert not report.issues_with("UNITS.COORDINATE_SYSTEM")
+    assert report.issues_with("UNITS.SCALE_MISMATCH")

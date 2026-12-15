@@ -66,3 +66,50 @@ implemented: a run ends `FAILED` with `PIPELINE.STAGE_NOT_AVAILABLE` after valid
 - `tessellate` must not run on the reference: `BRepMesh_IncrementalMesh` attaches the triangulation to the
   shape in place (rsbench's `tessellate` does, which also leaked into a shared test fixture). Production
   tessellates a copy.
+
+## VS1 (reduced scope)
+
+Affine exact path of Mode 3: `morph.affine` (rigid and similarity fits), `kernel.transform`
+(`BRepBuilderAPI_Transform` on a deep copy), `kernel.checks` / `kernel.selfint` (measurements
+behind S1-S6; S4 behind `check_self_interference`), `validation.strict` (S1-S6),
+`validation.deviation` (S7 against the nodal field), `validation.roundtrip` (criterion 4.10),
+`pipeline.affine_path`, and the independent evaluator `rsbench.mode3_bench` +
+`rsbench.metrics.exact` driven by `benchmarks/scripts/run_mode3_bench.py`.
+
+### Deviations
+
+| # | Document | Deviation | Reason |
+|---|---|---|---|
+| 1 | 06 section 3 step 2, VS1 row of 15 | no `GTransform` / general-affine path; only rigid and similarity fits are tried. A field that neither reproduces within `0.5 tau` is "non-affine" and ends `PIPELINE.STAGE_NOT_AVAILABLE` ("non-affine morphing is not available in this build") with the affine residuals | measured in this increment: `BRepBuilderAPI_GTransform` converts **every** face, planes included, to B-spline (box, cylinder, sphere: all `bspline`), which contradicts analytic preservation (06 section 4). General affine fields go to the B-spline path (VS2/VS3), where a plane can be kept analytic by the face plan |
+| 2 | 08 section 1 | new prefix `IO` (for `IO.STEP_ROUNDTRIP_MISMATCH`, named by the VS1 requirement) | none of the 17 + `PIPELINE` prefixes covers export |
+| 3 | 06 section 1 S5 | for the re-imported STEP shape S5 compares order-independent invariants (counts, face type and wire count multiset, edge incidence multiset, vertex valence), not ids by `MapShapes` index | measured: STEP re-import renumbers entities for some shapes (box, sphere). Vertex positions are matched by `MapShapes` order and verified, else by nearest neighbour (reported). In-memory S5 (result against reference) compares ids and adjacency by index |
+| 4 | 14 criterion 4.10 | the round-trip deviation is the maximum **vertex** position difference (<= 1e-6 mm) plus volume and area relative difference, not a two-sided Gauss-Legendre surface sampling | reduced scope; vertex agreement says nothing between vertices. Dropped sampling is a gap for VS2 |
+| 5 | 09 section 2 | accuracy verdict (S7) uses `Measurement`s with basis `exact` at the nodes (nodal misfit and node-to-result distance). It is a statement about the nodes; between nodes no claim is made and the report says so. If more than `max_check_nodes` nodes exist the distance is evaluated on a seeded subset and the maximum is then a lower bound (UB = inf) | the nodal field is the only definition of the target |
+| 6 | 03 section 9 | `RunResult.status` is `SUCCESS` only if S1-S6 pass, the accuracy verdict at the target is `PASS` **and** the STEP round trip passes. Verdict `INCONCLUSIVE`/`NOT_RESOLVABLE` gives `NOT_RESOLVABLE` (result files kept); strict, accuracy `FAIL` or round-trip failure gives `FAILED` with outputs renamed `partial_*` | a result that cannot be exchanged is not a deliverable |
+| 7 | 07 section 3 | a target below the kernel entity tolerance (e.g. 1e-9 mm) fails S6 (`0.25 tau` < 1e-7 mm) and the run is `FAILED`, not `NOT_RESOLVABLE`; tolerances are never relaxed | strict validation is never weakened. `NOT_RESOLVABLE` with a valid solid arises when the floor is raised by the input (e.g. `input_uncertainty_mm`) |
+| 8 | VS0 `nodal_report` | new check status `skipped`; when `UNITS.SCALE_MISMATCH` fires the `coordinate_system` check reports "not evaluated: scale mismatch" (skipped, no `UNITS.COORDINATE_SYSTEM` issue) | the bbox-centre shift of a wrong-scale node set is meaningless (VS0 review finding). The Phase 2 cross-test expects `skipped` for the metre and inch scenarios |
+| 9 | VS0 tests | the VS0 pipeline/API/CLI tests that expected `STAGE_NOT_AVAILABLE` now use a bending field (`part_bent`), because the uniform-expansion fixture is affine and now succeeds | behaviour change of this increment |
+
+### Decisions that fill gaps
+
+- **Affine test.** Fit on the training nodes (seeded hold-out, `holdout_fraction`, at least 8
+  training nodes), centred and scaled by one common length; rigid by Kabsch, similarity by
+  Umeyama. The selected model is the simplest whose maximum residual over *all* nodes is within
+  `0.5 tau`. Collinear nodes are "not identifiable" (non-affine, noted in the report).
+- **Transform.** The rotation goes through a `gp_Quaternion` so the `gp_Trsf` is exactly
+  orthogonal; the matrix read back from the `gp_Trsf` (scale included) is what the data misfit
+  is measured against. Reference integrity: SHA-256 of the BinTools bytes before and after
+  (`REFERENCE.MUTATED` if different).
+- **Artefacts** stay under `outputs/` (`result.step`, `result.brep`; `partial_` prefix when the
+  run is `FAILED` after a shape exists).
+- **S4.** A flag fails S4 (`VALIDATION.SELF_INTERFERENCE_FLAGGED`); an analysis error is
+  `error` and also fails (never reported as clear). Closed B-spline faces can be false positives
+  (R-22); none occurred on the analytic primitives of VS1. The parallel study refines this in VS2.
+- **Benchmark.** Each case runs in its own worker process (hard timeout, default 300 s, a
+  `timeout` row is never retried), rows are appended to JSONL as they finish, finished case ids
+  are skipped, the job budget is 30 min, at most 2 workers. The "named" solids are fixed
+  known-answer constructions with no dataset split (`fixed`); synthetic parts are the first dev
+  and the first val part per primitive family (test parts are rejected).
+- **Evaluator independence.** `rsbench.mode3_bench` never imports `reshape`; it runs the product
+  through `python -m reshape morph`. The sampled two-sided distance is a lower bound only
+  (`basis="estimated"`, upper bound `None`).

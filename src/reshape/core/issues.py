@@ -35,6 +35,7 @@ PREFIXES = frozenset(
         "CANCELLED",
         "INTERNAL",
         "PIPELINE",
+        "IO",
     }
 )
 
@@ -268,6 +269,27 @@ _register(
     "Accuracy is limited to first order in the displacement; it is never reversed again.",
 )
 
+_register(
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "the nodal field is an affine map within the surface budget",
+    "Informational: the exact affine path is used; the model and residuals are in the report.",
+)
+_register(
+    "MORPH.NON_AFFINE_FIELD",
+    "no affine model reproduces the nodal field within the surface budget",
+    "Not an error: the field needs the non-affine morph, which is not available in this build.",
+)
+_register(
+    "MORPH.AFFINE_DEGENERATE",
+    "the fitted affine map is singular or reverses orientation",
+    "The nodes may be collinear or the field implausible; the shape cannot be transformed.",
+)
+_register(
+    "MORPH.SURFACE_TYPE_CHANGED",
+    "faces changed their surface type under a general affine map",
+    "Geometrically justified (OpenCascade has no analytic type for the image); see the report.",
+)
+
 # -- KERNEL --------------------------------------------------------------------------------
 _register(
     "KERNEL.OCC_ERROR",
@@ -300,6 +322,66 @@ _register(
     "PIPELINE.STAGE_NOT_AVAILABLE",
     "a pipeline stage is not implemented in this build",
     "Input validation ran; the morphing stages arrive in a later increment.",
+)
+_register(
+    "VALIDATION.INVALID_SHAPE",
+    "S1: BRepCheck_Analyzer reports the shape as invalid",
+    "The per-entity statuses are in the report; the result is not a valid solid.",
+)
+_register(
+    "VALIDATION.NOT_CLOSED",
+    "S2: the shape has free edges or non-manifold edges",
+    "The shell is open or an edge has more than two incident face sides.",
+)
+_register(
+    "VALIDATION.SOLID_STRUCTURE",
+    "S3: solid count, shell closure, volume sign or orientation is wrong",
+    "A negative volume or an 'inside' far point means a reversed solid.",
+)
+_register(
+    "VALIDATION.SELF_INTERFERENCE_FLAGGED",
+    "S4: the self-interference analysis flagged the shape",
+    "Faces of the result intersect or touch improperly; see the flagged entities.",
+)
+_register(
+    "VALIDATION.SELF_INTERFERENCE_ERROR",
+    "S4: the self-interference analysis could not be completed",
+    "The result is not shown to be free of self-interference, so S4 does not pass.",
+)
+_register(
+    "VALIDATION.TOPOLOGY_CHANGED",
+    "S5: the topology differs from the reference",
+    "Counts, ids or edge-face adjacency differ; topology is never changed silently.",
+)
+_register(
+    "VALIDATION.ENTITY_TOLERANCE_EXCEEDED",
+    "S6: an entity tolerance exceeds its share of the target",
+    "Tolerances are never inflated to make a shape pass.",
+)
+_register(
+    "VALIDATION.ACCURACY_ABOVE_TARGET",
+    "S7: the measured error exceeds the target",
+    "The lower bound of the measured error is above the target.",
+)
+_register(
+    "VALIDATION.ACCURACY_INCONCLUSIVE",
+    "S7: the measured bracket straddles the target",
+    "The upper bound is above the target while the lower bound is not.",
+)
+_register(
+    "VALIDATION.ACCURACY_NOT_RESOLVABLE",
+    "S7: the target is below the floor of the inputs and the method",
+    "Neither a pass nor a fail is meaningful; use a looser target or better inputs.",
+)
+_register(
+    "IO.STEP_ROUNDTRIP_MISMATCH",
+    "the re-imported STEP differs from the in-memory result",
+    "Validity, topology counts or the deviation (> 1e-6 mm) failed after export and re-import.",
+)
+_register(
+    "REFERENCE.MUTATED",
+    "the reference shape changed during the run",
+    "This is a bug: the reference is never edited; the checksum of its BinTools bytes differs.",
 )
 _register(
     "CANCELLED.REQUESTED",

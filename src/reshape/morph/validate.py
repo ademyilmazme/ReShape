@@ -38,7 +38,7 @@ from ..kernel.shapes import ShapeHandle
 from ..kernel.tessellate import FaceMesh, tessellate
 from ..mesh.spatial import TriangleIndex
 from .nodal_io import NodalField, declared_unit
-from .nodal_report import FAIL, PASS, WARN, NodalValidationReport, ReportBuilder
+from .nodal_report import FAIL, PASS, SKIPPED, WARN, NodalValidationReport, ReportBuilder
 
 # Candidate unit ratios node_extent / cad_extent and the interpretation they suggest.
 _UNIT_HINTS = {
@@ -78,7 +78,8 @@ def validate_nodal(
     if cancel_check:
         cancel_check()
     if box.diagonal > 0:
-        _check_geometry(rb, field, reference, box, th, cancel_check)
+        scale_mismatch = any(i.code == "UNITS.SCALE_MISMATCH" for i in rb.issues)
+        _check_geometry(rb, field, reference, box, th, cancel_check, scale_mismatch)
     _check_displacement(rb, field, box, th, connectivity)
     return rb.build(asdict(th), field.n)
 
@@ -305,6 +306,7 @@ def _check_geometry(
     box: BoundingBox,
     th: NodalThresholds,
     cancel_check: Cancel,
+    scale_mismatch: bool = False,
 ) -> None:
     diag = box.diagonal
     deflection = th.cad_deflection_rel * diag
@@ -376,7 +378,16 @@ def _check_geometry(
         angle is not None and angle > th.axes_angle_warn_deg and med > pass_tol
     )
     explained = med_after is not None and med_after < 0.5 * med
-    if rigid or explained:
+    if scale_mismatch:
+        # a bbox-centre shift is meaningless when the node set has the wrong scale (VS1 fix)
+        rb.add(
+            "coordinate_system",
+            SKIPPED,
+            "not evaluated: scale mismatch",
+            reason="UNITS.SCALE_MISMATCH",
+        )
+        rigid = explained = False
+    elif rigid or explained:
         fatal = med > fail_tol or explained
         rb.add(
             "coordinate_system",

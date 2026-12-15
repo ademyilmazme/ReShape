@@ -311,3 +311,26 @@ class BRepDistance:
                     if d < dist[i]:
                         dist[i], foot[i], face[i], edge[i] = d, q, -1, self._edge_ids[int(j)]
         return DistanceResult(dist, face, edge, foot, n_faces, n_edges)
+
+
+@dataclass(frozen=True, slots=True)
+class MassProperty:
+    value: float
+    eps: float  # relative precision requested from the integrator
+    error_estimate: float  # returned by OpenCascade; an upper limit, not the measured error
+
+
+def volume_precision(shape: ShapeHandle | TopoDS_Shape, eps: float = 1e-9) -> MassProperty:
+    """Volume (mm^3) with the requested ``eps`` and the error estimate the integrator returns."""
+    props = GProp_GProps()
+    with occ_guard("volume"):
+        err = brepgprop.VolumeProperties(_shape(shape), props, eps, False, False)
+    return MassProperty(float(props.Mass()), eps, float(err))
+
+
+def area_precision(shape: ShapeHandle | TopoDS_Shape, eps: float = 1e-9) -> MassProperty:
+    """Surface area (mm^2) with the requested ``eps`` and the returned error estimate."""
+    props = GProp_GProps()
+    with occ_guard("area"):
+        err = brepgprop.SurfaceProperties(_shape(shape), props, eps, False)
+    return MassProperty(float(props.Mass()), eps, float(err))

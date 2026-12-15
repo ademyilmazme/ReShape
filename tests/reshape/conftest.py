@@ -81,3 +81,64 @@ def write_nodes(tmp_path) -> Callable[..., Path]:
 def nodes_arrays(part_nodes):
     """Fresh copies of the part's node ids, coordinates and displacements."""
     return part_nodes.ids.copy(), part_nodes.X.copy(), part_nodes.U.copy()
+
+
+@pytest.fixture(scope="session")
+def part_bent(tmp_path_factory, part_shape):
+    """Mode 3 input with a bending field: not reproduced by any rigid or similarity map."""
+    from rsbench.deform import BendingParabolic
+
+    csv = tmp_path_factory.mktemp("nodes_bend") / "nodes.csv"
+    private = BRepBuilderAPI_Copy(part_shape, True, False).Shape()
+    return make_mode3_input(
+        private,
+        BendingParabolic(0.3, 20.0, axis=(0, 0, 1), centre=(0, 0, 5), direction="cold_to_hot"),
+        csv,
+        deflection_mm=0.7,
+    )
+
+
+def _primitive(name: str):
+    from OCC.Core.BRepPrimAPI import (
+        BRepPrimAPI_MakeCone,
+        BRepPrimAPI_MakeSphere,
+        BRepPrimAPI_MakeTorus,
+    )
+
+    ax = gp_Ax2(gp_Pnt(3, -2, 1), gp_Dir(0.2, 0.3, 1.0))
+    return {
+        "box": lambda: BRepPrimAPI_MakeBox(gp_Pnt(-20, -15, -10), 40.0, 30.0, 20.0).Shape(),
+        "cylinder": lambda: BRepPrimAPI_MakeCylinder(ax, 10.0, 35.0).Shape(),
+        "sphere": lambda: BRepPrimAPI_MakeSphere(gp_Pnt(3, -2, 1), 15.0).Shape(),
+        "cone": lambda: BRepPrimAPI_MakeCone(ax, 15.0, 6.0, 30.0).Shape(),
+        "torus": lambda: BRepPrimAPI_MakeTorus(ax, 22.0, 6.0).Shape(),
+    }[name]()
+
+
+PRIMITIVES = ("box", "cylinder", "sphere", "cone", "torus")
+
+
+@pytest.fixture
+def affine_case(tmp_path) -> Callable[..., dict]:
+    """Factory ``affine_case(primitive, motion)`` with ``motion`` in rigid / expansion /
+    contraction. Returns the shape, STEP and nodal paths and the exact ``rsbench`` field."""
+    from rsbench.deform import RigidMotion, UniformExpansion
+
+    def _make(primitive: str, motion: str) -> dict:
+        shape = _primitive(primitive)
+        if motion == "rigid":
+            fld = RigidMotion(0.12, (0.3, 0.5, 1.0), (1, 2, 3), (4.0, -2.5, 1.5))
+        elif motion == "expansion":
+            fld = UniformExpansion(0.02 * 10.0, 10.0, centre=(1, -1, 2))
+        else:
+            fld = UniformExpansion(-0.02 * 10.0, 10.0, centre=(1, -1, 2))
+        step = tmp_path / f"{primitive}.step"
+        write_step(ShapeHandle.from_shape(shape, "t"), step)
+        private = BRepBuilderAPI_Copy(shape, True, False).Shape()
+        inp = make_mode3_input(
+            private, fld, tmp_path / f"{primitive}_{motion}.csv", source="surface_sample",
+            deflection_mm=0.5, n_samples=300, direction="cold_to_hot",
+        )  # fmt: skip
+        return {"shape": shape, "step": step, "csv": inp.csv_path, "field": fld, "nodes": inp}
+
+    return _make

@@ -1,10 +1,13 @@
 """Mode 3 pipeline (architecture 04, 15).
 
-VS0 runs four stages: ``import`` (reference STEP), ``characterise`` (input characteristics,
-floor, tolerance context), ``read_nodes`` and ``validate_nodes``. It then stops with status
-``FAILED`` and the issue ``PIPELINE.STAGE_NOT_AVAILABLE``: morphing is not implemented in this
-build and the run never pretends success. Fatal findings of the validation end the run earlier
-with their own issues. In-process execution only; the worker runner comes in VS4.
+Stages: ``import`` (reference STEP), ``characterise`` (input characteristics, floor, tolerance
+context), ``read_nodes``, ``validate_nodes``, then the affine exact path of VS1
+(``pipeline.affine_path``): a field that is a rigid or similarity map within the surface budget
+is transformed, validated (strict predicate S1-S6, deviation, STEP round trip) and exported.
+Any other field ends ``FAILED`` with ``PIPELINE.STAGE_NOT_AVAILABLE``: non-affine morphing is
+not implemented in this build and the run never pretends success. Fatal findings of the
+validation end the run earlier with their own issues. In-process execution only; the worker
+runner comes in VS4.
 """
 
 from __future__ import annotations
@@ -28,13 +31,17 @@ from ..morph.nodal_io import NodalField, read_nodal_file
 from ..morph.nodal_report import NodalValidationReport
 from ..morph.validate import validate_nodal
 from ..validation.summary import ValidationSummary
+from .affine_path import AffineOutcome, run_affine_path
 from .job import Job
 from .report import RunReport, environment_record
 from .resources import StageRecorder
 from .result import RunResult, Status
 
 _LOG = logging.getLogger("reshape.pipeline.mode3")
-STAGES = ("import", "characterise", "read_nodes", "validate_nodes")
+STAGES = (
+    "import", "characterise", "read_nodes", "validate_nodes",
+    "affine_test", "transform", "strict_validation", "export", "deviation",
+)  # fmt: skip
 
 
 class _State:
@@ -47,6 +54,7 @@ class _State:
         self.tolerance: ToleranceContext | None = None
         self.field: NodalField | None = None
         self.nodal: NodalValidationReport | None = None
+        self.affine: AffineOutcome | None = None
 
 
 def _stage_import(job: Job, ctx: RunContext, state: _State) -> None:
@@ -183,6 +191,8 @@ def _build_report(
         sections["nodal_field"] = state.field.summary()
     if state.nodal is not None:
         sections["nodal_validation"] = state.nodal.to_dict()
+    if state.affine is not None:
+        sections.update(state.affine.sections)
     return RunReport(
         status=status.value,
         mode="mode3",
@@ -193,7 +203,7 @@ def _build_report(
         stages=tuple(r.to_dict() for r in recorder.records),
         peak_working_set_bytes=recorder.peak_working_set_bytes,
         issues=ctx.diagnostics.issues,
-        verdicts={},
+        verdicts=dict(state.affine.verdicts) if state.affine is not None else {},
         sections=sections,
     )
 
@@ -227,16 +237,13 @@ def run_mode3(job: Job, ctx: RunContext) -> RunResult:
         with recorder.stage("validate_nodes"):
             passed = _stage_validate_nodes(job, ctx, state)
         if passed:
-            ctx.cancel.check("morph")
-            recorder.mark("morph", "not_available")
-            ctx.diagnostics.add(
-                Issue(
-                    "PIPELINE.STAGE_NOT_AVAILABLE",
-                    Severity.FATAL,
-                    "morph",
-                    "morphing not implemented in this build",
-                )
+            assert state.reference is not None
+            assert state.field is not None
+            assert state.tolerance is not None
+            state.affine = run_affine_path(
+                state.reference, state.field, state.tolerance, ctx, recorder, job.layout()
             )
+            status = state.affine.status
         ctx.report("done", 1.0, "finished")
     except Cancelled as exc:
         ctx.diagnostics.add(exc.issue)
@@ -256,17 +263,17 @@ def run_mode3(job: Job, ctx: RunContext) -> RunResult:
         )
 
     report = _build_report(status, ctx, state, recorder)
-    outputs = {}
+    outputs = dict(state.affine.outputs) if state.affine is not None else {}
     layout = job.layout()
     if layout is not None:
         layout.ensure()
         layout.report_json.write_text(report.to_json(), encoding="utf-8")
         layout.report_md.write_text(report.to_markdown(), encoding="utf-8")
-        outputs = {"report": layout.report_json, "report_md": layout.report_md}
+        outputs.update({"report": layout.report_json, "report_md": layout.report_md})
     return RunResult(
         status=status,
         outputs=outputs,
-        validation=ValidationSummary(),
+        validation=state.affine.validation if state.affine is not None else ValidationSummary(),
         issues=ctx.diagnostics.issues,
         report=report,
         nodal=state.nodal,

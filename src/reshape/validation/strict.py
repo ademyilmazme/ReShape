@@ -1,0 +1,228 @@
+"""The strict solid predicate S1-S6, each criterion reported separately (architecture 06 s1).
+
+S7 (accuracy) is decided in ``validation.deviation``. Nothing here changes the shape; limits
+come from the ``ToleranceContext`` (S6: ``edge_budget_mm`` = 0.25 tau) and a failed check is
+never repaired or relaxed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..core.issues import Issue, Severity
+from ..core.tolerance import ToleranceContext
+from ..kernel import (
+    ShapeHandle,
+    analyzer_report,
+    check_self_interference,
+    closure_report,
+    solid_report,
+    tolerance_report,
+    topology_signature,
+)
+
+ALL_CRITERIA = ("S1", "S2", "S3", "S4", "S5", "S6")
+_STAGE = "strict_validation"
+
+
+@dataclass(frozen=True, slots=True)
+class CriterionResult:
+    id: str
+    name: str
+    passed: bool
+    status: str  # "pass", "fail" or "error" (S4 only: the check could not be completed)
+    details: dict[str, Any] = field(default_factory=dict)
+    issues: tuple[Issue, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "status": self.status,
+            "passed": self.passed,
+            "details": self.details,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class StrictReport:
+    criteria: tuple[CriterionResult, ...]
+
+    @property
+    def passed(self) -> bool:
+        return bool(self.criteria) and all(c.passed for c in self.criteria)
+
+    def criterion(self, cid: str) -> CriterionResult:
+        for c in self.criteria:
+            if c.id == cid:
+                return c
+        raise KeyError(cid)
+
+    @property
+    def issues(self) -> tuple[Issue, ...]:
+        return tuple(i for c in self.criteria for i in c.issues)
+
+    def failed(self) -> tuple[str, ...]:
+        return tuple(c.id for c in self.criteria if not c.passed)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"passed": self.passed, "criteria": [c.to_dict() for c in self.criteria]}
+
+
+def _res(cid, name, ok, details, code=None, message="", entities=(), measured=None, limit=None,
+         status=None, severity=Severity.ERROR, unit=None):  # fmt: skip
+    issues = ()
+    if not ok and code:
+        issues = (
+            Issue(code, severity, _STAGE, f"{cid}: {message}", tuple(entities)[:20], measured,
+                  limit, unit),
+        )  # fmt: skip
+    return CriterionResult(cid, name, ok, status or ("pass" if ok else "fail"), details, issues)
+
+
+def _s1(h: ShapeHandle) -> CriterionResult:
+    rep = analyzer_report(h)
+    return _res("S1", "BRepCheck_Analyzer", rep.valid,
+                {"valid": rep.valid,
+                 "entity_statuses": {k: list(v) for k, v in rep.statuses.items()}},
+                "VALIDATION.INVALID_SHAPE", "BRepCheck_Analyzer reports the shape invalid",
+                list(rep.statuses))  # fmt: skip
+
+
+def _s2(h: ShapeHandle) -> CriterionResult:
+    c = closure_report(h)
+    ok = not c.free_edges and not c.non_manifold_edges and c.free_bounds_edge_count == 0
+    return _res("S2", "closure (free edges, edge-face incidence)", ok,
+                {"free_edges": list(c.free_edges), "non_manifold_edges": list(c.non_manifold_edges),
+                 "free_bounds_edge_count": c.free_bounds_edge_count,
+                 "incidence_histogram": {str(k): v for k, v in c.incidence_histogram.items()}},
+                "VALIDATION.NOT_CLOSED",
+                f"{len(c.free_edges)} free edge(s), {len(c.non_manifold_edges)} non-manifold, "
+                f"{c.free_bounds_edge_count} in free wires",
+                c.free_edges + c.non_manifold_edges)  # fmt: skip
+
+
+def _s3(h: ShapeHandle, expected_solids: int) -> CriterionResult:
+    s = solid_report(h)
+    ok = (
+        s.n_solids == expected_solids
+        and bool(s.shells_closed)
+        and all(s.shells_closed)
+        and s.volume_mm3 > 0
+        and s.far_point_outside
+    )
+    return _res("S3", "solid structure (count, closed shells, volume, orientation)", ok,
+                {"n_solids": s.n_solids, "expected_solids": expected_solids,
+                 "n_shells": s.n_shells, "shells_closed": list(s.shells_closed),
+                 "volume_mm3": s.volume_mm3, "far_point": list(s.far_point),
+                 "far_point_classified_outside": s.far_point_outside},
+                "VALIDATION.SOLID_STRUCTURE",
+                f"{s.n_solids} solid(s) (expected {expected_solids}), shells closed "
+                f"{list(s.shells_closed)}, volume {s.volume_mm3:.6g}, far point outside: "
+                f"{s.far_point_outside}")  # fmt: skip
+
+
+def _s4(h: ShapeHandle) -> CriterionResult:
+    r = check_self_interference(h)
+    details = {"state": r.state, "n_reports": r.n_reports, "method": r.method,
+               "flagged_faces": list(r.flagged_faces), "detail": r.detail}  # fmt: skip
+    if r.state == "clear":
+        return _res("S4", "no self-interference", True, details)
+    if r.state == "flagged":
+        return _res("S4", "no self-interference", False, details,
+                    "VALIDATION.SELF_INTERFERENCE_FLAGGED",
+                    f"{r.n_reports} self-interference report(s)", r.flagged_faces)  # fmt: skip
+    return _res("S4", "no self-interference", False, details, "VALIDATION.SELF_INTERFERENCE_ERROR",
+                r.detail or "analysis failed", status="error")  # fmt: skip
+
+
+def _canonical(sig, types) -> dict[str, Any]:
+    """Order-independent topology invariants (used after an exchange format reordered ids)."""
+    valence: dict[int, int] = {}
+    for vs in sig.edge_vertices:
+        for v in vs:
+            valence[v] = valence.get(v, 0) + 1
+    return {
+        "counts": sig.counts,
+        "face_types_wires": sorted(zip(types, sig.face_wires, strict=True)),
+        "edge_incidence": sorted(
+            (tuple(sorted((seam, deg) for _, seam, deg in fl)), len(fl)) for fl in sig.edge_flags
+        ),
+        "vertex_valence": sorted(valence.values()),
+    }
+
+
+def _s5(h: ShapeHandle, ref: ShapeHandle, ordered: bool) -> CriterionResult:
+    a, b = topology_signature(h), topology_signature(ref)
+    diffs = [
+        name
+        for name in ("counts", "faces", "edges", "vertices", "edge_faces", "edge_flags",
+                     "edge_vertices", "face_wires")
+        if getattr(a, name) != getattr(b, name)
+    ]  # fmt: skip
+    details: dict[str, Any] = {"counts": a.counts, "reference_counts": b.counts,
+                               "ordered_comparison": ordered, "differs_in": diffs}  # fmt: skip
+    if not ordered:
+        ca, cb = _canonical(a, h.index.surface_types), _canonical(b, ref.index.surface_types)
+        diffs = [k for k in ca if ca[k] != cb[k]]
+        details["ids_in_same_order"] = not [
+            name for name in ("edge_faces", "edge_vertices") if getattr(a, name) != getattr(b, name)
+        ]
+        details["differs_in"] = diffs
+    return _res("S5", "topology equal to the reference", not diffs, details,
+                "VALIDATION.TOPOLOGY_CHANGED", f"topology differs in {diffs}; counts "
+                f"{a.counts} vs {b.counts}")  # fmt: skip
+
+
+def _s6(h: ShapeHandle, tc: ToleranceContext) -> CriterionResult:
+    t = tolerance_report(h)
+    limit = tc.edge_budget_mm
+    ok = t.max_mm <= limit
+    worst = {"vertex": t.vertex_arg, "edge": t.edge_arg, "face": t.face_arg}
+    return _res("S6", "entity tolerances within the edge/vertex budget share", ok,
+                {"vertex_max_mm": t.vertex_max, "edge_max_mm": t.edge_max,
+                 "face_max_mm": t.face_max, "limit_mm": limit, "worst_entities": worst},
+                "VALIDATION.ENTITY_TOLERANCE_EXCEEDED",
+                f"max entity tolerance {t.max_mm:.3g} mm exceeds {limit:.3g} mm",
+                [e for e in worst.values() if e], t.max_mm, limit, unit="mm")  # fmt: skip
+
+
+def evaluate_strict(
+    handle: ShapeHandle,
+    reference: ShapeHandle,
+    tolerance: ToleranceContext | None = None,
+    *,
+    criteria: Sequence[str] = ALL_CRITERIA,
+    expected_solids: int | None = None,
+    ordered_topology: bool = True,
+) -> StrictReport:
+    """Evaluate the requested criteria of S1-S6 (each reported separately).
+
+    ``expected_solids`` defaults to the number of solids of ``reference`` (one per input body).
+    S6 needs ``tolerance``. ``ordered_topology=False`` compares order-independent invariants
+    (counts, face types and wire counts, edge incidences, vertex valences) instead of ids by
+    ``MapShapes`` index; it is for shapes re-read from an exchange format, which may renumber
+    entities. The default compares ids and adjacency by index.
+    """
+    exp = len(reference.index.solids) if expected_solids is None else expected_solids
+    out = []
+    for cid in criteria:
+        if cid == "S1":
+            out.append(_s1(handle))
+        elif cid == "S2":
+            out.append(_s2(handle))
+        elif cid == "S3":
+            out.append(_s3(handle, exp))
+        elif cid == "S4":
+            out.append(_s4(handle))
+        elif cid == "S5":
+            out.append(_s5(handle, reference, ordered_topology))
+        elif cid == "S6":
+            if tolerance is None:
+                raise ValueError("S6 needs a ToleranceContext")
+            out.append(_s6(handle, tolerance))
+        else:
+            raise ValueError(f"unknown criterion {cid!r}")
+    return StrictReport(tuple(out))

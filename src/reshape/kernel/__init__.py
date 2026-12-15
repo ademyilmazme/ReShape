@@ -4,6 +4,19 @@ Other packages see ``ShapeHandle``s, entity ids and NumPy data, never raw OCC ob
 (architecture 05 section 2 rule 3).
 """
 
+from .checks import (
+    AnalyzerReport,
+    ClosureReport,
+    SolidReport,
+    ToleranceReport,
+    TopologySignature,
+    analyzer_report,
+    closure_report,
+    solid_report,
+    tolerance_report,
+    topology_signature,
+    vertex_positions,
+)
 from .guard import check_done, check_status, inject_fault, occ_guard
 from .io import (
     StepImport,
@@ -20,22 +33,43 @@ from .queries import (
     BoundingBox,
     BRepDistance,
     DistanceResult,
+    MassProperty,
     area,
+    area_precision,
     bounding_box,
     faces_compound,
     max_entity_tolerance,
     reference_distance,
     volume,
+    volume_precision,
 )
+from .selfint import SelfInterferenceResult, check_self_interference
 from .shapes import ShapeHandle
 from .tessellate import FaceMesh, tessellate
 from .topology import EdgeFaceFlags, TopologyIndex
+from .transform import TransformResult, similarity_transform
 from .version import occt_version, versions
 
 __all__ = [
+    "AnalyzerReport",
+    "ClosureReport",
+    "SelfInterferenceResult",
+    "SolidReport",
+    "ToleranceReport",
+    "TopologySignature",
+    "TransformResult",
+    "analyzer_report",
+    "check_self_interference",
+    "closure_report",
+    "similarity_transform",
+    "solid_report",
+    "tolerance_report",
+    "topology_signature",
+    "vertex_positions",
     "BRepDistance",
     "BoundingBox",
     "DistanceResult",
+    "MassProperty",
     "EdgeFaceFlags",
     "FaceMesh",
     "ShapeHandle",
@@ -43,6 +77,7 @@ __all__ = [
     "StepWriteInfo",
     "TopologyIndex",
     "area",
+    "area_precision",
     "bounding_box",
     "check_done",
     "check_status",
@@ -60,6 +95,7 @@ __all__ = [
     "tessellate",
     "versions",
     "volume",
+    "volume_precision",
     "write_brep",
     "write_step",
 ]

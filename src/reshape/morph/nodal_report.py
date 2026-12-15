@@ -9,8 +9,8 @@ import numpy as np
 
 from ..core.issues import Issue, Severity
 
-PASS, WARN, FAIL = "pass", "warn", "fail"
-_RANK = {PASS: 0, WARN: 1, FAIL: 2}
+PASS, WARN, FAIL, SKIPPED = "pass", "warn", "fail", "skipped"
+_RANK = {PASS: 0, SKIPPED: 0, WARN: 1, FAIL: 2}
 
 
 def to_plain(obj: Any) -> Any:
@@ -33,7 +33,7 @@ class Check:
     """One validation check with the numbers behind its status."""
 
     name: str
-    status: str  # pass | warn | fail
+    status: str  # pass | warn | fail | skipped
     message: str
     values: dict[str, Any] = field(default_factory=dict)
 

@@ -1,0 +1,141 @@
+# ruff: noqa: PT018, PT011
+"""Command line: commands, exit codes, console logging and the launcher."""
+
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from reshape import __version__, cli
+from reshape.pipeline import Status
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def _morph_args(step, nodes, out, *extra):
+    return [
+        *("morph", "--reference", str(step), "--nodes", str(nodes), "--tier", "engineering"),
+        *("--semantics", "forward", "--direction", "cold_to_hot", "--out", str(out)),
+        *extra,
+    ]
+
+
+def test_morph_command_exits_1_after_validation_and_writes_reports(
+    part_step, part_nodes, tmp_path, capsys
+):
+    code = cli.main(_morph_args(part_step, part_nodes.csv_path, tmp_path / "out"))
+    out = capsys.readouterr().out
+    assert code == cli.EXIT_FAILED == 1
+    assert "status: failed" in out and "PIPELINE.STAGE_NOT_AVAILABLE" in out
+    assert (tmp_path / "out" / "report.json").is_file()
+
+
+@pytest.mark.parametrize("flag", [["--target-mm", "0.02"], ["--target-rel", "1e-4"]])
+def test_other_target_forms_are_accepted(flag, part_step, part_nodes, tmp_path):
+    args = _morph_args(part_step, part_nodes.csv_path, tmp_path / "o")
+    args[args.index("--tier") : args.index("--tier") + 2] = flag
+    assert cli.main(args) == 1
+
+
+def test_unit_factor_flag_reaches_the_pipeline(
+    part_step, part_nodes, write_nodes, tmp_path, capsys
+):
+    path = write_nodes(part_nodes.ids, part_nodes.X / 1000, part_nodes.U / 1000, units="m")
+    out = tmp_path / "o"
+    assert cli.main(_morph_args(part_step, path, out, "--unit-factor", "1000")) == 1
+    text = capsys.readouterr().out
+    assert "PIPELINE.STAGE_NOT_AVAILABLE" in text and "UNITS.SCALE_MISMATCH" not in text
+    assert cli.main(_morph_args(part_step, path, tmp_path / "o2")) == 1
+    assert "UNITS.SCALE_MISMATCH" in capsys.readouterr().out
+
+
+def test_check_nodes_exit_codes(part_step, part_nodes, write_nodes, capsys):
+    assert cli.main(["check-nodes", "--reference", str(part_step),
+                     "--nodes", str(part_nodes.csv_path)]) == 0  # fmt: skip
+    assert "result: passed" in capsys.readouterr().out
+    shifted = write_nodes(part_nodes.ids, part_nodes.X + [15, -8, 4], part_nodes.U)
+    assert cli.main(["check-nodes", "--reference", str(part_step), "--nodes", str(shifted)]) == 1
+    out = capsys.readouterr().out
+    assert "UNITS.COORDINATE_SYSTEM" in out and "result: failed" in out
+
+
+def test_usage_errors_exit_2(part_step, part_nodes, tmp_path, capsys):
+    ref, nodes, out = str(part_step), str(part_nodes.csv_path), str(tmp_path / "o")
+    base = ["morph", "--reference", ref, "--nodes", nodes, "--semantics", "forward", "--out", out]
+    assert cli.main([]) == 2  # no command
+    assert cli.main(["morph"]) == 2  # missing required arguments
+    assert cli.main([*base]) == 2  # no tolerance
+    assert cli.main([*base, "--tier", "coarse", "--target-mm", "0.1"]) == 2  # exclusive group
+    assert cli.main([*base, "--tier", "sloppy"]) == 2
+    assert cli.main([*base, "--target-mm", "-1"]) == 2
+    assert cli.main([*base, "--target-mm", "abc"]) == 2
+    assert cli.main(["morph", "--reference", ref, "--nodes", nodes, "--tier", "coarse",
+                     "--semantics", "backward", "--out", out]) == 2  # fmt: skip
+    assert cli.main(["frobnicate"]) == 2
+    err = capsys.readouterr().err
+    assert "usage" in err.lower()
+
+
+def test_version(capsys):
+    assert cli.main(["--version"]) == 0
+    assert __version__ in capsys.readouterr().out
+
+
+def test_status_to_exit_code_mapping(monkeypatch, part_step, part_nodes, tmp_path):
+    def fake(status):
+        return lambda *a, **k: SimpleNamespace(status=status, issues=(), outputs={})
+
+    expected = {
+        Status.SUCCESS: 0,
+        Status.FAILED: 1,
+        Status.NOT_RESOLVABLE: 3,
+        Status.CANCELLED: 130,
+    }
+    for status, code in expected.items():
+        monkeypatch.setattr(cli, "morph_cad", fake(status))
+        assert cli.main(_morph_args(part_step, part_nodes.csv_path, tmp_path / "o")) == code
+
+
+def test_keyboard_interrupt_exits_130(monkeypatch, part_step, part_nodes, tmp_path):
+    def interrupt(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "morph_cad", interrupt)
+    assert cli.main(_morph_args(part_step, part_nodes.csv_path, tmp_path / "o")) == 130
+
+
+def test_console_handler_is_attached_only_during_the_command(
+    part_step, part_nodes, tmp_path, capsys
+):
+    logger = logging.getLogger("reshape")
+    before, level = list(logger.handlers), logger.level
+    cli.main(_morph_args(part_step, part_nodes.csv_path, tmp_path / "o"))
+    assert list(logger.handlers) == before and logger.level == level
+    err = capsys.readouterr().err
+    assert "PIPELINE.STAGE_NOT_AVAILABLE" in err  # the console handler showed the diagnostics log
+
+
+def test_missing_input_is_a_failed_run_not_a_crash(part_nodes, tmp_path, capsys):
+    code = cli.main(_morph_args(tmp_path / "nope.step", part_nodes.csv_path, tmp_path / "o"))
+    assert code == 1 and "INPUT.FILE_NOT_FOUND" in capsys.readouterr().out
+
+
+def _subprocess_env():
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    return env
+
+
+def test_launcher_script_and_module_entry_point():
+    for cmd in ([sys.executable, str(ROOT / "scripts" / "reshape.py"), "--version"],
+                [sys.executable, "-m", "reshape", "--version"]):  # fmt: skip
+        done = subprocess.run(
+            cmd, capture_output=True, text=True, env=_subprocess_env(), timeout=120
+        )
+        assert done.returncode == 0 and __version__ in done.stdout, done.stderr

@@ -1,0 +1,134 @@
+"""Public programmatic interface (architecture 02 section 5, 03 section 11).
+
+The functions take paths plus configuration and return result objects. They never print,
+never call ``sys.exit`` and never attach logging handlers. A failed run is a ``RunResult``
+with status ``FAILED`` and issues; only misuse (wrong argument types or values) raises.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from .core.config import FieldSemantics, Mode3Options, parse_direction
+from .core.context import CancelToken, ProgressSink, RunContext
+from .core.issues import DiagnosticsSink
+from .core.tolerance import ToleranceSpec, Verdict
+from .pipeline import (
+    Job,
+    NodalValidationReport,
+    RunReport,
+    RunResult,
+    Status,
+    check_nodes,
+    run_mode3,
+)
+
+__all__ = [
+    "FieldSemantics",
+    "Mode3Options",
+    "NodalValidationReport",
+    "RunReport",
+    "RunResult",
+    "Status",
+    "ToleranceSpec",
+    "Verdict",
+    "check_nodal_file",
+    "morph_cad",
+]
+
+
+def _path(value: str | os.PathLike[str], what: str) -> Path:
+    if not isinstance(value, str | os.PathLike):
+        raise TypeError(f"{what} must be a path, got {type(value).__name__}")
+    return Path(value)
+
+
+def _tolerance(value: ToleranceSpec | str) -> ToleranceSpec:
+    if isinstance(value, ToleranceSpec):
+        return value
+    if isinstance(value, str):
+        return ToleranceSpec.tier(value)
+    raise TypeError("tolerance must be a ToleranceSpec or a tier name")
+
+
+def _options(
+    options: Mode3Options | Mapping[str, Any] | None,
+    semantics: FieldSemantics | str | None,
+    direction: str | None,
+    unit_factor: float | None = None,
+) -> Mode3Options:
+    if options is None:
+        opts = Mode3Options()
+    elif isinstance(options, Mode3Options):
+        opts = options
+    elif isinstance(options, Mapping):
+        opts = Mode3Options.from_mapping(options)
+    else:
+        raise TypeError("options must be a Mode3Options, a mapping or None")
+    changes: dict[str, Any] = {}
+    if semantics is not None:
+        changes["semantics"] = FieldSemantics.parse(semantics)
+    if direction is not None:
+        changes["direction"] = parse_direction(direction)
+    if unit_factor is not None:
+        changes["unit_factor"] = unit_factor
+    return replace(opts, **changes) if changes else opts
+
+
+def morph_cad(
+    reference: str | os.PathLike[str],
+    nodal_file: str | os.PathLike[str],
+    *,
+    tolerance: ToleranceSpec | str,
+    semantics: FieldSemantics | str,
+    direction: str = "unspecified",
+    options: Mode3Options | Mapping[str, Any] | None = None,
+    output_dir: str | os.PathLike[str] | None = None,
+    cancel: CancelToken | None = None,
+    progress: ProgressSink | None = None,
+) -> RunResult:
+    """Morph the reference CAD with an externally supplied nodal displacement field.
+
+    ``semantics`` and ``direction`` are recorded labels; the field is applied as given and
+    never reversed. ``tolerance`` is a ``ToleranceSpec`` or a tier name. In this build the run
+    validates the inputs and then ends ``FAILED`` with ``PIPELINE.STAGE_NOT_AVAILABLE``.
+    """
+    opts = _options(options, semantics, direction)
+    job = Job(
+        reference=_path(reference, "reference"),
+        nodal_file=_path(nodal_file, "nodal_file"),
+        tolerance=_tolerance(tolerance),
+        options=opts,
+        output_dir=None if output_dir is None else _path(output_dir, "output_dir"),
+    )
+    ctx = RunContext(
+        config=opts,
+        cancel=cancel or CancelToken(),
+        diagnostics=DiagnosticsSink(),
+        seed=opts.seed,
+        **({} if progress is None else {"progress": progress}),
+    )
+    return run_mode3(job, ctx)
+
+
+def check_nodal_file(
+    reference: str | os.PathLike[str],
+    nodal_file: str | os.PathLike[str],
+    *,
+    semantics: FieldSemantics | str | None = None,
+    direction: str | None = None,
+    unit_factor: float | None = None,
+    options: Mode3Options | Mapping[str, Any] | None = None,
+    cancel: CancelToken | None = None,
+) -> NodalValidationReport:
+    """Validate a nodal file against the reference CAD without morphing.
+
+    Unreadable input does not raise: the report carries one failed check and its fatal issue.
+    ``unit_factor`` is the user-declared file-to-mm factor (never inferred).
+    """
+    opts = _options(options, semantics, direction, unit_factor)
+    return check_nodes(_path(reference, "reference"), _path(nodal_file, "nodal_file"), opts, cancel)

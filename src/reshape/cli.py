@@ -1,0 +1,152 @@
+"""Command-line interface (``python -m reshape`` or ``scripts/reshape.py``).
+
+Commands: ``morph``, ``check-nodes``, ``--version``. Exit codes: 0 success, 1 failed, 2 usage
+error, 3 not resolvable or inconclusive, 130 cancelled. This is the one place that prints and
+attaches a console log handler (the library does neither, 02 section 5).
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+
+from . import __version__
+from .api import check_nodal_file, morph_cad
+from .core.config import ConfigError, FieldSemantics
+from .core.tolerance import TIERS_MM, ToleranceSpec
+from .pipeline import RunResult, Status
+
+EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_NOT_RESOLVABLE, EXIT_CANCELLED = 0, 1, 2, 3, 130
+_EXIT = {
+    Status.SUCCESS: EXIT_OK,
+    Status.FAILED: EXIT_FAILED,
+    Status.NOT_RESOLVABLE: EXIT_NOT_RESOLVABLE,
+    Status.CANCELLED: EXIT_CANCELLED,
+}
+
+
+def _positive(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not (value > 0 and value < float("inf")):
+        raise argparse.ArgumentTypeError(f"must be positive and finite: {text!r}")
+    return value
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="reshape", description="ReShape: mesh-to-CAD and CAD morphing on OpenCascade."
+    )
+    parser.add_argument("--version", action="version", version=f"reshape {__version__}")
+    parser.add_argument("-v", "--verbose", action="count", default=0, help="more log output")
+    sub = parser.add_subparsers(dest="command")
+
+    morph = sub.add_parser("morph", help="morph a reference CAD with a nodal displacement file")
+    morph.add_argument("--reference", required=True, help="reference STEP file")
+    morph.add_argument("--nodes", required=True, help="nodal CSV/TXT: Node ID, X, Y, Z, UX, UY, UZ")
+    target = morph.add_mutually_exclusive_group(required=True)
+    target.add_argument("--tier", choices=sorted(TIERS_MM, key=TIERS_MM.get), help="named target")
+    target.add_argument("--target-mm", type=_positive, help="absolute target in mm")
+    target.add_argument("--target-rel", type=_positive, help="target as fraction of the diagonal")
+    morph.add_argument(
+        "--semantics", required=True, choices=[m.value for m in FieldSemantics],
+        help="what the field means (recorded label, never inferred)",
+    )  # fmt: skip
+    morph.add_argument(
+        "--direction", default="unspecified",
+        choices=["hot_to_cold", "cold_to_hot", "unspecified"],
+        help="recorded label; vectors are never reversed",
+    )  # fmt: skip
+    morph.add_argument(
+        "--unit-factor", type=_positive, help="declared factor from file units to mm (default 1)"
+    )
+    morph.add_argument("--out", required=True, help="output (job) directory")
+
+    check = sub.add_parser("check-nodes", help="validate a nodal file against a reference CAD")
+    check.add_argument("--reference", required=True, help="reference STEP file")
+    check.add_argument("--nodes", required=True, help="nodal CSV/TXT file")
+    check.add_argument("--unit-factor", type=_positive, help="declared factor to mm (default 1)")
+    return parser
+
+
+@contextmanager
+def _console_logging(verbosity: int) -> Iterator[None]:
+    logger = logging.getLogger("reshape")
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    previous = logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.WARNING if verbosity == 0 else logging.INFO)
+    if verbosity > 1:
+        logger.setLevel(logging.DEBUG)
+    try:
+        yield
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous)
+
+
+def _tolerance(args: argparse.Namespace) -> ToleranceSpec:
+    if args.tier:
+        return ToleranceSpec.tier(args.tier)
+    if args.target_mm:
+        return ToleranceSpec(absolute_mm=args.target_mm, name="target-mm")
+    return ToleranceSpec(relative=args.target_rel, name="target-rel")
+
+
+def _print_result(result: RunResult) -> None:
+    print(f"status: {result.status.value}")
+    for issue in result.issues:
+        print(f"  [{issue.severity.value}] {issue.code}: {issue.message}")
+    for label, path in result.outputs.items():
+        print(f"{label}: {path}")
+
+
+def _run_morph(args: argparse.Namespace) -> int:
+    options = {"unit_factor": args.unit_factor} if args.unit_factor else None
+    result = morph_cad(
+        args.reference,
+        args.nodes,
+        tolerance=_tolerance(args),
+        semantics=args.semantics,
+        direction=args.direction,
+        options=options,
+        output_dir=args.out,
+    )
+    _print_result(result)
+    return _EXIT[result.status]
+
+
+def _run_check(args: argparse.Namespace) -> int:
+    report = check_nodal_file(args.reference, args.nodes, unit_factor=args.unit_factor)
+    print(report.summary())
+    for issue in report.issues:
+        print(f"  [{issue.severity.value}] {issue.code}: {issue.message}")
+    print("result: " + ("passed" if report.passed else "failed"))
+    return EXIT_OK if report.passed else EXIT_FAILED
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the CLI and return the exit code (never calls ``sys.exit``)."""
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # argparse exits for --version, --help and usage errors
+        return int(exc.code) if isinstance(exc.code, int) else EXIT_USAGE
+    if args.command is None:
+        parser.print_usage(sys.stderr)
+        return EXIT_USAGE
+    try:
+        with _console_logging(args.verbose):
+            return _run_morph(args) if args.command == "morph" else _run_check(args)
+    except ConfigError as exc:
+        print(f"reshape: error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    except KeyboardInterrupt:
+        print("reshape: cancelled", file=sys.stderr)
+        return EXIT_CANCELLED

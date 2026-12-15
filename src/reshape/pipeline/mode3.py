@@ -1,0 +1,273 @@
+"""Mode 3 pipeline (architecture 04, 15).
+
+VS0 runs four stages: ``import`` (reference STEP), ``characterise`` (input characteristics,
+floor, tolerance context), ``read_nodes`` and ``validate_nodes``. It then stops with status
+``FAILED`` and the issue ``PIPELINE.STAGE_NOT_AVAILABLE``: morphing is not implemented in this
+build and the run never pretends success. Fatal findings of the validation end the run earlier
+with their own issues. In-process execution only; the worker runner comes in VS4.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import replace
+from typing import Any
+
+from ..core.context import RunContext
+from ..core.errors import Cancelled, ReShapeError
+from ..core.files import FileRecord
+from ..core.issues import Issue, Severity
+from ..core.tolerance import (
+    EPS64,
+    TIERS_MM,
+    InputCharacteristics,
+    ToleranceContext,
+)
+from ..kernel import ShapeHandle, bounding_box, max_entity_tolerance, read_step
+from ..morph.nodal_io import NodalField, read_nodal_file
+from ..morph.nodal_report import NodalValidationReport
+from ..morph.validate import validate_nodal
+from ..validation.summary import ValidationSummary
+from .job import Job
+from .report import RunReport, environment_record
+from .resources import StageRecorder
+from .result import RunResult, Status
+
+_LOG = logging.getLogger("reshape.pipeline.mode3")
+STAGES = ("import", "characterise", "read_nodes", "validate_nodes")
+
+
+class _State:
+    """Mutable bag of what the stages produced (the stage functions stay pure apart from it)."""
+
+    def __init__(self) -> None:
+        self.inputs: list[FileRecord] = []
+        self.reference: ShapeHandle | None = None
+        self.reference_info: dict[str, Any] = {}
+        self.tolerance: ToleranceContext | None = None
+        self.field: NodalField | None = None
+        self.nodal: NodalValidationReport | None = None
+
+
+def _stage_import(job: Job, ctx: RunContext, state: _State) -> None:
+    imported = read_step(job.reference)
+    state.inputs.append(imported.source)
+    state.reference = imported.handle
+    ctx.diagnostics.extend(imported.issues)
+    state.reference_info = {
+        "file": imported.source.name,
+        "source_unit": imported.source_unit,
+        "source_unit_to_mm": imported.source_unit_to_mm,
+        "flattened_locations": imported.flattened_locations,
+        "n_roots": imported.n_roots,
+        "counts": imported.handle.index.counts,
+        "surface_types": imported.handle.index.surface_type_counts(),
+    }
+
+
+def _stage_characterise(job: Job, ctx: RunContext, state: _State) -> RunContext:
+    assert state.reference is not None
+    box = bounding_box(state.reference)
+    characteristics = InputCharacteristics(
+        max_abs_coordinate_mm=box.max_abs_coordinate,
+        diagonal_mm=box.diagonal,
+        coordinate_epsilon=EPS64,
+        input_uncertainty_mm=ctx.config.input_uncertainty_mm,
+        shape_tolerance_mm=max_entity_tolerance(state.reference),
+    )
+    tc = ToleranceContext.from_spec(job.tolerance, characteristics, ctx.config.budget)
+    state.tolerance = tc
+    state.reference_info["bbox_mm"] = {"lo": box.lo.tolist(), "hi": box.hi.tolist()}
+    if not tc.resolvable:
+        ctx.diagnostics.add(
+            Issue(
+                "TOLERANCE.BELOW_FLOOR",
+                Severity.WARNING,
+                "characterise",
+                f"target {tc.target_mm:.3g} mm is below the floor {tc.floor_mm:.3g} mm",
+                measured=tc.target_mm,
+                limit=tc.floor_mm,
+                unit="mm",
+            )
+        )
+    elif tc.target_mm < 10.0 * tc.floor_mm:
+        ctx.diagnostics.add(
+            Issue(
+                "TOLERANCE.NEAR_FLOOR",
+                Severity.WARNING,
+                "characterise",
+                f"target {tc.target_mm:.3g} mm is within 10x of the floor {tc.floor_mm:.3g} mm",
+                measured=tc.target_mm,
+                limit=tc.floor_mm,
+                unit="mm",
+            )
+        )
+    return replace(ctx, tolerances=tc)
+
+
+def _stage_read_nodes(job: Job, ctx: RunContext, state: _State) -> None:
+    opts = ctx.config
+    field = read_nodal_file(
+        job.nodal_file,
+        semantics=opts.semantics,
+        direction=opts.direction,
+        unit_factor=opts.unit_factor,
+    )
+    state.field = field
+    src = field.source
+    state.inputs.append(FileRecord(src.name, src.sha256, src.size_bytes))
+    if field.semantics.value == "unknown":
+        ctx.diagnostics.add(
+            Issue(
+                "MORPH.SEMANTICS_UNKNOWN",
+                Severity.WARNING,
+                "read_nodes",
+                "the field semantics were not declared (unknown); the field is applied as given",
+            )
+        )
+    elif field.semantics.value == "reversed_approximation":
+        ctx.diagnostics.add(
+            Issue(
+                "MORPH.REVERSED_APPROXIMATION",
+                Severity.WARNING,
+                "read_nodes",
+                "the field is labelled a reversed approximation: first-order accuracy only",
+            )
+        )
+
+
+def _stage_validate_nodes(job: Job, ctx: RunContext, state: _State) -> bool:
+    assert state.field is not None
+    assert state.reference is not None
+    report = validate_nodal(
+        state.field,
+        state.reference,
+        ctx.config.thresholds,
+        cancel_check=lambda: ctx.cancel.check("validate_nodes"),
+    )
+    state.nodal = report
+    state.field = state.field.with_validation(report)
+    ctx.diagnostics.extend(report.issues)
+    return report.passed
+
+
+def _build_report(
+    status: Status,
+    ctx: RunContext,
+    state: _State,
+    recorder: StageRecorder,
+) -> RunReport:
+    tolerance: dict[str, Any] = {}
+    if state.tolerance is not None:
+        tc = state.tolerance
+        tolerance = {
+            "spec": tc.spec.to_dict() if tc.spec else {},
+            "target_mm": tc.target_mm,
+            "floor_mm": tc.floor_mm,
+            "floor_terms_mm": tc.floor_terms_mm,
+            "resolvable": tc.resolvable,
+            "diagonal_mm": tc.diagonal_mm,
+            "vertex_tol_mm": tc.vertex_tol_mm,
+            "budget": {
+                "surface_share": tc.budget.surface_share,
+                "edge_share": tc.budget.edge_share,
+                "reserve_share": tc.budget.reserve_share,
+                "surface_mm": tc.surface_budget_mm,
+                "edge_mm": tc.edge_budget_mm,
+            },
+            "resolvable_tiers": tc.resolvable_tiers(),
+            "tiers_mm": dict(TIERS_MM),
+        }
+    sections: dict[str, Any] = {"reference": state.reference_info}
+    if state.field is not None:
+        sections["nodal_field"] = state.field.summary()
+    if state.nodal is not None:
+        sections["nodal_validation"] = state.nodal.to_dict()
+    return RunReport(
+        status=status.value,
+        mode="mode3",
+        environment=environment_record(),
+        inputs=tuple(r.to_dict() for r in state.inputs),
+        configuration={"hash": ctx.config.fingerprint(), "values": ctx.config.to_dict()},
+        tolerance=tolerance,
+        stages=tuple(r.to_dict() for r in recorder.records),
+        peak_working_set_bytes=recorder.peak_working_set_bytes,
+        issues=ctx.diagnostics.issues,
+        verdicts={},
+        sections=sections,
+    )
+
+
+def run_mode3(job: Job, ctx: RunContext) -> RunResult:
+    """Run the Mode 3 pipeline in-process and return the result; never raises for a failed run.
+
+    ``ctx.config`` must equal ``job.options`` (``ValueError`` otherwise: misuse).
+    """
+    if ctx.config != job.options:
+        raise ValueError("ctx.config must equal job.options")
+    state = _State()
+    recorder = StageRecorder()
+    status = Status.FAILED
+    log = ctx.logger("pipeline.mode3")
+    try:
+        ctx.cancel.check("start")
+        ctx.report("import", 0.0, "reading reference STEP")
+        with recorder.stage("import"):
+            _stage_import(job, ctx, state)
+        ctx.cancel.check("characterise")
+        ctx.report("characterise", 0.25, "characterising inputs")
+        with recorder.stage("characterise"):
+            ctx = _stage_characterise(job, ctx, state)
+        ctx.cancel.check("read_nodes")
+        ctx.report("read_nodes", 0.4, "reading nodal file")
+        with recorder.stage("read_nodes"):
+            _stage_read_nodes(job, ctx, state)
+        ctx.cancel.check("validate_nodes")
+        ctx.report("validate_nodes", 0.5, "validating nodal data")
+        with recorder.stage("validate_nodes"):
+            passed = _stage_validate_nodes(job, ctx, state)
+        if passed:
+            ctx.cancel.check("morph")
+            recorder.mark("morph", "not_available")
+            ctx.diagnostics.add(
+                Issue(
+                    "PIPELINE.STAGE_NOT_AVAILABLE",
+                    Severity.FATAL,
+                    "morph",
+                    "morphing not implemented in this build",
+                )
+            )
+        ctx.report("done", 1.0, "finished")
+    except Cancelled as exc:
+        ctx.diagnostics.add(exc.issue)
+        status = Status.CANCELLED
+    except ReShapeError as exc:
+        log.log(logging.ERROR, "run failed: %s", exc)
+        ctx.diagnostics.add(exc.issue)
+    except Exception as exc:  # bug barrier: a run always ends in a RunResult (08 section 2)
+        log.exception("unexpected exception")
+        ctx.diagnostics.add(
+            Issue(
+                "INTERNAL.UNEXPECTED",
+                Severity.FATAL,
+                "pipeline",
+                f"{type(exc).__name__}: {exc}",
+            )
+        )
+
+    report = _build_report(status, ctx, state, recorder)
+    outputs = {}
+    layout = job.layout()
+    if layout is not None:
+        layout.ensure()
+        layout.report_json.write_text(report.to_json(), encoding="utf-8")
+        layout.report_md.write_text(report.to_markdown(), encoding="utf-8")
+        outputs = {"report": layout.report_json, "report_md": layout.report_md}
+    return RunResult(
+        status=status,
+        outputs=outputs,
+        validation=ValidationSummary(),
+        issues=ctx.diagnostics.issues,
+        report=report,
+        nodal=state.nodal,
+    )

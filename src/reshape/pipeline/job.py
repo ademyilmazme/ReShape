@@ -1,0 +1,69 @@
+"""``Job``: inputs, options, target and output directory; and the job-directory layout."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..core.config import Mode3Options
+from ..core.tolerance import ToleranceSpec
+
+
+@dataclass(frozen=True, slots=True)
+class JobLayout:
+    """Files of one job directory.
+
+    ``report.json`` and ``report.md`` hold the shareable report (names and checksums only);
+    ``outputs/`` the result artefacts (``partial_`` prefix when incomplete);
+    ``checkpoints/`` stage checkpoints; ``job.log.jsonl`` the worker log (VS4).
+    """
+
+    root: Path
+
+    @property
+    def report_json(self) -> Path:
+        return self.root / "report.json"
+
+    @property
+    def report_md(self) -> Path:
+        return self.root / "report.md"
+
+    @property
+    def outputs(self) -> Path:
+        return self.root / "outputs"
+
+    @property
+    def checkpoints(self) -> Path:
+        return self.root / "checkpoints"
+
+    @property
+    def log(self) -> Path:
+        return self.root / "job.log.jsonl"
+
+    def ensure(self) -> JobLayout:
+        for d in (self.root, self.outputs, self.checkpoints):
+            d.mkdir(parents=True, exist_ok=True)
+        return self
+
+
+@dataclass(frozen=True, slots=True)
+class Job:
+    """A Mode 3 job: reference STEP, nodal file, accuracy target, options, output directory.
+
+    With ``output_dir=None`` nothing is written; the result still carries the report.
+    """
+
+    reference: Path
+    nodal_file: Path
+    tolerance: ToleranceSpec
+    options: Mode3Options
+    output_dir: Path | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "reference", Path(self.reference))
+        object.__setattr__(self, "nodal_file", Path(self.nodal_file))
+        if self.output_dir is not None:
+            object.__setattr__(self, "output_dir", Path(self.output_dir))
+
+    def layout(self) -> JobLayout | None:
+        return None if self.output_dir is None else JobLayout(self.output_dir)

@@ -1,0 +1,313 @@
+"""Exact kernel queries: bounding box, volume, area, tolerances and point-to-B-Rep distance.
+
+``BRepDistance`` is promoted from ``research/prototypes/exact_eval/occ_distance.py`` (Phase 3
+probe, ``exact_eval``), reviewed, changes:
+
+- the prefilter boxes now use ``AddOptimal(shape, box, False, False)``. The prototype passed
+  ``True`` as the *useTriangulation* argument, so a shape that had been tessellated got boxes
+  from the (inscribed) triangulation, which can be smaller than the surface and make the box
+  prefilter skip the nearest face. Regression test: ``test_kernel_queries``.
+- sub-shapes are enumerated with ``TopExp.MapShapes``, so face and edge indices equal the
+  ``TopologyIndex`` order (the prototype used an explorer plus a map, which only coincided);
+- the trim classifier is built from the face with forward orientation and the foot parameters
+  are re-framed on periodic surfaces (``BRepTopAdaptor_FClass2d.Perform(..., True)``);
+- results carry the nearest edge index, batch queries check a cancellation callback, OCC
+  failures become ``KernelError``, and a surface that cannot be projected is skipped instead
+  of aborting the batch (its boundary edges still bound the distance);
+- ``faces_compound`` + ``reference_distance`` give the ``BRepExtrema_DistShapeShape`` cross
+  check on a compound of the solid's faces: on a solid itself ``BRepExtrema_DistShapeShape``
+  returns 0 for a point inside, which is not the distance to the surface.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+from OCC.Core.Bnd import Bnd_Box
+from OCC.Core.BRep import BRep_Builder, BRep_Tool
+from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
+from OCC.Core.BRepBndLib import brepbndlib
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+from OCC.Core.BRepExtrema import BRepExtrema_DistShapeShape
+from OCC.Core.BRepGProp import brepgprop
+from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
+from OCC.Core.Extrema import Extrema_ExtPC
+from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
+from OCC.Core.gp import gp_Pnt, gp_Pnt2d
+from OCC.Core.GProp import GProp_GProps
+from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD, TopAbs_IN, TopAbs_ON
+from OCC.Core.TopExp import TopExp_Explorer, topexp
+from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Shape, topods
+from OCC.Core.TopTools import TopTools_IndexedMapOfShape
+
+from ..core.errors import KernelError
+from .guard import check_status, occ_guard
+from .shapes import ShapeHandle
+
+
+def _shape(obj: ShapeHandle | TopoDS_Shape) -> TopoDS_Shape:
+    return obj.shape if isinstance(obj, ShapeHandle) else obj
+
+
+@dataclass(frozen=True, slots=True)
+class BoundingBox:
+    lo: np.ndarray  # (3,) mm
+    hi: np.ndarray  # (3,) mm
+
+    @property
+    def diagonal(self) -> float:
+        return float(np.linalg.norm(self.hi - self.lo))
+
+    @property
+    def centre(self) -> np.ndarray:
+        return (self.lo + self.hi) / 2.0
+
+    @property
+    def max_abs_coordinate(self) -> float:
+        return float(max(np.abs(self.lo).max(), np.abs(self.hi).max()))
+
+
+def bounding_box(
+    shape: ShapeHandle | TopoDS_Shape, *, gap_mm: float = 0.0, use_shape_tolerance: bool = False
+) -> BoundingBox:
+    """Exact (geometry, not triangulation) axis-aligned bounding box in mm."""
+    box = Bnd_Box()
+    with occ_guard("bounding_box"):
+        if gap_mm:
+            box.SetGap(gap_mm)
+        brepbndlib.AddOptimal(_shape(shape), box, False, use_shape_tolerance)
+        if box.IsVoid():
+            raise KernelError.create("KERNEL.NOT_DONE", "bounding_box: the shape has no extent")
+        x0, y0, z0, x1, y1, z1 = box.Get()
+    return BoundingBox(np.array([x0, y0, z0]), np.array([x1, y1, z1]))
+
+
+def volume(shape: ShapeHandle | TopoDS_Shape, eps: float = 1e-9) -> float:
+    """Volume in mm^3 by adaptive Gauss integration to relative accuracy ``eps``."""
+    props = GProp_GProps()
+    with occ_guard("volume"):
+        brepgprop.VolumeProperties(_shape(shape), props, eps, False, False)
+    return float(props.Mass())
+
+
+def area(shape: ShapeHandle | TopoDS_Shape, eps: float = 1e-9) -> float:
+    """Surface area in mm^2 by adaptive Gauss integration to relative accuracy ``eps``."""
+    props = GProp_GProps()
+    with occ_guard("area"):
+        brepgprop.SurfaceProperties(_shape(shape), props, eps, False)
+    return float(props.Mass())
+
+
+def max_entity_tolerance(shape: ShapeHandle | TopoDS_Shape) -> float:
+    """Largest tolerance (mm) of any face, edge or vertex: the ``shape_tol`` of the floor."""
+    shp = _shape(shape)
+    best = 0.0
+    with occ_guard("max_entity_tolerance"):
+        for kind in (TopAbs_FACE, TopAbs_EDGE):
+            ex = TopExp_Explorer(shp, kind)
+            while ex.More():
+                cur = ex.Current()
+                tol = (
+                    BRep_Tool.Tolerance(topods.Face(cur))
+                    if kind == TopAbs_FACE
+                    else BRep_Tool.Tolerance(topods.Edge(cur))
+                )
+                best = max(best, float(tol))
+                ex.Next()
+    return best
+
+
+def faces_compound(shape: ShapeHandle | TopoDS_Shape) -> TopoDS_Compound:
+    """A compound holding only the faces of ``shape`` (distance to the surface of a solid)."""
+    comp, builder = TopoDS_Compound(), BRep_Builder()
+    builder.MakeCompound(comp)
+    fmap = TopTools_IndexedMapOfShape()
+    topexp.MapShapes(_shape(shape), TopAbs_FACE, fmap)
+    for i in range(1, fmap.Size() + 1):
+        builder.Add(comp, fmap.FindKey(i))
+    return comp
+
+
+def reference_distance(shape: ShapeHandle | TopoDS_Shape, points: np.ndarray) -> np.ndarray:
+    """``BRepExtrema_DistShapeShape`` per point against the compound of faces: slower
+    cross-check of ``BRepDistance``."""
+    comp = faces_compound(shape)
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    out = np.empty(len(pts))
+    with occ_guard("distance_reference"):
+        for i, p in enumerate(pts):
+            vertex = BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, p))).Vertex()
+            dss = BRepExtrema_DistShapeShape(vertex, comp)
+            dss.Perform()
+            check_status(dss.IsDone(), (True,), "distance_reference")
+            out[i] = dss.Value()
+    return out
+
+
+# -- exact point-to-B-Rep distance -----------------------------------------------------------
+
+
+def _entity_box(shape: TopoDS_Shape, gap: float) -> tuple[np.ndarray, np.ndarray]:
+    box = Bnd_Box()
+    box.SetGap(gap)
+    brepbndlib.AddOptimal(shape, box, False, False)  # geometry, never the triangulation
+    x0, y0, z0, x1, y1, z1 = box.Get()
+    return np.array([x0, y0, z0]), np.array([x1, y1, z1])
+
+
+def _box_lower_bound(p: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    """Distance from ``p`` to each box (``lo``/``hi`` are (m, 3))."""
+    d = np.maximum(np.maximum(lo - p, p - hi), 0.0)
+    return np.sqrt((d * d).sum(axis=1))
+
+
+@dataclass(frozen=True, slots=True)
+class DistanceResult:
+    """Exact unsigned distances of n points to the faces of a shape."""
+
+    distance: np.ndarray  # (n,) mm
+    face: np.ndarray  # (n,) 0-based index of the nearest face when the foot is interior, else -1
+    edge: np.ndarray  # (n,) 0-based index of the nearest edge when the foot is on a boundary
+    foot: np.ndarray  # (n, 3) nearest point on the surface
+    n_faces_tested: int
+    n_edges_tested: int
+
+
+class BRepDistance:
+    """Exact unsigned distance from points to the faces of a shell, solid or compound.
+
+    For a trimmed face F, ``d(p, F) = min(interior critical points of |S(u,v) - p| inside the
+    trim, min over the boundary edges)``: the minimum of a continuous function on the closed
+    trimmed domain is attained in the interior (a critical point) or on the boundary. Foot
+    points come from ``GeomAPI_ProjectPointOnSurf`` (all extrema), the trim test from
+    ``BRepTopAdaptor_FClass2d``, the boundary from ``Extrema_ExtPC`` on every edge curve plus
+    its end points. Bounding-box lower bounds prune faces and edges. No tessellation is used.
+    Faces and edges are indexed in ``TopExp.MapShapes`` order (the ``TopologyIndex`` order).
+    """
+
+    def __init__(
+        self,
+        shape: ShapeHandle | TopoDS_Shape,
+        *,
+        box_gap_mm: float = 1e-6,
+        trim_tol_mm: float = 1e-9,
+    ) -> None:
+        shp = _shape(shape)
+        self._faces: list = []
+        self._surfaces: list = []
+        self._classifiers: list = []
+        self._edges: list = []  # (adaptor, first, last)
+        self._edge_ids: list[int] = []
+        with occ_guard("distance_engine_init"):
+            fmap = TopTools_IndexedMapOfShape()
+            topexp.MapShapes(shp, TopAbs_FACE, fmap)
+            f_lo, f_hi = [], []
+            for i in range(1, fmap.Size() + 1):
+                face = topods.Face(fmap.FindKey(i))
+                self._faces.append(face)
+                self._surfaces.append(BRep_Tool.Surface(face))
+                self._classifiers.append(
+                    BRepTopAdaptor_FClass2d(topods.Face(face.Oriented(TopAbs_FORWARD)), trim_tol_mm)
+                )
+                lo, hi = _entity_box(face, box_gap_mm)
+                f_lo.append(lo)
+                f_hi.append(hi)
+            emap = TopTools_IndexedMapOfShape()
+            topexp.MapShapes(shp, TopAbs_EDGE, emap)
+            e_lo, e_hi = [], []
+            for i in range(1, emap.Size() + 1):
+                edge = topods.Edge(emap.FindKey(i))
+                if BRep_Tool.Degenerated(edge):
+                    continue
+                adaptor = BRepAdaptor_Curve(edge)
+                self._edges.append((adaptor, adaptor.FirstParameter(), adaptor.LastParameter()))
+                self._edge_ids.append(i - 1)
+                lo, hi = _entity_box(edge, box_gap_mm)
+                e_lo.append(lo)
+                e_hi.append(hi)
+            self._f_lo = np.array(f_lo).reshape(-1, 3)
+            self._f_hi = np.array(f_hi).reshape(-1, 3)
+            self._e_lo = np.array(e_lo).reshape(-1, 3)
+            self._e_hi = np.array(e_hi).reshape(-1, 3)
+            self._projector = GeomAPI_ProjectPointOnSurf()
+            self._extrema = Extrema_ExtPC()
+
+    @property
+    def n_faces(self) -> int:
+        return len(self._faces)
+
+    # -- single-entity distances ----------------------------------------------------------
+    def face_interior(self, k: int, p: np.ndarray) -> tuple[float, np.ndarray | None]:
+        """Best (distance, foot) over critical points inside the trim of face ``k``."""
+        surface = self._surfaces[k]
+        if surface is None:
+            return np.inf, None
+        proj = self._projector
+        proj.Init(gp_Pnt(*map(float, p)), surface)
+        best, foot = np.inf, None
+        for i in range(1, proj.NbPoints() + 1):
+            d = proj.Distance(i)
+            if d >= best:
+                continue
+            u, v = proj.Parameters(i)
+            state = self._classifiers[k].Perform(gp_Pnt2d(u, v), True)
+            if state == TopAbs_IN or state == TopAbs_ON:
+                best, foot = d, np.array(surface.Value(u, v).Coord())
+        return best, foot
+
+    def edge_distance(self, j: int, p: np.ndarray) -> tuple[float, np.ndarray | None]:
+        """Best (distance, foot) on non-degenerate edge ``j`` (end points included)."""
+        adaptor, a, b = self._edges[j]
+        point = gp_Pnt(*map(float, p))
+        best, foot = np.inf, None
+        for t in (a, b):
+            q = adaptor.Value(t)
+            d = q.Distance(point)
+            if d < best:
+                best, foot = d, np.array(q.Coord())
+        ext = self._extrema
+        ext.Initialize(adaptor, a, b, 1e-12)
+        ext.Perform(point)
+        if ext.IsDone():
+            for i in range(1, ext.NbExt() + 1):
+                d = float(np.sqrt(ext.SquareDistance(i)))
+                if d < best:
+                    best, foot = d, np.array(ext.Point(i).Value().Coord())
+        return best, foot
+
+    # -- batch query -----------------------------------------------------------------------
+    def distance(
+        self, points: np.ndarray, *, cancel_check: Callable[[], None] | None = None
+    ) -> DistanceResult:
+        """Exact distance of every point. ``cancel_check`` is called every 32 points and may
+        raise ``Cancelled``."""
+        pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        n = len(pts)
+        dist = np.full(n, np.inf)
+        face = np.full(n, -1, dtype=np.int64)
+        edge = np.full(n, -1, dtype=np.int64)
+        foot = np.zeros((n, 3))
+        n_faces = n_edges = 0
+        with occ_guard("distance_query"):
+            for i, p in enumerate(pts):
+                if cancel_check is not None and i % 32 == 0:
+                    cancel_check()
+                lb_f = _box_lower_bound(p, self._f_lo, self._f_hi)
+                for k in np.argsort(lb_f, kind="stable"):
+                    if lb_f[k] >= dist[i]:
+                        break
+                    n_faces += 1
+                    d, q = self.face_interior(int(k), p)
+                    if d < dist[i]:
+                        dist[i], foot[i], face[i], edge[i] = d, q, k, -1
+                lb_e = _box_lower_bound(p, self._e_lo, self._e_hi)
+                for j in np.argsort(lb_e, kind="stable"):
+                    if lb_e[j] >= dist[i]:
+                        break
+                    n_edges += 1
+                    d, q = self.edge_distance(int(j), p)
+                    if d < dist[i]:
+                        dist[i], foot[i], face[i], edge[i] = d, q, -1, self._edge_ids[int(j)]
+        return DistanceResult(dist, face, edge, foot, n_faces, n_edges)

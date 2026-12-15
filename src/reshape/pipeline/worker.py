@@ -21,6 +21,7 @@ inert unless a test passes one explicitly; they fire inside the worker's cancel 
 
 from __future__ import annotations
 
+import ctypes
 import json
 import logging
 import multiprocessing
@@ -35,6 +36,7 @@ from typing import Any
 from ..core.context import CancelToken, ProgressSink, RunContext
 from ..core.issues import DiagnosticsSink, Issue, Severity
 from ..validation.summary import ValidationSummary
+from ._jobobject import KillOnCloseJob
 from .job import Job, JobLayout
 from .mode3 import run_mode3
 from .report import RunReport, environment_record
@@ -43,6 +45,7 @@ from .result import RunResult, Status
 
 HEARTBEAT_EVERY_S = 0.25
 POLL_S = 0.05
+DRAIN_MAX_S = 0.5
 
 # -- events ---------------------------------------------------------------------------------
 
@@ -161,11 +164,22 @@ class _WorkerCancel(CancelToken):
             size = int(fault["mb"] * 2**20)
             self._ballast = bytearray(size)
             self._ballast[::4096] = b"\x01" * len(range(0, size, 4096))
+        if action == "block_gil":  # like a long OpenCascade call: no events, GIL held
+            _block_holding_gil(float(fault.get("seconds", 60.0)))
+            return
         end = time.monotonic() + float(fault.get("seconds", 60.0))
         while time.monotonic() < end:
             time.sleep(0.05)
             if action == "sleep_cancellable":
                 CancelToken.check(self, where)
+
+
+def _block_holding_gil(seconds: float) -> None:
+    """Sleep in a foreign call that keeps the GIL (``PyDLL``), as an OpenCascade call does."""
+    if os.name == "nt":
+        ctypes.PyDLL("kernel32").Sleep(int(seconds * 1000))
+    else:
+        ctypes.PyDLL(None).usleep(int(seconds * 1e6))
 
 
 class _Sink:
@@ -311,6 +325,8 @@ class JobSupervisor:
         self._on_event, self._fault = on_event, fault
         self.stats: dict[str, Any] = {}
         self.events: list[Event] = []
+        self._job_obj: KillOnCloseJob | None = None
+        self._proc_pid = 0
 
     def _blas_threads(self) -> int:
         return self.execution.blas_threads or max(1, (os.cpu_count() or 2) // 2)
@@ -325,8 +341,11 @@ class JobSupervisor:
             name="reshape-worker",
         )  # fmt: skip
         t0 = time.monotonic()
+        self._job_obj = KillOnCloseJob()  # the worker dies with this process, however it dies
         with _blas_environment(self._blas_threads()):
             proc.start()
+        self._job_obj.assign(proc.pid)  # type: ignore[union-attr]
+        self._proc_pid = proc.pid
         send.close()
         st: dict[str, Any] = {
             "stage": "", "entity": "", "finished": None, "finished_t": None, "eof": False,
@@ -349,6 +368,8 @@ class JobSupervisor:
                 if proc.is_alive():
                     self._terminate(proc, st)
                 recv.close()
+                if self._job_obj is not None:
+                    self._job_obj.close()
         elapsed = time.monotonic() - t0
         self.stats.update(
             elapsed_s=elapsed, exit_code=proc.exitcode, peak_working_set_bytes=st["peak"],
@@ -359,14 +380,18 @@ class JobSupervisor:
         return self._result(layout, proc.exitcode, st)
 
     def _drain(self, recv: Any, st: dict[str, Any], log: Any, t0: float) -> None:
+        deadline = time.monotonic() + DRAIN_MAX_S  # a chatty worker must not starve _enforce
         try:
-            while not st["eof"] and recv.poll(POLL_S):
+            while not st["eof"] and time.monotonic() < deadline and recv.poll(POLL_S):
                 event = recv.recv()
                 self.events.append(event)
                 record = {"t": round(time.monotonic() - t0, 3), "type": type(event).__name__}
                 log.write(json.dumps({**record, **asdict(event)}) + "\n")
                 log.flush()
-                if isinstance(event, Heartbeat):
+                if isinstance(event, Started):
+                    if event.pid != self._proc_pid and self._job_obj is not None:
+                        self._job_obj.assign(event.pid)  # interpreter behind a launcher stub
+                elif isinstance(event, Heartbeat):
                     st["stage"], st["entity"] = event.stage, event.entity
                 elif isinstance(event, Progress) and self._progress is not None:
                     try:

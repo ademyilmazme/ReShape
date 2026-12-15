@@ -31,3 +31,14 @@ S1/S6 as first cause 0 (S6 also fails in 459, 417, 9). Wall median 390 s, max 72
 median 994 MiB, max 8114 MiB. Analytic faces kept: e.g. 14/77 (459), 56/89 (417), 54/154 (576).
 Only 576 and 166 reach a held-out measurement; both pass `coarse`, 166 passes `standard`.
 Orphan product processes after backstop timeouts (270, 394) had to be killed by hand.
+
+## P5.1a - budget and orphan robustness
+
+Measured: the product budget worked (270 wrote `RESOURCE.TIME_BUDGET` at 600.04 s, silent since
+441 s). The harness backstop (`timeout + 120`) wrapped the whole case process, which first spends
+160-175 s on case files and `check-nodes` (270: 17:19:28 to 17:22:08; 394: 17:31:28 to 17:34:23),
+so it fired at about 550 s of product time; `subprocess.run` killed only the CLI, the worker
+(grandchild) lived on. Fixes: worker in a Job Object, KILL_ON_JOB_CLOSE (`pipeline/_jobobject.py`,
+ctypes, no-op off Windows); `_drain` bounded to 0.5 s; backstop = budget + measured `prepare_s`
+(in each row) + 60 s, outer case timeout budget + 900 s, both kill the process tree. Tests: a
+silent GIL-holding worker ends at a 3 s budget; a hard-killed supervisor leaves no worker.

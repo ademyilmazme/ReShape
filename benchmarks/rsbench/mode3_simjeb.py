@@ -41,6 +41,7 @@ SJ = ROOT / "data" / "benchmarks" / "subsets" / "simjeb"
 LOAD_COLUMNS = {"ver": 5, "hor": 10, "dia": 15, "tor": 20}
 TIMEOUT_S = 600.0
 MEMORY_BUDGET_MB = 8000.0
+BACKSTOP_MARGIN_S = 60.0  # backstop = product budget + measured preparation + margin
 #: model, load cases: the five val models of the subset (all valid in OpenCascade), one or two
 #: load cases each (the two with the largest displacement for models 121 and 518)
 VAL_CASES = (("121", ("ver", "hor")), ("183", ("ver",)), ("280", ("hor",)),
@@ -119,10 +120,41 @@ def prepare(c: SJCase, work: Path) -> dict[str, Any]:
     }
 
 
+def kill_tree(pid: int) -> None:
+    """Kill a process and all its descendants (``taskkill /T /F`` on Windows)."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+    else:  # pragma: no cover - the benchmarks run on Windows
+        import signal
+
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def run_tree(cmd: list[str], timeout: float, env: dict[str, str]) -> subprocess.CompletedProcess:
+    """``subprocess.run`` whose timeout kills the whole process tree (the plain version kills
+    only the child and leaves grandchildren, i.e. a product worker, running). Raises
+    ``subprocess.TimeoutExpired`` after the kill."""
+    kw: dict[str, Any] = {} if os.name == "nt" else {"start_new_session": True}
+    p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, **kw)  # fmt: skip
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill_tree(p.pid)
+        try:
+            p.communicate(timeout=30.0)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
 def _cli(args: list[str], timeout: float) -> subprocess.CompletedProcess:
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
-    return subprocess.run([sys.executable, "-m", "reshape", *args], env=env, capture_output=True,
-                          text=True, timeout=timeout)  # fmt: skip
+    return run_tree([sys.executable, "-m", "reshape", *args], timeout, env)
 
 
 def independent_distance(work: Path, c: SJCase, max_nodes: int = 3000) -> dict[str, Any] | None:
@@ -165,13 +197,14 @@ def run_case(c: SJCase, root: Path, tier: str = "engineering", timeout_s: float 
                               "passed": "result: passed" in chk.stdout,
                               "output": chk.stdout[-1500:]}  # fmt: skip
         t1 = time.perf_counter()
+        row["prepare_s"] = t1 - t0  # case files and check-nodes, before the product budget
         try:
             p = _cli(["morph", "--reference", str(work / "reference.step"), "--nodes",
                       str(work / "nodes.csv"), "--tier", tier, "--semantics", "forward",
                       "--direction", "unspecified", "--out", str(work / "job"), "--worker",
                       *(["--preserve-parametrisation"] if c.preserve else []),
                       "--timeout-s", str(timeout_s), "--memory-budget-mb", str(MEMORY_BUDGET_MB)],
-                     timeout_s + 120.0)  # fmt: skip
+                     timeout_s + row["prepare_s"] + BACKSTOP_MARGIN_S)  # fmt: skip
             row["cli_exit_code"] = p.returncode
         except subprocess.TimeoutExpired:
             row.update(status="timeout", cli_wall_s=time.perf_counter() - t1)

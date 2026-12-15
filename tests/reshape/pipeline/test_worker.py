@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -238,3 +239,77 @@ def test_issue_and_report_round_trip_through_json():
     issue = Issue("KERNEL.CRASH", Severity.FATAL, "morph", "x", entities=("ref:F1",),
                   measured=1.5, limit=2.0, unit="s")  # fmt: skip
     assert Issue.from_dict(json.loads(json.dumps(issue.to_dict()))) == issue
+
+
+def test_the_wall_time_budget_ends_a_worker_that_is_silent_and_holds_the_gil(
+    part_step, part_nodes, tmp_path
+):
+    """P5.1a: a long kernel call sends no event and holds the GIL; the budget still fires."""
+    fault = {"stage": "validate_nodes", "action": "block_gil", "seconds": 120}
+    t0 = time.monotonic()
+    sup, r = _supervise(_job(part_step, part_nodes.csv_path, tmp_path / "job"), fault=fault,
+                        timeout_s=3.0, grace_s=1.0)  # fmt: skip
+    (issue,) = r.issues
+    assert issue.code == "RESOURCE.TIME_BUDGET" and issue.stage == "validate_nodes"
+    assert 3.0 <= issue.measured < 3.0 + 1.0
+    assert time.monotonic() - t0 < 3.0 + 1.0 + 6.0  # budget + grace + a few seconds
+    assert sup.stats["terminated"] == issue.code and sup.stats["terminate_s"] < 5.0
+
+
+_SUPERVISOR_SCRIPT = """
+import sys
+from pathlib import Path
+from reshape.core.config import Mode3Options
+from reshape.core.tolerance import ToleranceSpec
+from reshape.pipeline import Execution, Job, JobSupervisor
+from reshape.pipeline.worker import Started
+
+if __name__ == "__main__":
+    step, nodes, out, pidfile = sys.argv[1:5]
+    opts = Mode3Options(semantics="forward", direction="cold_to_hot")
+    job = Job(Path(step), Path(nodes), ToleranceSpec.tier("engineering"), opts, Path(out))
+    fault = {"stage": "validate_nodes", "action": "block_gil", "seconds": 300}
+
+    def on_event(e):
+        if isinstance(e, Started):
+            Path(pidfile).write_text(str(e.pid))
+
+    JobSupervisor(job, execution=Execution(mode="worker", timeout_s=300.0), fault=fault,
+                  on_event=on_event).run()
+"""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Job Objects are Windows-only")
+def test_a_worker_dies_with_a_supervisor_that_is_killed_hard(part_step, part_nodes, tmp_path):
+    import subprocess
+    import sys
+
+    script, pidfile = tmp_path / "supervisor.py", tmp_path / "worker.pid"
+    script.write_text(_SUPERVISOR_SCRIPT, encoding="utf-8")
+    args = [sys.executable, str(script), str(part_step), str(part_nodes.csv_path),
+            str(tmp_path / "job"), str(pidfile)]  # fmt: skip
+    import reshape
+
+    src = str(Path(reshape.__file__).parents[1])
+    env = {**os.environ, "PYTHONPATH": src}
+    sup = subprocess.Popen(args, env=env)
+    pid = 0
+    try:
+        deadline = time.monotonic() + 60.0
+        while time.monotonic() < deadline and not pid and sup.poll() is None:
+            if pidfile.is_file() and pidfile.read_text().strip():
+                pid = int(pidfile.read_text())
+            time.sleep(0.1)
+        assert pid and process_memory(pid)["current"] > 0  # the worker is running
+        time.sleep(1.0)
+        sup.kill()  # hard: no cleanup code of the supervisor runs
+        sup.wait(10.0)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and process_memory(pid)["current"] > 0:
+            time.sleep(0.1)
+        assert process_memory(pid)["current"] == 0, "orphaned worker"
+    finally:
+        if sup.poll() is None:
+            sup.kill()
+        if pid and process_memory(pid)["current"] > 0:  # pragma: no cover - cleanup on failure
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)

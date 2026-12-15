@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,21 +32,42 @@ from rsbench.mode3_p5 import (  # noqa: E402
     build_p5_dev_cases,
     subset_description,
 )
-from run_mode3_bench import _jsonl, _worker  # noqa: E402
+from rsbench.mode3_simjeb import run_tree  # noqa: E402
+from run_mode3_bench import _jsonl  # noqa: E402
 from run_mode3_vs5 import git_head, sha_tree  # noqa: E402
 
 OUT = ROOT / "data" / "benchmarks" / "experiments" / "phase5"
 MANIFESTS = ROOT / "benchmarks" / "manifests"
 SIMJEB_TIMEOUT_S = 600.0
-BACKSTOP_S = 120.0
+#: last resort around a whole case process (case files, check-nodes up to 300 s, the product run
+#: whose own backstop is budget + measured preparation + 60 s): it must not fire before them
+OUTER_MARGIN_S = 900.0
 TIERS = ("ultra", "high", "engineering", "standard", "coarse")
 CRITERIA = ("S1", "S2", "S3", "S4", "S5", "S6")
+
+
+def _worker(spec, timeout: float, tier: str, module: str, root: Path) -> dict:
+    """One case in its own process (as ``run_mode3_bench._worker``); on timeout the whole process
+    tree is killed (the product worker is a grandchild)."""
+    cmd = [sys.executable, "-m", module, json.dumps(asdict(spec)), str(root), tier]
+    env = {**os.environ, "PYTHONPATH": f"{ROOT / 'benchmarks'};{ROOT / 'src'}"}
+    t0 = time.perf_counter()
+    try:
+        p = run_tree(cmd, timeout, env)
+    except subprocess.TimeoutExpired:
+        return {**asdict(spec), "case_id": spec.case_id, "status": "timeout",
+                "case_wall_s": time.perf_counter() - t0}  # fmt: skip
+    line = next((x for x in p.stdout.splitlines() if x.startswith("ROW:")), None)
+    if line:
+        return json.loads(line[4:])
+    return {**asdict(spec), "case_id": spec.case_id, "status": "error",
+            "error": (p.stderr or p.stdout)[-400:]}  # fmt: skip
 
 
 def _baseline_tasks(tier: str) -> list[tuple]:
     """(spec, module, timeout_s, tier, root)"""
     cases, _ = build_p5_dev_cases()
-    return [(c, "rsbench.mode3_simjeb", SIMJEB_TIMEOUT_S + BACKSTOP_S, tier,
+    return [(c, "rsbench.mode3_simjeb", SIMJEB_TIMEOUT_S + OUTER_MARGIN_S, tier,
              OUT / f"p5_baseline_{tier}") for c in cases]  # fmt: skip
 
 

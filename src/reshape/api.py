@@ -46,6 +46,7 @@ __all__ = [
     "morph_cad",
     "morph_to_mesh",
     "reconstruct_mesh",
+    "step_properties",
 ]
 
 
@@ -219,6 +220,15 @@ def reconstruct_mesh(
         **({} if progress is None else {"progress": progress}),
     )
     return run_mode1(job, ctx)
+
+
+def step_properties(step_file: str | os.PathLike[str]) -> dict[str, Any]:
+    """Volume (mm^3), area (mm^2) and topology counts of a STEP file (exact integration), for
+    comparing an exported or a CAD-native model with the ReShape result."""
+    from .kernel import area, read_step, volume
+
+    h = read_step(_path(step_file, "step_file")).handle
+    return {"volume_mm3": volume(h), "area_mm2": area(h), **h.index.counts}
 
 
 def check_nodal_file(

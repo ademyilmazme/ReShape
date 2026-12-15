@@ -82,6 +82,9 @@ def faceted_solid(V: np.ndarray, T: np.ndarray, origin: str = "faceted") -> Shap
         bld = BRep_Builder()
         bld.MakeShell(shell)
         for a, b, c in T:
+            p = V[[a, b, c]]
+            if np.linalg.norm(np.cross(p[1] - p[0], p[2] - p[0])) < 1e-12 or len({a, b, c}) < 3:
+                continue  # degenerate triangle: no face
             mw = BRepBuilderAPI_MakeWire()
             for x, y in ((a, b), (b, c), (c, a)):
                 mw.Add(topods.Edge(edge(int(x), int(y))))
@@ -116,10 +119,15 @@ def make_surface(kind: str, g: dict, P: np.ndarray):
         ax = gp_Ax3(_pnt(g["c"]), gp_Dir(*g["a"]))
         return Geom_ToroidalSurface(ax, float(g["R"]), float(g["r"]))
     if kind == "cone":
-        a = np.asarray(g["a"], float)
+        a, beta = np.asarray(g["a"], float), float(g["beta"])
+        # the zero set of r cos b - h sin b is unchanged by b -> b - pi and by (a, b) -> (-a, -b)
+        beta = float(np.arctan(np.tan(beta)))
+        if beta < 0:
+            a, beta = -a, -beta
         h0 = float(np.mean((P - g["apex"]) @ a))
+        if h0 < 0:  # the region lies on the other nappe: not a valid single cone face
+            raise ValueError("cone region behind the apex")
         loc = np.asarray(g["apex"], float) + h0 * a
-        beta = float(g["beta"])
         return Geom_ConicalSurface(gp_Ax3(_pnt(loc), gp_Dir(*a)), beta, abs(h0 * np.tan(beta)))
     raise ValueError(f"no surface for {kind!r}")
 
@@ -222,10 +230,12 @@ def analytic_solid(
                     for v in (chain[0], chain[-1]):
                         corner_regions.setdefault(v, set()).update({r, nb})
         vtx: dict[int, Any] = {}
+        vpos: dict[int, np.ndarray] = {}
         for v, regs in corner_regions.items():
             if -1 in regs:
                 return None, {**info, "failed": "open mesh boundary"}
             p = on_surfaces([surf[r] for r in sorted(regs)], V[v])
+            vpos[v] = p
             vtx[v] = BRepBuilderAPI_MakeVertex(_pnt(p)).Vertex()
         edges: dict[tuple, Any] = {}
 
@@ -237,6 +247,11 @@ def analytic_solid(
                 pts = np.array([on_surfaces([surf[a], surf[b]], V[i]) for i in key])
                 v0, v1 = vtx[key[0]], vtx[key[-1]]
                 closed = key[0] == key[-1]
+                if not closed:  # the ends are the corners (on all surfaces meeting there)
+                    pts[0] = vpos[key[0]]
+                    pts[-1] = vpos[key[-1]]
+                else:
+                    pts[0] = pts[-1] = vpos[key[0]]
                 if fits[a][0] == fits[b][0] == "plane" and not closed:
                     seg = GC_MakeSegment(_pnt(pts[0]), _pnt(pts[-1])).Value()
                     edges[key] = BRepBuilderAPI_MakeEdge(seg, v0, v1).Edge()
@@ -288,8 +303,12 @@ def analytic_solid(
         solid = _solid_from_shell_shape(sew.SewedShape())
         if solid is None:
             return None, {**info, "failed": "no closed shell after sewing"}
+        built = ShapeHandle.from_shape(solid, origin)
+        if len(built.index.faces) != len(faces) or built.index.counts.get("shells") != 1:
+            return None, {**info, "failed": f"sewing kept {len(built.index.faces)} of "
+                                            f"{len(faces)} faces in one shell"}  # fmt: skip
         info.update(n_faces=len(faces), n_edges=len(edges), n_vertices=len(vtx))
-        return ShapeHandle.from_shape(solid, origin), info
+        return built, info
 
 
 __all__ = ["analytic_solid", "faceted_solid", "make_surface", "on_surfaces"]

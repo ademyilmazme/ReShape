@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import scipy.sparse as sp
@@ -168,7 +169,7 @@ def _split_group(ctx, tris, params, rng, deadline):
     group_mask = np.zeros(ctx.m, bool)
     group_mask[tris] = True
     assigned = np.zeros(ctx.m, bool)
-    regions: list[tuple[np.ndarray, str]] = []
+    regions: list[tuple[np.ndarray, str, Any]] = []
     tau = params.tau_mm
     n_min = params.seed_min_tri
     while len(regions) < params.max_regions_per_group and time.perf_counter() < deadline:
@@ -192,12 +193,12 @@ def _split_group(ctx, tris, params, rng, deadline):
             break
         _, reg, fit = best
         assigned[reg] = True
-        regions.append((reg, fit.kind))
+        regions.append((reg, fit.kind, fit))
         n_min = params.seed_min_tri
     left = np.nonzero(group_mask & ~assigned)[0]
     if len(left):
         for comp in _components(ctx, left):
-            regions.append((comp, FREEFORM))
+            regions.append((comp, FREEFORM, None))
     return _merge_regions(ctx, regions, params, deadline)
 
 
@@ -208,11 +209,11 @@ def _merge_regions(ctx, regions, params, deadline):
     while changed and len(regions) > 1 and time.perf_counter() < deadline:
         changed = False
         owner = {}
-        for i, (r, _) in enumerate(regions):
+        for i, (r, *_rest) in enumerate(regions):
             for t in r:
                 owner[int(t)] = i
         pairs = set()
-        for i, (r, _) in enumerate(regions):
+        for i, (r, *_rest) in enumerate(regions):
             nb = ctx.neighbors(r)
             for t in nb:
                 j = owner.get(int(t))
@@ -233,7 +234,7 @@ def _merge_regions(ctx, regions, params, deadline):
                     or F.facet_ok(ki, f.params, ctx.V, ctx.T[tris], tau).all()
                 )
             ):
-                regions[i] = (tris, ki)
+                regions[i] = (tris, ki, f)
                 regions.pop(j)
                 changed = True
                 break
@@ -253,6 +254,7 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
     n_groups, glab = connected_components(g, directed=False)
     labels = np.full(ctx.m, -1, dtype=np.int64)
     types: dict[int, str] = {}
+    fits: dict[int, Any] = {}  # the fit each region was accepted with (None: freeform)
     nxt = 0
     n_split = 0
     timed_out = False
@@ -265,18 +267,21 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
             timed_out = True
             labels[tris] = nxt
             types[nxt] = FREEFORM
+            fits[nxt] = None
             nxt += 1
             continue
         fit, ok = _simplest(ctx, tris, params)
         if ok:
             labels[tris] = nxt
             types[nxt] = fit.kind
+            fits[nxt] = fit
             nxt += 1
             continue
         n_split += 1
-        for reg, kind in _split_group(ctx, tris, params, rng, deadline):
+        for reg, kind, fit in _split_group(ctx, tris, params, rng, deadline):
             labels[reg] = nxt
             types[nxt] = kind
+            fits[nxt] = fit
             nxt += 1
     info = {
         "n_groups": int(n_groups),
@@ -284,5 +289,6 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
         "n_regions": nxt,
         "timed_out": timed_out,
         "seconds": time.perf_counter() - t0,
+        "fits": fits,
     }
     return labels, types, info

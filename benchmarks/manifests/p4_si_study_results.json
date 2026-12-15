@@ -1,0 +1,949 @@
+{
+ "frozen_rule": {
+  "sicheck_sha256": "4f6037d1e99322cab5ebb1680622aef02be236b3833cd135be69c1e5bc08f272",
+  "frozen_before_test_run": true,
+  "params": {
+   "h_rel": 0.02,
+   "refine_levels": 2,
+   "touch": 1e-05,
+   "clear_margin": 0.001,
+   "rho_h": 3.0,
+   "smooth_deg": 50.0,
+   "wedge_min_deg": 0.5,
+   "max_pts_face": 60000
+  }
+ },
+ "tables_A_real_v3": {
+  "all": {
+   "table": {
+    "kernel: BOPAlgo_ArgumentAnalyzer (SI mode)": {
+     "n_valid": 168,
+     "FP": 41,
+     "FP_rate": 0.24404761904761904,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 1.0231923879567943
+    },
+    "kernel: BRepAlgoAPI_Check": {
+     "n_valid": 168,
+     "FP": 41,
+     "FP_rate": 0.24404761904761904,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 1.0184356717250178
+    },
+    "kernel: BOPAlgo_CheckerSI.HasErrors": {
+     "n_valid": 168,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 1.0126036534022482
+    },
+    "remedy 1: periodic + ArgumentAnalyzer": {
+     "n_valid": 168,
+     "FP": 30,
+     "FP_rate": 0.17857142857142858,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.9133735832408393
+    },
+    "remedy 1: periodic + CheckerSI": {
+     "n_valid": 168,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 0.8982142403079392
+    },
+    "remedy 3: seam split + ArgumentAnalyzer": {
+     "n_valid": 168,
+     "FP": 14,
+     "FP_rate": 0.08333333333333333,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.8079216973843901
+    },
+    "remedy 3: seam split + CheckerSI": {
+     "n_valid": 168,
+     "FP": 9,
+     "FP_rate": 0.05357142857142857,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 0.804195689005748
+    },
+    "independent check": {
+     "n_valid": 168,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 2,
+     "FN_rate": 0.08695652173913043,
+     "n_missing": 0,
+     "mean_s": 4.291807202610104,
+     "valid_clear": 162,
+     "valid_inconclusive": 6,
+     "intersecting_inconclusive": 2,
+     "intersecting_clear": 0
+    }
+   },
+   "n_cases": 196,
+   "non_ok_rows": {},
+   "label_counts": {
+    "valid": 168,
+    "intersecting": 23,
+    "unlabelled": 5
+   }
+  },
+  "family": {
+   "table": {
+    "kernel: BOPAlgo_ArgumentAnalyzer (SI mode)": {
+     "n_valid": 34,
+     "FP": 1,
+     "FP_rate": 0.029411764705882353,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.9444820176371757
+    },
+    "kernel: BRepAlgoAPI_Check": {
+     "n_valid": 34,
+     "FP": 1,
+     "FP_rate": 0.029411764705882353,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.9396906117600499
+    },
+    "kernel: BOPAlgo_CheckerSI.HasErrors": {
+     "n_valid": 34,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.9465733558754437
+    },
+    "remedy 1: periodic + ArgumentAnalyzer": {
+     "n_valid": 34,
+     "FP": 1,
+     "FP_rate": 0.029411764705882353,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.9444820176371757
+    },
+    "remedy 1: periodic + CheckerSI": {
+     "n_valid": 34,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.9465733558754437
+    },
+    "remedy 3: seam split + ArgumentAnalyzer": {
+     "n_valid": 34,
+     "FP": 2,
+     "FP_rate": 0.058823529411764705,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.78922450293869
+    },
+    "remedy 3: seam split + CheckerSI": {
+     "n_valid": 34,
+     "FP": 2,
+     "FP_rate": 0.058823529411764705,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.7835323264760732
+    },
+    "independent check": {
+     "n_valid": 34,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 4.595427014697206,
+     "valid_clear": 34,
+     "valid_inconclusive": 0,
+     "intersecting_inconclusive": 0,
+     "intersecting_clear": 0
+    }
+   },
+   "n_cases": 34,
+   "non_ok_rows": {},
+   "label_counts": {
+    "valid": 34
+   }
+  },
+  "real": {
+   "table": {
+    "kernel: BOPAlgo_ArgumentAnalyzer (SI mode)": {
+     "n_valid": 58,
+     "FP": 37,
+     "FP_rate": 0.6379310344827587,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 1.6365087224142465
+    },
+    "kernel: BRepAlgoAPI_Check": {
+     "n_valid": 58,
+     "FP": 37,
+     "FP_rate": 0.6379310344827587,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 1.6452691965547777
+    },
+    "kernel: BOPAlgo_CheckerSI.HasErrors": {
+     "n_valid": 58,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 1.6343062224191742
+    },
+    "remedy 1: periodic + ArgumentAnalyzer": {
+     "n_valid": 58,
+     "FP": 26,
+     "FP_rate": 0.4482758620689655,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 1.2748640379186014
+    },
+    "remedy 1: periodic + CheckerSI": {
+     "n_valid": 58,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 1.2576100517120534
+    },
+    "remedy 3: seam split + ArgumentAnalyzer": {
+     "n_valid": 58,
+     "FP": 12,
+     "FP_rate": 0.20689655172413793,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 1.4787513189828665
+    },
+    "remedy 3: seam split + CheckerSI": {
+     "n_valid": 58,
+     "FP": 7,
+     "FP_rate": 0.1206896551724138,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 1.474117281033802
+    },
+    "independent check": {
+     "n_valid": 58,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 6.144269079305151,
+     "valid_clear": 54,
+     "valid_inconclusive": 4,
+     "intersecting_inconclusive": 0,
+     "intersecting_clear": 0
+    }
+   },
+   "n_cases": 63,
+   "non_ok_rows": {},
+   "label_counts": {
+    "valid": 58,
+    "unlabelled": 5
+   }
+  },
+  "constructed_defects": {
+   "table": {
+    "kernel: BOPAlgo_ArgumentAnalyzer (SI mode)": {
+     "n_valid": 28,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.576437152938132
+    },
+    "kernel: BRepAlgoAPI_Check": {
+     "n_valid": 28,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.5740359647007769
+    },
+    "kernel: BOPAlgo_CheckerSI.HasErrors": {
+     "n_valid": 28,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 0.5656827823532855
+    },
+    "remedy 1: periodic + ArgumentAnalyzer": {
+     "n_valid": 28,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.576437152938132
+    },
+    "remedy 1: periodic + CheckerSI": {
+     "n_valid": 28,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 0.5656827823532855
+    },
+    "remedy 3: seam split + ArgumentAnalyzer": {
+     "n_valid": 28,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.3095487058733353
+    },
+    "remedy 3: seam split + CheckerSI": {
+     "n_valid": 28,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 0.309645956852382
+    },
+    "independent check": {
+     "n_valid": 28,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 2,
+     "FN_rate": 0.08695652173913043,
+     "n_missing": 0,
+     "mean_s": 4.963721011765301,
+     "valid_clear": 26,
+     "valid_inconclusive": 2,
+     "intersecting_inconclusive": 2,
+     "intersecting_clear": 0
+    }
+   },
+   "n_cases": 51,
+   "non_ok_rows": {},
+   "label_counts": {
+    "valid": 28,
+    "intersecting": 23
+   }
+  },
+  "analytic": {
+   "table": {
+    "kernel: BOPAlgo_ArgumentAnalyzer (SI mode)": {
+     "n_valid": 48,
+     "FP": 3,
+     "FP_rate": 0.0625,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.8125324333377648
+    },
+    "kernel: BRepAlgoAPI_Check": {
+     "n_valid": 48,
+     "FP": 3,
+     "FP_rate": 0.0625,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.7889642687441665
+    },
+    "kernel: BOPAlgo_CheckerSI.HasErrors": {
+     "n_valid": 48,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.7830046020778051
+    },
+    "remedy 1: periodic + ArgumentAnalyzer": {
+     "n_valid": 48,
+     "FP": 3,
+     "FP_rate": 0.0625,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.8125324333377648
+    },
+    "remedy 1: periodic + CheckerSI": {
+     "n_valid": 48,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.7830046020778051
+    },
+    "remedy 3: seam split + ArgumentAnalyzer": {
+     "n_valid": 48,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.5401010541657646
+    },
+    "remedy 3: seam split + CheckerSI": {
+     "n_valid": 48,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.534802737509987
+    },
+    "independent check": {
+     "n_valid": 48,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 1.1244433124811621,
+     "valid_clear": 48,
+     "valid_inconclusive": 0,
+     "intersecting_inconclusive": 0,
+     "intersecting_clear": 0
+    }
+   },
+   "n_cases": 48,
+   "non_ok_rows": {},
+   "label_counts": {
+    "valid": 48
+   }
+  }
+ },
+ "flagged_valid_subset_A_real_v3": {
+  "n": 41,
+  "periodic_still_flagged": 30,
+  "split_still_flagged": 9,
+  "split_any_flag_on_unflagged": 5,
+  "independent": {
+   "clear": 41
+  },
+  "split_faces_added_median": 9
+ },
+ "tables_B_v3": {
+  "all": {
+   "table": {
+    "kernel: BOPAlgo_ArgumentAnalyzer (SI mode)": {
+     "n_valid": 74,
+     "FP": 1,
+     "FP_rate": 0.013513513513513514,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.4282253587608869
+    },
+    "kernel: BRepAlgoAPI_Check": {
+     "n_valid": 74,
+     "FP": 1,
+     "FP_rate": 0.013513513513513514,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.43354218866623284
+    },
+    "kernel: BOPAlgo_CheckerSI.HasErrors": {
+     "n_valid": 74,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 0.42897360618394254
+    },
+    "remedy 1: periodic + ArgumentAnalyzer": {
+     "n_valid": 74,
+     "FP": 1,
+     "FP_rate": 0.013513513513513514,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.4282253587608869
+    },
+    "remedy 1: periodic + CheckerSI": {
+     "n_valid": 74,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 0.42897360618394254
+    },
+    "remedy 3: seam split + ArgumentAnalyzer": {
+     "n_valid": 74,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.4071671525784528
+    },
+    "remedy 3: seam split + CheckerSI": {
+     "n_valid": 74,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 0.40229257835272086
+    },
+    "independent check": {
+     "n_valid": 74,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 2,
+     "FN_rate": 0.08695652173913043,
+     "n_missing": 0,
+     "mean_s": 3.232823095880881,
+     "valid_clear": 71,
+     "valid_inconclusive": 3,
+     "intersecting_inconclusive": 2,
+     "intersecting_clear": 0
+    }
+   },
+   "n_cases": 97,
+   "non_ok_rows": {},
+   "label_counts": {
+    "intersecting": 23,
+    "valid": 74
+   }
+  },
+  "constructed_defects": {
+   "table": {
+    "kernel: BOPAlgo_ArgumentAnalyzer (SI mode)": {
+     "n_valid": 26,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.26696353673469275
+    },
+    "kernel: BRepAlgoAPI_Check": {
+     "n_valid": 26,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.2663080183746369
+    },
+    "kernel: BOPAlgo_CheckerSI.HasErrors": {
+     "n_valid": 26,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 0.264303642852536
+    },
+    "remedy 1: periodic + ArgumentAnalyzer": {
+     "n_valid": 26,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.26696353673469275
+    },
+    "remedy 1: periodic + CheckerSI": {
+     "n_valid": 26,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 0.264303642852536
+    },
+    "remedy 3: seam split + ArgumentAnalyzer": {
+     "n_valid": 26,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 0,
+     "FN_rate": 0.0,
+     "n_missing": 0,
+     "mean_s": 0.3519517551057459
+    },
+    "remedy 3: seam split + CheckerSI": {
+     "n_valid": 26,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 23,
+     "FN_rate": 1.0,
+     "n_missing": 0,
+     "mean_s": 0.34934157143080874
+    },
+    "independent check": {
+     "n_valid": 26,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 23,
+     "FN": 2,
+     "FN_rate": 0.08695652173913043,
+     "n_missing": 0,
+     "mean_s": 5.188121414294334,
+     "valid_clear": 23,
+     "valid_inconclusive": 3,
+     "intersecting_inconclusive": 2,
+     "intersecting_clear": 0
+    }
+   },
+   "n_cases": 49,
+   "non_ok_rows": {},
+   "label_counts": {
+    "intersecting": 23,
+    "valid": 26
+   }
+  },
+  "analytic": {
+   "table": {
+    "kernel: BOPAlgo_ArgumentAnalyzer (SI mode)": {
+     "n_valid": 48,
+     "FP": 1,
+     "FP_rate": 0.020833333333333332,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.5928468020792934
+    },
+    "kernel: BRepAlgoAPI_Check": {
+     "n_valid": 48,
+     "FP": 1,
+     "FP_rate": 0.020833333333333332,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.604260404172237
+    },
+    "kernel: BOPAlgo_CheckerSI.HasErrors": {
+     "n_valid": 48,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.59707419375142
+    },
+    "remedy 1: periodic + ArgumentAnalyzer": {
+     "n_valid": 48,
+     "FP": 1,
+     "FP_rate": 0.020833333333333332,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.5928468020792934
+    },
+    "remedy 1: periodic + CheckerSI": {
+     "n_valid": 48,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.59707419375142
+    },
+    "remedy 3: seam split + ArgumentAnalyzer": {
+     "n_valid": 48,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.46353287083184114
+    },
+    "remedy 3: seam split + CheckerSI": {
+     "n_valid": 48,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 0.4563467312521728
+    },
+    "independent check": {
+     "n_valid": 48,
+     "FP": 0,
+     "FP_rate": 0.0,
+     "n_intersecting": 0,
+     "FN": 0,
+     "FN_rate": null,
+     "n_missing": 0,
+     "mean_s": 1.2367893958338148,
+     "valid_clear": 48,
+     "valid_inconclusive": 0,
+     "intersecting_inconclusive": 0,
+     "intersecting_clear": 0
+    }
+   },
+   "n_cases": 48,
+   "non_ok_rows": {},
+   "label_counts": {
+    "valid": 48
+   }
+  }
+ },
+ "flagged_valid_subset_B_v3": {
+  "n": 1,
+  "periodic_still_flagged": 1,
+  "split_still_flagged": 0,
+  "split_any_flag_on_unflagged": 0,
+  "independent": {
+   "clear": 1
+  },
+  "split_faces_added_median": 1
+ },
+ "test_run_once": {
+  "note": "frozen rule applied once to the 8 held-out test cases with self-interference reports (the 9th failure is an edge tolerance case without SI report)",
+  "independent_check": [
+   {
+    "id": "shaft_000_s807460389_combined_0.1_none_convert",
+    "verdict": "clear",
+    "margin_mm": 0.06590204503977948,
+    "level": 1,
+    "seconds": 6.161422900040634,
+    "max_normal_step_deg": 6.653420058277444,
+    "ref_normal_dev_deg": 2.237023437142146,
+    "min_nonadjacent_margin": 0.9996458992060318
+   },
+   {
+    "id": "shaft_000_s807460389_combined_0.1_J_convert",
+    "verdict": "clear",
+    "margin_mm": 0.06590204726570004,
+    "level": 1,
+    "seconds": 6.047123100026511,
+    "max_normal_step_deg": 6.6528687361309,
+    "ref_normal_dev_deg": 2.236640159408441,
+    "min_nonadjacent_margin": 0.9996553750708268
+   },
+   {
+    "id": "shaft_002_s662697161_combined_0.1_none_convert",
+    "verdict": "clear",
+    "margin_mm": 0.11079690798459807,
+    "level": 0,
+    "seconds": 0.9794538000132889,
+    "max_normal_step_deg": 10.218127717600765,
+    "ref_normal_dev_deg": 2.2395727303210715,
+    "min_nonadjacent_margin": 0.3169388206364291
+   },
+   {
+    "id": "disk_006_s701737418_combined_0.1_J_refit",
+    "verdict": "clear",
+    "margin_mm": 0.491816886859441,
+    "level": 0,
+    "seconds": 3.040012300014496,
+    "max_normal_step_deg": 3.1540067337492936,
+    "ref_normal_dev_deg": 2.2861940445817264,
+    "min_nonadjacent_margin": 1.8288835387248117
+   },
+   {
+    "id": "disk_006_s701737418_combined_0.1_J_convert",
+    "verdict": "clear",
+    "margin_mm": 0.15269903014034214,
+    "level": 0,
+    "seconds": 2.21942889993079,
+    "max_normal_step_deg": 16.433202373468312,
+    "ref_normal_dev_deg": 2.2862172840985546,
+    "min_nonadjacent_margin": 1.6216524225079234
+   },
+   {
+    "id": "shaft_002_s2146364160_combined_0.1_none_convert",
+    "verdict": "clear",
+    "margin_mm": 0.04845017635571003,
+    "level": 1,
+    "seconds": 3.6664132999721915,
+    "max_normal_step_deg": 13.57035862869041,
+    "ref_normal_dev_deg": 2.237791192882785,
+    "min_nonadjacent_margin": 0.04845017635571003
+   },
+   {
+    "id": "shaft_002_s2146364160_combined_0.1_J_convert",
+    "verdict": "clear",
+    "margin_mm": 0.048403557964905586,
+    "level": 1,
+    "seconds": 3.675362000009045,
+    "max_normal_step_deg": 13.570210949592996,
+    "ref_normal_dev_deg": 2.2350638554433004,
+    "min_nonadjacent_margin": 0.048403557964905586
+   },
+   {
+    "id": "disk_006_s701737418_combined_0.1_none_convert",
+    "verdict": "clear",
+    "margin_mm": 0.15269830435427156,
+    "level": 0,
+    "seconds": 2.175131700001657,
+    "max_normal_step_deg": 16.432225350621696,
+    "ref_normal_dev_deg": 2.285877806675828,
+    "min_nonadjacent_margin": 1.6383223864179146
+   }
+  ],
+  "kernel_and_remedies": [
+   {
+    "id": "shaft_000_s807460389_combined_0.1_none_convert",
+    "analyzer": true,
+    "api_check": true,
+    "checker_si": false,
+    "periodic_analyzer": false,
+    "split_analyzer": false,
+    "faces_added_by_split": 8
+   },
+   {
+    "id": "shaft_000_s807460389_combined_0.1_J_convert",
+    "analyzer": true,
+    "api_check": true,
+    "checker_si": false,
+    "periodic_analyzer": true,
+    "split_analyzer": false,
+    "faces_added_by_split": 8
+   },
+   {
+    "id": "shaft_002_s662697161_combined_0.1_none_convert",
+    "analyzer": true,
+    "api_check": true,
+    "checker_si": false,
+    "periodic_analyzer": true,
+    "split_analyzer": false,
+    "faces_added_by_split": 7
+   },
+   {
+    "id": "disk_006_s701737418_combined_0.1_J_refit",
+    "analyzer": true,
+    "api_check": true,
+    "checker_si": false,
+    "periodic_analyzer": true,
+    "split_analyzer": false,
+    "faces_added_by_split": 22
+   },
+   {
+    "id": "disk_006_s701737418_combined_0.1_J_convert",
+    "analyzer": true,
+    "api_check": true,
+    "checker_si": false,
+    "periodic_analyzer": true,
+    "split_analyzer": false,
+    "faces_added_by_split": 20
+   },
+   {
+    "id": "shaft_002_s2146364160_combined_0.1_none_convert",
+    "analyzer": true,
+    "api_check": true,
+    "checker_si": false,
+    "periodic_analyzer": true,
+    "split_analyzer": false,
+    "faces_added_by_split": 9
+   },
+   {
+    "id": "shaft_002_s2146364160_combined_0.1_J_convert",
+    "analyzer": true,
+    "api_check": true,
+    "checker_si": false,
+    "periodic_analyzer": true,
+    "split_analyzer": false,
+    "faces_added_by_split": 9
+   },
+   {
+    "id": "disk_006_s701737418_combined_0.1_none_convert",
+    "analyzer": true,
+    "api_check": true,
+    "checker_si": false,
+    "periodic_analyzer": true,
+    "split_analyzer": false,
+    "faces_added_by_split": 20
+   }
+  ]
+ }
+}

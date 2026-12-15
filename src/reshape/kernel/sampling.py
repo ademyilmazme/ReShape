@@ -13,6 +13,7 @@ import math
 
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
+from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
 from OCC.Core.gp import gp_Pnt, gp_Vec
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
 from OCC.Core.TopAbs import TopAbs_REVERSED
@@ -29,7 +30,14 @@ def area_samples(
     ``spacing_mm`` apart on every face (vertices of the subdivided tessellation, projected)."""
     if not spacing_mm > 0:
         raise ValueError("spacing_mm must be positive")
-    fm = tessellate(handle, deflection_mm or 0.25 * spacing_mm, 0.2)
+    # fine tessellation: a triangle point is within ``defl`` of its face, so a correct projection
+    # moves it at most that far; a coarser one lets points near a trim land on the surface's
+    # extension outside the face
+    defl = deflection_mm or min(0.25 * spacing_mm, 0.01)
+    fm = tessellate(handle, defl, 0.2)
+    # a triangle point lies within the deflection of its face; a projection farther away found
+    # another part of the (untrimmed, possibly periodic) surface and is dropped
+    reach = 2.0 * defl + 1e-6
     V, T, F = fm.vertices, fm.triangles, fm.face_index
     idx = handle.index
     pts, nrm, lab = [], [], []
@@ -62,9 +70,17 @@ def area_samples(
             P = np.unique(np.round(np.vstack(cand), 9), axis=0)
             prec = 1e-7
             for p in P:
-                uv = sas.ValueOfUV(gp_Pnt(*p), prec)
+                gp = gp_Pnt(*p)
+                uv = sas.ValueOfUV(gp, prec)
+                u, v = uv.X(), uv.Y()
                 q, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
-                sas.Surface().D1(uv.X(), uv.Y(), q, du, dv)
+                sas.Surface().D1(u, v, q, du, dv)
+                if q.Distance(gp) > reach:  # local search went astray: global extrema
+                    pr = GeomAPI_ProjectPointOnSurf(gp, sas.Surface())
+                    if pr.NbPoints() == 0 or pr.LowerDistance() > reach:
+                        continue
+                    u, v = pr.LowerDistanceParameters()
+                    sas.Surface().D1(u, v, q, du, dv)
                 c = du.Crossed(dv)
                 mag = c.Magnitude()
                 if mag < 1e-300:

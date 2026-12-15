@@ -19,6 +19,7 @@ from ..mesh import TriangleIndex
 
 SLIP_RATIO = 1e-3  # eigenvalue / largest eigenvalue below which a rigid motion is slippable
 ILL_CONDITIONED = 1e-4  # registration Hessian: smallest / largest eigenvalue
+ANCHOR = 1e-3  # weight of the closest-point field in the regularised estimate
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,9 +99,15 @@ def regularised_field(
             rows += [r, r]
             cols += [3 * ii + c, 3 * jj + c]
             vals += [w, -w]
+        # a weak pull towards the closest-point field keeps the system regular where a
+        # cluster of samples constrains only one direction (all normals parallel)
+        r = n + 3 * m + np.arange(3 * n)
+        rows.append(r)
+        cols.append(np.arange(3 * n))
+        vals.append(np.full(3 * n, ANCHOR))
         A = coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
-                       shape=(n + 3 * m, 3 * n)).tocsr()  # fmt: skip
-        b = np.concatenate([b_data, np.zeros(3 * m)])
+                       shape=(n + 3 * m + 3 * n, 3 * n)).tocsr()  # fmt: skip
+        b = np.concatenate([b_data, np.zeros(3 * m), ANCHOR * cor.U[ok].ravel()])
         U = spsolve((A.T @ A).tocsc(), A.T @ b).reshape(n, 3)
         resid = np.abs(np.einsum("ij,ij->i", nn, P + U - res.point))
     out = cor.U.copy()

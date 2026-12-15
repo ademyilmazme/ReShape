@@ -1,0 +1,411 @@
+{
+ "created_utc": "2026-12-15T15:48:16Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "increment": "P5.1 relative S4 (decision D2): constructed cases",
+ "source": "tests/reshape/validation/test_selfint_relative.py (CONSTRUCTED; synthetic dev shapes: plate 40x30x1, slot block, box with hole, box 40x30x20; interior poles of refined converted patches moved, kernel.update_geometry)",
+ "truth": "interference = constructed to cross (verified by the absolute frozen rule: intersecting in 8/9, inconclusive in 1); none = large motion without contact",
+ "table_new_s4": {
+  "interference": {
+   "clear": 0,
+   "inconclusive": 1,
+   "intersecting": 8
+  },
+  "none": {
+   "clear": 3,
+   "inconclusive": 0,
+   "intersecting": 0
+  }
+ },
+ "false_clear_on_interference": 0,
+ "false_intersecting_on_controls": 0,
+ "rows_file": "data/benchmarks/experiments/phase5/p5_1_constructed.jsonl",
+ "cases": [
+  {
+   "case": "plate_top_through_bottom",
+   "truth": "interference",
+   "new": "fail",
+   "new_verdict": "intersecting",
+   "basis": {
+    "exact": 2,
+    "estimated": 13,
+    "fallback": 6,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 2.7,
+   "old": "intersecting",
+   "old_s": 1.8,
+   "delta_max": 3.000000000000008,
+   "L_max": 1.6970562748477163,
+   "fb": {
+    "verdict": "intersecting",
+    "n_faces_checked": 1,
+    "n_pairs_checked": 5,
+    "level": 0
+   },
+   "wit": "exact distance",
+   "reasons": [],
+   "adj": {
+    "wedge factor": 4
+   },
+   "faces": {
+    "Lipschitz estimate 2.55 >= 0.5": 1
+   }
+  },
+  {
+   "case": "plate_both_cross",
+   "truth": "interference",
+   "new": "fail",
+   "new_verdict": "intersecting",
+   "basis": {
+    "exact": 2,
+    "estimated": 8,
+    "fallback": 11,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 3.1,
+   "old": "intersecting",
+   "old_s": 1.9,
+   "delta_max": 0.900000000000008,
+   "L_max": 0.5091168824543149,
+   "fb": {
+    "verdict": "intersecting",
+    "n_faces_checked": 2,
+    "n_pairs_checked": 9,
+    "level": 0
+   },
+   "wit": "exact distance",
+   "reasons": [],
+   "adj": {
+    "wedge factor": 8
+   },
+   "faces": {
+    "Lipschitz estimate 0.764 >= 0.5": 2
+   }
+  },
+  {
+   "case": "slot_wall_through_wall",
+   "truth": "interference",
+   "new": "fail",
+   "new_verdict": "intersecting",
+   "basis": {
+    "exact": 19,
+    "estimated": 29,
+    "fallback": 7,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 3.1,
+   "old": "intersecting",
+   "old_s": 1.6,
+   "delta_max": 4.000000000000011,
+   "L_max": 9.697464427701266,
+   "fb": {
+    "verdict": "intersecting",
+    "n_faces_checked": 1,
+    "n_pairs_checked": 6,
+    "level": 0
+   },
+   "wit": "exact distance",
+   "reasons": [
+    "normals change by 66 deg between samples"
+   ],
+   "adj": {
+    "far samples": 4
+   },
+   "faces": {
+    "Lipschitz estimate 14.5 >= 0.5": 1
+   }
+  },
+  {
+   "case": "slot_walls_cross",
+   "truth": "interference",
+   "new": "fail",
+   "new_verdict": "intersecting",
+   "basis": {
+    "exact": 20,
+    "estimated": 24,
+    "fallback": 11,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 3.2,
+   "old": "intersecting",
+   "old_s": 1.9,
+   "delta_max": 1.6000000000000087,
+   "L_max": 3.8789857710805054,
+   "fb": {
+    "verdict": "intersecting",
+    "n_faces_checked": 2,
+    "n_pairs_checked": 9,
+    "level": 0
+   },
+   "wit": "exact distance",
+   "reasons": [],
+   "adj": {
+    "far samples": 8
+   },
+   "faces": {
+    "Lipschitz estimate 5.82 >= 0.5": 2
+   }
+  },
+  {
+   "case": "hole_wall_through_side",
+   "truth": "interference",
+   "new": "fail",
+   "new_verdict": "intersecting",
+   "basis": {
+    "exact": 5,
+    "estimated": 18,
+    "fallback": 5,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 8.8,
+   "old": "intersecting",
+   "old_s": 4.6,
+   "delta_max": 13.000000000000012,
+   "L_max": 11.030865786510144,
+   "fb": {
+    "verdict": "intersecting",
+    "n_faces_checked": 1,
+    "n_pairs_checked": 4,
+    "level": 0
+   },
+   "wit": "exact distance",
+   "reasons": [
+    "normals change by 73 deg between samples"
+   ],
+   "adj": {
+    "far samples": 2
+   },
+   "faces": {
+    "Lipschitz estimate 16.5 >= 0.5": 1
+   }
+  },
+  {
+   "case": "box_bottom_through_top",
+   "truth": "interference",
+   "new": "fail",
+   "new_verdict": "intersecting",
+   "basis": {
+    "exact": 2,
+    "estimated": 13,
+    "fallback": 6,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 5.1,
+   "old": "intersecting",
+   "old_s": 3.8,
+   "delta_max": 28.00000000000001,
+   "L_max": 15.839191898578687,
+   "fb": {
+    "verdict": "intersecting",
+    "n_faces_checked": 1,
+    "n_pairs_checked": 5,
+    "level": 0
+   },
+   "wit": "exact distance",
+   "reasons": [
+    "far sample pairs closer than twice the cover radius"
+   ],
+   "adj": {
+    "far samples": 4
+   },
+   "faces": {
+    "Lipschitz estimate 23.8 >= 0.5": 1
+   }
+  },
+  {
+   "case": "plate_side_through_side",
+   "truth": "interference",
+   "new": "fail",
+   "new_verdict": "intersecting",
+   "basis": {
+    "exact": 2,
+    "estimated": 13,
+    "fallback": 6,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 3.8,
+   "old": "intersecting",
+   "old_s": 2.9,
+   "delta_max": 46.000000000000014,
+   "L_max": 780.6458864299505,
+   "fb": {
+    "verdict": "intersecting",
+    "n_faces_checked": 1,
+    "n_pairs_checked": 5,
+    "level": 0
+   },
+   "wit": "exact distance",
+   "reasons": [
+    "too many sample pairs",
+    null
+   ],
+   "adj": {
+    "far samples": 4
+   },
+   "faces": {
+    "Lipschitz estimate 1.17e+03 >= 0.5": 1
+   }
+  },
+  {
+   "case": "top_face_loop",
+   "truth": "interference",
+   "new": "fail",
+   "new_verdict": "intersecting",
+   "basis": {
+    "exact": 3,
+    "estimated": 13,
+    "fallback": 5,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 3.8,
+   "old": "intersecting",
+   "old_s": 2.7,
+   "delta_max": 28.00000000000001,
+   "L_max": 9.421998421779817,
+   "fb": {
+    "verdict": "intersecting",
+    "n_faces_checked": 1,
+    "n_pairs_checked": 4,
+    "level": 0
+   },
+   "wit": "two far-apart parameter points coincide",
+   "reasons": [],
+   "adj": {
+    "far samples": 4
+   },
+   "faces": {
+    "Lipschitz estimate 14.2 >= 0.5": 1
+   }
+  },
+  {
+   "case": "top_fold_over_edge",
+   "truth": "interference",
+   "new": "inconclusive",
+   "new_verdict": "inconclusive",
+   "basis": {
+    "exact": 3,
+    "estimated": 13,
+    "fallback": 5,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 15.8,
+   "old": "inconclusive",
+   "old_s": 16.8,
+   "delta_max": 12.041594578792306,
+   "L_max": 5.108815909777921,
+   "fb": {
+    "verdict": "inconclusive",
+    "n_faces_checked": 1,
+    "n_pairs_checked": 4,
+    "level": 2
+   },
+   "wit": null,
+   "reasons": [
+    "too many sample pairs"
+   ],
+   "adj": {
+    "far samples": 4
+   },
+   "faces": {
+    "Lipschitz estimate 7.66 >= 0.5": 1
+   }
+  },
+  {
+   "case": "plate_top_half_thickness",
+   "truth": "none",
+   "new": "pass",
+   "new_verdict": "clear",
+   "basis": {
+    "exact": 3,
+    "estimated": 18,
+    "fallback": 0,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 0.7,
+   "old": "clear",
+   "old_s": 1.2,
+   "delta_max": 0.500000000000008,
+   "L_max": 0.2828427124746194,
+   "fb": {
+    "verdict": "clear",
+    "n_faces_checked": 0,
+    "n_pairs_checked": 0,
+    "level": null
+   },
+   "wit": null,
+   "reasons": [],
+   "adj": {},
+   "faces": {}
+  },
+  {
+   "case": "box_top_bump_out",
+   "truth": "none",
+   "new": "pass",
+   "new_verdict": "clear",
+   "basis": {
+    "exact": 3,
+    "estimated": 13,
+    "fallback": 5,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 2.5,
+   "old": "clear",
+   "old_s": 1.5,
+   "delta_max": 3.00000000000001,
+   "L_max": 1.6970562748477163,
+   "fb": {
+    "verdict": "clear",
+    "n_faces_checked": 1,
+    "n_pairs_checked": 4,
+    "level": 0
+   },
+   "wit": null,
+   "reasons": [],
+   "adj": {
+    "far samples": 4
+   },
+   "faces": {
+    "Lipschitz estimate 2.55 >= 0.5": 1
+   }
+  },
+  {
+   "case": "hole_wall_small_bulge",
+   "truth": "none",
+   "new": "pass",
+   "new_verdict": "clear",
+   "basis": {
+    "exact": 7,
+    "estimated": 18,
+    "fallback": 3,
+    "excluded_reference_contacts": 0
+   },
+   "new_s": 6.8,
+   "old": "clear",
+   "old_s": 3.6,
+   "delta_max": 2.000000000000008,
+   "L_max": 1.6970562748477145,
+   "fb": {
+    "verdict": "clear",
+    "n_faces_checked": 1,
+    "n_pairs_checked": 2,
+    "level": 0
+   },
+   "wit": null,
+   "reasons": [],
+   "adj": {
+    "wedge factor": 2
+   },
+   "faces": {
+    "Lipschitz estimate 2.55 >= 0.5": 1
+   }
+  }
+ ]
+}

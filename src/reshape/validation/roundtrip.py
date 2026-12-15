@@ -18,6 +18,14 @@ total edge length (VS2: the STEP reader re-derives edge geometry within the enti
 tolerances; a morphed aerofoil changed its volume by 6e-6 relative, a mean shift of 1e-5 mm).
 The vertex comparison is exact at the vertices; it is not a distance between the surfaces
 between vertices (no sampling is claimed).
+
+P5.1: with a relative S4 context the re-imported shape is judged relative to the same base,
+reusing the reference-side work; per face, the measured in-memory vs re-imported surface
+deviation (pole difference of identical B-spline structures, exact; else a (u, v) grid,
+sampled) plus the largest re-imported edge tolerance of the face (trimming boundary) is added
+to ``delta``. A similarity result becomes the base of its own round trip. If the entity order
+is not reproduced (vertex positions in order, incidences, wires), the absolute check runs
+instead (``s4_mode`` says which).
 """
 
 from __future__ import annotations
@@ -35,12 +43,17 @@ from ..kernel import (
     StepWriteInfo,
     area_precision,
     edge_length,
+    entity_tolerances,
     read_step,
     tolerance_report,
+    topology_signature,
     vertex_positions,
     volume_precision,
     write_step,
 )
+from ..kernel.facegeom import surface_deviation
+from .motion import ESTIMATED
+from .selfint_rel import RelativeS4, rebased
 from .strict import StrictReport, evaluate_strict
 
 LIMIT_MM = 1e-6
@@ -64,6 +77,7 @@ class RoundtripReport:
     reimported: ShapeHandle | None = None
     inconclusive: tuple[str, ...] = ()
     mass_limits: tuple[float, float] = (MASS_REL_LIMIT, MASS_REL_LIMIT)
+    s4_mode: str = "absolute"  # "relative" (P5.1) or why the absolute check ran
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -84,6 +98,7 @@ class RoundtripReport:
             "mass_rel_limit_volume_area": list(self.mass_limits),
             "reasons": list(self.reasons),
             "inconclusive_criteria": list(self.inconclusive),
+            "s4_mode": self.s4_mode,
         }
 
 
@@ -99,18 +114,52 @@ def _vertex_deviation(a: np.ndarray, b: np.ndarray) -> tuple[float, str]:
     return float(max(d1, d2)), "nearest_neighbour"
 
 
+def _relative_after_roundtrip(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4,
+                              how: str) -> tuple[RelativeS4 | None, str]:  # fmt: skip
+    """Context for ``back`` and ``"relative"``, or ``None`` and why the entity order is not
+    shown to be reproduced (vertex positions in order, same incidences, wires, flags)."""
+    if how != "mapshapes_order" or back.index.counts != result.index.counts:
+        return (
+            None,
+            f"absolute: vertex match {how}, counts {back.index.counts == result.index.counts}",
+        )
+    a, b = topology_signature(result), topology_signature(back)
+    diff = [n for n in ("edge_faces", "edge_flags", "edge_vertices", "face_wires")
+            if getattr(a, n) != getattr(b, n)]  # fmt: skip
+    if diff:
+        return None, f"absolute: re-imported entity order differs in {diff}"
+    tol = entity_tolerances(back)
+    dev = surface_deviation(result, back)
+    idx = back.index
+    edge_tol = np.zeros(len(idx.faces))
+    for e, fs in enumerate(idx.edge_faces):
+        for f in fs:
+            edge_tol[f] = max(edge_tol[f], tol[idx.edges[e]])
+    extra = np.array([d for d, _ in dev]) + edge_tol
+    basis = tuple(ESTIMATED for _ in dev)  # the edge-tolerance term is not exact
+    note = ("STEP round trip: surface deviation (pole difference or grid) + largest re-imported "
+            "edge tolerance of the face")  # fmt: skip
+    if rel.kind == "similarity":
+        return rebased(result, extra, basis, note), "relative"
+    return rel.with_extra(extra, basis, note), "relative"
+
+
 def check_step_roundtrip(
-    result: ShapeHandle, path: str | Path, *, cancel_check=None
-) -> RoundtripReport:
+    result: ShapeHandle, path: str | Path, *, cancel_check=None,
+    s4_relative: RelativeS4 | None = None,
+) -> RoundtripReport:  # fmt: skip
     """Write ``result`` to ``path`` as STEP, re-import it and run the comparison."""
     info = write_step(result, path)
     back = read_step(path, stage="roundtrip").handle
+    dev, how = _vertex_deviation(vertex_positions(result), vertex_positions(back))
+    rel, s4_mode = None, "absolute"
+    if s4_relative is not None:
+        rel, s4_mode = _relative_after_roundtrip(result, back, s4_relative, how)
     strict = evaluate_strict(
         back, result, criteria=("S1", "S2", "S3", "S4", "S5"), ordered_topology=False,
-        cancel_check=cancel_check,
+        cancel_check=cancel_check, s4_relative=rel,
     )  # fmt: skip
     equal = back.index.counts == result.index.counts
-    dev, how = _vertex_deviation(vertex_positions(result), vertex_positions(back))
     v0, v1 = volume_precision(result).value, volume_precision(back).value
     a0, a1 = area_precision(result).value, area_precision(back).value
     dv, da = abs(v1 - v0) / abs(v0), abs(a1 - a0) / abs(a0)
@@ -138,5 +187,5 @@ def check_step_roundtrip(
         )  # fmt: skip
     return RoundtripReport(
         passed, info, strict, equal, result.index.counts, back.index.counts, dev, how, dv, da,
-        tuple(reasons), issues, back, strict.inconclusive(), (lim_v, lim_a),
+        tuple(reasons), issues, back, strict.inconclusive(), (lim_v, lim_a), s4_mode,
     )  # fmt: skip

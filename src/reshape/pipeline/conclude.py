@@ -10,7 +10,8 @@ Used by the affine exact path (VS1) and the non-affine morph (VS2). Statuses:
 - ``SUCCESS``: S1-S6 pass, the round trip passes and the accuracy verdict is ``PASS``;
 - ``NOT_RESOLVABLE``: otherwise (accuracy ``INCONCLUSIVE`` or ``NOT_RESOLVABLE``).
 
-Nothing is repaired or relaxed to reach a status.
+Nothing is repaired or relaxed to reach a status. P5.1: ``s4_relative`` (built by the path)
+makes S4 relative to the reference, in memory and after the round trip (decision D2).
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from ..core.tolerance import ToleranceContext, Verdict
 from ..kernel import ShapeHandle, write_brep
 from ..validation import check_step_roundtrip, evaluate_strict
 from ..validation.deviation import DeviationReport
+from ..validation.selfint_rel import RelativeS4
 from ..validation.summary import ValidationSummary
 from .job import JobLayout
 from .resources import StageRecorder
@@ -84,6 +86,7 @@ def conclude(
     out: PathOutcome,
     measure: Callable[[ShapeHandle], DeviationReport],
     extra: Callable[[ShapeHandle], dict[str, Any]] | None = None,
+    s4_relative: RelativeS4 | None = None,
 ) -> PathOutcome:
     """Validate ``result``, export it, measure it against the nodes and set ``out.status``."""
     cancel = ctx.cancel
@@ -91,7 +94,11 @@ def conclude(
     ctx.report("strict_validation", 0.7, "strict solid predicate S1-S6")
     with recorder.stage("strict_validation"):
         strict = evaluate_strict(
-            result, reference, tc, cancel_check=lambda: cancel.check("strict_validation")
+            result,
+            reference,
+            tc,
+            cancel_check=lambda: cancel.check("strict_validation"),
+            s4_relative=s4_relative,
         )
     ctx.diagnostics.extend(strict.issues)
     out.sections["strict_validation"] = strict.to_dict()
@@ -116,7 +123,8 @@ def conclude(
             brep_path = Path(scratch.name) / "result.brep"
         try:
             rt = check_step_roundtrip(result, step_path,
-                                      cancel_check=lambda: cancel.check("export"))  # fmt: skip
+                                      cancel_check=lambda: cancel.check("export"),
+                                      s4_relative=s4_relative)  # fmt: skip
             write_brep(result, brep_path)
         except ReShapeError:
             if scratch is not None:

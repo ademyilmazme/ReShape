@@ -386,6 +386,11 @@ _register(
     "Neither a verified witness nor a positive margin was found; S4 is not passed.",
 )
 _register(
+    "VALIDATION.REFERENCE_SELF_CONTACT",
+    "S4: non-adjacent faces of the reference already touch or nearly touch",
+    "Inherited from the input CAD (P5.1, D2): reported and excluded from the morph verdict.",
+)
+_register(
     "VALIDATION.KERNEL_SI_FALSE_POSITIVE",
     "the kernel analyzer flags self-interference but the independent check is clear",
     "Informational: known kernel false positive on closed B-spline faces (S4 study).",

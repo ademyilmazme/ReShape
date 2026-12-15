@@ -249,9 +249,13 @@ def normal_jump(handle: ShapeHandle, edges: list[int], n: int = 25) -> dict[int,
                     m = c.Magnitude()
                     nn[i] = sign * np.array(c.Coord()) / m if m > 1e-300 else np.nan
                 normals.append(nn)
-            cos = np.clip(np.einsum("ij,ij->i", normals[0], normals[1]), -1.0, 1.0)
-            ok = np.isfinite(cos)
-            out[e] = float(np.degrees(np.arccos(cos[ok])).max()) if ok.any() else float("nan")
+            # atan2(|n0 x n1|, n0 . n1): well conditioned near 0 deg, where arccos turns the
+            # last-digit noise of the normals into 1e-6 deg differences between identical runs
+            sin = np.linalg.norm(np.cross(normals[0], normals[1]), axis=1)
+            cos = np.einsum("ij,ij->i", normals[0], normals[1])
+            ok = np.isfinite(sin) & np.isfinite(cos)
+            ang = np.degrees(np.arctan2(sin[ok], cos[ok]))
+            out[e] = float(ang.max()) if ok.any() else float("nan")
     return out
 
 

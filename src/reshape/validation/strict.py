@@ -8,6 +8,9 @@ S4 (VS2) is the independent three-valued check of ``validation.selfint``: ``clea
 ``intersecting`` fails with the witness, ``inconclusive`` leaves S4 ``inconclusive`` (never
 upgraded). The kernel analysis (``BOPAlgo_ArgumentAnalyzer``) is reported alongside; a kernel
 flag with an independent ``clear`` is logged as ``VALIDATION.KERNEL_SI_FALSE_POSITIVE`` (info).
+P5.1 (D2): given a ``RelativeS4`` context, S4 judges what the morph *adds* relative to the
+reference (``validation.selfint_rel``); reference contacts are warned
+(``VALIDATION.REFERENCE_SELF_CONTACT``) and excluded; the kernel analysis is not run there.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from ..kernel import (
     topology_signature,
 )
 from .selfint import CLEAR, INTERSECTING, SIParams, independent_check
+from .selfint_rel import RelativeS4, relative_check
 
 ALL_CRITERIA = ("S1", "S2", "S3", "S4", "S5", "S6")
 _STAGE = "strict_validation"
@@ -144,7 +148,63 @@ def _s3(h: ShapeHandle, expected_solids: int) -> CriterionResult:
                 f"{s.far_point_outside}")  # fmt: skip
 
 
-def _s4(h: ShapeHandle, si_params: SIParams | None, cancel_check) -> CriterionResult:
+def _s4_relative(h: ShapeHandle, rel: RelativeS4, si_params, cancel_check):
+    """S4 relative to the reference (P5.1, D2); ``None`` if a premise fails."""
+    r = relative_check(h, rel, si_params, cancel_check=cancel_check)
+    if r is None:
+        return None
+    details = {
+        "semantics": "relative",
+        "verdict": r["verdict"],
+        "relative": r,
+        "kernel": {"state": "not run", "detail": "dropped in the relative check (cost)"},
+    }
+    name = "no self-interference introduced by the morph (relative to the reference)"
+    issues: list[Issue] = []
+    contacts = r.get("reference", {}).get("contacts", [])
+    if contacts:
+        n = r["reference"]["n_contacts"]
+        issues.append(Issue(
+            "VALIDATION.REFERENCE_SELF_CONTACT", Severity.WARNING, _STAGE,
+            f"S4: {n} face pair(s) of the reference already touch (non-adjacent: kernel distance "
+            f"below {SIParams().clear_margin:g} mm; adjacent or one face: verified frozen-rule "
+            f"witness), e.g. {contacts[0]['pair']} at {contacts[0]['d_ref_mm']:.3g} mm; "
+            "excluded from the morph verdict",
+            tuple(x for c in contacts[:10] for x in c["pair"]),
+            measured=float(contacts[0]["d_ref_mm"]), unit="mm"))  # fmt: skip
+    if r["verdict"] == CLEAR:
+        return CriterionResult("S4", name, True, "pass", details, tuple(issues))
+    if r["verdict"] == INTERSECTING:
+        w = r["witnesses"][0] if r["witnesses"] else {}
+        issues.append(
+            Issue(
+                "VALIDATION.SELF_INTERFERENCE_FLAGGED",
+                Severity.ERROR,
+                _STAGE,
+                f"S4: verified self-intersection witness ({w.get('how')}) at "
+                f"{w.get('witness')} (pair/face {w.get('pair') or w.get('face')})",
+            )
+        )
+        return CriterionResult("S4", name, False, "fail", details, tuple(issues))
+    why = "; ".join(str(x.get("how") or x.get("notes")) for x in r.get("reasons", [])[:3])
+    issues.append(
+        Issue(
+            "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE",
+            Severity.WARNING,
+            _STAGE,
+            f"S4: the relative check is inconclusive ({why})",
+        )
+    )
+    return CriterionResult("S4", name, False, "inconclusive", details, tuple(issues))
+
+
+def _s4(
+    h: ShapeHandle, si_params: SIParams | None, cancel_check, relative: RelativeS4 | None = None
+) -> CriterionResult:
+    if relative is not None:
+        out = _s4_relative(h, relative, si_params, cancel_check)
+        if out is not None:
+            return out
     k = check_self_interference(h)
     ind = independent_check(h, si_params, cancel_check=cancel_check)
     details = {"independent": ind, "verdict": ind["verdict"],
@@ -264,6 +324,7 @@ def evaluate_strict(
     ordered_topology: bool = True,
     si_params: SIParams | None = None,
     cancel_check: Callable[[], None] | None = None,
+    s4_relative: RelativeS4 | None = None,
 ) -> StrictReport:
     """Evaluate the requested criteria of S1-S6 (each reported separately).
 
@@ -271,7 +332,9 @@ def evaluate_strict(
     S6 needs ``tolerance``. ``ordered_topology=False`` compares order-independent invariants
     (counts, face types and wire counts, edge incidences, vertex valences) instead of ids by
     ``MapShapes`` index; it is for shapes re-read from an exchange format, which may renumber
-    entities. The default compares ids and adjacency by index.
+    entities. The default compares ids and adjacency by index. ``s4_relative`` switches S4 to
+    the check relative to the reference (P5.1, ``validation.selfint_rel``); if one of its
+    premises fails, the absolute independent check runs.
     """
     exp = len(reference.index.solids) if expected_solids is None else expected_solids
     out = []
@@ -283,7 +346,7 @@ def evaluate_strict(
         elif cid == "S3":
             out.append(_s3(handle, exp))
         elif cid == "S4":
-            out.append(_s4(handle, si_params, cancel_check))
+            out.append(_s4(handle, si_params, cancel_check, s4_relative))
         elif cid == "S5":
             out.append(_s5(handle, reference, ordered_topology))
         elif cid == "S6":

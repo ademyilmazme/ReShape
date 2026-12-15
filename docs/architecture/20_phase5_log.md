@@ -42,3 +42,49 @@ so it fired at about 550 s of product time; `subprocess.run` killed only the CLI
 ctypes, no-op off Windows); `_drain` bounded to 0.5 s; backstop = budget + measured `prepare_s`
 (in each row) + 60 s, outer case timeout budget + 900 s, both kill the process tree. Tests: a
 silent GIL-holding worker ends at a 3 s budget; a hard-killed supervisor leaves no worker.
+
+## P5.1 - S4 relative to the reference (decision D2)
+
+S4 := the morph adds no self-interference to a BRepCheck-valid reference (`validation/selfint_rel.py`,
+`motion.py`, `kernel/facegeom.py`); base = the `NurbsConvert` copy (result faces are its images, same
+order). A failed premise (reference invalid, face count, re-imported order) runs the absolute check.
+- **Exact**: `delta_f = max|dP|` of morphed B-spline faces (same knots and weights, weights > 0,
+  pcurves kept by `update.py` up to whole periods; refinement deviation measured, <= 1.2e-13 mm;
+  test |S'(u,v) - S(u,v)| <= delta_f on result surfaces); result-face boxes (closed form / pole hull)
+  apart by `clear_margin` 1e-3 mm; base boxes minus `delta_f + delta_g`; similarity det > 0 (affine).
+- **Kernel distance, not certified**: `d_ref - delta_f - delta_g >= 1e-3 mm` with `d_ref` =
+  `BRepExtrema` on the base (the frozen rule's "exact distance"), counted `distance_motion_exact`.
+  20 s of queries by box gap, then only pairs whose base samples may touch (275: 43 s, 9: 56 s).
+- **Estimated**: kept analytic faces (closed-form frame bound, exact, + sampled boundary motion);
+  Lipschitz L sampled at the base face samples, x1.5; base samples carried by the exact
+  displacement, cover (1 + L) h + slack; adjacent pairs: far samples by delta or carried samples,
+  near-edge band by the wedge `sin(alpha/2)/sqrt(2) > L` (band normal spread subtracted), the
+  possible contact `(eps + 1e-3)/(c - L)` must fit the near band (eps = 2 x base + result edge
+  tolerance); faces: 2L < 1 and carried far pairs; round trip: + surface deviation + edge tolerance.
+- **Reference contacts** (excluded, `VALIDATION.REFERENCE_SELF_CONTACT`): non-adjacent `d_ref <
+  1e-3 mm`; deviation from D2: also adjacent pairs/faces with a verified frozen-rule witness on the
+  base (459: inherited 9/14 contact is adjacent, 5.6e-15 mm, found at level 1 only).
+- **Fallback**: frozen rule on the undecided components of the result, levels 0-2, caps 150 s (60 s
+  after the round trip), 3e6 points; sample pairs counted before they are built (8e6 per face).
+
+Synthetic (`p5_1_synth.json`): 18/18 Phase 4 cases with absolute S4 clear stay clear, in memory and
+after the round trip (S4 <= 16 s). Constructed (`p5_1_constructed.json`): 9 crossing morphs ->
+8 intersecting, 1 inconclusive (absolute rule also inconclusive), 0 clear; 3 controls clear.
+SimJEB dev, `standard` (`p5_1.json`; 345, 473, 9 rerun after two fixes in `p5_1_rtfix.json`:
+round-trip order guard by topology signature instead of face boxes, pair-count memory guard):
+| model | S4 (s) | strict MiB | decided by | | model | S4 (s) | strict MiB | decided by |
+|---|---|---|---|---|---|---|---|---|
+| 459 | inconcl. (45), 1 ref. contact | 367 | S4 (+S6) | | 345 | inconcl. (87), RT inconcl. | 760 | S4 (acc. pass) |
+| 417 | inconcl. (60) | 445 | S4 (+S6) | | 560 | inconcl. (126) | 1010 | S4 (+S6) |
+| 576 | clear (22), RT clear | 498 | accuracy | | 270 | not reached (strict at 445 s) | - | timeout |
+| 192 | - | - | crash | | 473 | intersecting (68), face 22 | 549 | floor (+S1,S3,S6) |
+| 166 | inconcl. (51), RT inconcl. | 542 | S4 (acc. pass) | | 394 | not reached | - | timeout |
+| 275 | inconcl. (144) | 1046 | S1 (+S4,S6) | | 9 | inconcl. (169) | 647 | floor (+S1,S6) |
+Undecided components are faces with sampled L > 0.5 (up to 130) and adjacent pairs with a wedge
+factor below L; S4 is now <= 170 s and <= 1.1 GB on every part reached, but not yet 30 s.
+Coordinator check: the agent's fast suite skipped the slow determinism tests. Two failed and were
+fixed: the affine one read `details["independent"]` (now `relative`), and `normal_jump` used
+`arccos`, which turns last-digit noise into 1e-6 deg between identical runs (now `atan2`). Still
+open, and already present before P5.1 (1 failure in 3-4 runs on both trees): the identifiability
+condition of the free cylinder refit varies between identical runs (28.7 vs 12.4). The harness
+gained `--tag` and `--only`, so increments re-run cases without editing it.

@@ -39,6 +39,8 @@ from ..morph.plan import (
 )
 from ..morph.transfer import run_transfer
 from ..validation import measure_deviation, morph_consistency
+from ..validation.motion import morph_motion
+from ..validation.selfint_rel import RelativeS4
 from .conclude import PathOutcome, conclude
 from .job import JobLayout
 from .resources import StageRecorder
@@ -280,7 +282,13 @@ def run_morph_path(
         cons = morph_consistency(res, sorted(model.g1_edges), tc)
         return {"consistency": cons.to_dict()}
 
-    return conclude(result, reference, tc, ctx, recorder, layout, out, measure, extra)
+    s4_rel = RelativeS4(
+        "morph", model.handle, reference,
+        motion_fn=lambda: morph_motion(model.handle, model.patches, tr.nominal, tr.morphed,
+                                       analytic, result, periods=model.periods),
+    )  # fmt: skip
+    return conclude(result, reference, tc, ctx, recorder, layout, out, measure, extra,
+                    s4_relative=s4_rel)  # fmt: skip
 
 
 __all__ = ["run_morph_path"]

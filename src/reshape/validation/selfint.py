@@ -117,9 +117,16 @@ def _cover_radius(geo: SIGeometry, k: int, uv, tri, pts) -> float:
     return float(r.max() + 2.0 * sag.max())
 
 
-def _samples(geo: SIGeometry, p: SIParams, h_global: float) -> list[_FS]:
-    out = []
-    for k, (uv, tri) in enumerate(geo.tessellate(h_global / 8.0, 0.35)):
+def _samples(
+    geo: SIGeometry, p: SIParams, h_global: float, faces=None, max_points: int | None = None
+) -> dict[int, _FS]:
+    """Samples of every face (or of ``faces``); ``max_points`` caps the total (memory cap of
+    the restricted check, P5.1): beyond it ``SampleCapError`` is raised."""
+    out: dict[int, _FS] = {}
+    tess = geo.tessellate(h_global / 8.0, 0.35)
+    total = 0
+    for k in range(len(tess)) if faces is None else sorted(faces):
+        uv, tri = tess[k]
         if len(tri) == 0:
             raise KernelError.create("KERNEL.TESSELLATION_FAILED", f"face {k + 1}: no triangles")
         pts = geo.evaluate(k, uv)[0]
@@ -134,8 +141,15 @@ def _samples(geo: SIGeometry, p: SIParams, h_global: float) -> list[_FS]:
         fs.analytic = geo.analytic_embedded(k)
         fs.poles = geo.poles(k)
         fs.period = geo.period(k)
-        out.append(fs)
+        out[k] = fs
+        total += len(fs.pts)
+        if max_points is not None and total > max_points:
+            raise SampleCapError(f"more than {max_points} sample points")
     return out
+
+
+class SampleCapError(Exception):
+    """The restricted check reached its sample (memory) cap."""
 
 
 def _pair_nonadjacent(geo: SIGeometry, a: _FS, b: _FS, p: SIParams) -> dict:
@@ -220,7 +234,7 @@ def _pair_adjacent(geo: SIGeometry, a: _FS, b: _FS, edge_pts, p: SIParams) -> di
             "wedge_deg": wedge, "notes": notes}  # fmt: skip
 
 
-def _face_self(geo: SIGeometry, fs: _FS, p: SIParams) -> dict:
+def _face_self(geo: SIGeometry, fs: _FS, p: SIParams, max_pairs: int = 60_000_000) -> dict:
     out: dict[str, Any] = {"face": fs.k + 1, "analytic": fs.analytic}
     if fs.analytic:
         out.update(status=CLEAR, margin=None, how="analytic surface embedded by type")
@@ -244,8 +258,12 @@ def _face_self(geo: SIGeometry, fs: _FS, p: SIParams) -> dict:
     radius = 2.2 * fs.h_cov + p.clear_margin
     far_list: list[tuple[float, int, int]] = []
     pu, pv = fs.period
+    # P5.1 memory guard: count the pairs before materialising them (same verdict as before)
+    if (fs.tree.count_neighbors(fs.tree, radius) - len(fs.pts)) // 2 > max_pairs:
+        out.update(status=INCONCLUSIVE, margin=None, how="too many sample pairs")
+        return out
     pairs = fs.tree.query_pairs(radius, output_type="ndarray")  # i < j, as the prototype
-    if len(pairs) > 60_000_000:
+    if len(pairs) > max_pairs:
         out.update(status=INCONCLUSIVE, margin=None, how="too many sample pairs")
         return out
     for lo in range(0, len(pairs), 2_000_000):
@@ -302,27 +320,44 @@ def _face_self(geo: SIGeometry, fs: _FS, p: SIParams) -> dict:
     return out
 
 
-def _run_level(geo: SIGeometry, p: SIParams, h_global: float, cancel) -> dict[str, Any]:
-    samples = _samples(geo, p, h_global)
+def _run_level(
+    geo: SIGeometry,
+    p: SIParams,
+    h_global: float,
+    cancel,
+    faces=None,
+    pairs=None,
+    max_points: int | None = None,
+    max_pairs: int = 60_000_000,
+) -> dict[str, Any]:
+    """One sampling level; ``faces`` / ``pairs`` restrict the components checked (P5.1
+    restricted check: faces checked for self-contact, 0-based face pairs ``i < j``)."""
+    need = None
+    if faces is not None or pairs is not None:
+        need = set(faces or ()) | {k for ij in (pairs or ()) for k in ij}
+    samples = _samples(geo, p, h_global, need, max_points)
     pair_edges, pair_vertices = geo.adjacency()
     comps: list[dict] = []
-    for fs in samples:
+    for k in sorted(samples) if faces is None else sorted(faces):
         cancel()
-        comps.append(_face_self(geo, fs, p))
-    n = len(samples)
-    for i in range(n):
-        cancel()
-        for j in range(i + 1, n):
-            if (i, j) in pair_edges or (i, j) in pair_vertices:
-                spacing = 0.25 * min(samples[i].h_cov, samples[j].h_cov)
-                pts = [geo.edge_points(e, spacing) for e in pair_edges.get((i, j), [])]
-                if not pts:
-                    pts = [np.asarray(v).reshape(1, 3) for v in pair_vertices[(i, j)]]
-                r = _pair_adjacent(geo, samples[i], samples[j], np.vstack(pts), p)
-            else:
-                r = _pair_nonadjacent(geo, samples[i], samples[j], p)
-            r["pair"] = (i + 1, j + 1)
-            comps.append(r)
+        comps.append(_face_self(geo, samples[k], p, max_pairs))
+    n = geo.n_faces
+    todo = ((i, j) for i in range(n) for j in range(i + 1, n)) if pairs is None else sorted(pairs)
+    last = -1
+    for i, j in todo:
+        if i != last:
+            cancel()
+            last = i
+        if (i, j) in pair_edges or (i, j) in pair_vertices:
+            spacing = 0.25 * min(samples[i].h_cov, samples[j].h_cov)
+            pts = [geo.edge_points(e, spacing) for e in pair_edges.get((i, j), [])]
+            if not pts:
+                pts = [np.asarray(v).reshape(1, 3) for v in pair_vertices[(i, j)]]
+            r = _pair_adjacent(geo, samples[i], samples[j], np.vstack(pts), p)
+        else:
+            r = _pair_nonadjacent(geo, samples[i], samples[j], p)
+        r["pair"] = (i + 1, j + 1)
+        comps.append(r)
     wit = [r for r in comps if r["status"] == INTERSECTING]
     inc = [r for r in comps if r["status"] == INCONCLUSIVE]
     margins = [float(r["margin"]) for r in comps
@@ -335,9 +370,20 @@ def _run_level(geo: SIGeometry, p: SIParams, h_global: float, cancel) -> dict[st
         "witnesses": [{k: r.get(k) for k in keys if k in r} for r in wit[:5]],
         "reasons": [{k: r.get(k) for k in keys if k in r} for r in inc[:8]],
         "n_faces": n,
-        "n_points": int(sum(len(s.pts) for s in samples)),
+        "n_points": int(sum(len(s.pts) for s in samples.values())),
         "h_global_mm": h_global,
         "max_normal_step_deg": max((r.get("max_normal_step_deg", 0.0) for r in comps), default=0.0),
+        "components": [
+            (
+                ("face", r["face"] - 1)
+                if "face" in r
+                else ("pair", r["pair"][0] - 1, r["pair"][1] - 1),
+                r["status"],
+                r.get("margin"),
+                r.get("how"),
+            )
+            for r in comps
+        ],  # fmt: skip
     }
 
 
@@ -375,4 +421,107 @@ def independent_check(
     return res
 
 
-__all__ = ["CLEAR", "INCONCLUSIVE", "INTERSECTING", "SIParams", "independent_check"]
+class _TimeCap(Exception):
+    pass
+
+
+def component_check(
+    handle: ShapeHandle,
+    faces,
+    pairs,
+    params: SIParams | None = None,
+    *,
+    cancel_check: Callable[[], None] | None = None,
+    time_cap_s: float = 60.0,
+    max_points: int = 3_000_000,
+) -> dict[tuple, tuple]:
+    """Frozen rule per component (``("face", k)`` / ``("pair", i, j)``, 0-based): each level
+    re-checks only the components still inconclusive. ``{key: (status, margin, how)}``;
+    components not reached within the caps stay ``inconclusive`` (P5.1: reference contacts)."""
+    p = params or SIParams()
+    outer = cancel_check or (lambda: None)
+    t0 = time.perf_counter()
+
+    def cancel() -> None:
+        outer()
+        if time.perf_counter() - t0 > time_cap_s:
+            raise _TimeCap
+
+    out: dict[tuple, tuple] = {("face", k): (INCONCLUSIVE, None, "not run") for k in faces}
+    out.update({("pair", i, j): (INCONCLUSIVE, None, "not run") for i, j in pairs})
+    todo_f, todo_p = sorted(set(faces)), sorted(set(pairs))
+    try:
+        geo = SIGeometry(handle)
+        for level in range(p.refine_levels + 1):
+            if not todo_f and not todo_p:
+                break
+            h = p.h_rel * geo.diag / (2**level)
+            res = _run_level(geo, p, h, cancel, todo_f, todo_p, max_points, 8_000_000)
+            for key, status, margin, how in res["components"]:
+                out[key] = (status, margin, how)
+            todo_f = [k for k in todo_f if out[("face", k)][0] == INCONCLUSIVE]
+            todo_p = [ij for ij in todo_p if out[("pair", *ij)][0] == INCONCLUSIVE]
+    except KernelError, _TimeCap, SampleCapError:
+        pass
+    return out
+
+
+def restricted_check(
+    handle: ShapeHandle,
+    faces,
+    pairs,
+    params: SIParams | None = None,
+    *,
+    cancel_check: Callable[[], None] | None = None,
+    time_cap_s: float = 120.0,
+    max_points: int = 3_000_000,
+    max_pairs: int = 8_000_000,
+) -> dict[str, Any]:
+    """The frozen rule restricted to ``faces`` (self-contact) and ``pairs`` (0-based, ``i < j``)
+    of ``handle`` (P5.1 fallback of the relative S4 check). Same levels and verdict logic as
+    ``independent_check``; reaching the time cap, the sample cap (``max_points``, about 0.2 kB
+    each) or the per-face pair cap makes it ``inconclusive``, never ``clear``."""
+    p = params or SIParams()
+    outer = cancel_check or (lambda: None)
+    t0 = time.perf_counter()
+
+    def cancel() -> None:
+        outer()
+        if time.perf_counter() - t0 > time_cap_s:
+            raise _TimeCap
+
+    faces, pairs = sorted(set(faces)), sorted(set(pairs))
+    res: dict[str, Any] = {"verdict": CLEAR, "margin_mm": None, "witnesses": [], "reasons": []}
+    if not faces and not pairs:
+        return {**res, "level": None, "seconds": 0.0, "n_faces_checked": 0, "n_pairs_checked": 0}
+    try:
+        geo = SIGeometry(handle)
+    except KernelError as exc:
+        return {"verdict": INCONCLUSIVE, "margin_mm": None, "witnesses": [], "level": 0,
+                "reasons": [{"how": f"kernel failure: {exc.issue.message}"}],
+                "seconds": time.perf_counter() - t0}  # fmt: skip
+    for level in range(p.refine_levels + 1):
+        h = p.h_rel * geo.diag / (2**level)
+        try:
+            res = _run_level(geo, p, h, cancel, faces, pairs, max_points, max_pairs)
+        except KernelError as exc:
+            res = {"verdict": INCONCLUSIVE, "margin_mm": None, "witnesses": [],
+                   "reasons": [{"how": f"kernel failure: {exc.issue.message}"}]}  # fmt: skip
+        except _TimeCap:
+            res = {"verdict": INCONCLUSIVE, "margin_mm": None, "witnesses": [],
+                   "reasons": [{"how": f"time cap {time_cap_s:.0f} s reached"}]}  # fmt: skip
+        except SampleCapError as exc:
+            res = {"verdict": INCONCLUSIVE, "margin_mm": None, "witnesses": [],
+                   "reasons": [{"how": f"sample cap reached ({exc})"}]}  # fmt: skip
+        res["level"] = level
+        if res["verdict"] != INCONCLUSIVE or "cap" in str(res["reasons"][:1]):
+            break
+    res["seconds"] = time.perf_counter() - t0
+    res["n_faces_checked"], res["n_pairs_checked"] = len(faces), len(pairs)
+    res["caps"] = {"time_s": time_cap_s, "max_points": max_points, "max_pairs_per_face": max_pairs}
+    res["rule"] = f"si_study frozen rule v3 (sha256 {SICHECK_SHA256[:12]}...), restricted"
+    return res
+
+
+__all__ = ["CLEAR", "INCONCLUSIVE", "INTERSECTING", "SIParams", "component_check",
+           "independent_check", "restricted_check"]  # fmt: skip

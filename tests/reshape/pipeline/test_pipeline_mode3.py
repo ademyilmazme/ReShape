@@ -289,8 +289,11 @@ def _assert_deterministic(a, b, *, morph):
         _close(ma["analytic_slip"], mb["analytic_slip"], abs_tol=RESIDUAL_ABS)
     s4 = [next(c for c in d["sections"]["strict_validation"]["criteria"] if c["id"] == "S4")
           for d in (da, db)]  # fmt: skip
-    m0, m1 = (x["details"]["independent"]["margin_mm"] for x in s4)
-    assert m0 == pytest.approx(m1, rel=1e-9)
+    assert s4[0]["status"] == s4[1]["status"]
+    # absolute check (``independent``) or relative to the reference (P5.1, ``relative``)
+    m0, m1 = ((x["details"].get("independent") or x["details"].get("relative"))["margin_mm"]
+              for x in s4)  # fmt: skip
+    assert (m0 is None and m1 is None) or m0 == pytest.approx(m1, rel=1e-9)
     s6 = [next(c for c in d["sections"]["strict_validation"]["criteria"] if c["id"] == "S6")
           for d in (da, db)]  # fmt: skip
     _close(s6[0]["details"], s6[1]["details"])

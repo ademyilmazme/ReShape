@@ -21,6 +21,7 @@ from ..kernel import ShapeHandle, shape_to_bytes, similarity_transform
 from ..morph.affine import AffineAssessment, assess_affine
 from ..morph.nodal_io import NodalField
 from ..validation import measure_deviation
+from ..validation.selfint_rel import RelativeS4
 from .conclude import PathOutcome, conclude
 from .job import JobLayout
 from .resources import StageRecorder
@@ -131,6 +132,7 @@ def run_affine_path(
         result, reference, tc, ctx, recorder, layout, out,
         measure=lambda res: _affine_deviation(res, reference, field_, tr, assessment, fit.scale,
                                               tc, ctx),
+        s4_relative=RelativeS4("similarity", reference, reference, similarity=tr.matrix),
     )  # fmt: skip
 
 

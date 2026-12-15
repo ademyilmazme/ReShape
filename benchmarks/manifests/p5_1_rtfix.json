@@ -1,0 +1,739 @@
+{
+ "created_utc": "2026-12-15T16:42:43Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "increment": "P5.1 relative S4 (decision D2)",
+ "part": "p5_1_rtfix",
+ "tier": "standard",
+ "code": {
+  "git_head": {
+   "ref": "refs/heads/Development",
+   "commit": "5543b4d556cdb85585e42c00a6fd3e2f4195f894"
+  },
+  "src_tree_sha256": "7d3f2ac4e5f32b4e235b963a84c5d8b20b23ae995dcfa791626ed8cb4b714b3e"
+ },
+ "timeout_s": 600.0,
+ "max_workers": 2,
+ "deciding_criterion_rule": "first of: timeout, crash, floor (tier not resolvable), S1..S6 not pass, accuracy at the tier not pass; none = success",
+ "failure_causes": {
+  "S4": 1,
+  "floor": 2
+ },
+ "s4_verdicts": {
+  "inconclusive": 2,
+  "intersecting": 1
+ },
+ "n_cases": 3,
+ "n_run_success": 0,
+ "s4_seconds_max": 169.0781954000704,
+ "strict_validation_peak_mib_max": 759.80859375,
+ "rows_file": "data/benchmarks/experiments/phase5/p5_1_rtfix.jsonl",
+ "selection": "Phase 4 dev/val cases (mode3_vs3/vs4 builders) whose absolute S4 was clear in data/benchmarks/experiments/phase4/mode3_vs*.jsonl; tier engineering as in Phase 4",
+ "cases": [
+  {
+   "case_id": "simjeb_345__ver",
+   "model": "345",
+   "faces": 419,
+   "status": "ok",
+   "run_status": "inconclusive",
+   "deciding_criterion": "S4",
+   "failing_criteria": [
+    "S4"
+   ],
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "pass"
+   },
+   "accuracy_tier": "pass",
+   "s4_verdict": "inconclusive",
+   "s4_semantics": "relative",
+   "s4_basis_counts": {
+    "exact": 85777,
+    "estimated": 1739,
+    "fallback": 474,
+    "excluded_reference_contacts": 0
+   },
+   "s4_seconds": 87.11892579996493,
+   "s4_seconds_split": {
+    "reference_setup": 4.633792100008577,
+    "non_adjacent": 0.048721899976953864,
+    "samples": 4.281151600065641,
+    "kernel_distances_and_carried": 20.476142999948934,
+    "adjacent_and_faces": 11.875311900046654,
+    "fallback": 48.220797699992545
+   },
+   "s4_n_reference_contacts": 0,
+   "s4_reference_contacts": [],
+   "s4_fallback": {
+    "verdict": "inconclusive",
+    "level": 2,
+    "seconds": 48.21782679995522,
+    "n_faces_checked": 37,
+    "n_pairs_checked": 437,
+    "n_points": 708536,
+    "reasons": [
+     {
+      "face": 38,
+      "how": "normals change by 164 deg between samples",
+      "margin": 0.06603656106193134
+     },
+     {
+      "face": 94,
+      "how": "normals change by 138 deg between samples",
+      "margin": 0.0034332328496761814
+     },
+     {
+      "face": 97,
+      "how": "normals change by 156 deg between samples",
+      "margin": 0.003711915455043454
+     },
+     {
+      "face": 137,
+      "how": "normals change by 147 deg between samples",
+      "margin": 0.06503700794202372
+     },
+     {
+      "face": 155,
+      "how": "normals change by 96 deg between samples",
+      "margin": 0.002452354737246398
+     },
+     {
+      "face": 320,
+      "how": "normals change by 165 deg between samples",
+      "margin": 0.032933465119802274
+     },
+     {
+      "pair": [
+       2,
+       19
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.7059954372863126
+     },
+     {
+      "pair": [
+       7,
+       36
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.04080847518994459
+     }
+    ]
+   },
+   "s4_reasons": [
+    {
+     "face": 38,
+     "how": "normals change by 164 deg between samples",
+     "margin": 0.06603656106193134
+    },
+    {
+     "face": 94,
+     "how": "normals change by 138 deg between samples",
+     "margin": 0.0034332328496761814
+    },
+    {
+     "face": 97,
+     "how": "normals change by 156 deg between samples",
+     "margin": 0.003711915455043454
+    },
+    {
+     "face": 137,
+     "how": "normals change by 147 deg between samples",
+     "margin": 0.06503700794202372
+    },
+    {
+     "face": 155,
+     "how": "normals change by 96 deg between samples",
+     "margin": 0.002452354737246398
+    },
+    {
+     "face": 320,
+     "how": "normals change by 165 deg between samples",
+     "margin": 0.032933465119802274
+    },
+    {
+     "pair": [
+      2,
+      19
+     ],
+     "notes": [
+      "far samples closer than the clear margin",
+      "far samples closer than the clear margin"
+     ],
+     "margin": 0.7059954372863126
+    },
+    {
+     "pair": [
+      7,
+      36
+     ],
+     "notes": [
+      "far samples closer than the clear margin",
+      "far samples closer than the clear margin"
+     ],
+     "margin": 0.04080847518994459
+    }
+   ],
+   "s4_witnesses": [],
+   "s4_adjacent": {
+    "total": 1361,
+    "clear": 1058,
+    "undecided": 303,
+    "reasons": {
+     "effective wedge": 15,
+     "far samples": 23,
+     "wedge factor": 258,
+     "wedge contact": 7
+    },
+    "contact_band_max_mm": 6.09752246092184
+   },
+   "s4_faces": {
+    "total": 419,
+    "clear": 382,
+    "undecided": 37,
+    "reasons": {
+     "Lipschitz estimate 3.59 >= 0.5": 1,
+     "Lipschitz estimate 3.88 >= 0.5": 1,
+     "Lipschitz estimate 3.43 >= 0.5": 1,
+     "Lipschitz estimate 1.65 >= 0.5": 1,
+     "Lipschitz estimate 3.41 >= 0.5": 1,
+     "Lipschitz estimate 4.04 >= 0.5": 1,
+     "Lipschitz estimate 2.05 >= 0.5": 1,
+     "Lipschitz estimate 3.04 >= 0.5": 1,
+     "Lipschitz estimate 2.94 >= 0.5": 1,
+     "Lipschitz estimate 1.83 >= 0.5": 1,
+     "Lipschitz estimate 3.22 >= 0.5": 1,
+     "Lipschitz estimate 3.13 >= 0.5": 1,
+     "Lipschitz estimate 4 >= 0.5": 1,
+     "Lipschitz estimate 2.21 >= 0.5": 1,
+     "Lipschitz estimate 1.35 >= 0.5": 1,
+     "Lipschitz estimate 0.735 >= 0.5": 1,
+     "Lipschitz estimate 0.674 >= 0.5": 1,
+     "Lipschitz estimate 3.62 >= 0.5": 1,
+     "Lipschitz estimate 2.01 >= 0.5": 1,
+     "Lipschitz estimate 2.2 >= 0.5": 1,
+     "Lipschitz estimate 1.84 >= 0.5": 1,
+     "Lipschitz estimate 2.24 >= 0.5": 2,
+     "Lipschitz estimate 1.9 >= 0.5": 1,
+     "Lipschitz estimate 0.686 >= 0.5": 1,
+     "Lipschitz estimate 1.85 >= 0.5": 1,
+     "Lipschitz estimate 0.888 >= 0.5": 1,
+     "Lipschitz estimate 1.41 >= 0.5": 1,
+     "Lipschitz estimate 2.73 >= 0.5": 1,
+     "Lipschitz estimate 1.31 >= 0.5": 1,
+     "Lipschitz estimate 1.87 >= 0.5": 1,
+     "Lipschitz estimate 1.69 >= 0.5": 1,
+     "Lipschitz estimate 24.4 >= 0.5": 1,
+     "Lipschitz estimate 0.898 >= 0.5": 1,
+     "Lipschitz estimate 0.758 >= 0.5": 1,
+     "Lipschitz estimate 1.13 >= 0.5": 1,
+     "Lipschitz estimate 1.21 >= 0.5": 1
+    }
+   },
+   "s4_non_adjacent": {
+    "box_result": 85368,
+    "box_motion_exact": 0,
+    "box_motion_estimated": 3,
+    "distance_motion_exact": 409,
+    "distance_motion_estimated": 247,
+    "reference_contacts": 0,
+    "undecided": 134,
+    "kernel_budget_skipped": 47,
+    "kernel_distance_seconds": 20.43471020134166,
+    "mapped_samples_estimated": 49
+   },
+   "s4_delta_max_mm": 1.8157968908061033,
+   "s4_lipschitz_max": 26.10598519613731,
+   "s4_roundtrip_verdict": "inconclusive",
+   "s4_roundtrip_seconds": 51.986412600032054,
+   "s4_roundtrip_basis_counts": {
+    "exact": 85368,
+    "estimated": 2147,
+    "fallback": 475,
+    "excluded_reference_contacts": 0
+   },
+   "strict_validation_s": 101.614713,
+   "strict_validation_peak_mib": 759.80859375,
+   "export_s": 113.511525,
+   "wall_s": 400.6765762999421,
+   "peak_mib": 759.80859375,
+   "s6_excess_max_mm": 0.012052608535065932
+  },
+  {
+   "case_id": "simjeb_473__ver",
+   "model": "473",
+   "faces": 106,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "floor",
+   "failing_criteria": [
+    "floor",
+    "S1",
+    "S3",
+    "S4",
+    "S6"
+   ],
+   "verdicts": {
+    "S1": "fail",
+    "S2": "pass",
+    "S3": "fail",
+    "S4": "fail",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "accuracy_tier": null,
+   "s4_verdict": "intersecting",
+   "s4_semantics": "relative",
+   "s4_basis_counts": {
+    "exact": 5097,
+    "estimated": 398,
+    "fallback": 176,
+    "excluded_reference_contacts": 0
+   },
+   "s4_seconds": 68.17431549995672,
+   "s4_seconds_split": {
+    "reference_setup": 2.187043200014159,
+    "non_adjacent": 0.010234499932266772,
+    "samples": 1.9485456000547856,
+    "kernel_distances_and_carried": 21.203875900013372,
+    "adjacent_and_faces": 17.640553399920464,
+    "fallback": 26.721317700110376
+   },
+   "s4_n_reference_contacts": 0,
+   "s4_reference_contacts": [],
+   "s4_fallback": {
+    "verdict": "intersecting",
+    "level": 1,
+    "seconds": 26.72036590008065,
+    "n_faces_checked": 9,
+    "n_pairs_checked": 167,
+    "n_points": 115604,
+    "reasons": [
+     {
+      "face": 12,
+      "how": "far sample pairs closer than twice the cover radius",
+      "margin": -0.6671634549354226
+     },
+     {
+      "face": 16,
+      "how": "normals change by 180 deg between samples",
+      "margin": 0.25166149442611596
+     },
+     {
+      "face": 23,
+      "how": "normals change by 180 deg between samples",
+      "margin": 0.3438690025841207
+     },
+     {
+      "face": 25,
+      "how": "too many sample pairs",
+      "margin": null
+     },
+     {
+      "face": 29,
+      "how": "normals change by 174 deg between samples",
+      "margin": 0.09410620030129757
+     },
+     {
+      "face": 41,
+      "how": "far sample pairs closer than twice the cover radius",
+      "margin": -1.9929119374478097
+     },
+     {
+      "pair": [
+       5,
+       17
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.24931880495234982
+     },
+     {
+      "pair": [
+       10,
+       17
+      ],
+      "notes": [
+       "far samples closer than the clear margin",
+       "far samples closer than the clear margin"
+      ],
+      "margin": 0.20560300728351083
+     }
+    ]
+   },
+   "s4_reasons": [
+    {
+     "face": 12,
+     "how": "far sample pairs closer than twice the cover radius",
+     "margin": -0.6671634549354226
+    },
+    {
+     "face": 16,
+     "how": "normals change by 180 deg between samples",
+     "margin": 0.25166149442611596
+    },
+    {
+     "face": 23,
+     "how": "normals change by 180 deg between samples",
+     "margin": 0.3438690025841207
+    },
+    {
+     "face": 25,
+     "how": "too many sample pairs",
+     "margin": null
+    },
+    {
+     "face": 29,
+     "how": "normals change by 174 deg between samples",
+     "margin": 0.09410620030129757
+    },
+    {
+     "face": 41,
+     "how": "far sample pairs closer than twice the cover radius",
+     "margin": -1.9929119374478097
+    },
+    {
+     "pair": [
+      5,
+      17
+     ],
+     "notes": [
+      "far samples closer than the clear margin",
+      "far samples closer than the clear margin"
+     ],
+     "margin": 0.24931880495234982
+    },
+    {
+     "pair": [
+      10,
+      17
+     ],
+     "notes": [
+      "far samples closer than the clear margin",
+      "far samples closer than the clear margin"
+     ],
+     "margin": 0.20560300728351083
+    }
+   ],
+   "s4_witnesses": [
+    {
+     "face": 22,
+     "how": "two far-apart parameter points coincide",
+     "witness": [
+      9.269944836834568,
+      -124.41398815791054,
+      0.3162303572014581
+     ],
+     "margin": 1.4210854715202004e-14
+    }
+   ],
+   "s4_adjacent": {
+    "total": 325,
+    "clear": 203,
+    "undecided": 122,
+    "reasons": {
+     "wedge factor": 48,
+     "wedge contact": 54,
+     "effective wedge": 9,
+     "far samples": 11
+    },
+    "contact_band_max_mm": 0.9849550609744175
+   },
+   "s4_faces": {
+    "total": 106,
+    "clear": 97,
+    "undecided": 9,
+    "reasons": {
+     "Lipschitz estimate 1.57 >= 0.5": 1,
+     "Lipschitz estimate 24 >= 0.5": 1,
+     "Lipschitz estimate 89.5 >= 0.5": 1,
+     "Lipschitz estimate 19.7 >= 0.5": 1,
+     "Lipschitz estimate 123 >= 0.5": 1,
+     "Lipschitz estimate 82.7 >= 0.5": 1,
+     "Lipschitz estimate 1.11 >= 0.5": 1,
+     "Lipschitz estimate 14.6 >= 0.5": 1,
+     "Lipschitz estimate 2.11 >= 0.5": 1
+    }
+   },
+   "s4_non_adjacent": {
+    "box_result": 5007,
+    "box_motion_exact": 0,
+    "box_motion_estimated": 0,
+    "distance_motion_exact": 90,
+    "distance_motion_estimated": 10,
+    "reference_contacts": 0,
+    "undecided": 45,
+    "kernel_budget_skipped": 118,
+    "kernel_distance_seconds": 21.103029399644583,
+    "mapped_samples_estimated": 88
+   },
+   "s4_delta_max_mm": 2.419870919239284,
+   "s4_lipschitz_max": 304.81004205476336,
+   "s4_roundtrip_verdict": null,
+   "s4_roundtrip_seconds": null,
+   "s4_roundtrip_basis_counts": null,
+   "strict_validation_s": 72.453806,
+   "strict_validation_peak_mib": 549.03515625,
+   "export_s": null,
+   "wall_s": 238.51493980002124,
+   "peak_mib": 549.03515625,
+   "s6_excess_max_mm": 142407571.90764531
+  },
+  {
+   "case_id": "simjeb_9__ver",
+   "model": "9",
+   "faces": 371,
+   "status": "ok",
+   "run_status": "failed",
+   "deciding_criterion": "floor",
+   "failing_criteria": [
+    "floor",
+    "S1",
+    "S4",
+    "S6"
+   ],
+   "verdicts": {
+    "S1": "fail",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "S5": "pass",
+    "S6": "fail"
+   },
+   "accuracy_tier": null,
+   "s4_verdict": "inconclusive",
+   "s4_semantics": "relative",
+   "s4_basis_counts": {
+    "exact": 66276,
+    "estimated": 1487,
+    "fallback": 1243,
+    "excluded_reference_contacts": 0
+   },
+   "s4_seconds": 169.0781954000704,
+   "s4_seconds_split": {
+    "reference_setup": 4.736363100004382,
+    "non_adjacent": 0.03389650001190603,
+    "samples": 3.5748688000021502,
+    "kernel_distances_and_carried": 55.57465059997048,
+    "adjacent_and_faces": 16.23982909996994,
+    "fallback": 91.38650829996914
+   },
+   "s4_n_reference_contacts": 0,
+   "s4_reference_contacts": [],
+   "s4_fallback": {
+    "verdict": "inconclusive",
+    "level": 2,
+    "seconds": 91.38277919997927,
+    "n_faces_checked": 61,
+    "n_pairs_checked": 1182,
+    "n_points": 317642,
+    "reasons": [
+     {
+      "face": 18,
+      "how": "normals change by 166 deg between samples",
+      "margin": 0.1361245523119312
+     },
+     {
+      "face": 21,
+      "how": "too many sample pairs",
+      "margin": null
+     },
+     {
+      "face": 57,
+      "how": "normals change by 66 deg between samples",
+      "margin": 0.14170145804299916
+     },
+     {
+      "face": 58,
+      "how": "normals change by 74 deg between samples",
+      "margin": 0.14709526807626916
+     },
+     {
+      "face": 73,
+      "how": "normals change by 53 deg between samples",
+      "margin": 0.1186437087665142
+     },
+     {
+      "face": 76,
+      "how": "normals change by 57 deg between samples",
+      "margin": 0.12025395747890966
+     },
+     {
+      "face": 173,
+      "how": "normals change by 70 deg between samples",
+      "margin": 0.12570787296293018
+     },
+     {
+      "face": 187,
+      "how": "normals change by 61 deg between samples",
+      "margin": 0.09943425355305213
+     }
+    ]
+   },
+   "s4_reasons": [
+    {
+     "face": 18,
+     "how": "normals change by 166 deg between samples",
+     "margin": 0.1361245523119312
+    },
+    {
+     "face": 21,
+     "how": "too many sample pairs",
+     "margin": null
+    },
+    {
+     "face": 57,
+     "how": "normals change by 66 deg between samples",
+     "margin": 0.14170145804299916
+    },
+    {
+     "face": 58,
+     "how": "normals change by 74 deg between samples",
+     "margin": 0.14709526807626916
+    },
+    {
+     "face": 73,
+     "how": "normals change by 53 deg between samples",
+     "margin": 0.1186437087665142
+    },
+    {
+     "face": 76,
+     "how": "normals change by 57 deg between samples",
+     "margin": 0.12025395747890966
+    },
+    {
+     "face": 173,
+     "how": "normals change by 70 deg between samples",
+     "margin": 0.12570787296293018
+    },
+    {
+     "face": 187,
+     "how": "normals change by 61 deg between samples",
+     "margin": 0.09943425355305213
+    }
+   ],
+   "s4_witnesses": [],
+   "s4_adjacent": {
+    "total": 1254,
+    "clear": 563,
+    "undecided": 691,
+    "reasons": {
+     "far samples": 103,
+     "wedge factor": 230,
+     "effective wedge": 167,
+     "wedge contact": 191
+    },
+    "contact_band_max_mm": 2.886583190715062
+   },
+   "s4_faces": {
+    "total": 371,
+    "clear": 310,
+    "undecided": 61,
+    "reasons": {
+     "Lipschitz estimate 1.8 >= 0.5": 1,
+     "Lipschitz estimate 2.54 >= 0.5": 1,
+     "Lipschitz estimate 0.868 >= 0.5": 1,
+     "Lipschitz estimate 1.19 >= 0.5": 1,
+     "Lipschitz estimate 0.917 >= 0.5": 1,
+     "Lipschitz estimate 0.568 >= 0.5": 1,
+     "Lipschitz estimate 1.31 >= 0.5": 1,
+     "Lipschitz estimate 0.925 >= 0.5": 1,
+     "Lipschitz estimate 2.17 >= 0.5": 1,
+     "Lipschitz estimate 0.914 >= 0.5": 1,
+     "Lipschitz estimate 8.72 >= 0.5": 1,
+     "Lipschitz estimate 2.47 >= 0.5": 1,
+     "Lipschitz estimate 3.12 >= 0.5": 1,
+     "Lipschitz estimate 2.26 >= 0.5": 1,
+     "Lipschitz estimate 2.05 >= 0.5": 1,
+     "Lipschitz estimate 0.534 >= 0.5": 1,
+     "Lipschitz estimate 0.691 >= 0.5": 1,
+     "Lipschitz estimate 0.609 >= 0.5": 1,
+     "Lipschitz estimate 4.28 >= 0.5": 1,
+     "Lipschitz estimate 3.03 >= 0.5": 1,
+     "Lipschitz estimate 2.21 >= 0.5": 1,
+     "Lipschitz estimate 1 >= 0.5": 1,
+     "Lipschitz estimate 0.747 >= 0.5": 1,
+     "Lipschitz estimate 1.47 >= 0.5": 1,
+     "Lipschitz estimate 1.53 >= 0.5": 1,
+     "Lipschitz estimate 1.34 >= 0.5": 1,
+     "Lipschitz estimate 0.759 >= 0.5": 1,
+     "Lipschitz estimate 0.506 >= 0.5": 1,
+     "Lipschitz estimate 0.952 >= 0.5": 1,
+     "Lipschitz estimate 0.867 >= 0.5": 1,
+     "Lipschitz estimate 4.53 >= 0.5": 1,
+     "Lipschitz estimate 0.654 >= 0.5": 1,
+     "Lipschitz estimate 0.63 >= 0.5": 1,
+     "Lipschitz estimate 0.638 >= 0.5": 1,
+     "Lipschitz estimate 0.694 >= 0.5": 1,
+     "Lipschitz estimate 0.578 >= 0.5": 1,
+     "Lipschitz estimate 2.92 >= 0.5": 1,
+     "Lipschitz estimate 1.1 >= 0.5": 1,
+     "Lipschitz estimate 0.57 >= 0.5": 1,
+     "Lipschitz estimate 0.848 >= 0.5": 1,
+     "Lipschitz estimate 0.536 >= 0.5": 1,
+     "Lipschitz estimate 0.53 >= 0.5": 1,
+     "Lipschitz estimate 0.79 >= 0.5": 1,
+     "Lipschitz estimate 1.37 >= 0.5": 2,
+     "Lipschitz estimate 18.1 >= 0.5": 1,
+     "Lipschitz estimate 22.2 >= 0.5": 1,
+     "Lipschitz estimate 16.9 >= 0.5": 1,
+     "Lipschitz estimate 2.56 >= 0.5": 1,
+     "Lipschitz estimate 0.898 >= 0.5": 1,
+     "Lipschitz estimate 0.689 >= 0.5": 1,
+     "Lipschitz estimate 0.7 >= 0.5": 1,
+     "Lipschitz estimate 1.68 >= 0.5": 1,
+     "Lipschitz estimate 40 >= 0.5": 1,
+     "Lipschitz estimate 18.9 >= 0.5": 1,
+     "Lipschitz estimate 2.33 >= 0.5": 1,
+     "Lipschitz estimate 2.13 >= 0.5": 1,
+     "Lipschitz estimate 0.857 >= 0.5": 1,
+     "Lipschitz estimate 0.763 >= 0.5": 1,
+     "Lipschitz estimate 0.622 >= 0.5": 1,
+     "Lipschitz estimate 17.9 >= 0.5": 1
+    }
+   },
+   "s4_non_adjacent": {
+    "box_result": 66030,
+    "box_motion_exact": 0,
+    "box_motion_estimated": 0,
+    "distance_motion_exact": 246,
+    "distance_motion_estimated": 0,
+    "reference_contacts": 0,
+    "undecided": 491,
+    "kernel_budget_skipped": 761,
+    "kernel_distance_seconds": 54.937816301127896,
+    "mapped_samples_estimated": 614
+   },
+   "s4_delta_max_mm": 8.287898238895208,
+   "s4_lipschitz_max": 91.0162456047444,
+   "s4_roundtrip_verdict": null,
+   "s4_roundtrip_seconds": null,
+   "s4_roundtrip_basis_counts": null,
+   "strict_validation_s": 177.465624,
+   "strict_validation_peak_mib": 647.19140625,
+   "export_s": null,
+   "wall_s": 317.5937286000699,
+   "peak_mib": 647.19140625,
+   "s6_excess_max_mm": 103.34694868271814
+  }
+ ]
+}

@@ -155,3 +155,16 @@ Each run writes one JSON record per case (`rsbench/metrics/report.py`, schema
 floor, metric values, verdicts per tier, runtime, memory, environment and input checksums;
 plus a Markdown summary table per run. Results go to `data/benchmarks/results/<run>/`;
 summary JSON files of the Phase 2 experiments are committed under `benchmarks/manifests/`.
+
+## Phase 3 addition: exact evaluation (2026-12-15)
+
+The Phase 3 exact-evaluation probe replaces the evaluation tessellation for the precision
+tiers ([../architecture/09_validation_and_measurement.md](../architecture/09_validation_and_measurement.md) §7).
+- *Method:* exact projections on exact $(u,v)$ samples in both directions.
+- *Measurement term of the floor:* $\operatorname{hypot}(8\varepsilon_{64}\max|x|,\ t_{\text{shape}})$,
+  with no tessellation term.
+- *Reporting:* each maximum is a [LB, UB] bracket with its basis (exact, bounded, estimated).
+- *Verdicts:* gain `inconclusive` when the bracket straddles the target.
+
+The benchmark record schema will carry these fields when the evaluator is promoted
+([../architecture/12_prototype_reuse.md](../architecture/12_prototype_reuse.md)).

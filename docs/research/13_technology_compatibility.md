@@ -275,3 +275,27 @@ valid cut into an invalid shape; `UnifySameDomain` with `SafeInputMode` modifyin
 weakest area**, consistent with the tangent-intersection probe of Section 3. ReShape should
 construct blends directly rather than through near-tangent Booleans, and run validity checks
 after every kernel operation.
+
+## 8. Phase 3 kernel findings (2026-12-15)
+
+Phase 3 feasibility probes ([../architecture/10_execution_performance_memory.md](../architecture/10_execution_performance_memory.md) §1,
+[../architecture/06_brep_reconstruction_strategy.md](../architecture/06_brep_reconstruction_strategy.md) §3) found the following.
+
+- **No progress or cancellation from Python.** `Message_ProgressIndicator` cannot be
+  subclassed ("No constructor defined"), `Message_ProgressScope` is not wrapped, and
+  `Start(None)` segfaults. Cancellation of long kernel calls needs a worker process.
+- **Long OCC calls hold the GIL.** BRepMesh, Booleans, BRepCheck and STEP reading all do,
+  including BRepMesh in parallel mode, so threads give no speedup. BRepMesh `InParallel`
+  (up to 4.4×) and Boolean `SetRunParallel` (2.0×) parallelise inside the call.
+- **Exceptions.** `Standard_Failure` arrives as `RuntimeError`/`TypeError` with the text
+  `OpenCASCADE Error [Name]`. pythonocc's `ClassNotWrappedError` derives from `BaseException`.
+  Some failures are silent: a missing STEP file only returns a status, and `MakeBox(-1, …)`
+  builds a solid.
+- **Topology-preserving updates through `BRep_Builder` work.** They need care in two places:
+  - `BRep_Tool.CurveOnSurface` follows the face orientation, so seam pcurves on `REVERSED`
+    faces come out swapped;
+  - `BOPAlgo_CheckerSI.HasErrors()` missed self-interferences that `BOPAlgo_ArgumentAnalyzer`
+    reports.
+- **Shape transfer.** BinTools binary is 2.3–3× smaller than BREP text, and reading it is
+  70–90× faster than re-reading STEP.
+

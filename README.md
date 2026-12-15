@@ -5,8 +5,11 @@ reconstruction and deformed-geometry reconstruction, with planned Siemens NX and
 CATIA integrations. The geometry kernel is OpenCascade, used through
 `pythonocc-core`.
 
-**Status: Phase 0.** The development environment is set up and verified. There
-are no reconstruction algorithms and no application GUI yet.
+**Status: Phase 3 (software architecture).** Phases 0 (environment), 1 and 1B
+(literature review, scientific audit) and 2 (datasets, benchmark framework,
+experiments) are complete. Phase 3 designs the production architecture
+([docs/architecture](docs/architecture/00_index.md)); there is no production
+reconstruction code and no application GUI yet. See [Roadmap](#roadmap).
 
 ## Technology stack
 
@@ -50,7 +53,7 @@ environment, and not a Python `venv`).
 | File | Purpose |
 |---|---|
 | `environment.yml` | Portable spec: direct dependencies, `conda-forge` + `nodefaults`. |
-| `conda-win-64.lock` | Explicit win-64 lock: exact URLs and MD5s for all 97 packages. |
+| `conda-win-64.lock` | Explicit win-64 lock: exact URLs and MD5s for all 99 packages. |
 | `.venv/.condarc` | Environment-local config: `conda-forge`, `channel_priority: strict`. |
 
 ### Create
@@ -159,15 +162,42 @@ installs it as `.venv/Library/bin/ruff.exe`, outside the interpreter's
 environment.yml       portable Conda spec
 conda-win-64.lock     exact win-64 package list
 pyproject.toml        pytest and Ruff configuration (no packaging yet)
-tests/                Phase 0 smoke tests
-references/Papers/    research papers (local only, Git-ignored)
-references/datasets/  ABC and Fusion 360 Gallery archives (local only, Git-ignored)
+docs/research/        literature review, methodology, benchmark specification, experiments (Phases 1-2)
+docs/architecture/    production architecture, ADRs, risks, roadmap (Phase 3)
+benchmarks/rsbench/   benchmark framework: tolerances, ground truth, metrics, datasets (Phase 2)
+research/prototypes/  isolated research prototypes and feasibility probes (Phases 2-3)
+tests/                environment smoke tests and benchmark/prototype tests
+references/           research papers and dataset archives (local only, Git-ignored)
+data/                 generated benchmark data and experiment outputs (local only, Git-ignored)
 .venv/                project-local Conda environment (Git-ignored)
 ```
 
-`references/` holds third-party research papers and large benchmark archives,
-some of which may still be downloading. The whole folder stays local and is
-never committed. Dataset preparation is a later phase.
+`references/` and `data/` stay local and are never committed. The production
+package will live in `src/reshape/` ([architecture](docs/architecture/02_package_structure.md)).
+
+## Roadmap
+
+ReShape supports three reconstruction modes that share one geometry kernel,
+fitting, tolerance and validation layer: Mode 1 Mesh Reconstruction (STL to
+B-Rep and, where feasible, editable features), Mode 2 Reference-Assisted
+Reconstruction (original CAD + deformed STL) and Mode 3 CAD Morphing (original
+CAD + externally computed nodal displacements). ReShape performs no FEM,
+thermal or structural analysis. Every phase is gated by review and approval.
+
+| Phase | Content | Status |
+|---|---|---|
+| 0 | environment | done |
+| 1, 1B | literature review, scientific audit, modes | done |
+| 2 | datasets, benchmark framework, experiments E1-E10 | done |
+| 3 | software architecture and implementation plan | in review |
+| 4 | foundation packages + Mode 3 vertical slice | planned |
+| 5 | Mode 3 completion, Mode 2 | planned |
+| 6 | Mode 1 As-Is (valid B-Rep, analytic recovery) | planned |
+| 7 | Mode 1 Design Intent (constraints, features) | planned |
+| 8 | GUI (PySide6 + OpenCascade viewer) | planned |
+| 9 | Siemens NX and CATIA adapters | planned |
+
+Details and acceptance criteria: [docs/architecture/14_implementation_roadmap.md](docs/architecture/14_implementation_roadmap.md).
 
 ## Branches
 

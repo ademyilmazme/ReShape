@@ -85,12 +85,21 @@ remain user and vendor inputs.
 
 ## 6. Recommendations for Phase 3
 
+*Phase 3 note (2026-12-15).* The following recommendations have since been settled:
+- recommendation 2 (convert analytic faces by default) is superseded by analytic
+  preservation (ADR-008);
+- the data and requirement questions of item 5 were settled by the user's decisions
+  ([../architecture/01_context_and_principles.md](../architecture/01_context_and_principles.md) §1):
+  no further downloads, synthetic ground truth where labels are missing, five configurable
+  targets, hot/cold semantics as recorded labels.
+
 1. **Mode 1 pipeline order:** dihedral partition with a threshold from the tessellation's
    angular resolution plus run rules for shallow kinks; then fitting-driven region splitting
    (Benkő–Várady filters, tolerance acceptance with the facet-consistency rule) to find tangent
    boundaries; centring and scaling before every fit; torus acceptance by $s>16\tau/L^2$;
    tangent-contact fillet estimator for 1-facet fillets.
-2. **Mode 3:** joint edge coupling with control-net smoothing; convert analytic faces by default;
+2. **Mode 3:** joint edge coupling with control-net smoothing; convert analytic faces by default
+   (superseded in Phase 3 by analytic preservation, ADR-008);
    build the edge/trim reconstruction needed for valid solids (the main open risk); morph from
    the original CAD with accumulated fields; record field semantics and direction.
 3. **Mode 2:** treat as registration plus Mode 3; report the unobservable tangential component;

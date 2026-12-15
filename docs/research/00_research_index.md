@@ -5,10 +5,13 @@ editable CAD models (B-Rep, features) from triangle meshes, for nominal geometry
 (Design Intent) and deformed geometry (As-Is). Status: Phase 1 complete 2026-12-15;
 **Phase 1B** (supplementary review, scientific audit, three modes, datasets) complete
 2026-12-15, summarised in [17](17_supplementary_review_and_scientific_audit.md).
-**Phase 2** (dataset and benchmark preparation, experiments E1–E10) is summarised in
+**Phase 2** (dataset and benchmark preparation, experiments E1–E10, E7 not run) is summarised in
 [21](21_phase2_completion_report.md); the benchmark framework is in `benchmarks/rsbench/` and the
 experiment prototypes in `research/prototypes/`.
-No reconstruction code was implemented in this phase; the scripts in
+**Phase 3** (software architecture and implementation plan) is documented in
+[../architecture/](../architecture/00_index.md), starting with its report
+[17](../architecture/17_phase3_report.md).
+No production reconstruction code has been implemented so far; the scripts in
 [support/](support/) are verification experiments only.
 
 ## 1. Document map
@@ -42,7 +45,7 @@ No reconstruction code was implemented in this phase; the scripts in
 
 ## 2. Reading order
 
-- **Decision makers:** 21 → 20 → 17 → 11 → 10 → 14 → 15.
+- **Decision makers:** architecture [17](../architecture/17_phase3_report.md) → 21 → 20 → 17 → 11 → 10 → 14 → 15.
 - **Implementers of a stage:** 11 (that stage) → the stage document (03–09) → 02 (its
   formulas) → 13 (its OpenCascade calls) → the cited reviews and notes.
 - **Reviewers of the evidence:** 01 → papers/ → literature_notes/ → 16.

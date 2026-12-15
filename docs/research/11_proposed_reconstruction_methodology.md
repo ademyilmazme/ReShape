@@ -99,11 +99,28 @@ for shallow kinks, tangent boundaries by fitting; (2) surface-type selection req
 normals or interior evidence (vertex sets of kernel cylinders fit spheres exactly); (3) fit
 data are centred and scaled before fitting; (4) a torus is accepted only when $s>16\tau/L^2$;
 (5) 1-facet fillets use the tangent-contact estimator; (6) Mode 3 uses joint edge coupling with
-control-net smoothing and converts analytic faces by default. Assembling a valid B-Rep after
+control-net smoothing and converts analytic faces by default (superseded in Phase 3, §0.4). Assembling a valid B-Rep after
 morphing succeeded in 8 of 24 cases and is a Phase 3 risk. ReShape performs no FEM, thermal,
 structural or inverse analysis; Mode 3 applies externally computed nodal displacements (Node ID,
 X, Y, Z, UX, UY, UZ) with the same geometric algorithm for hot-to-cold and cold-to-hot, and never
 reverses displacement vectors.
+
+### 0.4 Phase 3 adjustments (architecture)
+
+The Phase 3 architecture ([../architecture/00_index.md](../architecture/00_index.md)) changes
+three points of this methodology. The rest stands.
+
+1. **Mode 3 analytic faces.** They are no longer converted by default. A face keeps its
+   analytic type when a free refit meets half the accuracy target on dense samples and its
+   edges stay consistent; otherwise it is morphed as a B-spline (ADR-008).
+2. **B-Rep after morphing.** It is produced by a topology-preserving geometry update of the
+   reference: one 3D curve per shared edge, pcurves kept or re-derived, measured tolerances. It
+   is no longer produced by face rebuild and sewing. A Phase 3 probe gave valid closed solids
+   with the reference topology in 24/24 E8 test cases (E8: 8/24). Strict success including
+   self-interference was 15/24, an open risk ([../architecture/06_brep_reconstruction_strategy.md](../architecture/06_brep_reconstruction_strategy.md)).
+3. **Stage 2.** It labels only sharp edges. Tangent boundaries are placed where competing fits
+   meet, and tangent edges are constructed from a joint tangency fit
+   ([../architecture/04_pipelines.md](../architecture/04_pipelines.md) §2.2).
 
 ## 1. Inputs
 

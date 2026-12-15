@@ -196,4 +196,6 @@ fitting rather than a local rule; facet evidence mandatory for type selection; n
 fit data; torus acceptance criterion; tangent-contact fillet estimator; joint edge coupling and
 control-net smoothing in Mode 3 with analytic faces converted by default). The table of changes
 and the evidence are in [20 §11](20_phase2_experiments.md). Validated and provisional findings are
-distinguished there; no selection is final before Phase 3 integration tests.
+distinguished there; no selection is final before Phase 3 integration tests. Phase 3
+superseded "analytic faces converted by default": analytic faces are kept when a free refit
+meets the target ([../architecture/11_architecture_decisions.md](../architecture/11_architecture_decisions.md), ADR-008).

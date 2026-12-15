@@ -205,3 +205,8 @@ negates or reverses displacement vectors. Limits: 3 parts, two field kinds per e
 | B-Rep after morph | assumed solvable | 8 of 24 valid | Phase 3 risk: edge/trim rebuild needed |
 | Mode 2 | registration then morph | tangential motion lost | prefer Mode 3 when nodal data exist; Mode 2 results must report the unobservable tangential component |
 | evaluation | sampled distances | floor 3.5e-3 mm limits tier judgement | exact projection-based evaluation for precision tiers |
+
+Phase 3 note: the Mode 3 recommendation "convert analytic faces by default" was replaced by
+analytic preservation (ADR-008). The B-Rep-after-morph risk was addressed by the
+topology-preserving update: 24/24 valid closed solids on the same test cases, 15/24 strict
+([../architecture/06_brep_reconstruction_strategy.md](../architecture/06_brep_reconstruction_strategy.md)).

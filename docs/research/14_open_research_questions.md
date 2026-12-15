@@ -188,7 +188,7 @@ the conditions tested (exact or float32 synthetic data, the stated datasets).
 | Q12 ★ | partly: statistical acceptance beats fixed thresholds (false acceptance 0.020 vs 0.094); provisional | E6 |
 | Q15 | answered for Mode 3 morphing: control-net smoothing required (weight 0.01–0.1) | E8 |
 | Q17 | partly: G1 within tolerance costs about 10 % reconstruction error; exact G1 not shown | E8 |
-| Q19 ★ | partly: plane–plane kinks separable from 1°; next to curved faces only above about 15–30° | E2 |
+| Q19 ★ | partly: plane–plane kinks separable from 1°; next to a tangent arc only from about 30° | E2 |
 | Q20–Q22 | open (E7 not run) | — |
 | Q27 ★ / Q40 | partly: in Mode 3, conversion beats free analytic refit for non-rigid fields (refit loses tangential motion); keeping analytic types needs edge re-intersection | E8 |
 | Q28 | open (no Mode 1 pipeline yet) | — |
@@ -200,3 +200,9 @@ the conditions tested (exact or float32 synthetic data, the stated datasets).
 | Q39 | answered on synthetic parts: chaining morphs accumulates error (up to 23×); morph once from the original with the accumulated field | E10 |
 
 Questions not listed are unchanged from §10.
+
+## 12. Phase 3 status (2026-12-15)
+
+The Phase 3 architecture assigns every open question to a package and a phase. It closes Q21,
+Q32 and Q38 by policy or by the user's decisions, and adds architectural questions A1–A12:
+[../architecture/16_open_questions.md](../architecture/16_open_questions.md).

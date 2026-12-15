@@ -419,6 +419,27 @@ _register(
     "Partial artefacts, if any, carry a 'partial_' prefix.",
 )
 _register(
+    "CANCELLED.TERMINATED",
+    "the worker did not stop within the grace period and was terminated",
+    "Cooperative cancellation did not reach a check point in time; partial artefacts may be "
+    "incomplete or missing.",
+)
+_register(
+    "KERNEL.CRASH",
+    "the worker process ended abnormally",
+    "A native crash or a forced exit; the location is the last heartbeat before it.",
+)
+_register(
+    "RESOURCE.TIME_BUDGET",
+    "the wall-time budget of the job was exceeded",
+    "The worker was terminated; raise the budget or reduce the model.",
+)
+_register(
+    "RESOURCE.MEMORY_BUDGET",
+    "the memory budget of the job was exceeded",
+    "The worker was terminated (working set sampled by the supervisor).",
+)
+_register(
     "INTERNAL.UNEXPECTED",
     "an unexpected exception ended the run",
     "This is a bug; the log has the traceback. Please report it with the report file.",
@@ -455,6 +476,26 @@ class Issue:
     @property
     def prefix(self) -> str:
         return self.code.partition(".")[0]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> Issue:
+        """Inverse of ``to_dict`` (the worker runner reads issues back from the job directory)."""
+
+        def num(key: str) -> float | None:
+            v = data.get(key)
+            return None if v is None else float(v)  # type: ignore[arg-type]
+
+        return cls(
+            code=str(data["code"]),
+            severity=Severity(data["severity"]),
+            stage=str(data.get("stage", "")),
+            message=str(data.get("message", "")),
+            entities=tuple(data.get("entities", ())),  # type: ignore[call-overload]
+            measured=num("measured"),
+            limit=num("limit"),
+            unit=data.get("unit"),  # type: ignore[arg-type]
+            hint=data.get("hint"),  # type: ignore[arg-type]
+        )
 
     def to_dict(self) -> dict[str, object]:
         return {

@@ -77,6 +77,25 @@ class RunReport:
             "sections": self.sections,
         }
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> RunReport:
+        """Inverse of ``to_dict``."""
+        return cls(
+            status=data["status"],
+            mode=data["mode"],
+            environment=data["environment"],
+            inputs=tuple(data["inputs"]),
+            configuration=data["configuration"],
+            tolerance=data["tolerance"],
+            stages=tuple(data["stages"]),
+            peak_working_set_bytes=int(data["peak_working_set_bytes"]),
+            issues=tuple(Issue.from_dict(i) for i in data["issues"]),
+            verdicts=data.get("verdicts", {}),
+            sections=data.get("sections", {}),
+            schema_version=data.get("schema_version", SCHEMA_VERSION),
+            created_utc=data.get("created_utc", ""),
+        )
+
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), indent=2, sort_keys=False) + "\n"
 

@@ -8,6 +8,7 @@ with status ``FAILED`` and issues; only misuse (wrong argument types or values) 
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -18,16 +19,19 @@ from .core.context import CancelToken, ProgressSink, RunContext
 from .core.issues import DiagnosticsSink
 from .core.tolerance import ToleranceSpec, Verdict
 from .pipeline import (
+    Execution,
     Job,
     NodalValidationReport,
     RunReport,
     RunResult,
     Status,
     check_nodes,
+    run_in_worker,
     run_mode3,
 )
 
 __all__ = [
+    "Execution",
     "FieldSemantics",
     "Mode3Options",
     "NodalValidationReport",
@@ -90,6 +94,7 @@ def morph_cad(
     output_dir: str | os.PathLike[str] | None = None,
     cancel: CancelToken | None = None,
     progress: ProgressSink | None = None,
+    execution: Execution | None = None,
 ) -> RunResult:
     """Morph the reference CAD with an externally supplied nodal displacement field.
 
@@ -97,6 +102,12 @@ def morph_cad(
     never reversed. ``tolerance`` is a ``ToleranceSpec`` or a tier name. Affine fields take the
     exact transform path; other fields the morph path (analytic faces are kept where the free
     refit meets the target, the others become B-splines).
+
+    ``execution`` selects where the run happens: in this process (default) or in a spawned
+    worker process (``Execution(mode="worker", timeout_s=..., memory_budget_mb=..., grace_s=...)``)
+    that can be cancelled with ``cancel``, terminated after the grace period, and held to a
+    wall-time and a memory budget (``RESOURCE.*``); a worker crash is ``KERNEL.CRASH``. A worker
+    job needs a job directory: without ``output_dir`` a temporary one is created and kept.
     """
     opts = _options(options, semantics, direction)
     job = Job(
@@ -106,6 +117,10 @@ def morph_cad(
         options=opts,
         output_dir=None if output_dir is None else _path(output_dir, "output_dir"),
     )
+    if execution is not None and execution.mode == "worker":
+        if job.output_dir is None:
+            job = replace(job, output_dir=Path(tempfile.mkdtemp(prefix="reshape_job_")))
+        return run_in_worker(job, execution, progress=progress, cancel=cancel)
     ctx = RunContext(
         config=opts,
         cancel=cancel or CancelToken(),

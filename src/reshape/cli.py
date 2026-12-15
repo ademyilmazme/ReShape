@@ -1,6 +1,7 @@
 """Command-line interface (``python -m reshape`` or ``scripts/reshape.py``).
 
-Commands: ``morph``, ``check-nodes``, ``--version``. Exit codes: 0 success, 1 failed, 2 usage
+Commands: ``morph`` (``--worker`` for a budgeted worker process), ``check-nodes``,
+``--version``. Exit codes: 0 success, 1 failed, 2 usage
 error, 3 not resolvable or inconclusive, 130 cancelled. This is the one place that prints and
 attaches a console log handler (the library does neither, 02 section 5).
 """
@@ -14,7 +15,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
 from . import __version__
-from .api import check_nodal_file, morph_cad
+from .api import Execution, check_nodal_file, morph_cad
 from .core.config import ConfigError, FieldSemantics
 from .core.tolerance import TIERS_MM, ToleranceSpec
 from .pipeline import RunResult, Status
@@ -67,6 +68,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--unit-factor", type=_positive, help="declared factor from file units to mm (default 1)"
     )
     morph.add_argument("--out", required=True, help="output (job) directory")
+    morph.add_argument(
+        "--worker", action="store_true",
+        help="run in a worker process (cancellable, budgets); progress goes to stderr",
+    )  # fmt: skip
+    morph.add_argument("--timeout-s", type=_positive, help="wall-time budget (needs --worker)")
+    morph.add_argument(
+        "--memory-budget-mb", type=_positive, help="working-set budget (needs --worker)"
+    )
+    morph.add_argument(
+        "--grace-s", type=_positive, default=5.0, help="grace after cancel before terminating"
+    )
 
     check = sub.add_parser("check-nodes", help="validate a nodal file against a reference CAD")
     check.add_argument("--reference", required=True, help="reference STEP file")
@@ -108,8 +120,29 @@ def _print_result(result: RunResult) -> None:
         print(f"{label}: {path}")
 
 
+class _StderrProgress:
+    """Prints one line per stage change and per 5 % of progress to stderr."""
+
+    def __init__(self) -> None:
+        self._stage, self._last = "", -1.0
+
+    def report(self, stage: str, fraction: float, message: str = "") -> None:
+        if stage != self._stage or fraction - self._last >= 0.05:
+            self._stage, self._last = stage, fraction
+            print(f"[{fraction * 100:5.1f}%] {stage}: {message}", file=sys.stderr, flush=True)
+
+
 def _run_morph(args: argparse.Namespace) -> int:
     options = {"unit_factor": args.unit_factor} if args.unit_factor else None
+    if not args.worker and (args.timeout_s or args.memory_budget_mb):
+        raise ConfigError("--timeout-s and --memory-budget-mb need --worker")
+    extra: dict = {}
+    if args.worker:
+        extra["execution"] = Execution(
+            mode="worker", timeout_s=args.timeout_s, memory_budget_mb=args.memory_budget_mb,
+            grace_s=args.grace_s,
+        )  # fmt: skip
+        extra["progress"] = _StderrProgress()
     result = morph_cad(
         args.reference,
         args.nodes,
@@ -118,6 +151,7 @@ def _run_morph(args: argparse.Namespace) -> int:
         direction=args.direction,
         options=options,
         output_dir=args.out,
+        **extra,
     )
     _print_result(result)
     return _EXIT[result.status]

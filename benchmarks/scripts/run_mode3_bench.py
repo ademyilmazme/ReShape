@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,10 +38,14 @@ ROWS_VS2 = OUT / "mode3_vs2.jsonl"
 MANIFEST_VS2 = ROOT / "benchmarks" / "manifests" / "p4_vs2_results.json"
 ROWS_VS3 = OUT / "mode3_vs3.jsonl"
 MANIFEST_VS3 = ROOT / "benchmarks" / "manifests" / "p4_vs3_results.json"
+ROWS_VS4 = OUT / "mode3_vs4.jsonl"
+MANIFEST_VS4 = ROOT / "benchmarks" / "manifests" / "p4_vs4_results.json"
 
 
-def _worker(spec, timeout: float, tier: str, module: str = "rsbench.mode3_bench") -> dict:
-    cmd = [sys.executable, "-m", module, json.dumps(asdict(spec)), str(OUT), tier]
+def _worker(
+    spec, timeout: float, tier: str, module: str = "rsbench.mode3_bench", root: Path = OUT
+) -> dict:
+    cmd = [sys.executable, "-m", module, json.dumps(asdict(spec)), str(root), tier]
     env = {"PYTHONPATH": f"{ROOT / 'benchmarks'};{ROOT / 'src'}"}
     import os
 
@@ -202,7 +206,8 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=300.0)
     ap.add_argument("--budget-min", type=float, default=30.0)
     ap.add_argument("--tier", default="engineering")
-    ap.add_argument("--stage", choices=("vs1", "vs2", "vs3"), default="vs1")
+    ap.add_argument("--stage", choices=("vs1", "vs2", "vs3", "vs4"), default="vs1")
+    ap.add_argument("--only", choices=("synthetic", "simjeb"), help="vs4: run one part only")
     ap.add_argument("--no-diag", action="store_true", help="vs2: skip the S4 diagnostic cases")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -210,6 +215,8 @@ def main() -> int:
         return _main_vs2(a)
     if a.stage == "vs3":
         return _main_vs3(a)
+    if a.stage == "vs4":
+        return _main_vs4(a)
     done = (
         {json.loads(x)["case_id"] for x in ROWS.read_text().splitlines() if x}
         if ROWS.exists()
@@ -419,6 +426,104 @@ def _main_vs3(a) -> int:
         list(ex.map(job, todo))
     rows = [json.loads(x) for x in ROWS_VS3.read_text().splitlines() if x]
     write_manifest(MANIFEST_VS3, summarise_vs3(rows, skipped))
+    print(f"{len(rows)} rows, skipped by budget: {len(skipped)}")
+    return 0
+
+
+def _jsonl(path: Path) -> list[dict]:
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x]
+
+
+def summarise_vs4(rows: list[dict], skipped: list[str]) -> dict:
+    """Synthetic rows (VS3 summary per split/group/family, plus before/after of the neighbour
+    rule against the VS3 rows) and the SimJEB val rows."""
+    synth = [r for r in rows if r.get("group") != "simjeb"]
+    sj = [r for r in rows if r.get("group") == "simjeb"]
+    out = {"stages": "8 complex synthetic parts (bracket dev/val, block_fillets, block_features), "
+                     "9 SimJEB real FE fields (val split, valid STEP only); vs4_fix = the two VS3 "
+                     "cases that lost held-out accuracy; regression = 6 VS2/VS3 cases",
+           "test_split_used": False, "n_skipped_by_budget": len(skipped), "skipped": skipped,
+           "rows_file": str(ROWS_VS4.relative_to(ROOT)).replace("\\", "/"),
+           "timeouts_s": {"synthetic": 300, "simjeb": 600}}  # fmt: skip
+    if synth:
+        s3 = summarise_vs3(synth, skipped)
+        out["synthetic"] = {k: v for k, v in s3.items() if k not in ("rows", "stages", "fields")}
+        out["synthetic_rows"] = s3["rows"]
+    before = {r["case_id"]: r for f in (ROWS_VS3, OUT / "mode3_vs2.jsonl") if f.exists()
+              for r in _jsonl(f)}  # fmt: skip
+    out["neighbour_rule_vs_vs3"] = [
+        {
+            "case_id": r["case_id"],
+            "group": r["group"],
+            "vs3": {
+                k: before[r["case_id"]].get(k)
+                for k in ("run_status", "product_misfit_train_mm", "product_misfit_heldout_mm")
+            }
+            | {"kept": (before[r["case_id"]].get("analytic_plan") or {}).get("kept")},
+            "vs4": {
+                k: r.get(k)
+                for k in ("run_status", "product_misfit_train_mm", "product_misfit_heldout_mm")
+            }
+            | {
+                "kept": (r.get("analytic_plan") or {}).get("kept"),
+                "neighbour_rounds": [
+                    x
+                    for x in (r.get("analytic_revert_rounds") or [])
+                    if x.get("source") == "neighbour training misfit"
+                ],
+            },
+        }
+        for r in synth
+        if r.get("group") in ("vs4_fix", "regression") and r["case_id"] in before
+    ]
+    keys = ("case_id", "model", "load_case", "n_nodes", "u_max_mm", "run_status", "status",
+            "verdicts", "tier_verdicts", "heldout_misfit_mm", "heldout_n", "heldout_rel_to_umax",
+            "train_misfit_mm", "combined_max_error_mm", "analytic_plan", "neighbour_rule",
+            "analytic_revert_rounds", "issue_codes", "resource_exceeded", "cli_wall_s",
+            "peak_working_set_mb", "edge_curve_dev_max_mm", "independent_distance", "units",
+            "stage_seconds")  # fmt: skip
+    out["simjeb"] = {
+        "units": "mm (coordinates and displacements); verified by the production validator, "
+                 "no factor applied",
+        "n_cases": len(sj), "n_timeout": sum(r.get("status") == "timeout" for r in sj),
+        "n_error": sum(r.get("status") == "error" for r in sj),
+        "rows": [{k: r.get(k) for k in keys} | {"check_nodes_passed":
+                 (r.get("check_nodes") or {}).get("passed")} for r in sj]}  # fmt: skip
+    return out
+
+
+def _main_vs4(a) -> int:
+    from rsbench.mode3_simjeb import build_simjeb_cases
+    from rsbench.mode3_vs2 import build_vs4_cases
+
+    done = {r["case_id"] for r in _jsonl(ROWS_VS4)} if ROWS_VS4.exists() else set()
+    root = OUT / "vs4"
+    suffix = "" if a.tier == "engineering" else f"@{a.tier}"  # a second tier is a second row
+    tasks = []
+    if a.only != "synthetic":
+        tasks += [(replace(c, case_id=c.case_id + suffix), "rsbench.mode3_simjeb", 1200.0)
+                  for c in build_simjeb_cases()]  # fmt: skip
+    if a.only != "simjeb":
+        tasks += [(c, "rsbench.mode3_vs2", a.timeout) for c in build_vs4_cases()]
+    todo = [t for t in tasks if t[0].case_id not in done]
+    t_end = time.perf_counter() + 60 * a.budget_min
+    skipped: list[str] = []
+
+    def job(t):
+        c, module, timeout = t
+        if time.perf_counter() > t_end:
+            skipped.append(c.case_id)
+            return None
+        row = _worker(c, timeout, a.tier, module, root)
+        with ROWS_VS4.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+        print(c.case_id, row.get("status"), row.get("run_status"), flush=True)
+        return row
+
+    with ThreadPoolExecutor(max(1, min(a.workers, 2))) as ex:
+        list(ex.map(job, todo))
+    rows = _jsonl(ROWS_VS4)
+    write_manifest(MANIFEST_VS4, summarise_vs4(rows, skipped))
     print(f"{len(rows)} rows, skipped by budget: {len(skipped)}")
     return 0
 

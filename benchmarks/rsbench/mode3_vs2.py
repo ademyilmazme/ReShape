@@ -154,6 +154,38 @@ def build_vs3_cases() -> list[VS2Case]:
     return cases
 
 
+# the two cases that lost held-out accuracy in VS3 (kept analytic faces next to B-spline faces)
+VS4_AFFECTED = (("disk", 2, 0, "val", "bending", "vs4_fix"),
+                ("disk", 1, 0, "dev", "combined", "vs4_fix"))  # fmt: skip
+VS4_COMPLEX = (("bracket", "dev", ("bending", "torsion", "local_bump", "combined")),
+               ("bracket", "val", ("bending", "torsion", "local_bump", "combined")),
+               ("block_fillets", "dev", ("combined",)),
+               ("block_features", "dev", ("bending",)))  # fmt: skip
+
+
+def build_vs4_cases() -> list[VS2Case]:
+    """VS4: the two cases that lost accuracy in VS3 (neighbour-revert rule), the 6-case VS3
+    regression subset, and stage 8 (bracket dev/val, block_fillets, block_features at 0.1 mm).
+    Test parts are rejected."""
+    cases: list[VS2Case] = []
+    for fam, i, seed, sp, f, grp in VS4_AFFECTED:
+        pid = part_id_of(fam, i, seed)
+        suffix = "_diag" if f == "combined" else ""
+        cases.append(VS2Case(f"{pid}__{f}_0.1{suffix}", fam, i, seed, pid, sp, f, 0.1, grp))
+    for fam, sp, f in VS3_REGRESSION:
+        i = _first(fam)[sp]
+        pid = part_id_of(fam, i)
+        cases.append(VS2Case(f"{pid}__{f}_0.1", fam, i, 0, pid, sp, f, 0.1, "regression"))
+    for fam, sp, fields in VS4_COMPLEX:
+        i = _first(fam, (sp,))[sp]
+        pid = part_id_of(fam, i)
+        cases += [VS2Case(f"{pid}__{f}_0.1", fam, i, 0, pid, sp, f, 0.1, "stage8") for f in fields]
+    for c in cases:
+        if c.split not in ("dev", "val") or split_of(c.part_id) != c.split:
+            raise ValueError(f"{c.case_id}: test parts are evaluated once, in VS5 only")
+    return cases
+
+
 def make_shape(c: VS2Case) -> TopoDS_Shape:
     return generate_part(c.family, c.index, c.base_seed).shape
 

@@ -321,3 +321,170 @@ carry (deviation 2), not a distance error.
   unused imports were checked by script).
 - Peak memory is a lifetime peak per CLI process (up to 570 MB), the worker runner of VS4 may make
   it per stage.
+
+## VS4
+
+Worker-process runner (`pipeline.worker`), neighbour-revert rule, gap (b) fix, complex topology
+(stage 8) and real SimJEB fields (stage 9). Harness: `run_mode3_bench.py --stage vs4`
+(`rsbench.mode3_vs2.build_vs4_cases`, `rsbench.mode3_simjeb`), rows in `mode3_vs4.jsonl`, summary
+`benchmarks/manifests/p4_vs4_results.json`.
+
+### Worker runner (as measured)
+
+One job per spawned process (no pool). `JobSupervisor` starts `worker_main`, receives `Started`,
+`StageStarted`, `Progress` (monotone: clamped in the worker), `IssueRaised`, `Log`, `Heartbeat`
+(stage + entity) and `Finished` through a `multiprocessing.Pipe`; the supervisor appends every
+event to `job.log.jsonl`. Results are files of the job directory (`report.json`, `report.md`,
+`outputs/`, `worker_result.json`); the supervisor rebuilds the `RunResult` from them
+(`Issue.from_dict`, `RunReport.from_dict`). Heartbeats come from the progress reports and from the
+worker's cancel checks (rate limited to 4 per second); no thread runs in the worker because it
+cannot while OpenCascade holds the GIL. BLAS threads (`OPENBLAS_NUM_THREADS`,
+`MKL_NUM_THREADS`, default cores/2) are set in the environment the child is spawned with.
+
+Measured on this machine (spawn plus imports about 1 s; fault hooks in a stage of a small part):
+
+| scenario | outcome | time |
+|---|---|---|
+| cooperative cancel (worker in a cancel-aware wait) | `CANCELLED.REQUESTED`, exit code 0, partial `report.json` with the stages done | 0.28 s from the request to the result |
+| hung worker (wait that ignores the token), grace 5 s | `CANCELLED.TERMINATED`, status CANCELLED, partial report written by the supervisor | 5.14 s after the request; the termination call took 0.016 s |
+| `os._exit(3)` in stage `morph` | `KERNEL.CRASH` (FAILED), stage and entity of the last heartbeat in the issue, exit code 3 | 2.2 s from the start |
+| wall-time budget 8 s | `RESOURCE.TIME_BUDGET`, terminated | result at 8.06 s |
+| memory budget 500 MiB, 700 MiB allocated | `RESOURCE.MEMORY_BUDGET`, terminated at 677 MiB (50 ms sampling) | 1.2 s |
+
+Per-job peak memory is now a per-process figure (SimJEB cases: 167 to 1511 MiB).
+
+### Deviations
+
+| # | Document | Deviation | Reason |
+|---|---|---|---|
+| 1 | 08 section 1 | new codes `KERNEL.CRASH`, `RESOURCE.TIME_BUDGET`, `RESOURCE.MEMORY_BUDGET`, `CANCELLED.TERMINATED` | the VS4 task names the first three; a terminated worker needs a code distinct from a cooperative `CANCELLED.REQUESTED` |
+| 2 | architecture test | the worker module may call `addHandler` (the log forwarding handler of the spawned process) | 02 section 5 allows the worker to attach handlers; the test listed only `cli` |
+| 3 | 10 section 1 | the time budget terminates the worker directly (no cooperative stop first) | the task text: `RESOURCE.TIME_BUDGET`, then terminate |
+| 4 | `RunResult` | a worker `RunResult` has `nodal=None`; the nodal validation is in `report.sections["nodal_validation"]` | the report, not an object, crosses the process boundary |
+| 5 | task text | the worker job needs a job directory; `api.morph_cad(execution=worker)` without `output_dir` creates (and keeps) a temporary one | results are files |
+| 6 | VS3 writer | `write_step` sets `write.precision.mode = 1` (greatest entity tolerance) | gap (b), see below |
+| 7 | 15 stage list | new recorded stage `neighbour_check` (between `morph` and `update`, only when faces are kept analytic); `test_morph_path` lists it | the rule's evidence and its B-spline-only solve are timed apart |
+
+### Neighbour-revert rule (training data only)
+
+`morph.plan.neighbour_violators` and `pipeline.morph_path._neighbour_round`: after the two-pass
+solve, the training misfit at the fixed (u, v) of every B-spline face next to a kept face is
+computed from the solved patches. A face above `0.5 tau` is *hurt* if the B-spline-only solve (the
+same solve with every face morphed, run once and only if a neighbour is above the limit) keeps that
+face and its kept neighbours within `0.5 tau`; then every kept neighbour of a hurt face reverts
+(recorded in the plan history and in `analytic_revert_rounds` with source "neighbour training
+misfit"). Bounded: 3 neighbour rounds, counted apart from the 4 rounds of the edge/vertex rule.
+Held-out nodes are not an argument of any decision function (tested).
+
+**Result: the rule does not change any of the 8 cases.** It fires in none (0 neighbour rounds in
+the two affected cases and in the 6-case regression subset). The held-out errors are unchanged:
+
+| case | VS3 train / held-out mm, kept | VS4 train / held-out mm, kept | verdict |
+|---|---|---|---|
+| `disk_002` bending (val) | 0.0021 / 0.0104, 16 | 0.0021 / 0.0104, 16 | accuracy fail (as VS3) |
+| `disk_001` combined (dev) | 0.0042 / 0.0108, 15 | 0.0042 / 0.0108, 15 | accuracy fail (as VS3) |
+| `aerofoil_000` bending | 0.0051 / 0.0129, 1 | 0.0051 / 0.0129, 1 | accuracy fail (as VS3) |
+| `aerofoil_000` combined, `aerofoil_002` bending, local bump, `bspline_solid_000` bending, `bspline_solid_002` combined | unchanged | unchanged | success |
+
+The reason is in the rule's evidence: the largest training misfit of a B-spline face next to a kept
+face in `disk_002` is 0.0010 mm, a factor 5 below `0.5 tau` = 0.005 mm. The solve interpolates the
+training nodes; the damage (pinned boundaries between the nodes) shows only between and beside
+them, i.e. at held-out nodes, which must not decide. The VS3 observation (B-spline only gives
+0.0058 mm held-out on `disk_002`) stands. A training-data-only criterion that can see it has to
+estimate the generalisation error from training data (cross-validation: fit with a second hold-out
+taken *from the training nodes*, with and without the kept faces, compare per neighbouring face);
+that costs two more solves per round and is not part of VS4 (VS5 gap).
+
+### Gap (b): STEP round trip of closed B-spline faces (found and fixed)
+
+Reproduced on the B-spline-only diagnostic shaft (28 edges in memory, 32 after re-import; four
+zero-length or 1e-6 mm edges). Test matrix on `result.brep` written with `STEPControl_Writer` and
+read back: with the writer's default `write.precision.mode = 0` (average entity tolerance) the
+re-import has 32 edges; with `write.precision.mode` -1, 1, or 2 (session value 1e-7 .. 1e-3) and
+with `write.surfacecurve.mode = 0` it has 28. The declared file precision (the STEP
+uncertainty) was the average of the entity tolerances. The reader works with the declared precision
+when it rebuilds degenerate edges at the collapsing boundary of the closed B-spline face; the
+exact mechanism inside ShapeFix was not isolated (inferred from the matrix, not from the reader's
+code). `write_step` now sets `write.precision.mode = 1` (greatest tolerance of the shape, so the
+declared precision covers every entity). The topology comparison is unchanged. Measured: the
+B-spline-only diagnostic shaft: round trip `fail` -> `pass`, counts 28/28 edges. In the VS4 run the
+round trip passes in all 18 synthetic cases and is `inconclusive` (S4 after the re-import) in the 2
+SimJEB cases that reach it (280 and 290 at `coarse`); no failing round trip. The synthetic cases of
+the run and all `coarse` rows used the new writer; the SimJEB `engineering` rows of 121, 183, 280
+started before the change and none of them reached the round trip.
+
+### Benchmark (stages 8-9, dev/val only)
+
+18 synthetic cases (2 affected + 6 regression + 10 stage 8) and 14 SimJEB rows (7 cases at
+`engineering`, 7 at `coarse`), 2 workers, 300 s (synthetic) and 600 s (SimJEB, worker budget)
+timeouts, memory budget 8000 MB; no timeout, no memory budget hit, no error.
+
+**Stage 8 (bracket dev/val 000/001 x bending, torsion, local bump, combined; `block_fillets_000`
+combined; `block_features_000` bending; 0.1 mm).** All 10 `success`: S1-S6, round trip and accuracy
+pass, valid closed solid with the reference topology; analytic faces kept 5-12 of 18 on the
+brackets (planes and cylinders; the B-spline cap and fillets are morphed), 6 of 10 and 6 of 9 on
+the blocks. Held-out misfit 0.0014-0.0066 mm. Two cases are trivial: the **local bump on both
+brackets is zero on the part** (the bump centre, the bounding-box centre of an L-shape, lies in
+empty space) so the field is a null displacement and the run takes the exact affine path; they are
+not evidence for the morph.
+
+**Stage 9 (SimJEB val: models 121, 183, 280, 290, 518; all five STEP files are valid in OpenCascade;
+the 6 invalid files of the 40-file subset are in the dev and test splits and are not used).**
+Units: mm for coordinates and displacements, no factor applied. Evidence: the production validator
+(`check-nodes`, no unit factor) passes the units, node-to-CAD distance and displacement checks for
+183, 280, 290 and 518 (model 121 fails the check at the tessellation of its CAD, before the nodal checks), and the FE decks are mm-N-tonne-MPa (MAT1 E = 113800 MPa, loads in
+N). Nodal files: the CSV rows with `surf > 0` (vertex i = row i), the CSV `id` as node id.
+
+The STEP files carry large entity tolerances (the floor of the target is the maximum entity
+tolerance of the reference: 121 0.192, 183 0.101, 280 0.015, 290 0.012, 518 0.184 mm). Every tier finer than
+the floor is `not_resolvable` by definition, and S6 (entity tolerance below `0.25 tau`) fails at
+`engineering` for every model because the *reference* entities already exceed it. Therefore every
+case ran twice: `engineering` (the benchmark default) and `coarse` (0.1 mm, the only tier that
+lets S6 pass on the models with a floor below 0.1 mm).
+
+| case | n nodes, max U mm | engineering | coarse | analytic kept (coarse) | held-out error mm (abs / rel to max U) | tier verdicts at coarse | wall s, peak MiB |
+|---|---|---|---|---|---|---|---|
+| 121 ver, hor | 16193, 3.74 / 3.47 | FAILED `KERNEL.TESSELLATION_FAILED` (face 68 has no triangulation) at `validate_nodes` | same | - | - | - | 3 s, 168 |
+| 183 ver | 31257, 0.785 | FAILED `KERNEL.OCC_ERROR` (edge curve interpolation of `ref:E982`, `GeomAPI_Interpolate`) in `update` | same | - | - | - | 130-144 s, 1511 |
+| 280 hor | 22637, 0.655 | FAILED, S6 0.015 mm > 0.0025, S4 inconclusive | INCONCLUSIVE: S1-S3, S5, S6 pass, S4 and round trip inconclusive, accuracy pass at 0.1 | 72 / 112 | 0.0413 / 6.3 % (train 0.048) | ultra-engineering not_resolvable, standard pass, coarse pass | 265 s, 552 |
+| 290 ver | 28879, 0.281 | FAILED, S6 0.015 mm, S4 inconclusive | INCONCLUSIVE (same pattern) | 112 / 158 | 0.0639 / 22.7 % (train 0.021) | standard **fail**, coarse pass | 486 s, 814 |
+| 518 ver, dia | 31486, 4.24 / 3.04 | FAILED, S6 | FAILED, S6: max entity tolerance 0.184 mm > 0.025 | (40, 57 of 100 planned) | not computed (the strict predicate failed first) | - | 196 s, 406 |
+
+Independent measure (exact distance of an even 3000-node sample of the target to the result, basis
+`estimated`, lower bound of the maximum, over training and held-out nodes): 280 0.017 mm, 290 0.016
+mm, 518 0.047 / 0.034 mm (on the partial result).
+
+Reading: on real FE fields the morph is far from the 0.01 mm of the synthetic parts. The held-out
+error of 0.04-0.06 mm is of the order of the nodes' own spacing and of the kept analytic faces'
+refit limit (`0.5 tau` = 0.05 mm at `coarse`); relative to the largest displacement it is 6 % and
+23 %, against 0.1-0.3 % in the E8 prototype (which had no analytic preservation and no tier
+target). Whether the analytic-face budget (limit `0.5 tau` at the training nodes) or the density
+of the nodes causes it is not separated here (VS5: run SimJEB with `keep_analytic=False`).
+
+S4 stays inconclusive on all three completed models (near-edge bands, normals changing 60 degrees
+between samples): not upgraded. The round trip is inconclusive because S4 is after the re-import.
+Runtime is dominated by `validate_nodes` (22-42 s) and `strict_validation` (94-118 s, the S4
+independent check).
+
+### Findings in promoted code
+
+- `kernel.update` cannot build the edge curve of a very short edge (`GeomAPI_Interpolate` raises
+  `Standard_ConstructionError` on coincident points): model 183 ends `FAILED` with
+  `KERNEL.OCC_ERROR` instead of keeping the reference edge curve or merging points.
+- `Heartbeat.entity` is the last progress message of the same stage; the pipeline has no finer
+  entity (face id) at present, so a crash reports the stage and the stage's message only.
+- The CLI passes `progress` and `execution` to `morph_cad` only with `--worker`: the VS3 CLI tests
+  wrap `morph_cad` with their own `progress`.
+
+### Gaps for VS5
+
+- Training-data-only accuracy criterion for kept faces (cross-validation inside the training
+  nodes); the rule of VS4 is in place but never triggers on the measured cases.
+- SimJEB: S6 fails on the reference's own entity tolerances; decide whether S6 compares against
+  the *increase* over the reference tolerance for inputs whose entities are already coarse. Tessellation
+  failure of model 121 (`ref:F68`) and the short-edge interpolation of model 183 are bugs/limits to
+  fix before the test run. S4 inconclusive on all real parts.
+- Real-data accuracy (6-23 % of the displacement held out) and the `keep_analytic=False` comparison.
+- `Heartbeat` entity granularity (face/edge ids) from `kernel.update` and the solver.
+- The summary of memory per stage in the worker (the supervisor samples at 50 ms; stage peaks need
+  a stage-boundary report, already in the report).

@@ -3,9 +3,9 @@
 Changes: no sampler thread (a thread cannot run while an OpenCascade call holds the GIL, 10
 section 1), so memory is read at stage boundaries; the working set after a stage and the
 lifetime peak working set of the process are recorded per stage. ``peak`` is a lifetime
-maximum of the whole process (in-process runs include the caller); the worker runner of VS4
-makes it a per-job figure. Windows ``GetProcessMemoryInfo`` through ``ctypes`` (psutil is not
-a dependency); ``/proc`` elsewhere.
+maximum of the whole process (in-process runs include the caller); in a worker process it
+is a per-job figure, and ``process_memory(pid)`` lets the supervisor sample a child. Windows
+``GetProcessMemoryInfo`` through ``ctypes`` (psutil is not a dependency); ``/proc`` elsewhere.
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+
+_QUERY_LIMITED, _VM_READ = 0x1000, 0x0010  # PROCESS_QUERY_LIMITED_INFORMATION, VM_READ
 
 
 class _Counters(ctypes.Structure):
@@ -33,28 +35,42 @@ class _Counters(ctypes.Structure):
     ]
 
 
-def process_memory() -> dict[str, int]:
-    """Current and lifetime-peak working set of this process in bytes (0 if unavailable)."""
+def process_memory(pid: int | None = None) -> dict[str, int]:
+    """Current and lifetime-peak working set in bytes of this process, or of ``pid`` (the
+    worker supervisor samples the child: the child holds the GIL during OpenCascade calls and
+    cannot sample itself). ``{"current": 0, "peak": 0}`` if unavailable."""
     if os.name == "nt":
         kernel32, psapi = ctypes.windll.kernel32, ctypes.windll.psapi  # type: ignore[attr-defined]
         kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
         psapi.GetProcessMemoryInfo.argtypes = [
             ctypes.c_void_p,
             ctypes.POINTER(_Counters),
             ctypes.c_ulong,
         ]
-        counters = _Counters()
-        counters.cb = ctypes.sizeof(counters)
-        if psapi.GetProcessMemoryInfo(
-            kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb
-        ):
-            return {
-                "current": int(counters.WorkingSetSize),
-                "peak": int(counters.PeakWorkingSetSize),
-            }
-        return {"current": 0, "peak": 0}
+        handle = (
+            kernel32.GetCurrentProcess()
+            if pid is None
+            else kernel32.OpenProcess(_QUERY_LIMITED | _VM_READ, 0, pid)
+        )
+        if not handle:
+            return {"current": 0, "peak": 0}
+        try:
+            counters = _Counters()
+            counters.cb = ctypes.sizeof(counters)
+            if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                return {
+                    "current": int(counters.WorkingSetSize),
+                    "peak": int(counters.PeakWorkingSetSize),
+                }
+            return {"current": 0, "peak": 0}
+        finally:
+            if pid is not None:
+                kernel32.CloseHandle(handle)
     try:
-        with open("/proc/self/status", encoding="ascii") as fh:
+        with open(f"/proc/{'self' if pid is None else pid}/status", encoding="ascii") as fh:
             vals = dict(line.split(":", 1) for line in fh if ":" in line)
         return {
             "current": int(vals["VmRSS"].split()[0]) * 1024,

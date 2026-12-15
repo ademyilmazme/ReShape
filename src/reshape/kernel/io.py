@@ -211,6 +211,10 @@ def write_step(shape: ShapeHandle | TopoDS_Shape, path: str | Path) -> StepWrite
             Interface_Static.SetCVal("write.step.schema", "AP214IS")
             schema = "AP214IS"
         Interface_Static.SetCVal("write.step.unit", "MM")
+        # declared precision = the greatest entity tolerance of the shape, not the average (the
+        # default): with the average the reader (ShapeFix) adds zero-length edges next to short
+        # edges of closed B-spline faces (VS3 gap b); the file then covers every tolerance
+        Interface_Static.SetIVal("write.precision.mode", 1)
         check_status(
             writer.Transfer(raw, STEPControl_AsIs),
             (IFSelect_RetDone,),

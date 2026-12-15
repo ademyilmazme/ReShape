@@ -32,8 +32,9 @@ def test_bending_case_succeeds_with_a_valid_mixed_solid(bent_run):
     assert v["strict_predicate"] == "pass" and v["step_roundtrip"] == "pass"
     assert v["accuracy_target"] == "pass" and all(v[f"S{i}"] == "pass" for i in range(1, 7))
     names = [s["name"] for s in r.report.stages]
-    assert names[4:] == ["affine_test", "convert", "associate", "plan", "morph", "update",
-                         "strict_validation", "export", "deviation"]  # fmt: skip
+    # VS4: "neighbour_check" runs between the solve and the update when faces are kept analytic
+    assert names[4:] == ["affine_test", "convert", "associate", "plan", "morph", "neighbour_check",
+                         "update", "strict_validation", "export", "deviation"]  # fmt: skip
     assert {"step", "brep"} <= set(r.outputs) and all(p.is_file() for p in r.outputs.values())
     res = read_brep(r.outputs["brep"])
     res = getattr(res, "handle", res)

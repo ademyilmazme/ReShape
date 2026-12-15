@@ -26,7 +26,17 @@ from ..kernel.convert import nurbs_convert
 from ..kernel.update import update_geometry
 from ..morph.associate import analytic_slip, associate, nodal_misfit
 from ..morph.nodal_io import NodalField
-from ..morph.plan import EDGE_SHARE, KEEP_FRACTION, kept, plan_faces, revert
+from ..morph.plan import (
+    EDGE_SHARE,
+    KEEP_FRACTION,
+    MORPH,
+    FacePlan,
+    kept,
+    neighbour_violators,
+    plan_faces,
+    revert,
+    training_misfit_by_face,
+)
 from ..morph.transfer import run_transfer
 from ..validation import measure_deviation, morph_consistency
 from .conclude import PathOutcome, conclude
@@ -38,6 +48,34 @@ MISFIT_METHOD = (
     "on kept analytic faces the distance of the target to the refitted surface"
 )
 MAX_REVERT_ROUNDS = 4  # bound of the revert-and-update loop (VS3)
+MAX_NEIGHBOUR_ROUNDS = 3  # bound of the neighbour-misfit reverts (VS4), counted separately
+
+
+def _neighbour_round(model, assoc, field_, tr, plans, tc, ids, rounds, baseline, opts, cancel):
+    """VS4 rule on training data only: revert a kept face that raises the training misfit of an
+    adjacent B-spline face above 0.5 tau while the B-spline-only plan stays within 0.5 tau. The
+    B-spline-only solve is run once, and only if a neighbour is above the limit."""
+    limit, target = KEEP_FRACTION * tc.target_mm, field_.X + field_.U
+    with_kept = training_misfit_by_face(plans, tr.morphed, assoc, target)
+    keep = set(kept(plans))
+    idx = model.handle.index
+    edge_faces = [tuple(fs) for fs in idx.edge_faces]
+    near = {f for fs in edge_faces if keep & set(fs) for f in fs if f in with_kept}
+    suspects = {f: m for f, m in with_kept.items() if f in near and m > limit}
+    if not suspects:
+        return {}, baseline
+    if baseline is None:  # same solve with every face morphed
+        all_morph = tuple(FacePlan(k, MORPH) for k in range(len(plans)))
+        base_tr = run_transfer(model, assoc, field_.U, opts, plans=all_morph,
+                               cancel_check=lambda: cancel.check("morph"))  # fmt: skip
+        baseline = training_misfit_by_face(all_morph, base_tr.morphed, assoc, target)
+    why, evidence = neighbour_violators(edge_faces, plans, suspects, baseline, tc.target_mm)
+    if why:
+        rounds.append({"round": len(rounds) + 1, "source": "neighbour training misfit",
+                       "kept_faces": sorted(k + 1 for k in keep),
+                       "evidence_by_neighbour_face": {ids[int(f)]: e
+                                                      for f, e in evidence.items()}})  # fmt: skip
+    return why, baseline
 
 
 def _sha(handle: ShapeHandle) -> str:
@@ -147,6 +185,8 @@ def run_morph_path(
     n_kept0 = len(kept(plans))
 
     rounds: list[dict[str, Any]] = []
+    baseline: dict[int, float] | None = None  # B-spline-only training misfit per face (lazy)
+    n_neighbour = 0
     while True:
         cancel.check("morph")
         ctx.report("morph", 0.62, "solving the joint B-spline least squares")
@@ -156,13 +196,20 @@ def run_morph_path(
         cancel.check("update")
         ctx.report("update", 0.66, "topology-preserving geometry update on a copy")
         bad, why = _data_violators(tr, plans, tc.target_mm, ids, rounds)
+        if not bad and kept(plans) and n_neighbour < MAX_NEIGHBOUR_ROUNDS:
+            with recorder.stage("neighbour_check"):
+                why, baseline = _neighbour_round(model, assoc, field_, tr, plans, tc, ids,
+                                                 rounds, baseline, opts, cancel)  # fmt: skip
+            bad = set(why)
+            n_neighbour += bool(bad)
         with recorder.stage("update"):
             up = None
             if not bad:
                 up, bad, why = _update_round(model, tr, plans, tc, rounds)
         if not bad:
             break
-        if len(rounds) > MAX_REVERT_ROUNDS:  # bound reached: every remaining kept face reverts
+        # bound reached: every remaining kept face reverts
+        if len(rounds) - n_neighbour > MAX_REVERT_ROUNDS:
             bad = set(kept(plans))
             why = {k: "revert bound reached" for k in bad}
         plans = revert(plans, bad, why)
@@ -194,6 +241,9 @@ def run_morph_path(
                                for t in reference.index.surface_types),
                            "planned_before_update": n_kept0},  # fmt: skip
         "analytic_revert_rounds": rounds,
+        "neighbour_rule": {"rounds": n_neighbour, "limit_mm": KEEP_FRACTION * tc.target_mm,
+                           "bspline_only_solve_run": baseline is not None,
+                           "basis": "training nodes only; held-out nodes never decide"},
         "analytic_slip": analytic_slip(result, assoc, target, analytic),
         "surface_types_reference": reference.index.surface_type_counts(),
         "surface_types_result": result.index.surface_type_counts(),

@@ -15,7 +15,8 @@ class JobLayout:
 
     ``report.json`` and ``report.md`` hold the shareable report (names and checksums only);
     ``outputs/`` the result artefacts (``partial_`` prefix when incomplete);
-    ``checkpoints/`` stage checkpoints; ``job.log.jsonl`` the worker log (VS4).
+    ``checkpoints/`` stage checkpoints; ``job.log.jsonl`` the event log of the worker runner;
+    ``worker_result.json`` the result of the worker process.
     """
 
     root: Path
@@ -39,6 +40,11 @@ class JobLayout:
     @property
     def log(self) -> Path:
         return self.root / "job.log.jsonl"
+
+    @property
+    def worker_result(self) -> Path:
+        """Written by the worker process: status, outputs, issues, validation summary."""
+        return self.root / "worker_result.json"
 
     def ensure(self) -> JobLayout:
         for d in (self.root, self.outputs, self.checkpoints):

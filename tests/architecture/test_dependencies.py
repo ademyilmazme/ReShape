@@ -263,7 +263,9 @@ def test_library_never_prints_exits_or_attaches_handlers(modules):
                 if fn.attr == "exit" and getattr(fn.value, "id", "") == "sys":
                     assert name in ("reshape.__main__",), f"sys.exit in {name}"
                 if fn.attr in ("addHandler", "basicConfig", "dictConfig"):
-                    assert name in ("reshape.cli", "reshape"), f"{fn.attr} in {name}"
+                    # the worker process attaches the handler that forwards its log (VS4)
+                    allowed = ("reshape.cli", "reshape", "reshape.pipeline.worker")
+                    assert name in allowed, f"{fn.attr} in {name}"
 
 
 def test_root_package_adds_only_a_null_handler():

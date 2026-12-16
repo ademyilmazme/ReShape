@@ -24,6 +24,8 @@ from rsbench.deform import UniformExpansion, make_mode2_input
 
 from reshape import cli
 from reshape.api import Status, reconstruct_mesh
+from reshape.mesh.stl import read_stl
+from reshape.recon.reconstruct import reconstruct, solid_checks
 
 
 def _stl(shape, path, deflection=0.01):
@@ -60,8 +62,7 @@ def test_an_open_mesh_is_rejected(tmp_path):
     assert r.issues_with("MESH.NOT_CLOSED")
 
 
-@pytest.mark.slow
-def test_a_freeform_face_falls_back_to_the_faceted_solid(tmp_path):
+def _wave_solid():
     pts = TColgp_Array1OfPnt(1, 5)
     for i, (x, y) in enumerate([(0, 0), (10, 4), (20, -3), (30, 5), (40, 0)]):
         pts.SetValue(i + 1, gp_Pnt(x, y, 0))
@@ -72,14 +73,33 @@ def test_a_freeform_face_falls_back_to_the_faceted_solid(tmp_path):
     w.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(40, -15, 0), gp_Pnt(0, -15, 0)).Edge())
     w.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(0, -15, 0), gp_Pnt(0, 0, 0)).Edge())
     face = BRepBuilderAPI_MakeFace(w.Wire()).Face()
-    solid = BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, 8)).Shape()
-    stl = _stl(solid, tmp_path / "wave.stl", 0.02)
+    return BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, 8)).Shape()
+
+
+@pytest.mark.slow
+def test_a_freeform_face_becomes_a_bspline_face(tmp_path):
+    stl = _stl(_wave_solid(), tmp_path / "wave.stl", 0.02)
     r = reconstruct_mesh(stl, tolerance="coarse")
-    assert r.issues_with("BREP.FACETED_FALLBACK")
-    assert r.report.sections["reconstruction"]["level"] == "faceted"
+    assert not r.issues_with("BREP.FACETED_FALLBACK")
+    rec = r.report.sections["reconstruction"]
+    assert rec["level"] == "analytic_freeform"
+    assert rec["freeform_faces"] == 1
     assert all(r.report.verdicts[c] == "pass" for c in ("S1", "S2", "S3"))
     assert r.status in (Status.SUCCESS, Status.INCONCLUSIVE)
     assert r.report.sections["deviation"]["combined_max_error"]["upper_mm"] < 0.1
+
+
+@pytest.mark.slow
+def test_without_freeform_fits_a_freeform_face_falls_back_to_the_faceted_solid(tmp_path):
+    stl = read_stl(_stl(_wave_solid(), tmp_path / "wave.stl", 0.02))
+    handle, info, model = reconstruct(stl.vertices, stl.triangles, fit_tol_mm=0.05,
+                                      sew_tol_mm=0.01, freeform=False)  # fmt: skip
+    assert info["level"] == "faceted"
+    assert model is None
+    assert info["freeform_faces"] == 0
+    assert info["fallback_reason"]  # no freeform region fitted: the analytic assembly is
+    # tried on the analytic patches the split leaves (or stopped by a region without a fit)
+    assert all(c["status"] == "pass" for c in solid_checks(handle)[:3])
 
 
 def test_cli_mode1(tmp_path, capsys):

@@ -1,11 +1,14 @@
 """Mode 1 As-Is reconstruction (R1 valid B-Rep, R2 analytic recovery) from a closed mesh.
 
 Sharp edges (tessellation-aware classifier, E2) and region growing with analytic fits (E3) give
-regions with a plane, sphere, cylinder, cone or torus within ``fit_tol_mm``; the analytic solid
-is assembled from them (``kernel.build.analytic_solid``). When a region has no analytic fit
-(freeform) or the assembly fails, the faceted solid with coplanar faces merged is the result
-(R1 only), labelled as such. The solid checks of Mode 1 (no reference CAD): BRepCheck, closure,
-one solid, and the self-interference rule restricted to a time cap (three-valued).
+regions with a plane, sphere, cylinder, cone or torus within ``fit_tol_mm``; regions without
+an analytic surface are fitted as B-spline surfaces (``recon.freeform``, same acceptance). The
+solid is assembled from them (``kernel.build.analytic_solid``): level ``analytic`` (analytic
+faces only) or ``analytic_freeform`` (some B-spline faces, counted in ``freeform_faces``).
+When a region has no fit at all or the assembly fails, the faceted solid with coplanar faces
+merged is the result (R1 only), labelled as such. The solid checks of Mode 1 (no reference
+CAD): BRepCheck, closure, one solid, and the self-interference rule restricted to a time cap
+(three-valued).
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from . import fits as F
 from .edges import INTERIOR, SHARP, classify_ta
 from .intent import infer_intent, sharp_shares, to_graph
 from .meshgraph import build_edge_table
-from .segment import FREEFORM, SegParams, _Ctx, segment
+from .segment import BSPLINE, FREEFORM, SegParams, _Ctx, segment
 
 
 def _fits(
@@ -73,9 +76,11 @@ def reconstruct(
     facet_cap_mm: float | None = None,
     deadline_s: float = 120.0,
     cancel_check: Callable[[], None] | None = None,
+    freeform: bool = True,
 ) -> tuple[ShapeHandle, dict[str, Any], dict[str, Any] | None]:
-    """The reconstructed solid, what was done (level ``analytic`` or ``faceted``) and, for an
-    analytic solid, its model (mesh, labels, fits, sharp-boundary shares) for Design Intent."""
+    """The reconstructed solid, what was done (level ``analytic``, ``analytic_freeform`` or
+    ``faceted``) and, for an analytic solid, its model (mesh, labels, fits, sharp-boundary
+    shares) for Design Intent. ``freeform=False``: no B-spline fits (Phase 7 behaviour)."""
     cancel = cancel_check or (lambda: None)
     t0 = time.perf_counter()
     table = build_edge_table(V, T)
@@ -83,7 +88,15 @@ def reconstruct(
     cut = edge_label != INTERIOR  # sharp and tangent boundaries both separate regions
     cancel()
     labels, types, seg = segment(
-        table, cut, SegParams(tau_mm=fit_tol_mm, deadline_s=deadline_s, facet_cap_mm=facet_cap_mm)
+        table,
+        cut,
+        SegParams(
+            tau_mm=fit_tol_mm,
+            deadline_s=deadline_s,
+            facet_cap_mm=facet_cap_mm,
+            freeform_fit=freeform,
+        ),
+        sharp=edge_label == SHARP,
     )
     cancel()
     fits, free, maxres = _fits(seg.pop("fits"), types, table, labels, fit_tol_mm, facet_cap_mm)
@@ -94,6 +107,9 @@ def reconstruct(
         "n_sharp_edges": int(cut.sum()), "segmentation": seg, "region_types": counts,
         "fit_tolerance_mm": fit_tol_mm, "fit_max_residual_mm": maxres,
         "freeform_regions": len(free),
+        "freeform_faces": sum(k == BSPLINE for k, _g in fits.values()),
+        "freeform_surfaces": [{"region": r, **g["surface"].to_dict()}
+                              for r, (k, g) in sorted(fits.items()) if k == BSPLINE],
     }  # fmt: skip
     if not free:
         try:
@@ -104,7 +120,8 @@ def reconstruct(
             handle, binfo = None, {"failed": f"{type(exc).__name__}: {msg}"}
         info["analytic_build"] = binfo
         if handle is not None and analyzer_report(handle).valid:
-            info.update(level="analytic", seconds=time.perf_counter() - t0)
+            level = "analytic_freeform" if info["freeform_faces"] else "analytic"
+            info.update(level=level, seconds=time.perf_counter() - t0)
             model = {"V": V, "T": T, "labels": labels, "fits": fits,
                      "tri_normals": table.tri_normal,
                      "sharp_share": sharp_shares(table, edge_label == SHARP,
@@ -113,7 +130,7 @@ def reconstruct(
     info["level"] = "faceted"
     failed = info.get("analytic_build", {}).get("failed", "analytic solid invalid")
     info["fallback_reason"] = (
-        f"{len(free)} freeform region(s) without an analytic fit" if free else failed
+        f"{len(free)} freeform region(s) without a surface fit" if free else failed
     )
     handle = faceted_solid(V, T, origin="mode1")
     info["seconds"] = time.perf_counter() - t0

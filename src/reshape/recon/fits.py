@@ -62,6 +62,11 @@ def dist_cone(P, g):
     return r * np.cos(g["beta"]) - h * np.sin(g["beta"])
 
 
+def dist_bspline(P, g):
+    """Signed orthogonal distance to a fitted freeform surface (``recon.freeform``)."""
+    return g["surface"].distance(P)
+
+
 def dist_torus(P, g):
     q = P - g["c"]
     z = q @ g["a"]
@@ -75,6 +80,7 @@ DIST = {
     "cylinder": dist_cylinder,
     "cone": dist_cone,
     "torus": dist_torus,
+    "bspline": dist_bspline,
 }
 
 
@@ -294,6 +300,8 @@ def kappa_max(kind: str, g: dict, pts: np.ndarray) -> np.ndarray:
         h = q @ g["a"]
         r = np.maximum(np.linalg.norm(q - np.outer(h, g["a"]), axis=1), 1e-9)
         return abs(np.cos(g["beta"])) / r
+    if kind == "bspline":  # largest principal curvature at the closest surface point
+        return g["surface"].curvature_max(pts)
     return np.full(n, max(1.0 / g["r"], 1.0 / max(abs(g["R"] - g["r"]), 1e-9)))
 
 

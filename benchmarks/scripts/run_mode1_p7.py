@@ -2,6 +2,7 @@
 
     python benchmarks/scripts/run_mode1_p7.py --split devval --tier standard
     python benchmarks/scripts/run_mode1_p7.py --split test --tier standard   # once, at the end
+    python benchmarks/scripts/run_mode1_p7.py --split devval --tag v11       # 1.1: freeform faces
 
 Cases: the first dev and the first val part of each of the 12 synthetic families (or the first
 test part). The STL is a 0.01 mm / 0.1 rad tessellation of the exact part (float32). Each case
@@ -9,7 +10,10 @@ runs in its own process (timeout 600 s, tree kill). Recorded: status, level (ana
 faceted), the product's shape verdict (two-sided distance to the STL), the true error against
 the original CAD (area samples of each to the other, exact B-Rep distance), face counts and
 surface types of the original and the result. Rows: ``data/benchmarks/experiments/phase7/``;
-summary: ``benchmarks/manifests/p7_mode1_<split>_<tier>.json``.
+summary: ``benchmarks/manifests/p7_mode1_<split>_<tier>.json`` (``--tag T``: rows
+``T_mode1_<split>_<tier>.jsonl`` and summary ``T_mode1_<split>_<tier>.json``, so a later run
+does not overwrite the Phase 7 record). The parts are generated from their family and index
+(``rsbench.synth``): no input data is read.
 """
 
 from __future__ import annotations
@@ -109,7 +113,7 @@ def _worker(spec: dict, root: Path, tier: str) -> dict:
     return {**spec, "tier": tier, "status": "error", "error": (p.stderr or p.stdout)[-600:]}
 
 
-def summarise(rows: list[dict], split: str, tier: str) -> dict:
+def summarise(rows: list[dict], split: str, tier: str, tag: str = "") -> dict:
     from run_mode3_vs5 import git_head, sha_tree
 
     target = {"standard": 0.05, "coarse": 0.1, "engineering": 0.01}.get(tier, 1e9)
@@ -118,13 +122,16 @@ def summarise(rows: list[dict], split: str, tier: str) -> dict:
     for r in rows:
         by[r["status"]] = by.get(r["status"], 0) + 1
     ok = [r for r in rows if r["status"] == "success"]
-    return {"increment": "P7 Mode 1 As-Is", "split": split, "tier": tier,
+    return {"increment": "P7 Mode 1 As-Is" + (f" ({tag})" if tag else ""), "split": split,
+            "tier": tier,
             "code": {"git_head": git_head(), "src_tree_sha256": sha_tree(ROOT / "src" / "reshape")},
             "n_cases": len(rows), "status_counts": by, "success": len(ok),
             "valid_solid_rate": sum(r.get("verdicts", {}).get("S1") == "pass" and
                                     r.get("verdicts", {}).get("S3") == "pass" for r in rows)
                                 / len(rows) if rows else None,
             "analytic_level": sum(r.get("level") == "analytic" for r in rows),
+            "analytic_freeform_level": sum(r.get("level") == "analytic_freeform" for r in rows),
+            "faceted_level": sum(r.get("level") == "faceted" for r in rows),
             "r3_verified": sum((r.get("design_intent") or {}).get("level") == "R3" for r in rows),
             "success_with_true_error_within_target": sum(
                 (r.get("true_error_max_mm") or 1e9) <= target for r in ok),
@@ -132,7 +139,8 @@ def summarise(rows: list[dict], split: str, tier: str) -> dict:
             "wall_s_max": walls[-1] if walls else None,
             "cases": [{k: r.get(k) for k in ("case_id", "split", "status", "level",
                                              "fallback_reason", "original_faces",
-                                             "result_faces", "true_error_max_mm", "wall_s")}
+                                             "result_faces", "result_types",
+                                             "true_error_max_mm", "wall_s")}
                       for r in rows]}  # fmt: skip
 
 
@@ -147,6 +155,7 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--budget-min", type=float, default=60.0)
     ap.add_argument("--design-intent", action="store_true", help="Phase 8: Mode 1 + intent")
+    ap.add_argument("--tag", default="", help="prefix of the rows file and the summary manifest")
     a = ap.parse_args()
     if a.design_intent:
         os.environ["RESHAPE_BENCH_INTENT"] = "1"
@@ -154,11 +163,12 @@ def main() -> int:
     from rsbench.manifest import write_manifest
     from run_mode3_bench import _jsonl
 
-    path = OUT / f"mode1{tag}_{a.split}_{a.tier}.jsonl"
+    pre = f"{a.tag}_" if a.tag else ""
+    path = OUT / f"{pre}mode1{tag}_{a.split}_{a.tier}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     done = {r["case_id"] for r in _jsonl(path)} if path.exists() else set()
     todo = [c for c in _cases(a.split) if c["case_id"] not in done]
-    root = OUT / f"mode1{tag}_{a.split}_{a.tier}"
+    root = OUT / f"{pre}mode1{tag}_{a.split}_{a.tier}"
     t_end = time.perf_counter() + 60 * a.budget_min
 
     def job(c):
@@ -175,8 +185,10 @@ def main() -> int:
         list(ex.map(job, todo))
     rows = _jsonl(path)
     name = f"p8_intent_{a.split}_{a.tier}.json" if tag else f"p7_mode1_{a.split}_{a.tier}.json"
+    if a.tag:
+        name = f"{a.tag}_{'intent' if tag else 'mode1'}_{a.split}_{a.tier}.json"
     out = write_manifest(ROOT / "benchmarks" / "manifests" / name,
-                         summarise(rows, a.split, a.tier))  # fmt: skip
+                         summarise(rows, a.split, a.tier, a.tag))  # fmt: skip
     print("manifest:", out, f"{len(rows)} rows")
     return 0
 

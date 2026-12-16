@@ -18,9 +18,9 @@ below its sample spacing (thin walls of real parts). This module decides those p
   sampled pcurve polygon (even-odd rule) or a polygon segment, grown by its measured sag
   (twice the midpoint deviation from the pcurve), meets that rectangle (Liang-Barsky);
 - for **adjacent** faces, a pair of patches that both lie within ``band`` of the shared edges or
-  vertices is attributed to the shared boundary: each such patch has a control-point box
-  diagonal of at most ``band / 2`` and a control point within ``band / 2 - sag`` of a point of
-  the shared boundary polyline, so all its points are within ``band`` of the boundary.
+  vertices is attributed to the shared boundary: for each such patch, the distance of its
+  closest control point to the boundary polyline plus its control-point box diagonal is at most
+  ``band - sag``, so all its points are within ``band`` of the boundary (triangle inequality).
 
 A pair is ``clear`` when every open patch pair is separated or attributed to the shared boundary
 (basis ``exact_hull``: the convex hull property and separating axes; the boundary attribution
@@ -55,7 +55,7 @@ MAX_ACTIVE = 1_000_000  # open patch pairs at one round
 BAND_MIN_MM = 0.05  # smallest band attributed to a shared boundary
 CHUNK = 4_000_000  # pair-matrix entries per broadcast
 PAIR_CHUNK = 100_000  # patch pairs per separation test
-HULL_BUDGET_S = 45.0  # the S4 stage: all undecided pairs of one check
+HULL_BUDGET_S = 60.0  # the S4 stage: all undecided pairs of one check (1.2: was 45)
 HULL_PAIR_S = 4.0  # ... and per pair
 VERTEX_BAND_MM = 0.1  # band of a pair that shares only vertices (no wedge to measure)
 HULL_REF_PATCH_MM = 0.01  # base patches refined below this and still open: a reference contact
@@ -212,14 +212,14 @@ class _Boundary:
     def in_band(self, c: _Cells, idx: np.ndarray) -> np.ndarray:
         """Per entry of ``idx``: every point of that patch within ``band`` of the boundary (see
         the module doc)."""
-        half = 0.5 * self.band
+        room = self.band - self.sag
         u, inv = np.unique(idx, return_inverse=True)
-        small = c.diag[u] <= half
+        small = c.diag[u] <= room
         out = np.zeros(len(u), bool)
         if small.any():
             X = c.X[u[small]]
             d = self.tree.query(X.reshape(-1, 3))[0].reshape(len(X), -1)
-            out[small] = d.min(1) <= half - self.sag
+            out[small] = d.min(1) + c.diag[u[small]] <= room
         return out[inv]
 
 

@@ -14,7 +14,9 @@ foundation, Mode 3 slice, [report](docs/architecture/19_phase4_report.md)) are c
 gives a morphed B-Rep with the reference topology and entity ids, a strict validation report and
 STEP/BREP outputs. On real SimJEB parts it succeeds on 3 of 32 dev/val runs at 0.05 mm and 6 of
 32 at 0.10 mm; most others end `inconclusive` (self-interference undecided) with a valid STEP.
-Scope and limits: [docs/api/mode3.md](docs/api/mode3.md). See [Roadmap](#roadmap).
+Scope and limits: [docs/api/mode3.md](docs/api/mode3.md). **Mode 2** (reference STEP +
+deformed STL, `reshape mode2`, `reshape.api.morph_to_mesh`) morphs the reference onto the
+mesh; see [22](docs/architecture/22_phases_6_to_11.md). See [Roadmap](#roadmap).
 
 ## Technology stack
 
@@ -264,7 +266,7 @@ thermal or structural analysis. Phases 6–11 were approved in advance (2026-12-
 | 3 | software architecture and implementation plan | done |
 | 4 | foundation packages + Mode 3 vertical slice | Mode 3 slice implemented (restricted scope) |
 | 5 | Mode 3 on real FE fields (SimJEB) | done (targets not met, see report 21) |
-| 6 | Mode 2 (reference CAD + deformed STL) | approved |
+| 6 | Mode 2 (reference CAD + deformed STL) | done (report 22) |
 | 7 | Mode 1 As-Is (valid B-Rep, analytic recovery) | approved |
 | 8 | Mode 1 Design Intent (constraints, features) | approved |
 | 9 | GUI (PySide6 + OpenCascade viewer) | approved |

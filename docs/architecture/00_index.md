@@ -32,6 +32,7 @@ reported in [19](19_phase4_report.md).
 | [19 Phase 4 report](19_phase4_report.md) | Mode 3 slice: functionality, results per split, accuracy, runtime, failures, risks, acceptance, commits | Phase 4 completion report |
 | [20 Phase 5 log](20_phase5_log.md) | per-increment record of P5.0–P5.2: S4 relative to the reference, update robustness on real parts | Phase 5 |
 | [21 Phase 5 report](21_phase5_report.md) | real FE fields (SimJEB): final runs, acceptance, limitations | Phase 5 completion report |
+| [22 Phases 6–11](22_phases_6_to_11.md) | Mode 2, Mode 1 As-Is and Design Intent, GUI, CAD adapters, release: built, validated, limits | Phases 6–11 |
 
 Feasibility probes (isolated research code, `research/prototypes/`):
 

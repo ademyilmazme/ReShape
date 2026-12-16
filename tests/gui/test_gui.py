@@ -764,3 +764,67 @@ def _value_at(p, v, t, values):
         if s >= -1e-9 and r >= -1e-9 and s + r <= 1 + 1e-9:
             return values[a] + s * (values[b] - values[a]) + r * (values[c] - values[a])
     raise AssertionError(p)
+
+
+def test_mesh_units_are_declared_warned_and_used(window, tmp_path):
+    ring = Path(__file__).resolve().parents[1] / "geo_test" / "file.stl"
+    if not ring.is_file():
+        pytest.skip("tests/geo_test/file.stl missing")
+    _set_mode(window, 1)
+    assert window.open_input("mesh", str(ring))  # an Ansys STL: metres, read as mm by default
+    assert "Mesh units to m" in window.state_text()
+    window.tree.select("in:mesh")
+    text = " ".join(
+        lb.text() for lb in window.properties.page.findChildren(type(window.properties.title))
+    )
+    assert "CHECK THE UNITS" in text
+    window.tree.select("settings")
+    window.properties.editors["mesh_unit"].setCurrentText("m")
+    QApplication.processEvents()
+    assert window.project.mesh_unit == "m"
+    assert window.build_request().unit_factor == 1000.0
+    window.tree.select("in:mesh")
+    text = " ".join(
+        lb.text() for lb in window.properties.page.findChildren(type(window.properties.title))
+    )
+    assert "CHECK THE UNITS" not in text and "260 x 260 x 5 mm" in text
+    window.save_project_as(str(tmp_path / "ring"))
+    assert Project.load(tmp_path / "ring.rsproj").mesh_unit == "m"
+
+
+def test_segmentation_is_inspected_per_region_and_dropped_when_stale(window):
+    # the split ring (tests/geo_test/file.stl, metres): 4 planes and 2 cylinders. The worker
+    # process is exercised through the real thread; its result is shown as one object per region
+    ring = Path(__file__).resolve().parents[1] / "geo_test" / "file.stl"
+    if not ring.is_file():
+        pytest.skip("tests/geo_test/file.stl missing")
+    _set_mode(window, 1)
+    window.project.mesh_unit = "m"
+    assert window.open_input("mesh", str(ring))
+    assert window.segment_action.isEnabled()
+    window.start_segmentation()
+    thread = window._seg_thread
+    assert thread is not None
+    assert thread.wait(300_000)
+    QApplication.processEvents()
+    assert window._seg_key is not None, "the segmentation did not arrive"
+    nodes = window.tree.node_ids()
+    assert "in:mesh:seg" in nodes
+    regions = [n for n in nodes if n.startswith("in:mesh:seg#")]
+    assert len(regions) == 6
+    titles = window.tree.titles()
+    kinds = sorted(titles[n].split(": ")[1] for n in regions)
+    assert kinds == ["Cylinder", "Cylinder", "Plane", "Plane", "Plane", "Plane"]
+    assert window.viewer.is_hidden("deformed")  # the regions are the mesh, in colours
+    window.tree.select(regions[2])
+    text = " ".join(
+        lb.text() for lb in window.properties.page.findChildren(type(window.properties.title))
+    )
+    assert "Fit error (max)" in text and "Cylinder" in text
+    window._on_tree_action("hide", [regions[2]])
+    assert window.viewer.is_hidden(window._links[regions[2]])
+    window._on_setting("tier", "coarse")  # another tolerance: the regions shown are stale
+    QApplication.processEvents()
+    QApplication.processEvents()
+    assert "segmentation" not in window.viewer.loaded()
+    assert "in:mesh:seg" not in window.tree.node_ids()

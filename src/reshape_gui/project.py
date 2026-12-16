@@ -19,6 +19,8 @@ FORMAT_NAME = "reshape-project"
 FORMAT_VERSION = 1
 
 TIER_NAMES = ("ultra", "high", "engineering", "standard", "coarse")
+#: Length unit of the STL file and its factor to mm: STL carries no unit, so it is declared.
+MESH_UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4}
 DIRECTIONS = ("unspecified", "hot_to_cold", "cold_to_hot")
 SEMANTICS = ("forward", "converged_inverse", "reversed_approximation", "unknown")
 MODE_NAMES = {
@@ -49,6 +51,7 @@ class Project:
     direction: str = "unspecified"
     register: bool = False
     design_intent: bool = False
+    mesh_unit: str = "mm"
     output_dir: str = ""
     path: Path | None = field(default=None, compare=False)
 
@@ -69,6 +72,11 @@ class Project:
 
     def ready(self) -> bool:
         return not self.missing_inputs()
+
+    @property
+    def mesh_factor(self) -> float:
+        """The STL's unit in mm (``mesh_unit``)."""
+        return MESH_UNITS[self.mesh_unit]
 
     # ----- file ---------------------------------------------------------------------------------
     def to_dict(self, base: Path | None = None) -> dict[str, Any]:
@@ -91,6 +99,7 @@ class Project:
                 "direction": self.direction,
                 "register": self.register,
                 "design_intent": self.design_intent,
+                "mesh_unit": self.mesh_unit,
                 "output_dir": rel(self.output_dir),
             },
         }
@@ -136,6 +145,7 @@ class Project:
             ("tier", TIER_NAMES),
             ("semantics", SEMANTICS),
             ("direction", DIRECTIONS),
+            ("mesh_unit", tuple(MESH_UNITS)),
         ):
             value = str(settings.get(name, getattr(project, name)))
             if value not in allowed:

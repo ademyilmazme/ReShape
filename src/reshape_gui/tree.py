@@ -138,6 +138,13 @@ class ProjectTree(QTreeView):
                     inputs, f"in:{key}", text, INPUT_ICONS[key], tip=tip, disabled=not used
                 )
                 self._add_bodies(node, f"in:{key}", bodies, INPUT_ICONS[key])
+                seg_id = f"in:{key}:seg"
+                if seg_id in self._geometry:
+                    n = len(bodies.get(seg_id, [])) or 1
+                    seg = self._add(node, seg_id, f"Segmentation ({n} region{'s' * (n != 1)})",
+                                    "segmentation", tip="the regions Mode 1 builds faces from, "
+                                    "in colours (right-click: show, hide)")  # fmt: skip
+                    self._add_bodies(seg, seg_id, bodies, "segmentation")
             self._add(
                 top,
                 "mode",

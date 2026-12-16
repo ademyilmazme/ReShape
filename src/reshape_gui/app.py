@@ -44,7 +44,7 @@ import reshape.api as api
 from . import icons, scene
 from .bottom import STRIP_HEIGHT, BottomPanel
 from .exports import NxExportThread, NxOutcome
-from .jobs import FieldThread, JobRequest, JobThread
+from .jobs import FieldThread, JobRequest, JobThread, SegmentationThread
 from .project import (
     INPUT_TITLES,
     MODE_INPUTS,
@@ -104,6 +104,10 @@ class MainWindow(QMainWindow):
         self._active: int | None = None
         self._thread: JobThread | None = None
         self._field_thread: FieldThread | None = None
+        self._seg_thread: SegmentationThread | None = None
+        self._seg_key: tuple | None = None  # what the shown segmentation was computed from
+        self._seg_pending: tuple | None = None  # what the running one is computed from
+        self._seg_info: dict[str, Any] = {}
         self._nx_thread: NxExportThread | None = None
         self._cache: dict[tuple[str, str, float], Any] = {}
         self._viewer_keys: dict[str, tuple[str, str, float] | None] = {}
@@ -266,6 +270,10 @@ class MainWindow(QMainWindow):
         self.run_action = self._act("&Run", self.start_run, "run", "F5", "run the selected mode")
         self.cancel_action = self._act("&Cancel", self.cancel_run, "cancel", "Shift+F5",
                                        "cancel the running job or NX export")  # fmt: skip
+        self.segment_action = self._act(
+            "Inspect &segmentation", self.start_segmentation, "segmentation", "F6",
+            "segment the mesh as Mode 1 does (regions in colours, surface type, area, triangles "
+            "and fitting error of each) before running the reconstruction")  # fmt: skip
         self.export_step_action = self._act("Export &STEP...", lambda: self.export_result("step"), "export_step",
                                             "Ctrl+E", "write the result (or the selected bodies) to a STEP file")  # fmt: skip
         self.export_brep_action = self._act("Export &BREP...", lambda: self.export_result("brep"), "export_brep",
@@ -320,6 +328,7 @@ class MainWindow(QMainWindow):
         run_menu = bar.addMenu("&Run")
         for a in (self.run_action, self.cancel_action):
             run_menu.addAction(a)
+        run_menu.addAction(self.segment_action)
         run_menu.addSeparator()
         run_menu.addAction(self.report_action)
         run_menu.addAction(self.folder_action)
@@ -335,6 +344,9 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         for key in ("reference", "deformed", "result", "overlay", "mesh_edges", "deviation"):
             view_menu.addAction(va[key])
+        seg_menu = view_menu.addMenu("&Segmentation")
+        for key in ("segmentation", "seg_sharp", "seg_boundary", "seg_cad"):
+            seg_menu.addAction(va[key])
         view_menu.addAction(self.show_all_action)
         view_menu.addSeparator()
         view_menu.addAction(self.panel_action)
@@ -369,6 +381,7 @@ class MainWindow(QMainWindow):
             button = bar.widgetForAction(a)
             if isinstance(button, QToolButton):
                 button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        bar.addAction(self.segment_action)
         bar.addSeparator()
         self.export_button = QToolButton()
         self.export_button.setText("Export")
@@ -434,7 +447,12 @@ class MainWindow(QMainWindow):
         self.run_action.setToolTip(
             f"Run {MODE_NAMES[mode]} (F5)" if not problems else f"Run is disabled: {text}"
         )
-        self.cancel_action.setEnabled((running and not self._cancel_requested()) or self.nx_busy)
+        seg_busy = self._seg_thread is not None and self._seg_thread.isRunning()
+        self.cancel_action.setEnabled((running and not self._cancel_requested()) or self.nx_busy
+                                      or seg_busy)  # fmt: skip
+        mesh_ok = mode in (1, 2) and "mesh" not in problems and bool(self.project.mesh)
+        self.segment_action.setEnabled(not running and not seg_busy and mesh_ok)
+        self._drop_stale_segmentation()
         for a in (self.new_action, self.open_action):
             a.setEnabled(not running)
         used = set(self.project.required())
@@ -506,6 +524,8 @@ class MainWindow(QMainWindow):
             links["in:reference"] = "reference"
         if "deformed" in loaded:
             links["in:mesh" if p.mode in (1, 2) else "in:nodal"] = "deformed"
+        if "segmentation" in loaded and p.mode in (1, 2):
+            links["in:mesh:seg"] = "segmentation"
         for r in self.runs:
             if r.step is not None:
                 shown = r.index == self._active and "result" in loaded
@@ -513,7 +533,8 @@ class MainWindow(QMainWindow):
         bodies: dict[str, list[tuple[str, str]]] = {}
         for node, obj in list(links.items()):
             if obj and v.body_count(obj) > 1:
-                kids = [(f"{node}#{k}", f"Body {k}") for k in range(1, v.body_count(obj) + 1)]
+                titles = v.body_titles(obj)
+                kids = [(f"{node}#{k}", titles[k - 1]) for k in range(1, v.body_count(obj) + 1)]
                 bodies[node] = kids
                 links.update({child: f"{obj}#{child.rsplit('#', 1)[1]}" for child, _t in kids})
         self._links = links
@@ -668,7 +689,21 @@ class MainWindow(QMainWindow):
         setattr(self.project, key, str(Path(path)))
         self.refresh_all()
         self.tree.select(f"in:{key}")
+        if key == "mesh":
+            self._check_mesh_units()
         return True
+
+    def _check_mesh_units(self) -> None:
+        """Warn (never convert) when the mesh is implausibly small in its declared units."""
+        from .properties import SMALL_MESH_MM, mesh_extent_mm
+
+        info, _error = self.input_info("mesh")
+        extent = mesh_extent_mm(info, self.project.mesh_unit)
+        if extent is not None and extent < SMALL_MESH_MM:
+            text = (f"The mesh is only {extent:.3g} mm across in {self.project.mesh_unit}: if the "
+                    "STL is in metres (Ansys Mechanical), set Settings > Mesh units to m")  # fmt: skip
+            self.bottom.append_log(text)
+            self.set_state_text(text, "cancelled")
 
     def input_info(self, key: str) -> tuple[dict[str, Any] | None, str]:
         """``(summary, error)`` of an input from ``reshape.api`` (cached per file version)."""
@@ -702,7 +737,7 @@ class MainWindow(QMainWindow):
         wants: dict[str, tuple[str, str, float] | None] = {
             "reference": self._file_key("step", p.reference) if p.mode in (2, 3) else None,
             "deformed": (
-                self._file_key("mesh", p.mesh)
+                self._file_key(f"mesh:{p.mesh_factor:g}", p.mesh)
                 if p.mode in (1, 2)
                 else self._file_key("nodal", p.nodal)
             ),  # fmt: skip
@@ -726,11 +761,12 @@ class MainWindow(QMainWindow):
             if key not in self._cache:
                 self._cache[key] = scene.read_step(path)
             self.viewer.set_shape("reference", self._cache[key])
-        elif kind == "mesh":
-            if key not in self._cache:
-                self._cache[key] = api.inspect_mesh(path)
-            mesh = self._cache[key]
-            self.viewer.set_mesh(mesh.vertices, mesh.triangles)
+        elif kind.startswith("mesh"):  # "mesh:<factor to mm>"
+            cache_key = ("mesh", path, key[2])
+            if cache_key not in self._cache:
+                self._cache[cache_key] = api.inspect_mesh(path)
+            mesh = self._cache[cache_key]
+            self.viewer.set_mesh(mesh.vertices * float(kind.split(":")[1]), mesh.triangles)
         else:
             if key not in self._cache:
                 self._cache[key] = api.inspect_nodal_file(path)
@@ -751,6 +787,8 @@ class MainWindow(QMainWindow):
             pp.show_project(p, self.runs)
         elif node_id == "inputs":
             pp.show_inputs_overview(p)
+        elif node_id.startswith("in:mesh:seg"):
+            self._show_segmentation(node_id)
         elif node_id.startswith("in:") and "#" in node_id:
             self._show_body(node_id)
         elif node_id.startswith("in:"):
@@ -759,7 +797,8 @@ class MainWindow(QMainWindow):
             obj = self._links.get(node_id)
             pp.show_input(key, p.input_path(key), info, key in p.required(), error,
                           mode=MODE_NAMES[p.mode], visible=None if not obj else not self.viewer.is_hidden(obj),
-                          picked=self._face_rows if self._picked_node == node_id else ())  # fmt: skip
+                          picked=self._face_rows if self._picked_node == node_id else (),
+                          unit=p.mesh_unit if key == "mesh" else "mm")  # fmt: skip
         elif node_id == "mode":
             pp.show_mode(p)
         elif node_id == "settings":
@@ -811,6 +850,99 @@ class MainWindow(QMainWindow):
         self.properties.show_object(node_id, f"Result solid (run {record.index})", sections,
                                     visible=self._visible_of(node_id), buttons=self._export_buttons(node_id), note=note)  # fmt: skip
 
+    def _show_segmentation(self, node_id: str) -> None:
+        """The segmentation (counts and the region table) or one region (its rows)."""
+        obj = self._links.get(node_id, "")
+        rows = self.viewer.region_rows(obj) if obj else []
+        if "#" in node_id and rows:
+            self.properties.show_object(
+                node_id, f"Region R{rows[0]['region']}",
+                [("Region", scene.region_rows(rows[0]))], visible=self._visible_of(node_id),
+                note="right-click in the tree or the 3D view menu: show, hide, show only",
+            )  # fmt: skip
+            return
+        info = self._seg_info
+        kinds = ", ".join(f"{n} {k}" for k, n in sorted(info.get("region_types", {}).items()))
+        summary = [
+            ("Regions", f"{info.get('n_regions', len(rows))} ({kinds})"),
+            ("Fit tolerance", f"{info.get('fit_tolerance_mm', 0.0):.3g} mm ({self.project.tier})"),
+            ("Groups (sharp edges)", str(info.get("n_groups", "—"))),
+            ("Merged across groups", str(info.get("n_merged", "—"))),
+            ("Triangles reassigned", str(info.get("n_reassigned", "—"))),
+            ("Time", f"{info.get('seconds', 0.0):.1f} s"),
+        ]
+        table = [(f"R{r['region']}", f"{scene.REGION_KINDS.get(r['kind'], r['kind'])}, "
+                  f"{r['n_triangles']} tri, {r['area_mm2']:.4g} mm²"
+                  + ("" if r["max_error_mm"] is None else f", err {r['max_error_mm']:.2g} mm"))
+                 for r in rows[:200]]  # fmt: skip
+        self.properties.show_object(
+            node_id, "Mesh segmentation", [("Summary", summary), ("Regions", table)],
+            visible=self._visible_of(node_id),
+            note="The regions Mode 1 builds faces from, at the project's tier. Select a region "
+                 "here or in the 3D view; View > Segmentation switches the feature edges, "
+                 "region boundaries and CAD face boundaries.",
+        )  # fmt: skip
+
+    # ----- mesh segmentation (worker process) -----------------------------------------------
+    def _segmentation_key(self) -> tuple | None:
+        p = self.project
+        key = self._file_key("mesh", p.mesh) if p.mode in (1, 2) and p.mesh else None
+        return None if key is None else (key, p.mesh_factor, p.tier)
+
+    def start_segmentation(self) -> None:
+        if self.running or (self._seg_thread is not None and self._seg_thread.isRunning()):
+            return
+        key = self._segmentation_key()
+        if key is None:
+            return
+        thread = SegmentationThread(self.project.mesh, unit_factor=self.project.mesh_factor,
+                                    tier=self.project.tier, parent=self)  # fmt: skip
+        thread.done.connect(self._on_segmentation_done)  # bound slots: run in the GUI thread
+        thread.failed.connect(self._on_segmentation_failed)
+        thread.finished.connect(self._on_segmentation_finished)
+        self._seg_thread, self._seg_pending = thread, key
+        self.viewer.set_banner("Segmenting the mesh (edges, regions, fits)...")
+        self.bottom.append_log(
+            f"segmentation: {Path(self.project.mesh).name} at {self.project.tier}"
+        )
+        thread.start()
+        self.update_state()
+
+    def _on_segmentation_failed(self, message: str) -> None:
+        self.bottom.append_log(f"segmentation: {message}")
+
+    def _on_segmentation_done(self, seg: Any) -> None:
+        key = self._seg_pending
+        if key != self._segmentation_key():
+            self.bottom.append_log("segmentation: the mesh or settings changed; result dropped")
+            return
+        self._seg_key, self._seg_info = key, dict(seg.info)
+        self.viewer.set_segmentation(seg.vertices, seg.triangles, seg.labels, list(seg.regions),
+                                     seg.edges)  # fmt: skip
+        self.viewer.set_visible(["deformed"], False)  # the regions are the mesh, in colours
+        info = seg.info
+        kinds = ", ".join(f"{n} {k}" for k, n in sorted(info["region_types"].items()))
+        self.bottom.append_log(f"segmentation: {info['n_regions']} regions ({kinds}) in "
+                               f"{info['seconds']:.1f} s")  # fmt: skip
+        self.refresh_tree()
+        self.tree.select("in:mesh:seg")
+
+    def _on_segmentation_finished(self) -> None:
+        thread, self._seg_thread = self._seg_thread, None
+        if thread is not None:
+            thread.deleteLater()
+        self.viewer.set_banner("")
+        self.update_state()
+
+    def _drop_stale_segmentation(self) -> None:
+        """A segmentation of another mesh, unit or tier is not shown."""
+        if self._seg_key is not None and self._seg_key != self._segmentation_key():
+            self._seg_key, self._seg_info = None, {}
+            self.viewer.clear("segmentation")
+            if "deformed" in self.viewer.loaded():
+                self.viewer.set_visible(["deformed"], True)
+            QTimer.singleShot(0, self.refresh_tree)
+
     def _show_body(self, node_id: str) -> None:
         obj = self._links.get(node_id, "")
         shape = self.viewer.body_shape(obj) if obj else None
@@ -843,7 +975,7 @@ class MainWindow(QMainWindow):
         if self.running or getattr(self.project, name, None) == value:
             return
         setattr(self.project, name, value)
-        if name == "mode":
+        if name in ("mode", "mesh_unit"):
             QTimer.singleShot(0, self.refresh_all)  # not inside the radio button's own signal
         else:
             self.refresh_tree()
@@ -884,6 +1016,8 @@ class MainWindow(QMainWindow):
     def build_request(self) -> JobRequest:
         p = self.project
         common: dict[str, Any] = {"tier": p.tier, "output_dir": p.output_dir or None}
+        if p.mode in (1, 2):
+            common["unit_factor"] = p.mesh_factor
         if p.mode == 1:
             return JobRequest(
                 mode=1, reference="", data_file=p.mesh, design_intent=p.design_intent, **common
@@ -925,7 +1059,7 @@ class MainWindow(QMainWindow):
         self.update_state()
 
     def cancel_run(self) -> None:
-        """Cancel the running job, else the running NX export."""
+        """Cancel the running job, else the running NX export, else the segmentation."""
         if self.running:
             self.bottom.append_log("cancel requested")
             self.set_state_text("Cancelling...", "cancelled")
@@ -934,6 +1068,9 @@ class MainWindow(QMainWindow):
             self.bottom.append_log("NX export: cancel requested (ending the NX process)")
             self.set_state_text("Cancelling the NX export...", "cancelled")
             self._nx_thread.cancel()  # type: ignore[union-attr]
+        elif self._seg_thread is not None and self._seg_thread.isRunning():
+            self.bottom.append_log("segmentation: cancel requested")
+            self._seg_thread.cancel()
         self.update_state()
 
     def _on_progress(self, stage: str, fraction: float, message: str) -> None:
@@ -1035,6 +1172,7 @@ class MainWindow(QMainWindow):
             str(step),
             target_mesh=target if mode in (1, 2) else None,
             nodal_file=target if mode == 3 else None,
+            mesh_unit_factor=record.request.unit_factor,
             parent=self,
         )
         record.field_state = "pending"
@@ -1231,7 +1369,7 @@ class MainWindow(QMainWindow):
         if self._thread is not None and self._thread.isRunning():
             self._thread.cancel()
             self._thread.wait(15000)
-        for thread in (self._field_thread, self._nx_thread):
+        for thread in (self._field_thread, self._nx_thread, self._seg_thread):
             if thread is not None and thread.isRunning():
                 thread.cancel()
                 thread.wait(10000)

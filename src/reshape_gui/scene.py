@@ -352,3 +352,128 @@ def face_info(shape: TopoDS_Shape, face: TopoDS_Shape, index: int) -> list[tuple
 def as_face(shape: Any) -> TopoDS_Shape | None:
     """The picked object as a face, or ``None`` if it is another shape type."""
     return shape if shape.ShapeType() == TopAbs_FACE else None
+
+
+# -- segmentation (Mode 1 inspection) ----------------------------------------------------------
+SEGMENT_LINES_MAX = 60_000  # edge segments drawn per edge set
+REGION_KINDS = {"plane": "Plane", "cylinder": "Cylinder", "cone": "Cone", "sphere": "Sphere",
+                "torus": "Torus", "bspline": "B-spline (freeform)",
+                "freeform": "None (stays faceted)"}  # fmt: skip
+
+
+def region_colour(k: int) -> Quantity_Color:
+    """Colour of region ``k``: hues a golden angle apart, so neighbours in numbering (and
+    usually in space) differ clearly."""
+    import colorsys
+
+    r, g, b = colorsys.hsv_to_rgb((0.07 + 0.381966 * k) % 1.0, 0.55 + 0.25 * (k % 2), 0.92)
+    return Quantity_Color(r, g, b, Quantity_TOC_sRGB)
+
+
+def region_faces(
+    vertices: np.ndarray, triangles: np.ndarray, labels: np.ndarray, regions: list[int]
+) -> list[TopoDS_Face]:
+    """One triangulated face per region of ``regions`` (smooth shading inside a region, an
+    edge between regions). Above ``MAX_MESH_TRIANGLES`` triangles every region is thinned
+    alike (every k-th triangle)."""
+    V = np.asarray(vertices, float)
+    T = np.asarray(triangles)
+    L = np.asarray(labels)
+    step = max(1, -(-len(T) // MAX_MESH_TRIANGLES))
+    builder = BRep_Builder()
+    out = []
+    for r in regions:
+        t = T[L == r][::step]
+        out.append(_face_of(V, t, np.zeros(len(t), int), builder))
+    return out
+
+
+def polylines(pairs: np.ndarray) -> list[list[int]]:
+    """Mesh edges (vertex index pairs) chained into polylines: walks start at vertices not of
+    degree 2 (ends and branch points), then the closed loops that remain."""
+    adj: dict[int, list[int]] = {}
+    for a, b in np.asarray(pairs).tolist():
+        adj.setdefault(a, []).append(b)
+        adj.setdefault(b, []).append(a)
+    used: set[tuple[int, int]] = set()
+    out: list[list[int]] = []
+
+    def walk(v: int, w: int) -> list[int]:
+        line = [v]
+        while True:
+            used.add((min(v, w), max(v, w)))
+            line.append(w)
+            if len(adj[w]) != 2:
+                return line
+            nxt = [x for x in adj[w] if (min(w, x), max(w, x)) not in used]
+            if not nxt:
+                return line
+            v, w = w, nxt[0]
+
+    starts = [v for v, n in adj.items() if len(n) != 2] + list(adj)
+    for v in starts:
+        for w in adj[v]:
+            if (min(v, w), max(v, w)) not in used:
+                out.append(walk(v, w))
+    return out
+
+
+def segment_lines(vertices: np.ndarray, pairs: np.ndarray) -> TopoDS_Compound | None:
+    """Mesh edges ``pairs`` (vertex index pairs) as a compound of polygon edges, one per chained
+    polyline (thinned above ``SEGMENT_LINES_MAX`` segments); ``None`` when there are none."""
+    from OCC.Core.Poly import Poly_Polygon3D
+    from OCC.Core.TopoDS import TopoDS_Edge
+
+    P = np.asarray(pairs)
+    if not len(P):
+        return None
+    P = P[:: max(1, -(-len(P) // SEGMENT_LINES_MAX))]
+    V = np.asarray(vertices, float)
+    builder = BRep_Builder()
+    compound = TopoDS_Compound()
+    builder.MakeCompound(compound)
+    for line in polylines(P):
+        poly = Poly_Polygon3D(len(line), False)
+        nodes = poly.ChangeNodes()
+        for i, (x, y, z) in enumerate(V[line].tolist(), start=1):
+            nodes.SetValue(i, gp_Pnt(x, y, z))
+        edge = TopoDS_Edge()
+        builder.MakeEdge(edge, poly)
+        builder.Add(compound, edge)
+    return compound
+
+
+def compound_of(shapes: list[TopoDS_Shape]) -> TopoDS_Compound:
+    builder = BRep_Builder()
+    compound = TopoDS_Compound()
+    builder.MakeCompound(compound)
+    for sh in shapes:
+        builder.Add(compound, sh)
+    return compound
+
+
+def shape_edges(shape: TopoDS_Shape) -> TopoDS_Compound:
+    """The edges of a shape as one compound (the face boundaries of a CAD result)."""
+    from OCC.Core.TopAbs import TopAbs_EDGE
+
+    builder = BRep_Builder()
+    compound = TopoDS_Compound()
+    builder.MakeCompound(compound)
+    m = TopTools_IndexedMapOfShape()
+    topexp.MapShapes(shape, TopAbs_EDGE, m)
+    for i in range(1, m.Size() + 1):
+        builder.Add(compound, m.FindKey(i))
+    return compound
+
+
+def region_rows(row: dict[str, Any]) -> list[tuple[str, str]]:
+    """Property rows of one region of a segmentation (``api.mesh_segmentation``)."""
+    err = row.get("max_error_mm")
+    return [
+        ("Region", f"R{row['region']}"),
+        ("Surface type", REGION_KINDS.get(row["kind"], row["kind"])),
+        ("Triangles", f"{row['n_triangles']:,}"),
+        ("Area", f"{row['area_mm2']:.4g} mm²"),
+        ("Fit error (max)", "—" if err is None else f"{err:.3g} mm"),
+        ("Fit error (RMS)", "—" if err is None else f"{row['rms_error_mm']:.3g} mm"),
+    ]

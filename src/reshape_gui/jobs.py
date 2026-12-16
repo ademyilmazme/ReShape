@@ -13,7 +13,7 @@ from PySide6.QtCore import QThread, Signal
 
 from reshape.api import CancelToken, Execution, morph_cad, morph_to_mesh, reconstruct_mesh
 
-from .workers import field_main
+from .workers import api_main
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +30,7 @@ class JobRequest:
     direction: str = "unspecified"
     register: bool = False
     design_intent: bool = False
+    unit_factor: float = 1.0  # STL units to mm (modes 1 and 2)
     timeout_s: float | None = None
     grace_s: float = 5.0
 
@@ -75,6 +76,8 @@ class JobThread(QThread):
             "progress": _SignalProgress(self.progress),
             "execution": Execution(mode="worker", timeout_s=r.timeout_s, grace_s=r.grace_s),
         }
+        if r.mode in (1, 2) and r.unit_factor != 1.0:
+            common["options"] = {"unit_factor": r.unit_factor}
         try:
             if r.mode == 1:
                 result = reconstruct_mesh(r.data_file, design_intent=r.design_intent, **common)
@@ -91,34 +94,25 @@ class JobThread(QThread):
 
 
 FIELD_TIMEOUT_S = 300.0
+SEGMENTATION_TIMEOUT_S = 600.0
 
 
-class FieldThread(QThread):
-    """Computes ``reshape.api.deviation_field`` in a spawned worker process, so the GUI process
-    (and its GIL) is never held by the OpenCascade tessellation. A hard timeout and ``cancel``
-    terminate the worker; the process is always reaped, whatever happens.
+class ApiThread(QThread):
+    """Calls a ``reshape.api`` function (``workers.API_FUNCTIONS``) in a spawned worker process,
+    so the GUI process (and its GIL) is never held by OpenCascade or the fits. A hard timeout and
+    ``cancel`` terminate the worker; the process is always reaped, whatever happens.
 
-    Signals: ``done(DeviationField)``; ``failed(message)`` (error, timeout or cancel).
+    Signals: ``done(result)``; ``failed(message)`` (error, timeout or cancel).
     """
 
     done = Signal(object)
     failed = Signal(str)
 
-    def __init__(
-        self,
-        result_step: str,
-        *,
-        target_mesh: str | None = None,
-        nodal_file: str | None = None,
-        timeout_s: float = FIELD_TIMEOUT_S,
-        parent: Any = None,
-    ) -> None:
+    def __init__(self, name: str, params: dict[str, Any], *, timeout_s: float,
+                 parent: Any = None) -> None:  # fmt: skip
         super().__init__(parent)
-        self._params = {
-            "result_step": result_step,
-            "target_mesh": target_mesh,
-            "nodal_file": nodal_file,
-        }
+        self._name = name
+        self._params = params
         self._timeout_s = timeout_s
         self._cancelled = False
 
@@ -128,7 +122,8 @@ class FieldThread(QThread):
     def run(self) -> None:
         ctx = multiprocessing.get_context("spawn")
         parent_conn, child_conn = ctx.Pipe(duplex=False)
-        proc = ctx.Process(target=field_main, args=(child_conn, self._params), daemon=True)
+        proc = ctx.Process(target=api_main, args=(child_conn, self._name, self._params),
+                           daemon=True)  # fmt: skip
         message = ""
         payload: Any = None
         try:
@@ -158,6 +153,36 @@ class FieldThread(QThread):
             self.failed.emit(message)
         else:
             self.done.emit(payload)
+
+
+class FieldThread(ApiThread):
+    """``reshape.api.deviation_field`` in a worker process (signal ``done(DeviationField)``)."""
+
+    def __init__(
+        self,
+        result_step: str,
+        *,
+        target_mesh: str | None = None,
+        nodal_file: str | None = None,
+        mesh_unit_factor: float = 1.0,
+        timeout_s: float = FIELD_TIMEOUT_S,
+        parent: Any = None,
+    ) -> None:
+        params: dict[str, Any] = {"result_step": result_step, "target_mesh": target_mesh,
+                                  "nodal_file": nodal_file}  # fmt: skip
+        if target_mesh is not None and mesh_unit_factor != 1.0:
+            params["mesh_unit_factor"] = mesh_unit_factor
+        super().__init__("deviation_field", params, timeout_s=timeout_s, parent=parent)
+
+
+class SegmentationThread(ApiThread):
+    """``reshape.api.mesh_segmentation`` in a worker process (signal
+    ``done(MeshSegmentation)``): the regions Mode 1 would build, before a run."""
+
+    def __init__(self, mesh: str, *, unit_factor: float = 1.0, tier: str = "standard",
+                 timeout_s: float = SEGMENTATION_TIMEOUT_S, parent: Any = None) -> None:  # fmt: skip
+        params = {"mesh_file": mesh, "tolerance": tier, "unit_factor": unit_factor}
+        super().__init__("mesh_segmentation", params, timeout_s=timeout_s, parent=parent)
 
 
 def _reap(proc: Any) -> None:

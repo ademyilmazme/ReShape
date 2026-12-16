@@ -1,7 +1,7 @@
 # ruff: noqa: E501
-"""Qt-free helpers that run outside the GUI process or thread: the deviation-field worker (the
-target of a spawned process) and the NX export subprocess. Nothing here imports PySide6, so a
-spawned worker starts fast."""
+"""Qt-free helpers that run outside the GUI process or thread: the API worker (the target of a
+spawned process: deviation field, mesh segmentation) and the NX export subprocess. Nothing here
+imports PySide6, so a spawned worker starts fast."""
 
 from __future__ import annotations
 
@@ -17,13 +17,18 @@ from typing import Any
 # -- deviation field ------------------------------------------------------------------------------
 
 
-def field_main(conn: Any, params: dict[str, Any]) -> None:
-    """Process target: compute ``reshape.api.deviation_field`` and send the result (or the error
-    text) through ``conn``; always closes it."""
-    try:
-        from reshape.api import deviation_field
+API_FUNCTIONS = ("deviation_field", "mesh_segmentation")  # what a worker process may run
 
-        result = deviation_field(**params)
+
+def api_main(conn: Any, name: str, params: dict[str, Any]) -> None:
+    """Process target: call ``reshape.api.<name>(**params)`` (one of ``API_FUNCTIONS``) and send
+    the result (or the error text) through ``conn``; always closes it."""
+    try:
+        if name not in API_FUNCTIONS:
+            raise ValueError(f"not a worker function: {name}")
+        import reshape.api as api
+
+        result = getattr(api, name)(**params)
         conn.send(("ok", result))
     except BaseException as exc:  # noqa: BLE001 - reported to the supervisor, never lost
         try:

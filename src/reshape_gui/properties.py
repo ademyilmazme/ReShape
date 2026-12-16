@@ -30,6 +30,7 @@ from reshape.api import classify
 from .project import (
     DIRECTIONS,
     INPUT_TITLES,
+    MESH_UNITS,
     MODE_INPUTS,
     MODE_NAMES,
     SEMANTICS,
@@ -74,8 +75,21 @@ def _bounds_text(bounds: dict[str, Sequence[float]]) -> str:
     return " x ".join(f"{h - l:.4g}" for l, h in zip(lo, hi, strict=True)) + " mm"  # noqa: E741
 
 
-def info_rows(key: str, info: dict[str, Any] | None) -> list[Row]:
-    """Counts and measures of an input from the ``reshape.api`` summaries."""
+SMALL_MESH_MM = 1.0  # a mesh smaller than this across (in mm) probably has other units
+
+
+def mesh_extent_mm(info: dict[str, Any] | None, unit: str) -> float | None:
+    """Bounding-box diagonal of a mesh summary in mm (``unit``: the declared STL unit)."""
+    if not info or "bounds" not in info:
+        return None
+    lo, hi = info["bounds"]["min"], info["bounds"]["max"]
+    d = sum((h - lo_) ** 2 for lo_, h in zip(lo, hi, strict=True)) ** 0.5
+    return d * MESH_UNITS.get(unit, 1.0)
+
+
+def info_rows(key: str, info: dict[str, Any] | None, unit: str = "mm") -> list[Row]:
+    """Counts and measures of an input from the ``reshape.api`` summaries (a mesh's lengths in
+    its declared ``unit``, shown in mm)."""
     if not info:
         return []
     if key == "reference":
@@ -93,10 +107,16 @@ def info_rows(key: str, info: dict[str, Any] | None) -> list[Row]:
             ("Vertices", f"{info['n_vertices']:,}"),
             ("Format", "binary STL" if info.get("binary") else "ASCII STL"),
             ("Watertight", "yes" if info.get("watertight") else "no"),
-            ("Faceting error", f"{info.get('sagitta_estimate_mm', 0.0):.3g} mm"),
+            (
+                "Faceting error",
+                f"{info.get('sagitta_estimate_mm', 0.0) * MESH_UNITS.get(unit, 1.0):.3g} mm",
+            ),
+            ("Units", f"{unit} (Settings: Mesh units)"),
         ]
         if "bounds" in info:
-            rows.append(("Extent", _bounds_text(info["bounds"])))
+            f = MESH_UNITS.get(unit, 1.0)
+            scaled = {k: [x * f for x in v] for k, v in info["bounds"].items()}
+            rows.append(("Extent", _bounds_text(scaled)))
         return rows
     rows = [
         ("Nodes", f"{info['n_nodes']:,}"),
@@ -235,7 +255,7 @@ class PropertyPanel(QFrame):
 
     def show_input(self, key: str, path: str, info: dict[str, Any] | None, used: bool, error: str = "",
                    *, mode: str = "", visible: bool | None = None,
-                   picked: Sequence[Row] = ()) -> None:  # fmt: skip
+                   picked: Sequence[Row] = (), unit: str = "mm") -> None:  # fmt: skip
         """An input file. Not ``used`` by the current mode: its controls are disabled and its file
         is kept. ``visible``: the check box of its object in the 3D view (``None``: not drawn)."""
         self.current = f"in:{key}"
@@ -256,7 +276,13 @@ class PropertyPanel(QFrame):
                     [("Cannot read", error)],
                     {"Cannot read": STATUS_COLOURS["failed"]},
                 )
-            self._section(lay, "Contents", info_rows(key, info))
+            self._section(lay, "Contents", info_rows(key, info, unit))
+            extent = mesh_extent_mm(info, unit) if key == "mesh" else None
+            if extent is not None and extent < SMALL_MESH_MM:
+                self._section(lay, "Check the units", [("Size", (
+                    f"only {extent:.3g} mm across in {unit}. An STL stores no unit; Ansys "
+                    "Mechanical and other SI tools write metres: set Settings > Mesh units to m."))],
+                    {"Size": STATUS_COLOURS["cancelled"]})  # fmt: skip
         if visible is not None:
             self._visible_box(lay, f"in:{key}", visible)
         self._section(lay, "Picked face", picked)
@@ -327,6 +353,13 @@ class PropertyPanel(QFrame):
             lay.addWidget(self._caption("Nodal field"))
             self._combo(lay, "semantics", "Semantics", SEMANTICS, project.semantics)
             self._combo(lay, "direction", "Direction", DIRECTIONS, project.direction)
+        if project.mode in (1, 2):
+            lay.addWidget(self._caption("Mesh"))
+            self._combo(lay, "mesh_unit", "Mesh units", tuple(MESH_UNITS), project.mesh_unit)
+            self.editors["mesh_unit"].setToolTip(
+                "The length unit of the STL file (an STL stores no unit). Ansys Mechanical and "
+                "other SI tools write metres: choose m. Converted to mm before the run."
+            )
         if project.mode == 2:
             lay.addWidget(self._caption("Registration"))
             self._check(

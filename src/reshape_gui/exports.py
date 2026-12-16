@@ -138,7 +138,8 @@ def nx_outcome(code: int | None, text: str, *, features: bool) -> NxOutcome:
     )
     if base in ("Extrude", "Revolve"):
         kind = "native feature tree"
-        summary = f"NX part written: native, editable feature tree ({base} base + {len(rest)} feature{'s' * (len(rest) != 1)}), verified"
+        extra = f" + {len(rest)} feature{'s' * (len(rest) != 1)}" if rest else ""
+        summary = f"NX part written: native, editable feature tree ({base} base{extra}), verified"
     elif rest:
         kind = "imported body with features"
         summary = f"NX part written: imported body + {len(rest)} native feature{'s' * (len(rest) != 1)} (the base is not parametric), verified"

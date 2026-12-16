@@ -42,14 +42,23 @@ from . import icons, scene
 from .legend import ContourScale, LegendOverlay
 from .theme import TOOLBAR_ICON_SIZE, VIEWPORT
 
-ROLES = ("reference", "deformed", "result", "deviation")
-OBJECT_ROLES = ("reference", "deformed", "result")
+ROLES = ("reference", "deformed", "segmentation", "result", "deviation")
+OBJECT_ROLES = ("reference", "deformed", "segmentation", "result")
 ROLE_TITLES = {
     "reference": "Reference (original CAD)",
     "deformed": "Deformed (target mesh / nodal field)",
+    "segmentation": "Mesh segmentation (regions)",
     "result": "Reconstructed result",
     "deviation": "Deviation contour",
 }
+SEG_LINES = {  # key: (title, tip, colour, width, on at first)
+    "seg_sharp": ("Feature edges", "the sharp mesh edges found by the edge classifier",
+                  "#C8463F", 2.0, True),
+    "seg_boundary": ("Region boundaries", "the mesh edges between two regions", "#1E232B", 1.5,
+                     False),
+    "seg_cad": ("CAD face boundaries", "the edges of the reconstructed result over the regions",
+                "#2C5A85", 2.0, False),
+}  # fmt: skip
 ROLE_COLOURS = {
     "reference": VIEWPORT.reference,
     "deformed": VIEWPORT.deformed,
@@ -79,7 +88,7 @@ class Layer:
     """One displayed item: its data, its bodies, their OCC objects (once drawn) and the face map
     (CAD only). ``scale`` is the colour scale of a coloured layer (bands, points)."""
 
-    kind: str  # "shape" | "mesh" | "points" | "bands"
+    kind: str  # "shape" | "mesh" | "points" | "bands" | "regions"
     shape: Any = None
     data: Any = None
     bodies: list[Any] = field(default_factory=list)
@@ -88,6 +97,7 @@ class Layer:
     band_faces: list[Any] = field(default_factory=list)
     scale: ContourScale | None = None
     coloured: bool = False  # points drawn in the colours of their scale (contour mode)
+    extra: dict[str, Any] = field(default_factory=dict)  # regions: edge overlays by key
 
 
 def _canvas_class() -> Any:
@@ -157,6 +167,7 @@ class ViewerPanel(QFrame):
         self._glass = False
         self._overlay = False
         self._mesh_edges = False
+        self._seg_lines = {key: spec[4] for key, spec in SEG_LINES.items()}
         self._ready = False
         self._selected: tuple[str, int] | None = None
         self._highlighted: list[Any] = []
@@ -221,7 +232,8 @@ class ViewerPanel(QFrame):
             "wireframe": "wireframe", "shaded_edges": "shaded_edges", "transparency": "transparency",
             "reference": "show_reference", "deformed": "show_deformed", "result": "show_result",
             "overlay": "overlay", "mesh_edges": "mesh_edges", "deviation": "deviation",
-            "screenshot": "screenshot",
+            "screenshot": "screenshot", "segmentation": "segmentation", "seg_sharp": "seg_sharp",
+            "seg_boundary": "seg_boundary", "seg_cad": "seg_cad",
         }[key]  # fmt: skip
 
     def _create_toolbar(self) -> QToolBar:
@@ -257,6 +269,7 @@ class ViewerPanel(QFrame):
         bar.addSeparator()
         for role, tip in (("reference", "show or hide the reference CAD"),
                           ("deformed", "show or hide the target mesh or nodal field"),
+                          ("segmentation", "show or hide the regions of the mesh segmentation"),
                           ("result", "show or hide the reconstructed result")):  # fmt: skip
             bar.addAction(self._action(role, ROLE_TITLES[role], tip,
                                        lambda on, r=role: self.set_layer_visible(r, on),
@@ -266,6 +279,9 @@ class ViewerPanel(QFrame):
         bar.addSeparator()
         bar.addAction(self._action("mesh_edges", "Mesh edges", "show the triangle edges of meshes and contours",
                                    self.set_mesh_edges, checkable=True))  # fmt: skip
+        for key, (title, tip, _c, _w, on) in SEG_LINES.items():
+            bar.addAction(self._action(key, title, tip, lambda v, k=key: self.set_segmentation_lines(k, v),
+                                       checkable=True, checked=on))  # fmt: skip
         bar.addAction(self._action("deviation", ROLE_TITLES["deviation"],
                                    "colour the result by its distance to the target, with the colour scale",
                                    lambda on: self.set_layer_visible("deviation", on),
@@ -284,10 +300,14 @@ class ViewerPanel(QFrame):
             action.setChecked(self.layer_visible(role))
             action.blockSignals(False)
         self.actions["overlay"].setEnabled("reference" in self._layers and "result" in self._layers)
-        for key, on in (("mesh_edges", self._mesh_edges), ("overlay", self._overlay)):
+        for key, on in (("mesh_edges", self._mesh_edges), ("overlay", self._overlay),
+                        *self._seg_lines.items()):  # fmt: skip
             self.actions[key].blockSignals(True)
             self.actions[key].setChecked(on)
             self.actions[key].blockSignals(False)
+        seg = "segmentation" in self._layers
+        for key in SEG_LINES:
+            self.actions[key].setEnabled(seg and (key != "seg_cad" or "result" in self._layers))
         self.stateChanged.emit()
 
     # ------------------------------------------------------------------------------------ canvas
@@ -409,11 +429,52 @@ class ViewerPanel(QFrame):
             self._contour = bool(show)
         self._after_change("deviation", fit=False)
 
+    def set_segmentation(self, vertices: np.ndarray, triangles: np.ndarray, labels: np.ndarray,
+                         regions: list[dict], edges: dict[str, np.ndarray]) -> None:  # fmt: skip
+        """Show a mesh segmentation (``reshape.api.mesh_segmentation``): one object per region
+        in its own colour (``segmentation#k`` for the k-th row of ``regions``), with the feature
+        edges and region boundaries as overlays."""
+        self.clear("segmentation", keep_highlight=True)
+        ids = [int(r["region"]) for r in regions]
+        faces = scene.region_faces(vertices, triangles, labels, ids)
+        compound = scene.compound_of(faces)
+        lines = {"seg_sharp": scene.segment_lines(vertices, edges.get("sharp", np.zeros((0, 2)))),
+                 "seg_boundary": scene.segment_lines(vertices, edges.get("boundary", np.zeros((0, 2))))}  # fmt: skip
+        self._layers["segmentation"] = Layer(
+            "regions", shape=compound, bodies=faces, faces=scene.face_map(compound),
+            data={"rows": list(regions), "lines": lines},
+        )  # fmt: skip
+        self._after_change("segmentation", fit=False)
+
+    def region_rows(self, object_id: str) -> list[dict]:
+        """The rows of the regions of a segmentation object (the role: all of them)."""
+        layer = self._layers.get("segmentation")
+        if layer is None or role_of(object_id) != "segmentation":
+            return []
+        rows = layer.data["rows"]
+        if "#" in object_id:
+            k = int(object_id.split("#", 1)[1])
+            return [rows[k - 1]] if 0 < k <= len(rows) else []
+        return list(rows)
+
+    def body_titles(self, role: str) -> list[str]:
+        """Titles of the bodies of ``role`` in the project tree."""
+        layer = self._layers.get(role)
+        if layer is not None and layer.kind == "regions":
+            return [f"R{r['region']}: {scene.REGION_KINDS.get(r['kind'], r['kind'])}"
+                    for r in layer.data["rows"]]  # fmt: skip
+        return [f"Body {k}" for k in range(1, self.body_count(role) + 1)]
+
+    def set_segmentation_lines(self, key: str, on: bool) -> None:
+        self._seg_lines[key] = bool(on)
+        self._sync_actions()
+        self._apply_all()
+
     def clear(self, role: str, *, keep_highlight: bool = False) -> None:
         layer = self._layers.pop(role, None)
         if layer is not None and self._ready:
             self._clear_highlight()
-            for ais in layer.ais:
+            for ais in [*layer.ais, *layer.extra.values()]:
                 self._display.Context.Remove(ais, False)
         if self._selected is not None and self._selected[0] == role:
             self._selected = None
@@ -462,6 +523,13 @@ class ViewerPanel(QFrame):
             for face, band in layer.band_faces:
                 ais.SetCustomColor(face, scene.band_colour(layer.scale, band))
             layer.ais.append(ais)
+        elif layer.kind == "regions":
+            from OCC.Core.AIS import AIS_Shape
+
+            for k, face in enumerate(layer.bodies):
+                ais = AIS_Shape(face)
+                ais.SetColor(scene.region_colour(int(layer.data["rows"][k]["region"])))
+                layer.ais.append(ais)
         else:
             pts, vals = layer.data
             layer.coloured = self._points_coloured()
@@ -472,8 +540,8 @@ class ViewerPanel(QFrame):
             layer.ais.append(ais)
         for ais in layer.ais:
             ctx.Display(ais, False)
-            if layer.kind == "shape":
-                ctx.Activate(ais, 4, False)  # face selection
+            if layer.kind in ("shape", "regions"):
+                ctx.Activate(ais, 4, False)  # face selection (a region is one face)
             else:
                 ctx.Deactivate(ais)
 
@@ -506,7 +574,7 @@ class ViewerPanel(QFrame):
         layer = self._layers.get(role)
         return (
             len(layer.bodies)
-            if layer is not None and layer.kind == "shape"
+            if layer is not None and layer.kind in ("shape", "regions")
             else (1 if layer else 0)
         )
 
@@ -667,9 +735,11 @@ class ViewerPanel(QFrame):
             transparency = max(
                 transparency, 0.72
             )  # a target mesh over the result stays see-through
+        if layer.kind == "regions":
+            self._style_lines(layer, role_shown)
         for k, ais in enumerate(layer.ais, start=1):
             shown = role_shown and not (len(layer.ais) > 1 and f"{role}#{k}" in self._hidden)
-            if layer.kind in ("shape", "mesh", "bands"):
+            if layer.kind in ("shape", "mesh", "bands", "regions"):
                 ctx.SetTransparency(ais, transparency, False)
             if layer.kind == "shape":
                 ctx.SetDisplayMode(ais, 0 if self._display_mode == "wireframe" else 1, False)
@@ -677,12 +747,45 @@ class ViewerPanel(QFrame):
                 self._set_edges(ais, self._display_mode != "shaded" or ghost, ctx)
             elif layer.kind == "mesh":
                 self._set_mesh_edges(ais, self._mesh_edges or self._display_mode != "shaded", ctx)
-            elif layer.kind == "bands":
+            elif layer.kind in ("bands", "regions"):
                 self._set_mesh_edges(ais, self._mesh_edges, ctx)
             if shown:
                 ctx.Display(ais, False)
                 if layer.kind != "shape":
                     ctx.Deactivate(ais)
+            else:
+                ctx.Erase(ais, False)
+
+    def _style_lines(self, layer: Layer, role_shown: bool) -> None:
+        """The edge overlays of the segmentation: created when first shown (the CAD face
+        boundaries again when the result changed), displayed while switched on."""
+        from OCC.Core.AIS import AIS_Shape
+
+        ctx = self._display.Context
+        result = self._layers.get("result")
+        sources = dict(layer.data["lines"])
+        sources["seg_cad"] = result.shape if result is not None else None
+        for key, (_t, _tip, colour, width, _on) in SEG_LINES.items():
+            src = sources.get(key)
+            ais = layer.extra.get(key)
+            if ais is not None and key == "seg_cad" and layer.data.get("cad_of") is not src:
+                ctx.Remove(ais, False)
+                ais = layer.extra.pop(key)
+                ais = None
+            want = role_shown and self._seg_lines[key] and src is not None
+            if want and ais is None:
+                shape = scene.shape_edges(src) if key == "seg_cad" else src
+                ais = AIS_Shape(shape)
+                ais.SetColor(scene.colour(colour))
+                ais.SetWidth(width)
+                layer.extra[key] = ais
+                if key == "seg_cad":
+                    layer.data["cad_of"] = src
+            if ais is None:
+                continue
+            if want:
+                ctx.Display(ais, False)
+                ctx.Deactivate(ais)
             else:
                 ctx.Erase(ais, False)
 
@@ -850,6 +953,14 @@ class ViewerPanel(QFrame):
                     break
             if rows:
                 break
+            layer = self._layers.get("segmentation")
+            if layer is not None and layer.faces is not None:
+                index = layer.faces.FindIndex(face)
+                if index > 0:
+                    picked_id = f"segmentation#{index}" if len(layer.bodies) > 1 else "segmentation"
+                    rows = [("Object", ROLE_TITLES["segmentation"]),
+                            *scene.region_rows(layer.data["rows"][index - 1])]  # fmt: skip
+                    break
         self.objectPicked.emit(picked_id, rows)
 
     def clear_selection(self) -> None:

@@ -412,6 +412,46 @@ def _deviation(p: QPainter) -> None:
         p.drawLine(QPointF(11, y), QPointF(17, y))
 
 
+@_register("segmentation")
+def _segmentation(p: QPainter) -> None:
+    p.setPen(_pen(INK, 1.0))
+    for colour, pts in (("#E4452F", [(3, 3), (10, 3), (9, 9), (3, 10)]),
+                        ("#2E8FE0", [(10, 3), (17, 3), (17, 11), (9, 9)]),
+                        ("#4FD08A", [(3, 10), (9, 9), (11, 17), (3, 17)]),
+                        ("#F2A53A", [(9, 9), (17, 11), (17, 17), (11, 17)])):  # fmt: skip
+        p.setBrush(_fill(colour, 0.85))
+        p.drawPolygon(_poly(*pts))
+
+
+@_register("seg_sharp")
+def _seg_sharp(p: QPainter) -> None:
+    p.setPen(_pen(INK, 1.0))
+    p.drawPolyline(_poly((3, 16), (10, 4), (17, 16)))
+    p.setPen(_pen(RED, 2.2))
+    p.drawPoint(QPointF(10, 4))
+    p.drawLine(QPointF(10, 4), QPointF(10, 17))
+
+
+@_register("seg_boundary")
+def _seg_boundary(p: QPainter) -> None:
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(_fill("#2E8FE0", 0.55))
+    p.drawRect(QRectF(3, 3, 7, 14))
+    p.setBrush(_fill("#4FD08A", 0.55))
+    p.drawRect(QRectF(10, 3, 7, 14))
+    p.setPen(_pen(INK, 2.0))
+    p.drawLine(QPointF(10, 3), QPointF(10, 17))
+
+
+@_register("seg_cad")
+def _seg_cad(p: QPainter) -> None:
+    p.setPen(_pen(ACCENT, 1.6))
+    p.drawRoundedRect(QRectF(3, 4, 14, 12), 2.0, 2.0)
+    p.drawLine(QPointF(10, 4), QPointF(10, 16))
+    p.setPen(_pen(ACCENT, 1.0, dashed=True))
+    p.drawLine(QPointF(3, 10), QPointF(17, 10))
+
+
 @_register("screenshot")
 def _screenshot(p: QPainter) -> None:
     p.setPen(_pen())

@@ -9,6 +9,15 @@ No B-Rep is built. Stages:
     a triangle are within tau of the model; refit the same type on the grown region; repeat),
     then merging of adjacent regions of the same type that a joint fit accepts;
  5. leftovers become ``freeform`` regions.
+
+Freeform (B-spline) regions: a group without an analytic fit is also fitted as one B-spline
+surface (``recon.freeform``: vertex distance within tau and facet-consistent, like an analytic
+fit). It is used when the analytic split of the group is not clean (a leftover without a fit,
+or more than ``split_max_regions`` regions: analytic patches approximating a freeform
+surface); a clean split keeps its analytic regions. Leftovers of a split without a group
+B-spline are fitted one by one. A group that wraps around a crease (a blade cut at its
+trailing edge) becomes two B-spline regions on one surface, split along an iso-parameter line
+(``split`` in their parameters: the twin region and the line).
 """
 
 from __future__ import annotations
@@ -24,7 +33,9 @@ from scipy.sparse.csgraph import connected_components
 from . import fits as F
 from .meshgraph import EdgeTable
 
-FREEFORM = "freeform"
+FREEFORM = "freeform"  # no surface fit: the region stays faceted
+BSPLINE = "bspline"  # freeform region fitted as a B-spline surface
+SPLIT_OVERLAP = 0.03  # parameter overlap of the two surfaces of a split wrapped region
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +49,9 @@ class SegParams:
     facet_cap_mm: float | None = None  # the mesh's faceting error bounds the facet test
     type_order: tuple[str, ...] = F.TYPE_ORDER  # parameter-count order (docs 04 section 7.1B)
     facet_check: bool = True  # facet consistency of docs 02 section 9.3
+    freeform_fit: bool = True  # fit regions without an analytic surface as B-splines
+    merge_across_groups: bool = True  # adjacent regions on one surface become one region
+    split_max_regions: int = 8  # a cleaner analytic split than this beats a group B-spline
 
 
 class _Ctx:
@@ -172,14 +186,15 @@ def _components(ctx, tris: np.ndarray) -> list[np.ndarray]:
     return [tris[lab == i] for i in range(n)]
 
 
-def _split_group(ctx, tris, params, rng, deadline):
+def _split_group(ctx, tris, params, rng, deadline, max_regions=None):
+    max_regions = params.max_regions_per_group if max_regions is None else max_regions
     group_mask = np.zeros(ctx.m, bool)
     group_mask[tris] = True
     assigned = np.zeros(ctx.m, bool)
     regions: list[tuple[np.ndarray, str, Any]] = []
     tau = params.tau_mm
     n_min = params.seed_min_tri
-    while len(regions) < params.max_regions_per_group and time.perf_counter() < deadline:
+    while len(regions) < max_regions and time.perf_counter() < deadline:
         free = np.nonzero(group_mask & ~assigned)[0]
         if len(free) == 0:
             break
@@ -248,8 +263,120 @@ def _merge_regions(ctx, regions, params, deadline):
     return regions
 
 
-def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, seed: int = 0):
-    """Segment the mesh; returns (labels per triangle, {label: type}, info)."""
+def _merge_across(ctx: _Ctx, table: EdgeTable, labels, types, fits, params: SegParams,
+                  deadline: float):  # fmt: skip
+    """Merge adjacent analytic regions that lie on one surface: a joint fit, of the larger
+    region's type or else of the smaller one's, within tau and facet-consistent. Edges
+    classified tangent or sharp inside one surface must not split a face: at the seam of the
+    original surface the tessellation leaves two-triangle strips that pass for planes within
+    tau, cut off the cone they belong to (their corners then lie on one line with the cone's
+    other corners, and the face's seam split an edge next to a corner). Returns relabelled
+    (labels, types, fits, number of merges); split twins of wrapped freeform regions are
+    renumbered too."""
+    a, b = labels[table.tri[:, 0]], labels[table.tri[:, 1]]
+    diff = a != b
+    pairs = np.unique(np.sort(np.stack([a[diff], b[diff]], 1), axis=1), axis=0)
+    parent = {r: r for r in types}
+
+    def root(r):
+        while parent[r] != r:
+            parent[r] = parent[parent[r]]
+            r = parent[r]
+        return r
+
+    types = dict(types)
+    size = np.bincount(labels, minlength=len(types))
+    members = {r: np.flatnonzero(labels == r) for r in types}
+    cur = dict(fits)
+    n = 0
+    order = np.argsort(size[pairs].sum(axis=1), kind="stable")
+    for i, j in pairs[order]:
+        if time.perf_counter() > deadline:
+            break
+        ri, rj = root(int(i)), root(int(j))
+        if ri == rj or types[ri] not in F.TYPE_ORDER or types[rj] not in F.TYPE_ORDER:
+            continue
+        if len(members[rj]) > len(members[ri]):
+            ri, rj = rj, ri
+        tris = np.concatenate([members[ri], members[rj]])
+        _, P, FN, TC, VN = ctx.region_data(tris)
+        for k in dict.fromkeys((types[ri], types[rj])):
+            f = F.fit_type(k, P, FN, TC, VN)
+            if f is None or f.max_resid > params.tau_mm:
+                continue
+            if (
+                params.facet_check
+                and not F.facet_ok(
+                    k, f.params, ctx.V, ctx.T[tris], params.tau_mm, cap=ctx.facet_cap
+                ).all()
+            ):
+                continue
+            parent[rj] = ri
+            members[ri] = tris
+            cur[ri] = f
+            types[ri] = k
+            n += 1
+            break
+    if not n:
+        return labels, types, fits, 0
+    roots = sorted({root(r) for r in types})
+    new_id = {r: i for i, r in enumerate(roots)}
+    remap = np.array([new_id[root(r)] for r in range(len(types))])
+    new_types = {new_id[r]: types[r] for r in roots}
+    new_fits = {}
+    for r in roots:
+        f = cur[r]
+        if f is not None and f.kind == BSPLINE and "split" in f.params:
+            g = dict(f.params)
+            g["split"] = {**g["split"], "twin": int(remap[g["split"]["twin"]])}
+            f = F.Fit(f.kind, g, f.max_resid, f.rms)
+        new_fits[new_id[r]] = f
+    return remap[labels], new_types, new_fits, n
+
+
+def _freeform(ctx: _Ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarray,
+              params: SegParams) -> tuple[F.Fit, Any] | None:  # fmt: skip
+    """B-spline fit of the triangles ``tris`` accepted like an analytic fit (vertex distance
+    within tau, facet-consistent); ``crease_edges`` (edge-table indices) are sharp edges with
+    both triangles in ``tris`` (the region is cut open there). ``(Fit, FreeformResult)``."""
+    from .freeform import fit_freeform
+
+    vi, inv = np.unique(ctx.T[tris], return_inverse=True)
+    crease = np.searchsorted(vi, table.edges[crease_edges]) if len(crease_edges) else None
+    res = fit_freeform(ctx.V[vi], inv.reshape(-1, 3), params.tau_mm, crease=crease)
+    if res is None or res.max_resid > params.tau_mm:
+        return None
+    g = {"surface": res.surface}
+    if params.facet_check and not F.facet_ok(BSPLINE, g, ctx.V, ctx.T[tris], params.tau_mm,
+                                             cap=ctx.facet_cap).all():  # fmt: skip
+        return None
+    return F.Fit(BSPLINE, g, res.max_resid, res.rms), res
+
+
+def _freeform_regions(tris: np.ndarray, fit: F.Fit, res: Any, first_label: int):
+    """The region(s) of an accepted group B-spline: one, or two on either side of the split
+    line of a wrapped region (each with its part of the surface and its twin)."""
+    if res.split_u is None:
+        return [(tris, BSPLINE, fit)]
+    side = res.tri_uv[:, 0] >= res.split_u
+    su = float(res.split_u)
+    out = []
+    for k, sel in enumerate((~side, side)):
+        lo, hi = (0.0, min(1.0, su + SPLIT_OVERLAP)) if k == 0 else (max(0.0, su - SPLIT_OVERLAP),
+                                                                      1.0)  # fmt: skip
+        g = {
+            "surface": fit.params["surface"],
+            "u_range": (lo, hi),
+            "split": {"u": su, "twin": first_label + 1 - k, "side": -1 if k == 0 else 1},
+        }
+        out.append((tris[sel], BSPLINE, F.Fit(BSPLINE, g, fit.max_resid, fit.rms)))
+    return out
+
+
+def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, seed: int = 0,
+            sharp: np.ndarray | None = None):  # fmt: skip
+    """Segment the mesh; returns (labels per triangle, {label: type}, info). ``sharp`` (per
+    edge, default ``cut``) marks the creases along which a wrapped region is cut open."""
     params = params or SegParams()
     t0 = time.perf_counter()
     deadline = t0 + params.deadline_s
@@ -265,7 +392,9 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
     fits: dict[int, Any] = {}  # the fit each region was accepted with (None: freeform)
     nxt = 0
     n_split = 0
+    n_freeform_groups = 0
     timed_out = False
+    sharp = cut if sharp is None else sharp
     order = np.argsort(np.bincount(glab, minlength=n_groups))[::-1]
     members = np.argsort(glab, kind="stable")
     bounds = np.concatenate([[0], np.cumsum(np.bincount(glab, minlength=n_groups))])
@@ -286,15 +415,43 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
             nxt += 1
             continue
         n_split += 1
-        for reg, kind, fit in _split_group(ctx, tris, params, rng, deadline):
+        ff = None
+        if params.freeform_fit:
+            ing = np.zeros(ctx.m, bool)
+            ing[tris] = True
+            ce = np.flatnonzero(sharp & ing[table.tri[:, 0]] & ing[table.tri[:, 1]])
+            ff = _freeform(ctx, table, tris, ce, params)
+        if ff is not None:
+            parts = _split_group(ctx, tris, params, rng, deadline, params.split_max_regions)
+            if len(parts) >= params.split_max_regions or any(k == FREEFORM for _r, k, _f in parts):
+                parts = _freeform_regions(tris, ff[0], ff[1], nxt)
+                n_freeform_groups += 1
+        else:
+            parts = _split_group(ctx, tris, params, rng, deadline)
+            if params.freeform_fit:  # leftovers without a fit: one B-spline each, if any fits
+                done = []
+                for reg, kind, fit in parts:
+                    if kind == FREEFORM and time.perf_counter() < deadline:
+                        f2 = _freeform(ctx, table, reg, np.zeros(0, int), params)
+                        if f2 is not None and f2[1].split_u is None:
+                            kind, fit = BSPLINE, f2[0]
+                    done.append((reg, kind, fit))
+                parts = done
+        for reg, kind, fit in parts:
             labels[reg] = nxt
             types[nxt] = kind
             fits[nxt] = fit
             nxt += 1
+    n_merged = 0
+    if params.merge_across_groups and time.perf_counter() < deadline:
+        labels, types, fits, n_merged = _merge_across(ctx, table, labels, types, fits, params,
+                                                      deadline)  # fmt: skip
     info = {
         "n_groups": int(n_groups),
         "n_groups_split": n_split,
-        "n_regions": nxt,
+        "n_groups_freeform": n_freeform_groups,
+        "n_merged_across_groups": n_merged,
+        "n_regions": len(types),
         "timed_out": timed_out,
         "seconds": time.perf_counter() - t0,
         "fits": fits,

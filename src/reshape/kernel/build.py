@@ -11,6 +11,12 @@ an edge on the intersection of the two surfaces (a line segment between two plan
 B-spline through the chain points moved onto both surfaces), faces are built on their surfaces
 from these shared edges, fixed by ``ShapeFix`` and sewn into a solid. The caller validates the
 result; nothing here relaxes a check.
+
+Freeform regions (``bspline``, ``recon.freeform``) take part like analytic ones: their edges
+and corners lie where the B-spline surface meets its neighbours. A wrapped freeform region is
+two regions on one fitted surface (each on its own segment of it): the edge between them along
+the split line is the iso-parameter curve of the surface (exact on both), and its corners are
+where that curve meets the other surfaces.
 """
 
 from __future__ import annotations
@@ -29,18 +35,29 @@ from OCC.Core.BRepBuilderAPI import (
 )
 from OCC.Core.GC import GC_MakeSegment
 from OCC.Core.Geom import (
+    Geom_BSplineSurface,
+    Geom_Circle,
     Geom_ConicalSurface,
     Geom_CylindricalSurface,
     Geom_Plane,
     Geom_SphericalSurface,
+    Geom_SurfaceOfRevolution,
     Geom_ToroidalSurface,
+    Geom_TrimmedCurve,
 )
-from OCC.Core.GeomAPI import GeomAPI_Interpolate, GeomAPI_ProjectPointOnSurf
+from OCC.Core.GeomAPI import (
+    GeomAPI_Interpolate,
+    GeomAPI_ProjectPointOnCurve,
+    GeomAPI_ProjectPointOnSurf,
+)
+from OCC.Core.GeomConvert import geomconvert
 from OCC.Core.GeomLProp import GeomLProp_SLProps
-from OCC.Core.gp import gp_Ax3, gp_Dir, gp_Pnt
+from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt
+from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
 from OCC.Core.ShapeFix import ShapeFix_Face, ShapeFix_Shape
 from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-from OCC.Core.TColgp import TColgp_HArray1OfPnt
+from OCC.Core.TColgp import TColgp_Array2OfPnt, TColgp_HArray1OfPnt
+from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
 from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import TopoDS_Shell, topods
@@ -114,18 +131,112 @@ def faceted_solid(V: np.ndarray, T: np.ndarray, origin: str = "faceted") -> Shap
 # -- analytic surfaces ---------------------------------------------------------------------------
 
 
-def make_surface(kind: str, g: dict, P: np.ndarray):
+def bspline_surface(fs, u_range: tuple[float, float] | None = None) -> Geom_BSplineSurface:
+    """OCC surface of a fitted freeform surface (``recon.freeform.FreeformSurface``),
+    restricted to ``u_range`` (a segment of it: the same geometry on a smaller domain)."""
+    nu, nv = fs.shape
+    poles = TColgp_Array2OfPnt(1, nu, 1, nv)
+    for i in range(nu):
+        for j in range(nv):
+            poles.SetValue(i + 1, j + 1, _pnt(fs.poles[i, j]))
+
+    def arrays(full):
+        k, m = fs.knots_mults(full)
+        ka, ma = TColStd_Array1OfReal(1, len(k)), TColStd_Array1OfInteger(1, len(m))
+        for i, (x, y) in enumerate(zip(k, m, strict=True)):
+            ka.SetValue(i + 1, x)
+            ma.SetValue(i + 1, y)
+        return ka, ma
+
+    uk, um = arrays(fs.uknots)
+    vk, vm = arrays(fs.vknots)
+    surf = Geom_BSplineSurface(poles, uk, vk, um, vm, fs.p, fs.q)
+    if u_range is not None and (u_range[0] > 0.0 or u_range[1] < 1.0):
+        surf.Segment(float(u_range[0]), float(u_range[1]), 0.0, 1.0)
+    return surf
+
+
+PERIODIC = ("cylinder", "sphere", "torus", "cone")
+
+
+def _ax3(origin, axis, xdir=None) -> gp_Ax3:
+    if xdir is None:
+        return gp_Ax3(_pnt(origin), gp_Dir(*axis))
+    return gp_Ax3(_pnt(origin), gp_Dir(*axis), gp_Dir(*xdir))
+
+
+def surface_axis(kind: str, g: dict) -> tuple[np.ndarray, np.ndarray] | None:
+    """Origin and axis of a periodic primitive (its seam turns about the axis)."""
+    if kind == "cylinder":
+        return np.asarray(g["p0"], float), np.asarray(g["a"], float)
+    if kind == "sphere":
+        return np.asarray(g["c"], float), np.array([0.0, 0.0, 1.0])
+    if kind == "torus":
+        return np.asarray(g["c"], float), np.asarray(g["a"], float)
+    if kind == "cone":
+        return np.asarray(g["apex"], float), np.asarray(g["a"], float)
+    return None
+
+
+def seam_direction(origin: np.ndarray, axis: np.ndarray, pts) -> np.ndarray | None:
+    """Reference direction (u = 0, the seam) of a periodic surface about ``axis``, in the
+    middle of the largest angular gap between the points ``pts`` (a face's corners)."""
+    a = axis / np.linalg.norm(axis)
+    h = np.array([1.0, 0, 0]) if abs(a[0]) < 0.9 else np.array([0, 1.0, 0])
+    e1 = np.cross(a, h)
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(a, e1)
+    q = np.asarray(pts, float) - origin
+    x, y = q @ e1, q @ e2
+    keep = np.hypot(x, y) > 1e-9  # points on the axis have no angle
+    if not keep.any():
+        return None
+    t = np.sort(np.arctan2(y[keep], x[keep]))
+    gaps = np.diff(np.r_[t, t[0] + 2.0 * np.pi])
+    k = int(np.argmax(gaps))
+    mid = t[k] + 0.5 * gaps[k]
+    return np.cos(mid) * e1 + np.sin(mid) * e2
+
+
+def _spindle_torus(g: dict, xdir: np.ndarray | None) -> Geom_SurfaceOfRevolution:
+    """The outer part of a spindle torus (major radius below the minor one: the tube outside
+    the axis, minor angles ``|v| <= psi = arccos(-R / r)``) as the surface of revolution of
+    that arc of the tube circle (an exact rational B-spline). It is the part the fit describes
+    (``recon.fits.dist_torus`` measures to the tube circle on the point's side of the axis).
+    The natural bounds of a toroidal surface would add the inner part of the tube, which
+    crosses the outer one: a self-intersecting solid (9.7 mm off on the benchmark lemon).
+    STEP has no toroidal surface
+    with ``R < r``: the writer turns one into a surface of revolution, so a torus face changed
+    its type in the round trip; a revolution of the circle itself (periodic) came back from
+    STEP as a different face. This one is read back unchanged, and its natural bounds are the
+    outer part."""
+    c, a = np.asarray(g["c"], float), np.asarray(g["a"], float)
+    a = a / np.linalg.norm(a)
+    ax = _ax3(c, a, xdir)
+    e = np.array(ax.XDirection().Coord())
+    R, r = float(g["R"]), float(g["r"])
+    psi = float(np.arccos(-R / r))
+    circle = Geom_Circle(gp_Ax2(_pnt(c + R * e), gp_Dir(*np.cross(e, a)), gp_Dir(*e)), r)
+    arc = geomconvert.CurveToBSplineCurve(Geom_TrimmedCurve(circle, -psi, psi))
+    return Geom_SurfaceOfRevolution(arc, gp_Ax1(_pnt(c), gp_Dir(*a)))
+
+
+def make_surface(kind: str, g: dict, P: np.ndarray, xdir: np.ndarray | None = None):
     """OCC surface of a fitted primitive (``recon.fits`` conventions); ``P`` are region points
-    (they place the cone's reference circle)."""
+    (they place the cone's reference circle); ``xdir`` turns the seam of a periodic surface."""
+    if kind == "bspline":
+        return bspline_surface(g["surface"], g.get("u_range"))
     if kind == "plane":
         n = np.asarray(g["n"], float)
         return Geom_Plane(_pnt(n * g["d"]), gp_Dir(*n))
     if kind == "cylinder":
-        return Geom_CylindricalSurface(gp_Ax3(_pnt(g["p0"]), gp_Dir(*g["a"])), float(g["R"]))
+        return Geom_CylindricalSurface(_ax3(g["p0"], g["a"], xdir), float(g["R"]))
     if kind == "sphere":
-        return Geom_SphericalSurface(gp_Ax3(_pnt(g["c"]), gp_Dir(0, 0, 1)), float(g["R"]))
+        return Geom_SphericalSurface(_ax3(g["c"], (0.0, 0.0, 1.0), xdir), float(g["R"]))
     if kind == "torus":
-        ax = gp_Ax3(_pnt(g["c"]), gp_Dir(*g["a"]))
+        if 0.0 < float(g["R"]) < float(g["r"]):
+            return _spindle_torus(g, xdir)
+        ax = _ax3(g["c"], g["a"], xdir)
         return Geom_ToroidalSurface(ax, float(g["R"]), float(g["r"]))
     if kind == "cone":
         a, beta = np.asarray(g["a"], float), float(g["beta"])
@@ -137,18 +248,25 @@ def make_surface(kind: str, g: dict, P: np.ndarray):
         if h0 < 0:  # the region lies on the other nappe: not a valid single cone face
             raise ValueError("cone region behind the apex")
         loc = np.asarray(g["apex"], float) + h0 * a
-        return Geom_ConicalSurface(gp_Ax3(_pnt(loc), gp_Dir(*a)), beta, abs(h0 * np.tan(beta)))
+        return Geom_ConicalSurface(_ax3(loc, a, xdir), beta, abs(h0 * np.tan(beta)))
     raise ValueError(f"no surface for {kind!r}")
 
 
 def _project(surf, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Nearest point on ``surf`` and the unit normal there."""
+    """Nearest point on ``surf`` and the unit normal there. Where no orthogonal projection
+    exists (the nearest point is on the boundary of a bounded surface, e.g. a B-spline's
+    domain edge), ``ShapeAnalysis_Surface`` gives the nearest point including the boundary."""
     pr = GeomAPI_ProjectPointOnSurf(_pnt(p), surf)
-    if pr.NbPoints() == 0:
-        raise ValueError("projection failed")
-    u, v = pr.LowerDistanceParameters()
-    q = pr.NearestPoint()
+    if pr.NbPoints() > 0:
+        u, v = pr.LowerDistanceParameters()
+        q = pr.NearestPoint()
+    else:
+        uv = ShapeAnalysis_Surface(surf).ValueOfUV(_pnt(p), 1e-9)
+        u, v = uv.X(), uv.Y()
+        q = surf.Value(u, v)
     props = GeomLProp_SLProps(surf, u, v, 1, 1e-9)
+    if not props.IsNormalDefined() and pr.NbPoints() == 0:
+        raise ValueError("projection failed")
     n = props.Normal() if props.IsNormalDefined() else gp_Dir(0, 0, 1)
     return np.array(q.Coord()), np.array(n.Coord())
 
@@ -199,13 +317,25 @@ def _loops(T: np.ndarray, labels: np.ndarray, region: int) -> list[list[tuple[in
     return loops
 
 
+def _start_key(v: int) -> int:
+    """Order of the possible start vertices of a closed boundary edge: a fixed scramble of the
+    vertex index. The smallest index itself would put the starts of the two circles of a band
+    face (a cylinder between two closed edges) on one line: a tessellation numbers the original
+    seam's vertices first. ``ShapeFix_Face`` closes such a face with a seam through one start
+    vertex, which then split the other circle a fraction of a micrometre from its start: sewing
+    made that piece a degenerated edge, and a STEP file has none (the edge was lost in the
+    round trip)."""
+    return (int(v) * 2654435761) % 4294967296
+
+
 def _segments(loop: list[tuple[int, int, int]]) -> list[tuple[list[int], int]]:
     """Split a loop where the neighbour changes: (vertex chain, neighbour) segments. A loop with
-    one neighbour is one closed segment starting at its smallest vertex."""
+    one neighbour is one closed segment starting at the vertex of smallest ``_start_key`` (the
+    same vertex from both faces of the edge)."""
     nbs = [h[2] for h in loop]
     cut = [i for i in range(len(loop)) if nbs[i] != nbs[i - 1]]
     if not cut:
-        k = int(np.argmin([h[0] for h in loop]))
+        k = int(np.argmin([_start_key(h[0]) for h in loop]))
         rot = loop[k:] + loop[:k]
         return [([h[0] for h in rot] + [rot[0][0]], nbs[0])]
     segs = []
@@ -215,6 +345,103 @@ def _segments(loop: list[tuple[int, int, int]]) -> list[tuple[list[int], int]]:
         chain = [loop[i % len(loop)][0] for i in idx] + [loop[i1 % len(loop)][0]]
         segs.append((chain, nbs[i0]))
     return segs
+
+
+def _split_chains(V, loops, fits):
+    """Chains on the split line of wrapped freeform regions (two regions on one surface):
+    ``{chain key: (FreeformSurface, u)}`` and their end vertices ``{v: (surface, u, pair)}``.
+    A chain between the two twins is on the split line when its points lie at the line's
+    parameter (the other chain between them is the crease the region was cut open at)."""
+    chains: dict[tuple, Any] = {}
+    corner: dict[int, Any] = {}
+    for r, ls in loops.items():
+        k, g = fits[r]
+        if k != "bspline" or "split" not in g:
+            continue
+        sp_ = g["split"]
+        for loop in ls:
+            for chain, nb in _segments(loop):
+                if nb != sp_["twin"]:
+                    continue
+                fs = g["surface"]
+                uv, _d = fs.closest(V[chain])
+                if np.median(np.abs(uv[:, 0] - sp_["u"])) > ISO_CHAIN_DU:
+                    continue  # the crease
+                key = min(tuple(chain), tuple(reversed(chain)))
+                chains[key] = (fs, sp_["u"])
+                for v in (chain[0], chain[-1]):
+                    corner[v] = (fs, sp_["u"], (r, nb))
+    return chains, corner
+
+
+ISO_CHAIN_DU = 0.02  # median parameter distance of a split-line chain from the line
+
+
+def _iso_curve(fs, u: float):
+    return bspline_surface(fs).UIso(float(u))
+
+
+def _iso_corner(fs, u: float, others, p0: np.ndarray) -> np.ndarray:
+    """Point of the iso-parameter line ``u`` of ``fs`` on the surfaces ``others`` (one: the
+    line meets it; none: the nearest line point), from ``p0``."""
+    v = float(fs.closest(p0[None])[0][0, 1])
+    if not others:
+        return fs.evaluate(u, v)[0]
+
+    def f(t):
+        x = fs.evaluate(u, t)[0]
+        q, n = _project(others[0], x)
+        return float(n @ (x - q)), x
+
+    a, b = v, min(v + 1e-4, 1.0) if v < 1.0 else v - 1e-4
+    fa, _x = f(a)
+    fb, x = f(b)
+    for _ in range(60):  # secant iterations on the signed distance along the line
+        if abs(fb) < 1e-12 or fb == fa:
+            break
+        c = min(max(b - fb * (b - a) / (fb - fa), 0.0), 1.0)
+        a, fa = b, fb
+        b = c
+        fb, x = f(b)
+    p = x
+    if len(others) > 1:  # more than three faces meet: the corner closest to all of them
+        p = on_surfaces(others, p)
+    return p
+
+
+def _iso_edge(chain_fs, p0, p1, v0, v1):
+    """Edge on the split line of a wrapped freeform region, from ``p0`` to ``p1``."""
+    fs, u = chain_fs
+    crv = _iso_curve(fs, u)
+    t0, t1 = (GeomAPI_ProjectPointOnCurve(_pnt(p), crv).LowerDistanceParameter() for p in (p0, p1))
+    if t0 < t1:
+        return BRepBuilderAPI_MakeEdge(crv, v0, v1, t0, t1).Edge()
+    return BRepBuilderAPI_MakeEdge(crv, v1, v0, t1, t0).Edge().Reversed()
+
+
+def _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos):
+    """Drop interior chain points beyond (or crowding) a split-line corner of the chain: the
+    mesh boundary steps around the split line, its exact corner may lie before a mesh point."""
+    if key[0] not in iso_corner and key[-1] not in iso_corner:
+        return pts
+    keep = np.ones(len(pts), bool)
+    step = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+    near = 0.3 * float(np.median(step)) if len(step) else 0.0
+    along = np.r_[0.0, np.cumsum(step)]
+    for end in (0, len(pts) - 1):
+        v = key[end]
+        if v not in iso_corner:
+            continue
+        fs, u_s, pair = iso_corner[v]
+        r = a if a in pair else b
+        side = fits[r][1]["split"]["side"]  # -1: u below the line, +1: above
+        u = fs.closest(pts)[0][:, 0]
+        window = np.abs(along - along[end]) <= 5.0 * float(np.median(step))
+        bad = window & ((u - u_s) * side <= 0)
+        bad |= np.linalg.norm(pts - vpos[v], axis=1) < near
+        bad[0] = bad[-1] = False
+        keep &= ~bad
+    return pts[keep]
 
 
 def analytic_solid(
@@ -238,22 +465,44 @@ def analytic_solid(
                 for chain, nb in _segments(loop):
                     for v in (chain[0], chain[-1]):
                         corner_regions.setdefault(v, set()).update({r, nb})
+        iso_chains, iso_corner = _split_chains(V, loops, fits)
         vtx: dict[int, Any] = {}
         vpos: dict[int, np.ndarray] = {}
         for v, regs in corner_regions.items():
             if -1 in regs:
                 return None, {**info, "failed": "open mesh boundary"}
-            p = on_surfaces([surf[r] for r in sorted(regs)], V[v])
+            if v in iso_corner:  # on the split line of a wrapped freeform region
+                fs, u_s, pair = iso_corner[v]
+                others = [surf[r] for r in sorted(regs - set(pair))]
+                p = _iso_corner(fs, u_s, others, V[v])
+            else:
+                p = on_surfaces([surf[r] for r in sorted(regs)], V[v])
             vpos[v] = p
             vtx[v] = BRepBuilderAPI_MakeVertex(_pnt(p)).Vertex()
+        # the seam of a periodic face away from its corners: ShapeFix splits a boundary edge
+        # where the face crosses the seam, and next to a corner the piece is shorter than the
+        # sewing tolerance; sewing then makes it a degenerated edge, which a STEP file cannot
+        # hold (the round trip loses it). Same geometry, other parametrisation.
+        for r, (k, g) in fits.items():
+            ax = surface_axis(k, g)
+            if ax is None:
+                continue
+            pts = [vpos[v] for v, regs in corner_regions.items() if r in regs]
+            xdir = seam_direction(ax[0], ax[1], pts) if pts else None
+            if xdir is not None:
+                surf[r] = make_surface(k, g, V[np.unique(T[labels == r])], xdir)
         edges: dict[tuple, Any] = {}
 
         def edge(chain: list[int], a: int, b: int):
             fwd = tuple(chain)
             rev = tuple(reversed(chain))
             key = min(fwd, rev)
+            if key not in edges and key in iso_chains:
+                edges[key] = _iso_edge(iso_chains[key], vpos[key[0]], vpos[key[-1]],
+                                       vtx[key[0]], vtx[key[-1]])  # fmt: skip
             if key not in edges:
                 pts = np.array([on_surfaces([surf[a], surf[b]], V[i]) for i in key])
+                pts = _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos)
                 v0, v1 = vtx[key[0]], vtx[key[-1]]
                 closed = key[0] == key[-1]
                 if not closed:  # the ends are the corners (on all surfaces meeting there)
@@ -261,6 +510,8 @@ def analytic_solid(
                     pts[-1] = vpos[key[-1]]
                 else:
                     pts[0] = pts[-1] = vpos[key[0]]
+                if len(pts) < 2:
+                    raise ValueError("edge without points")
                 if fits[a][0] == fits[b][0] == "plane" and not closed:
                     seg = GC_MakeSegment(_pnt(pts[0]), _pnt(pts[-1])).Value()
                     edges[key] = BRepBuilderAPI_MakeEdge(seg, v0, v1).Edge()

@@ -1,0 +1,319 @@
+{
+ "created_utc": "2026-12-16T13:03:27Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "increment": "P6 Mode 2",
+ "split": "devval",
+ "tier": "standard",
+ "code": {
+  "git_head": {
+   "ref": "refs/heads/Development",
+   "commit": "06bf28a92d0d117cfe7bc4b8a8406e4c4b901fb3"
+  },
+  "src_tree_sha256": "ab32405b13cecfc261054d8ccfb2df7afca944bd4467b8af339626cb7f60dbda",
+  "rows_produced_by": {
+   "commit": "7b037b5",
+   "note": "1.0 code (baseline); code.git_head is the commit that summarised the rows"
+  }
+ },
+ "n_cases": 16,
+ "status_counts": {
+  "not_resolvable": 4,
+  "failed": 6,
+  "success": 6
+ },
+ "success": 6,
+ "success_rate": 0.375,
+ "success_with_true_error_within_target": 4,
+ "true_shape_error_max_mm_over_successes": 0.10011828558753126,
+ "wall_s_median": 129.89344759995583,
+ "wall_s_max": 172.60087419999763,
+ "rows_file": "data/benchmarks/experiments/phase6/mode2_devval_standard.jsonl",
+ "cases": [
+  {
+   "case_id": "shaft_001_s1526791694__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "not_resolvable",
+   "path": "morph",
+   "wall_s": 117.00570419989526,
+   "true_shape_error_max_mm": 0.04572792192940093,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.BELOW_FLOOR",
+    "UNITS.UNDECLARED",
+    "VALIDATION.ACCURACY_NOT_RESOLVABLE"
+   ]
+  },
+  {
+   "case_id": "shaft_001_s1526791694__local_bump_0.1",
+   "split": "dev",
+   "field": "local_bump",
+   "status": "not_resolvable",
+   "path": "morph",
+   "wall_s": 129.89344759995583,
+   "true_shape_error_max_mm": 0.04627666014732463,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.BELOW_FLOOR",
+    "UNITS.UNDECLARED",
+    "VALIDATION.ACCURACY_NOT_RESOLVABLE"
+   ]
+  },
+  {
+   "case_id": "shaft_007_s1548859782__combined_0.1",
+   "split": "val",
+   "field": "combined",
+   "status": "failed",
+   "path": "morph",
+   "wall_s": 155.00381630007178,
+   "true_shape_error_max_mm": 0.04591614196606158,
+   "issue_codes": [
+    "IO.STEP_ROUNDTRIP_MISMATCH",
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.BELOW_FLOOR",
+    "UNITS.UNDECLARED",
+    "VALIDATION.ACCURACY_NOT_RESOLVABLE"
+   ]
+  },
+  {
+   "case_id": "flange_000_s721875753__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 106.49725300003774,
+   "true_shape_error_max_mm": 0.046396493860892285,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "flange_000_s721875753__torsion_0.1",
+   "split": "dev",
+   "field": "torsion",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 143.80057369999122,
+   "true_shape_error_max_mm": 0.04683121876223278,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "flange_011_s1391365947__combined_0.1",
+   "split": "val",
+   "field": "combined",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 100.64222410006914,
+   "true_shape_error_max_mm": 0.048474127377024175,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_000_s1202409645__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 170.6155249000294,
+   "true_shape_error_max_mm": 0.05751264273871426,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_002_s178727751__combined_0.1",
+   "split": "val",
+   "field": "combined",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 154.51058700005524,
+   "true_shape_error_max_mm": 0.04954627319790293,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "cover_plate_000_s1210806410__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "not_resolvable",
+   "path": "morph",
+   "wall_s": 134.34632290003356,
+   "true_shape_error_max_mm": 0.07954626478305875,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.BELOW_FLOOR",
+    "UNITS.UNDECLARED",
+    "VALIDATION.ACCURACY_NOT_RESOLVABLE"
+   ]
+  },
+  {
+   "case_id": "cover_plate_009_s771637887__combined_0.1",
+   "split": "val",
+   "field": "combined",
+   "status": "not_resolvable",
+   "path": "morph",
+   "wall_s": 172.60087419999763,
+   "true_shape_error_max_mm": 0.04176024403538834,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.BELOW_FLOOR",
+    "UNITS.UNDECLARED",
+    "VALIDATION.ACCURACY_NOT_RESOLVABLE"
+   ]
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "failed",
+   "path": "morph",
+   "wall_s": 123.91511360008735,
+   "true_shape_error_max_mm": 0.13548359685104083,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED",
+    "VALIDATION.ACCURACY_ABOVE_TARGET",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ]
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__local_bump_0.1",
+   "split": "val",
+   "field": "local_bump",
+   "status": "failed",
+   "path": "morph",
+   "wall_s": 130.94860180001706,
+   "true_shape_error_max_mm": 0.12026347926623208,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED",
+    "VALIDATION.ACCURACY_ABOVE_TARGET"
+   ]
+  },
+  {
+   "case_id": "bspline_solid_000_s683876943__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "failed",
+   "path": "morph",
+   "wall_s": 37.38571860000957,
+   "true_shape_error_max_mm": 0.09601024748024949,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED",
+    "VALIDATION.ACCURACY_ABOVE_TARGET"
+   ]
+  },
+  {
+   "case_id": "bracket_000_s1665945485__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "failed",
+   "path": "morph",
+   "wall_s": 82.18442990002222,
+   "true_shape_error_max_mm": 0.07990216836364394,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED",
+    "VALIDATION.ACCURACY_ABOVE_TARGET"
+   ]
+  },
+  {
+   "case_id": "bracket_001_s882844033__local_bump_0.1",
+   "split": "val",
+   "field": "local_bump",
+   "status": "failed",
+   "path": "morph",
+   "wall_s": 96.90554280008655,
+   "true_shape_error_max_mm": 0.06583865258435198,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "NODAL.DISPLACEMENT_OUTLIERS",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED",
+    "VALIDATION.ACCURACY_ABOVE_TARGET"
+   ]
+  },
+  {
+   "case_id": "block_features_000_s1673683666__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 46.86284859990701,
+   "true_shape_error_max_mm": 0.10011828558753126,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  }
+ ]
+}

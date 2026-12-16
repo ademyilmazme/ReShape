@@ -152,16 +152,23 @@ def main() -> int:
     ap.add_argument("--tier", default="standard")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--budget-min", type=float, default=60.0)
-    ap.add_argument("--mesh", choices=sorted(MESHES), default="fine",
-                    help="STL tessellation of the deformed part (coarse: 0.1 mm, 0.35 rad)")
+    ap.add_argument(
+        "--mesh",
+        choices=sorted(MESHES),
+        default="fine",
+        help="STL tessellation of the deformed part (coarse: 0.1 mm, 0.35 rad)",
+    )
     ap.add_argument("--tag", default="", help="suffix of the row file, job folder and manifest")
     ap.add_argument("--only", help="comma-separated case ids to keep")
     a = ap.parse_args()
     from rsbench.manifest import write_manifest
     from run_mode3_bench import _jsonl
 
-    name = f"mode2_{a.split}_{a.tier}" + (f"_{a.mesh}" if a.mesh != "fine" else "") + (
-        f"_{a.tag}" if a.tag else "")
+    name = (
+        f"mode2_{a.split}_{a.tier}"
+        + (f"_{a.mesh}" if a.mesh != "fine" else "")
+        + (f"_{a.tag}" if a.tag else "")
+    )
     path = OUT / f"{name}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     done = {r["case_id"] for r in _jsonl(path)} if path.exists() else set()

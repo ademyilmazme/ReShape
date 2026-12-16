@@ -119,6 +119,20 @@ def test_a_clean_bezier_face_is_clear():
     assert status == CLEAR, info
 
 
+def test_a_face_within_the_margin_of_itself_is_undecided_without_building_its_pairs(monkeypatch):
+    # SimJEB 9 (1.2): 32207 cells of a small face within 0.065 mm of each other gave 1.3e8 cell
+    # pairs (8 GB); the pairs are counted first and a face above the cap stays undecided
+    import reshape.validation.facesep as fs
+
+    monkeypatch.setattr(fs, "MAX_FACE_PAIRS", 10)
+    h = _handle(BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 5, 10).Shape())
+    k = _face_of_type(h, "cylinder")
+    status, info = face_injective(h, k, 100.0)  # a margin larger than the face
+    assert status == UNDECIDED
+    assert info["candidate_pairs"] > 10
+    assert "cap" in info["why"]
+
+
 def test_a_pole_is_not_cleared():
     # the sphere's parametrisation degenerates at its poles: the cone test cannot pass there
     h = _handle(BRepPrimAPI_MakeSphere(5).Shape())
@@ -159,3 +173,4 @@ def test_a_crossing_the_base_face_has_as_well_is_a_reference_contact():
                                         np.zeros(1), contacts, {})  # fmt: skip
     assert verdict == CLEAR
     assert [c["faces"] for c in contacts] == [[1, 1]]
+    assert contacts[0]["d_ref_mm"] == CM  # read by the S4 warning (SimJEB 275 crashed on it)

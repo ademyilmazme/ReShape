@@ -103,6 +103,30 @@ def test_adjacent_faces_of_a_solid_with_a_trimmed_cylinder():
         assert status == CLEAR, ((i, j), info)
 
 
+def test_coplanar_neighbours_clear_with_a_margin_as_wide_as_the_band_minimum():
+    # two boxes fused without unifying: coplanar faces meet at 180 deg. With the band equal to
+    # eps + clear_margin, patches just beyond band - sag were neither in the band nor separable
+    # (SimJEB 515 round trip, 1.2: 724207 open pairs at the pair cap)
+    from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Fuse
+
+    from reshape.validation.hullsep import _hull_band
+
+    a = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10, 10, 5).Shape()
+    b = BRepPrimAPI_MakeBox(gp_Pnt(10, 0, 0), 10, 10, 5).Shape()
+    h = _handle(BRepAlgoAPI_Fuse(a, b).Shape())
+    pe, pv = SIGeometry(h).adjacency()
+    hs = HullSeparation(h)
+    cm = 0.05
+    flat = [(ij, e) for ij, e in pe.items() if min(edge_wedge_deg(h, k, *ij) for k in e) > 179.0]
+    assert flat
+    for (i, j), edges in flat:
+        band, _info = _hull_band(h, {}, edges, i, j, cm, 1.0)
+        assert band >= cm / 0.75 - 1e-12
+        status, info = hs.pair(i, j, cm, edges=edges, vertices=pv.get((i, j), []), band=band,
+                               time_cap_s=10)  # fmt: skip
+        assert status == CLEAR, ((i, j), info)
+
+
 def test_periodic_conversion_covers_the_face_domain():
     cyl = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 5, 10).Shape()
     h = _handle(cyl)

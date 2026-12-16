@@ -18,9 +18,11 @@ below its sample spacing (thin walls of real parts). This module decides those p
   sampled pcurve polygon (even-odd rule) or a polygon segment, grown by its measured sag
   (twice the midpoint deviation from the pcurve), meets that rectangle (Liang-Barsky);
 - for **adjacent** faces, a pair of patches that both lie within ``band`` of the shared edges or
-  vertices is attributed to the shared boundary: for each such patch, the distance of its
-  closest control point to the boundary polyline plus its control-point box diagonal is at most
-  ``band - sag``, so all its points are within ``band`` of the boundary (triangle inequality).
+  vertices is attributed to the shared boundary (``band`` at least ``(eps + clear_margin) /
+  BAND_SAG_ROOM``, so that a patch beyond it is separable: 1.2): for each such patch, the
+  distance of its closest control point to the boundary polyline plus its control-point box
+  diagonal is at most ``band - sag``, so all its points are within ``band`` of the boundary
+  (triangle inequality).
 
 A pair is ``clear`` when every open patch pair is separated or attributed to the shared boundary
 (basis ``exact_hull``: the convex hull property and separating axes; the boundary attribution
@@ -53,6 +55,11 @@ MAX_ROUNDS = 60  # subdivision rounds per pair (one side of each open pair per r
 MIN_PATCH_MM = 1e-5  # no subdivision below this control-point box diagonal
 MAX_ACTIVE = 1_000_000  # open patch pairs at one round
 BAND_MIN_MM = 0.05  # smallest band attributed to a shared boundary
+# a patch is attributed within ``band - sag`` of the polyline (sag = band / 10), and one beyond
+# it must be ``clear_margin`` from the other face: from a nearly flat edge (sin(alpha / 2) ~ 1)
+# that leaves an annulus that is neither, where subdivision never ends. The band is at least
+# (eps + clear_margin) / 0.75, so that band - 2 sag exceeds the margin
+BAND_SAG_ROOM = 0.75
 CHUNK = 4_000_000  # pair-matrix entries per broadcast
 PAIR_CHUNK = 100_000  # patch pairs per separation test
 HULL_BUDGET_S = 60.0  # the S4 stage: all undecided pairs of one check (1.2: was 45)
@@ -419,7 +426,7 @@ def _hull_band(
     if not wedges:
         return min(cap, max(BAND_MIN_MM, 4.0 * eps)), {"eps_mm": eps, "wedge_deg": None}
     alpha = max(min(wedges), 0.5)
-    band = (eps + cm) / math.sin(math.radians(alpha) / 2.0)
+    band = (eps + cm) / min(math.sin(math.radians(alpha) / 2.0), BAND_SAG_ROOM)
     return min(cap, max(BAND_MIN_MM, band)), {"eps_mm": eps, "wedge_deg": min(wedges)}
 
 
@@ -495,6 +502,7 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d) -> dic
 
 __all__ = [
     "BAND_MIN_MM",
+    "BAND_SAG_ROOM",
     "CLEAR",
     "UNDECIDED",
     "HullSeparation",

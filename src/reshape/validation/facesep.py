@@ -53,6 +53,7 @@ from .hullsep import (
 )
 
 MAX_FACE_CELLS = 65_536  # cells of the uniform grid of one face (all levels)
+MAX_FACE_PAIRS = 2_000_000  # near cell pairs of one face (16 bytes each, and their boxes)
 WINDOW = 3  # non-touching cells this close in the grid: cone test of the block between them
 FACE_S = 8.0  # per face
 FACE_BUDGET_S = 40.0  # all faces of one check
@@ -305,7 +306,12 @@ def _global(
         return CLEAR, {}
     C = _Cells.of(lv.P[ins], lv.rect[ins], lv.perr[ins])
     r = 2.0 * float(C.diag.max()) + cm
-    pairs = cKDTree(C.ctr).query_pairs(r, output_type="ndarray")
+    tree = cKDTree(C.ctr)
+    n_pairs = (int(tree.count_neighbors(tree, r)) - len(C)) // 2  # counted, not built
+    if n_pairs > MAX_FACE_PAIRS:  # the face lies within the margin of itself: cannot be cleared
+        why = f"{n_pairs} cell pairs within {r:.3g} mm (cap {MAX_FACE_PAIRS}): a small face"
+        return UNDECIDED, {"candidate_pairs": n_pairs, "why": why}
+    pairs = tree.query_pairs(r, output_type="ndarray")
     info: dict = {"candidate_pairs": int(len(pairs))}
     if not len(pairs):
         return CLEAR, info
@@ -410,6 +416,7 @@ def face_stage(result: ShapeHandle, base: ShapeHandle, faces, cm: float, d, canc
                     fid = base.index.faces[k]
                     out["reference_contacts"].append({
                         "pair": [fid, fid], "faces": [k + 1, k + 1], "adjacent": False,
+                        "d_ref_mm": float(cm),  # closer than the clear margin (as ``hullsep``)
                         "how": "within the face: the base face has the same near self-contact "
                                "in the same region (exact Bezier subdivision)"})  # fmt: skip
                     continue
@@ -422,6 +429,7 @@ def face_stage(result: ShapeHandle, base: ShapeHandle, faces, cm: float, d, canc
 __all__ = [
     "FACE_BUDGET_S",
     "MAX_FACE_CELLS",
+    "MAX_FACE_PAIRS",
     "cones",
     "face_injective",
     "face_stage",

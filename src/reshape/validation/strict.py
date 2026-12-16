@@ -164,14 +164,15 @@ def _s4_relative(h: ShapeHandle, rel: RelativeS4, si_params, cancel_check):
     contacts = r.get("reference", {}).get("contacts", [])
     if contacts:
         n = r["reference"]["n_contacts"]
+        d_ref = float(contacts[0].get("d_ref_mm", SIParams().clear_margin))
         issues.append(Issue(
             "VALIDATION.REFERENCE_SELF_CONTACT", Severity.WARNING, _STAGE,
             f"S4: {n} face pair(s) of the reference already touch (non-adjacent: kernel distance "
             f"below {SIParams().clear_margin:g} mm; adjacent or one face: verified frozen-rule "
-            f"witness), e.g. {contacts[0]['pair']} at {contacts[0]['d_ref_mm']:.3g} mm; "
+            f"witness), e.g. {contacts[0]['pair']} at {d_ref:.3g} mm; "
             "excluded from the morph verdict",
             tuple(x for c in contacts[:10] for x in c["pair"]),
-            measured=float(contacts[0]["d_ref_mm"]), unit="mm"))  # fmt: skip
+            measured=d_ref, unit="mm"))  # fmt: skip
     if r["verdict"] == CLEAR:
         return CriterionResult("S4", name, True, "pass", details, tuple(issues))
     if r["verdict"] == INTERSECTING:

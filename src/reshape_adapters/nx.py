@@ -3,9 +3,10 @@
 An NX Open Python journal is run in batch (``run_journal.exe``): it creates a millimetre part,
 imports the STEP (AP242 importer, AP214 as fallback) into it, measures the solid bodies (NX mass
 properties), saves the ``.prt`` and writes a JSON record. ``verify`` compares NX's volume, area
-and face count with the exact values of the STEP (``reshape.api.step_properties``). Feature
-histories are not re-created in NX: the native part holds the B-Rep with its faces, not a
-parametric model.
+and face count with the exact values of the STEP (``reshape.api.step_properties``). The part
+holds the B-Rep with its faces, not a parametric model; ``nx_features`` builds the parametric
+feature history as native NX features instead. The batch run has a hard timeout that ends the
+whole NX process tree (``process.run_tree``).
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from .process import run_tree
 
 JOURNAL = r"""
 import json
@@ -134,14 +137,7 @@ def export_to_nx(
         out = Path(tmp) / "result.json"
         cmd = [str(exe), str(journal), "-args", str(step), str(prt), str(out)]
         try:
-            p = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-                stdin=subprocess.DEVNULL,
-                check=False,
-            )
+            p = run_tree(cmd, timeout_s)
         except subprocess.TimeoutExpired:
             return NxExport(True, None, {"error": f"NX did not finish within {timeout_s:.0f} s"})
         if not out.is_file():

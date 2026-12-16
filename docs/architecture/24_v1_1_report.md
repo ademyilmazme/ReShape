@@ -86,11 +86,10 @@ are only roughly comparable.
 - **Within-face S4.** The fold checks inside one face still use sampled estimates: normals
   turning between samples, far sample pairs closer than twice the cover radius, Lipschitz
   estimates up to 1e11 on degenerate parametrisations.
-  - S4 is the only open check on 192 and 417, and on 22 and 55, which also have morph
-    near-contacts (next item).
+  - S4 is the only open check on 192 and 417. (On 22 and 55 the fallback clears the faces; the
+    morph near-contacts of the next item keep S4 open there.)
   - 473 also fails S6.
-  - An exact within-face test is the next S4 step and is not in 1.1. It would combine tangent
-    cones with hull separation of non-neighbouring patches.
+  - An exact within-face test followed: [report 25](25_s4_faces_and_gui.md).
 - **Near-contacts the morph creates.** 22 (corner pair 622/641) and 55 (a sub-micrometre gap
   between non-adjacent faces 57/105). The reference is clear there, so `inconclusive` is the
   correct verdict.

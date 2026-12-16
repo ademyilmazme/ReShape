@@ -1,0 +1,256 @@
+{
+ "tag": "v12_c",
+ "src": "1.2 segmentation (final)",
+ "settings": {
+  "fine": [
+   0.05,
+   0.5,
+   0.0
+  ],
+  "coarse": [
+   0.5,
+   0.5,
+   0.0
+  ],
+  "noisy": [
+   0.05,
+   0.5,
+   0.005
+  ]
+ },
+ "per_family": 4,
+ "wall_s": 1233.2071791000199,
+ "summary": {
+  "fine": {
+   "n_meshes": 48,
+   "errors": 0,
+   "n_gt_faces": 636,
+   "n_regions": 697,
+   "accuracy_mean": 0.9718439630348222,
+   "mean_iou_mean": 0.9347428940964287,
+   "extra_segments": 99,
+   "over_segmented_faces": 11,
+   "merged_faces": 39,
+   "type_accuracy_mean": 0.929799296125097,
+   "exact_face_count": 33,
+   "seconds_total": 386.2282394003123,
+   "peak_working_set_mb_max": 216.9296875,
+   "by_family": {
+    "aerofoil": {
+     "regions": 84,
+     "faces": 16,
+     "accuracy": 0.8135220175728914
+    },
+    "block_features": {
+     "regions": 58,
+     "faces": 68,
+     "accuracy": 0.9955887918878188
+    },
+    "block_fillets": {
+     "regions": 53,
+     "faces": 56,
+     "accuracy": 0.9723334415725455
+    },
+    "bracket": {
+     "regions": 52,
+     "faces": 76,
+     "accuracy": 0.9095181026384928
+    },
+    "bspline_solid": {
+     "regions": 55,
+     "faces": 26,
+     "accuracy": 0.978699809216517
+    },
+    "cover_plate": {
+     "regions": 146,
+     "faces": 146,
+     "accuracy": 0.9999999999999999
+    },
+    "disk": {
+     "regions": 90,
+     "faces": 90,
+     "accuracy": 1.0
+    },
+    "flange": {
+     "regions": 54,
+     "faces": 54,
+     "accuracy": 1.0
+    },
+    "prim_box": {
+     "regions": 24,
+     "faces": 24,
+     "accuracy": 1.0
+    },
+    "prim_cyl_cone": {
+     "regions": 12,
+     "faces": 12,
+     "accuracy": 0.9999999999999999
+    },
+    "prim_sph_torus": {
+     "regions": 4,
+     "faces": 4,
+     "accuracy": 1.0000000000000007
+    },
+    "shaft": {
+     "regions": 65,
+     "faces": 64,
+     "accuracy": 0.9924653935296
+    }
+   }
+  },
+  "coarse": {
+   "n_meshes": 48,
+   "errors": 0,
+   "n_gt_faces": 636,
+   "n_regions": 742,
+   "accuracy_mean": 0.9657987299358933,
+   "mean_iou_mean": 0.9265559191858316,
+   "extra_segments": 147,
+   "over_segmented_faces": 26,
+   "merged_faces": 41,
+   "type_accuracy_mean": 0.8555644970547717,
+   "exact_face_count": 29,
+   "seconds_total": 216.96235919988248,
+   "peak_working_set_mb_max": 216.9296875,
+   "by_family": {
+    "aerofoil": {
+     "regions": 25,
+     "faces": 16,
+     "accuracy": 0.9869154898203786
+    },
+    "block_features": {
+     "regions": 84,
+     "faces": 68,
+     "accuracy": 0.9937865814329484
+    },
+    "block_fillets": {
+     "regions": 61,
+     "faces": 56,
+     "accuracy": 0.9466839301059004
+    },
+    "bracket": {
+     "regions": 78,
+     "faces": 76,
+     "accuracy": 0.9035813004994936
+    },
+    "bspline_solid": {
+     "regions": 40,
+     "faces": 26,
+     "accuracy": 0.98776448837119
+    },
+    "cover_plate": {
+     "regions": 146,
+     "faces": 146,
+     "accuracy": 1.0
+    },
+    "disk": {
+     "regions": 90,
+     "faces": 90,
+     "accuracy": 1.0
+    },
+    "flange": {
+     "regions": 54,
+     "faces": 54,
+     "accuracy": 0.9999999999999999
+    },
+    "prim_box": {
+     "regions": 24,
+     "faces": 24,
+     "accuracy": 1.0
+    },
+    "prim_cyl_cone": {
+     "regions": 66,
+     "faces": 12,
+     "accuracy": 0.9014458215514478
+    },
+    "prim_sph_torus": {
+     "regions": 10,
+     "faces": 4,
+     "accuracy": 0.8694071474493611
+    },
+    "shaft": {
+     "regions": 64,
+     "faces": 64,
+     "accuracy": 1.0
+    }
+   }
+  },
+  "noisy": {
+   "n_meshes": 48,
+   "errors": 0,
+   "n_gt_faces": 636,
+   "n_regions": 595,
+   "accuracy_mean": 0.9602637085282764,
+   "mean_iou_mean": 0.9018576395069754,
+   "extra_segments": 41,
+   "over_segmented_faces": 8,
+   "merged_faces": 82,
+   "type_accuracy_mean": 0.8865612377534539,
+   "exact_face_count": 30,
+   "seconds_total": 545.6420026003616,
+   "peak_working_set_mb_max": 216.9296875,
+   "by_family": {
+    "aerofoil": {
+     "regions": 27,
+     "faces": 16,
+     "accuracy": 0.9925702643615482
+    },
+    "block_features": {
+     "regions": 58,
+     "faces": 68,
+     "accuracy": 0.9955892011510248
+    },
+    "block_fillets": {
+     "regions": 38,
+     "faces": 56,
+     "accuracy": 0.7341560213406149
+    },
+    "bracket": {
+     "regions": 52,
+     "faces": 76,
+     "accuracy": 0.9083207425875449
+    },
+    "bspline_solid": {
+     "regions": 54,
+     "faces": 26,
+     "accuracy": 0.9787011210951555
+    },
+    "cover_plate": {
+     "regions": 118,
+     "faces": 146,
+     "accuracy": 0.9411217343635002
+    },
+    "disk": {
+     "regions": 90,
+     "faces": 90,
+     "accuracy": 1.0
+    },
+    "flange": {
+     "regions": 54,
+     "faces": 54,
+     "accuracy": 1.0
+    },
+    "prim_box": {
+     "regions": 24,
+     "faces": 24,
+     "accuracy": 1.0
+    },
+    "prim_cyl_cone": {
+     "regions": 12,
+     "faces": 12,
+     "accuracy": 1.0
+    },
+    "prim_sph_torus": {
+     "regions": 4,
+     "faces": 4,
+     "accuracy": 1.0000000000000002
+    },
+    "shaft": {
+     "regions": 64,
+     "faces": 64,
+     "accuracy": 0.9727054174399284
+    }
+   }
+  }
+ }
+}

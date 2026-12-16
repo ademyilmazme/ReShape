@@ -1,0 +1,544 @@
+{
+ "increment": "P7 Mode 1 As-Is (v12t)",
+ "split": "devval",
+ "tier": "standard",
+ "code": {
+  "git_head": {
+   "ref": null,
+   "commit": null,
+   "error": "FileNotFoundError"
+  },
+  "src_tree_sha256": "aeef9c8364f24a3f114e7a24ffe441901aae752ebb73b0d1dd1b4106320c1562"
+ },
+ "n_cases": 24,
+ "status_counts": {
+  "success": 22,
+  "inconclusive": 2
+ },
+ "success": 22,
+ "valid_solid_rate": 1.0,
+ "analytic_level": 16,
+ "analytic_freeform_level": 6,
+ "faceted_level": 2,
+ "r3_verified": 0,
+ "success_with_true_error_within_target": 22,
+ "wall_s_median": 40.60734320001211,
+ "wall_s_max": 213.34653740003705,
+ "faces_total": [
+  301,
+  30427
+ ],
+ "cases": [
+  {
+   "case_id": "prim_box_000_s96570160",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 6,
+   "result_faces": 6,
+   "original_edges": 12,
+   "result_edges": 12,
+   "original_vertices": 8,
+   "result_vertices": 8,
+   "result_types": {
+    "plane": 6
+   },
+   "true_error_max_mm": 2.441409989728527e-07,
+   "true_error_rms_mm": 1.3620768237501201e-07,
+   "wall_s": 8.696036299923435,
+   "peak_working_set_mb": 227.29296875
+  },
+  {
+   "case_id": "prim_box_004_s1071132773",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 6,
+   "result_faces": 6,
+   "original_edges": 12,
+   "result_edges": 12,
+   "original_vertices": 8,
+   "result_vertices": 8,
+   "result_types": {
+    "plane": 6
+   },
+   "true_error_max_mm": 1.2014782513938306e-06,
+   "true_error_rms_mm": 4.0419958456972956e-07,
+   "wall_s": 8.996938799973577,
+   "peak_working_set_mb": 225.6875
+  },
+  {
+   "case_id": "prim_cyl_cone_000_s769374472",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 3,
+   "result_faces": 3,
+   "original_edges": 3,
+   "result_edges": 4,
+   "original_vertices": 2,
+   "result_vertices": 3,
+   "result_types": {
+    "cylinder": 1,
+    "plane": 2
+   },
+   "true_error_max_mm": 4.034056827660158e-06,
+   "true_error_rms_mm": 3.154721052460638e-07,
+   "wall_s": 16.712672500056215,
+   "peak_working_set_mb": 225.62109375
+  },
+  {
+   "case_id": "prim_cyl_cone_003_s1367494131",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 3,
+   "result_faces": 3,
+   "original_edges": 3,
+   "result_edges": 4,
+   "original_vertices": 2,
+   "result_vertices": 3,
+   "result_types": {
+    "cylinder": 1,
+    "plane": 2
+   },
+   "true_error_max_mm": 2.421510569259141e-06,
+   "true_error_rms_mm": 9.615310495782297e-07,
+   "wall_s": 19.195878200000152,
+   "peak_working_set_mb": 225.87890625
+  },
+  {
+   "case_id": "prim_sph_torus_000_s604450936",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 1,
+   "result_faces": 1,
+   "original_edges": 3,
+   "result_edges": 3,
+   "original_vertices": 2,
+   "result_vertices": 2,
+   "result_types": {
+    "sphere": 1
+   },
+   "true_error_max_mm": 1.0392727060848413e-07,
+   "true_error_rms_mm": 6.094135599730843e-08,
+   "wall_s": 36.22688079997897,
+   "peak_working_set_mb": 285.84375
+  },
+  {
+   "case_id": "prim_sph_torus_014_s1947487075",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 1,
+   "result_faces": 1,
+   "original_edges": 3,
+   "result_edges": 3,
+   "original_vertices": 2,
+   "result_vertices": 2,
+   "result_types": {
+    "revolution": 1
+   },
+   "true_error_max_mm": 1.1084512385168254e-07,
+   "true_error_rms_mm": 4.7619610756792506e-08,
+   "wall_s": 56.55850070004817,
+   "peak_working_set_mb": 269.13671875
+  },
+  {
+   "case_id": "block_features_000_s1673683666",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 9,
+   "result_faces": 9,
+   "original_edges": 18,
+   "result_edges": 20,
+   "original_vertices": 12,
+   "result_vertices": 14,
+   "result_types": {
+    "cylinder": 2,
+    "plane": 7
+   },
+   "true_error_max_mm": 0.004999959541363634,
+   "true_error_rms_mm": 0.00018447261837197288,
+   "wall_s": 17.592870199936442,
+   "peak_working_set_mb": 216.6640625
+  },
+  {
+   "case_id": "block_features_001_s187371792",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 11,
+   "result_faces": 11,
+   "original_edges": 23,
+   "result_edges": 27,
+   "original_vertices": 15,
+   "result_vertices": 19,
+   "result_types": {
+    "cone": 1,
+    "cylinder": 3,
+    "plane": 7
+   },
+   "true_error_max_mm": 0.0050001012226340924,
+   "true_error_rms_mm": 0.00018886811220320435,
+   "wall_s": 40.60734320001211,
+   "peak_working_set_mb": 220.59375
+  },
+  {
+   "case_id": "block_fillets_000_s735243550",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 10,
+   "result_faces": 10,
+   "original_edges": 24,
+   "result_edges": 24,
+   "original_vertices": 16,
+   "result_vertices": 16,
+   "result_types": {
+    "cylinder": 4,
+    "plane": 6
+   },
+   "true_error_max_mm": 0.002627835237959175,
+   "true_error_rms_mm": 3.373527867375171e-05,
+   "wall_s": 14.885835400084034,
+   "peak_working_set_mb": 209.78125
+  },
+  {
+   "case_id": "block_fillets_005_s774143106",
+   "split": "val",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "the analytic solid is not one closed solid with its outside out",
+   "original_faces": 10,
+   "result_faces": 170,
+   "original_edges": 20,
+   "result_edges": 340,
+   "original_vertices": 12,
+   "result_vertices": 172,
+   "result_types": {
+    "plane": 170
+   },
+   "true_error_max_mm": 0.002039509983510945,
+   "true_error_rms_mm": 0.0004604985529927697,
+   "wall_s": 114.56774089997634,
+   "peak_working_set_mb": 819.83203125
+  },
+  {
+   "case_id": "shaft_001_s1526791694",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 18,
+   "result_faces": 18,
+   "original_edges": 28,
+   "result_edges": 41,
+   "original_vertices": 17,
+   "result_vertices": 30,
+   "result_types": {
+    "cone": 2,
+    "cylinder": 6,
+    "plane": 7,
+    "torus": 3
+   },
+   "true_error_max_mm": 0.005000102222638483,
+   "true_error_rms_mm": 0.00025733118978404223,
+   "wall_s": 117.52191169990692,
+   "peak_working_set_mb": 252.95703125
+  },
+  {
+   "case_id": "shaft_007_s1548859782",
+   "split": "val",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "face of region 0: area is not the region's",
+   "original_faces": 18,
+   "result_faces": 29996,
+   "original_edges": 28,
+   "result_edges": 46199,
+   "original_vertices": 17,
+   "result_vertices": 16210,
+   "result_types": {
+    "plane": 29996
+   },
+   "true_error_max_mm": 0.011311924063613811,
+   "true_error_rms_mm": 0.002338647851245637,
+   "wall_s": 213.34653740003705,
+   "peak_working_set_mb": 867.35546875
+  },
+  {
+   "case_id": "flange_000_s721875753",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 12,
+   "result_faces": 12,
+   "original_edges": 26,
+   "result_edges": 35,
+   "original_vertices": 17,
+   "result_vertices": 26,
+   "result_types": {
+    "cone": 1,
+    "cylinder": 8,
+    "plane": 3
+   },
+   "true_error_max_mm": 0.005000163945344484,
+   "true_error_rms_mm": 0.0002603140594524994,
+   "wall_s": 33.613267899956554,
+   "peak_working_set_mb": 294.890625
+  },
+  {
+   "case_id": "flange_011_s1391365947",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 12,
+   "result_faces": 12,
+   "original_edges": 26,
+   "result_edges": 35,
+   "original_vertices": 17,
+   "result_vertices": 26,
+   "result_types": {
+    "cylinder": 8,
+    "plane": 3,
+    "sphere": 1
+   },
+   "true_error_max_mm": 0.005000147663206149,
+   "true_error_rms_mm": 0.0005606586696137645,
+   "wall_s": 30.464039999991655,
+   "peak_working_set_mb": 270.71875
+  },
+  {
+   "case_id": "disk_000_s1202409645",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 26,
+   "result_faces": 26,
+   "original_edges": 58,
+   "result_edges": 78,
+   "original_vertices": 38,
+   "result_vertices": 58,
+   "result_types": {
+    "cone": 4,
+    "cylinder": 14,
+    "plane": 6,
+    "sphere": 2
+   },
+   "true_error_max_mm": 0.007009131186983804,
+   "true_error_rms_mm": 0.001169140110047023,
+   "wall_s": 56.419038800057024,
+   "peak_working_set_mb": 391.0546875
+  },
+  {
+   "case_id": "disk_002_s178727751",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 23,
+   "result_faces": 23,
+   "original_edges": 49,
+   "result_edges": 66,
+   "original_vertices": 32,
+   "result_vertices": 49,
+   "result_types": {
+    "cone": 4,
+    "cylinder": 11,
+    "plane": 6,
+    "sphere": 2
+   },
+   "true_error_max_mm": 0.0049996816137703876,
+   "true_error_rms_mm": 0.00047311887108625165,
+   "wall_s": 47.81679700000677,
+   "peak_working_set_mb": 404.95703125
+  },
+  {
+   "case_id": "cover_plate_000_s1210806410",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 32,
+   "result_faces": 32,
+   "original_edges": 84,
+   "result_edges": 88,
+   "original_vertices": 56,
+   "result_vertices": 60,
+   "result_types": {
+    "cylinder": 16,
+    "plane": 16
+   },
+   "true_error_max_mm": 1.6603487833294214e-05,
+   "true_error_rms_mm": 4.707095531161425e-07,
+   "wall_s": 41.94785480003338,
+   "peak_working_set_mb": 270.65625
+  },
+  {
+   "case_id": "cover_plate_009_s771637887",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 41,
+   "result_faces": 41,
+   "original_edges": 108,
+   "result_edges": 112,
+   "original_vertices": 72,
+   "result_vertices": 76,
+   "result_types": {
+    "cylinder": 20,
+    "plane": 21
+   },
+   "true_error_max_mm": 2.868999985139453e-06,
+   "true_error_rms_mm": 3.4523697033771866e-07,
+   "wall_s": 43.75411290000193,
+   "peak_working_set_mb": 265.53515625
+  },
+  {
+   "case_id": "bspline_solid_000_s683876943",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic_freeform",
+   "fallback_reason": null,
+   "original_faces": 6,
+   "result_faces": 6,
+   "original_edges": 12,
+   "result_edges": 12,
+   "original_vertices": 8,
+   "result_vertices": 8,
+   "result_types": {
+    "bspline": 1,
+    "plane": 5
+   },
+   "true_error_max_mm": 0.006077907663671242,
+   "true_error_rms_mm": 0.0004703332971464962,
+   "wall_s": 20.882163100061007,
+   "peak_working_set_mb": 225.359375
+  },
+  {
+   "case_id": "bspline_solid_002_s638029417",
+   "split": "val",
+   "status": "success",
+   "level": "analytic_freeform",
+   "fallback_reason": null,
+   "original_faces": 7,
+   "result_faces": 7,
+   "original_edges": 15,
+   "result_edges": 15,
+   "original_vertices": 10,
+   "result_vertices": 10,
+   "result_types": {
+    "bspline": 1,
+    "cylinder": 1,
+    "plane": 5
+   },
+   "true_error_max_mm": 0.00934573768735429,
+   "true_error_rms_mm": 0.00036543423591338603,
+   "wall_s": 38.746093600057065,
+   "peak_working_set_mb": 231.69921875
+  },
+  {
+   "case_id": "aerofoil_000_s811637165",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic_freeform",
+   "fallback_reason": null,
+   "original_faces": 4,
+   "result_faces": 4,
+   "original_edges": 6,
+   "result_edges": 6,
+   "original_vertices": 4,
+   "result_vertices": 4,
+   "result_types": {
+    "bspline": 2,
+    "plane": 2
+   },
+   "true_error_max_mm": 0.022049860929648547,
+   "true_error_rms_mm": 0.0013489335933427743,
+   "wall_s": 119.95516299991868,
+   "peak_working_set_mb": 413.4921875
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511",
+   "split": "val",
+   "status": "success",
+   "level": "analytic_freeform",
+   "fallback_reason": null,
+   "original_faces": 4,
+   "result_faces": 4,
+   "original_edges": 6,
+   "result_edges": 6,
+   "original_vertices": 4,
+   "result_vertices": 4,
+   "result_types": {
+    "bspline": 2,
+    "plane": 2
+   },
+   "true_error_max_mm": 0.037962641795601194,
+   "true_error_rms_mm": 0.0015183096131730581,
+   "wall_s": 112.87089499994181,
+   "peak_working_set_mb": 329.625
+  },
+  {
+   "case_id": "bracket_000_s1665945485",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic_freeform",
+   "fallback_reason": null,
+   "original_faces": 19,
+   "result_faces": 13,
+   "original_edges": 45,
+   "result_edges": 35,
+   "original_vertices": 28,
+   "result_vertices": 24,
+   "result_types": {
+    "bspline": 1,
+    "cylinder": 5,
+    "plane": 7
+   },
+   "true_error_max_mm": 0.01619124823476666,
+   "true_error_rms_mm": 0.0005440383599300538,
+   "wall_s": 37.1356034000637,
+   "peak_working_set_mb": 235.84765625
+  },
+  {
+   "case_id": "bracket_001_s882844033",
+   "split": "val",
+   "status": "success",
+   "level": "analytic_freeform",
+   "fallback_reason": null,
+   "original_faces": 19,
+   "result_faces": 13,
+   "original_edges": 45,
+   "result_edges": 36,
+   "original_vertices": 28,
+   "result_vertices": 25,
+   "result_types": {
+    "bspline": 1,
+    "cylinder": 5,
+    "plane": 7
+   },
+   "true_error_max_mm": 0.01328489198378038,
+   "true_error_rms_mm": 0.00046954601979439685,
+   "wall_s": 60.654945100075565,
+   "peak_working_set_mb": 245.56640625
+  }
+ ],
+ "note": "block_fillets_005 re-run after the S3 acceptance check (d076b81); the other rows are unchanged by it"
+}

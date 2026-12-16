@@ -108,18 +108,20 @@ def test_stl_reader_and_slippage(tmp_path):
 
 @pytest.mark.slow
 def test_coarse_mesh_uses_vertices_and_sharp_edges(part_shape, step_of, tmp_path):
-    """1.1: a coarse STL (0.1 mm, 0.35 rad) of a bent part: the facets are weighted by their
-    chordal estimate, the vertices and the sharp edges anchor the field, and the true shape
-    error (exact deformed surface to the result) stays within the coarse tier."""
+    """1.1: a coarse STL (0.2 mm, 0.5 rad; faceting estimate above COARSE_SAGITTA_MM) of a bent
+    part: the facets are weighted by their chordal estimate, the vertices and the sharp edges
+    anchor the field, and the true shape error (exact deformed surface to the result) stays
+    within the coarse tier."""
     from reshape.kernel import BRepDistance, read_step
 
     ref = step_of(part_shape)
     fld = BendingParabolic(0.3, 20.0, axis=(0, 0, 1), centre=(0, 0, 5))
     stl = tmp_path / "bend_coarse.stl"
     make_mode2_input(BRepBuilderAPI_Copy(part_shape, True, False).Shape(), fld, stl,
-                     deflection_mm=0.1, angular_rad=0.35)  # fmt: skip
+                     deflection_mm=0.2, angular_rad=0.5)  # fmt: skip
     r = morph_to_mesh(ref, stl, tolerance="coarse", output_dir=tmp_path / "out")
     info = r.report.sections["correspondence"]["field"]
+    assert info["coarse_mesh_anchors"] is True
     assert info["vertex_equations"] > 0
     assert info["edge_equations"] > 0
     assert info["facet_weighting"]

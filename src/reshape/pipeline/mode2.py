@@ -30,6 +30,9 @@ from .resources import StageRecorder
 from .result import RunResult
 
 MAX_DISTANCE_REL = 0.05  # correspondence search radius, relative to the model diagonal
+# 1.1: facet weighting, vertex and sharp-edge anchors only for coarse meshes (faceting
+# estimate at or above this: coarser than a 0.01 mm export); finer meshes are fitted as in 1.0
+COARSE_SAGITTA_MM = 0.015
 
 
 def _front_mode2(
@@ -90,15 +93,19 @@ def _front_mode2(
                          cancel_check=lambda: cancel.check("correspond"))  # fmt: skip
         n_faces = len(ref.index.faces)
         bad, weak = support(labels, cor.supported, n_faces)
-        E, Et = sharp_edge_samples(ref, h)
-        U, field_info = (regularised_field(
-            X, cor, index, Nt, cancel_check=lambda: cancel.check("correspond"),
+        E, Et = sharp_edge_samples(ref, h) if stl.sagitta_mm >= COARSE_SAGITTA_MM else (None, None)
+        coarse = stl.sagitta_mm >= COARSE_SAGITTA_MM
+        anchors = {} if not coarse else dict(
             facet_sag=stl.facet_sag, vertices=stl.vertices, vertex_normals=stl.vertex_normals,
             normals=vn, sigma_mm=max(stl.quantisation_mm, 1e-3),
             project_reference=lambda pts: BRepDistance(ref).distance(
                 pts, cancel_check=lambda: cancel.check("correspond")).foot,
             edge_points=E, edge_tangents=Et, mesh_features=stl.feature_points,
+        )  # fmt: skip
+        U, field_info = (regularised_field(
+            X, cor, index, Nt, cancel_check=lambda: cancel.check("correspond"), **anchors,
         ) if not bad else (cor.U, {}))  # fmt: skip
+        field_info = {**field_info, "coarse_mesh_anchors": coarse}
         slip = slippage(X, vn, labels, n_faces)
     sections["correspondence"] = {**cor.summary(), "sample_spacing_mm": h, "field": field_info,
                                   "faces_without_support": [f + 1 for f in bad],

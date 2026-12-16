@@ -50,6 +50,8 @@ from .parametric_features import (
     same_surface,
 )
 
+MAX_FACES = 2000  # above this (a faceted solid) the body is imported as it is
+
 
 # -- assembly and verification ---------------------------------------------------------------
 @dataclass(frozen=True, slots=True)
@@ -238,6 +240,13 @@ def build_history(
 ) -> ParametricResult:
     """The verified feature history of solid ``S`` (see the module docstring)."""
     tol = float(tolerance_mm)
+    if len(S.index.faces) > MAX_FACES:
+        return _imported_only(
+            S,
+            tol,
+            f"{len(S.index.faces)} faces > {MAX_FACES} (a faceted "
+            "solid): imported as it is, not parametrised",
+        )
     F, E = describe_solid(S)
     pts = np.vstack([e.points for e in E] + [f.point[None] for f in F])
     diag = float(np.linalg.norm(np.ptp(pts, axis=0)))
@@ -340,6 +349,29 @@ def build_history(
     files.update({f.id: f.params["file"] for f in h0.features if f.kind == "imported_body"})
     hist = FeatureHistory(h0.features, h0.base, ver, "mm", src, tuple(_jsonable(rejected)), files)
     return ParametricResult(hist, chosen["solid"], chosen["bodies"])
+
+
+def _imported_only(S: ShapeHandle, tol: float, reason: str) -> ParametricResult:
+    base = HistoryFeature(
+        "F1",
+        "imported_body",
+        {"file": "feature_history_F1.step", "faces": len(S.index.faces)},
+        evidence={"defeatured": False},
+    )
+    ver = {
+        "verified": True,
+        "tolerance_mm": tol,
+        "distance_mm": 0.0,
+        "volume_rel_diff": 0.0,
+        "imported_input": True,
+        "attempts": [],
+        "method": "none needed: the history is the input body itself, no parametric feature",
+    }
+    files = {"solid": "feature_history_solid.step", "F1": "feature_history_F1.step"}
+    src = {"faces": len(S.index.faces), "not_parametrised": reason}
+    return ParametricResult(
+        FeatureHistory((base,), "imported", ver, "mm", src, (), files), S, {"F1": S}
+    )
 
 
 def _jsonable(items: list[dict]) -> list[dict]:

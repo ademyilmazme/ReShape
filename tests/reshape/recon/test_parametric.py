@@ -290,3 +290,17 @@ def test_pockets_and_a_slot_are_extruded_cuts_of_their_floor_profile():
     assert shapes == sorted([["arc", "arc", "line", "line"], ["arc"] * 4 + ["line"] * 4])
     assert all(f.sketch.plane.normal == pytest.approx((0, 0, 1)) for f in pockets)
     assert h.verification["distance_mm"] < 1e-6
+
+
+def test_a_faceted_solid_is_imported_as_it_is(monkeypatch):
+    import reshape.recon.parametric as P
+
+    monkeypatch.setattr(P, "MAX_FACES", 5)  # a box has 6 faces: treated like a faceted solid
+    S = _solid(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape(), "box")
+    res = P.build_history(S, tolerance_mm=TOL)
+    h = res.history
+    assert _kinds(h) == ["imported_body"]
+    assert not h.parametric
+    assert h.verification["imported_input"]
+    assert "faceted" in h.source["not_parametrised"]
+    assert res.solid is S

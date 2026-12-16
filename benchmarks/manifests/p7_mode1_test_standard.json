@@ -16,7 +16,7 @@
   "git_head": {
    "ref": null,
    "commit": null,
-   "error": "[Errno 2] No such file or directory: 'C:\\\\Users\\\\Adem\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\s\\\\189369226088\\\\scratchpad\\\\wt_p7\\\\.git\\\\HEAD'"
+   "error": "not recorded (run in a git worktree)"
   },
   "src_tree_sha256": "ae41946eea3d7cbdbbbebd5ca46a3b4a8dcb4c58007c486988c8e32de96a111a"
  },

@@ -192,22 +192,29 @@ def sha_tree(root: Path) -> str:
 
 
 def git_head() -> dict:
-    """HEAD commit read from the ``.git`` directory (no git process is run)."""
+    """HEAD commit read from ``.git`` or a worktree's link file (no git process is run). An error
+    is recorded by its type only, so no local path reaches a committed manifest."""
     git = ROOT / ".git"
     try:
+        if git.is_file():  # a worktree: "gitdir: <repository>/.git/worktrees/<name>"
+            git = Path(git.read_text(encoding="utf-8").split(":", 1)[1].strip())
+        common = git
+        if (git / "commondir").is_file():
+            common = (git / (git / "commondir").read_text(encoding="utf-8").strip()).resolve()
         head = (git / "HEAD").read_text(encoding="utf-8").strip()
         if head.startswith("ref:"):
             ref = head.split(None, 1)[1]
-            f = git / ref
+            f = common / ref
             if f.is_file():
                 return {"ref": ref, "commit": f.read_text(encoding="utf-8").strip()}
-            for line in (git / "packed-refs").read_text(encoding="utf-8").splitlines():
+            packed = common / "packed-refs"
+            for line in packed.read_text(encoding="utf-8").splitlines() if packed.is_file() else []:
                 if line.endswith(" " + ref):
                     return {"ref": ref, "commit": line.split()[0]}
             return {"ref": ref, "commit": None}
         return {"ref": "detached", "commit": head}
-    except OSError as exc:
-        return {"ref": None, "commit": None, "error": str(exc)}
+    except (OSError, IndexError) as exc:
+        return {"ref": None, "commit": None, "error": type(exc).__name__}
 
 
 def freeze_record() -> dict:

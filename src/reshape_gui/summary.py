@@ -120,3 +120,15 @@ def summary_lines(result: Any) -> list[str]:
             action = _ACTIONS.get(deciding, "see the issues table and report.json")
         lines.append(f"suggested action: {action}")
     return lines
+
+
+def verdict_rows(result: Any) -> list[tuple[str, str, str]]:
+    """``(id, name, verdict)`` of the strict criteria S1-S6; the verdict is ``not run`` where the
+    report holds none (a run without a result solid)."""
+    v = _verdicts(result)
+    return [(c, _NAMES[c], str(v.get(c, "not run"))) for c in _CRITERIA]
+
+
+def status_value(result: Any) -> str:
+    """The status of a ``RunResult`` as text (``success``, ``failed``, ``cancelled``, ...)."""
+    return _status_value(result)

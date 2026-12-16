@@ -248,3 +248,76 @@ def check_nodal_file(
     """
     opts = _options(options, semantics, direction, unit_factor)
     return check_nodes(_path(reference, "reference"), _path(nodal_file, "nodal_file"), opts, cancel)
+
+
+# -- display data for front ends (appended; plain arrays, no OpenCascade objects) ---------------
+
+from .validation.field import DeviationField, MeshArrays, PointField  # noqa: E402
+
+__all__ += ["DeviationField", "MeshArrays", "PointField", "deviation_field", "inspect_mesh", "inspect_nodal_file"]  # noqa: E501
+
+
+def inspect_mesh(mesh_file: str | os.PathLike[str]) -> MeshArrays:
+    """Read an STL as arrays for display: ``MeshArrays`` (vertices and triangles in mm and a
+    summary with counts, bounding box and watertightness). Raises ``ValueError`` if unreadable."""
+    from .mesh import read_stl
+    from .validation.field import bounds_of
+
+    mesh = read_stl(_path(mesh_file, "mesh_file"))
+    summary = {**mesh.summary(), "bounds": bounds_of(mesh.vertices)}
+    return MeshArrays(mesh.vertices, mesh.triangles, summary)
+
+
+def inspect_nodal_file(
+    nodal_file: str | os.PathLike[str], *, unit_factor: float | None = None
+) -> PointField:
+    """Read a Mode 3 nodal file as arrays for display: ``PointField`` (positions, displacements
+    and magnitudes in mm and a summary). Raises ``ValueError`` if the file cannot be read."""
+    from .core.errors import ReShapeError
+    from .morph.nodal_io import read_nodal_file
+    from .validation.field import point_field
+
+    try:
+        field = read_nodal_file(_path(nodal_file, "nodal_file"), unit_factor=unit_factor)
+    except ReShapeError as exc:
+        raise ValueError(str(exc)) from exc
+    return point_field(field.X, field.U)
+
+
+def deviation_field(
+    result_step: str | os.PathLike[str],
+    *,
+    target_mesh: str | os.PathLike[str] | None = None,
+    nodal_file: str | os.PathLike[str] | None = None,
+    linear_deflection_mm: float | None = None,
+    cancel: CancelToken | None = None,
+) -> DeviationField:
+    """Colour field of a result for display: its STEP surface tessellated, with one value per
+    vertex (``DeviationField``: vertices, triangles, values and statistics, all plain arrays).
+
+    With ``target_mesh`` (Modes 1 and 2) the value is the signed distance to that STL in mm
+    (positive outside the mesh); with ``nodal_file`` (Mode 3) it is the displacement magnitude
+    of the field carried to the surface. A visual aid, not the accuracy claim of the run.
+    ``cancel`` is checked while the distances are computed. Raises ``ValueError`` for misuse
+    or an unreadable input.
+    """
+    from .mesh import read_stl
+    from .validation.field import mesh_deviation_field, nodal_displacement_field
+
+    if (target_mesh is None) == (nodal_file is None):
+        raise ValueError("give exactly one of target_mesh and nodal_file")
+    step = _path(result_step, "result_step")
+    if target_mesh is not None:
+        mesh = read_stl(_path(target_mesh, "target_mesh"))
+        check = None if cancel is None else (lambda: cancel.check("deviation_field"))
+        return mesh_deviation_field(
+            step,
+            mesh.vertices,
+            mesh.triangles,
+            linear_deflection_mm=linear_deflection_mm,
+            cancel_check=check,
+        )
+    field = inspect_nodal_file(nodal_file)  # type: ignore[arg-type]
+    return nodal_displacement_field(
+        step, field.points, field.displacement, linear_deflection_mm=linear_deflection_mm
+    )

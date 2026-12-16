@@ -1,0 +1,128 @@
+# ruff: noqa: E501
+"""Qt-free helpers that run outside the GUI process or thread: the deviation-field worker (the
+target of a spawned process) and the NX export subprocess. Nothing here imports PySide6, so a
+spawned worker starts fast."""
+
+from __future__ import annotations
+
+import glob
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+# -- deviation field ------------------------------------------------------------------------------
+
+
+def field_main(conn: Any, params: dict[str, Any]) -> None:
+    """Process target: compute ``reshape.api.deviation_field`` and send the result (or the error
+    text) through ``conn``; always closes it."""
+    try:
+        from reshape.api import deviation_field
+
+        result = deviation_field(**params)
+        conn.send(("ok", result))
+    except BaseException as exc:  # noqa: BLE001 - reported to the supervisor, never lost
+        try:
+            conn.send(("error", f"{type(exc).__name__}: {exc}"))
+        except OSError:
+            pass
+    finally:
+        conn.close()
+
+
+# -- NX export ------------------------------------------------------------------------------------
+NX_ROOTS = (r"C:\Program Files\Siemens", r"C:\Program Files (x86)\Siemens")
+
+
+def find_nx() -> Path | None:
+    """``run_journal.exe`` of the newest NX installation (``UGII_BASE_DIR`` first), or ``None``.
+    The same search as the ``reshape_adapters`` NX adapter, which the export runs."""
+    base = os.environ.get("UGII_BASE_DIR")
+    candidates = [Path(base) / "NXBIN" / "run_journal.exe"] if base else []
+    for root in NX_ROOTS:
+        candidates += [
+            Path(p)
+            for p in sorted(
+                glob.glob(os.path.join(root, "NX*", "NXBIN", "run_journal.exe")), reverse=True
+            )
+        ]
+    return next((c for c in candidates if c.is_file()), None)
+
+
+def adapter_command() -> list[str]:
+    """The adapter launcher: ``reshape.exe adapters`` next to a frozen GUI executable, else
+    ``python -m reshape_adapters``."""
+    if getattr(sys, "frozen", False):
+        return [str(Path(sys.executable).with_name("reshape.exe")), "adapters"]
+    return [sys.executable, "-m", "reshape_adapters"]
+
+
+def nx_command(step: str | os.PathLike[str], out: str | os.PathLike[str]) -> list[str]:
+    """The adapter command line: ``<adapter launcher> nx --step ... --out ...``."""
+    return [*adapter_command(), "nx", "--step", str(step), "--out", str(out)]
+
+
+def kill_tree(proc: subprocess.Popen[str]) -> None:
+    """Kill the process we started and its children (``taskkill /T /F`` on Windows)."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(  # noqa: S603
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],  # noqa: S607
+                capture_output=True,
+                timeout=20,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                check=False,
+            )
+        except OSError, subprocess.TimeoutExpired:
+            pass
+    if proc.poll() is None:
+        proc.kill()
+
+
+def run_command(
+    command: list[str],
+    timeout_s: float,
+    is_cancelled: Callable[[], bool] = lambda: False,
+    poll_s: float = 0.1,
+) -> tuple[int | None, str]:
+    """Run ``command`` and return ``(exit code, output)``; ``(None, reason)`` if it was killed
+    for the hard timeout or a cancel. Only the process started here is ever killed."""
+    proc = subprocess.Popen(  # noqa: S603 - a fixed argument list, no shell
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    deadline = time.monotonic() + timeout_s
+    reason = ""
+    try:
+        while True:
+            try:
+                out, _ = proc.communicate(timeout=poll_s)
+                return proc.returncode, out or ""
+            except subprocess.TimeoutExpired:
+                pass
+            if is_cancelled():
+                reason = "cancelled"
+            elif time.monotonic() > deadline:
+                reason = f"timed out after {timeout_s:g} s"
+            if reason:
+                break
+    finally:
+        if proc.poll() is None and reason:
+            kill_tree(proc)
+    try:
+        out, _ = proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        out = ""
+    return None, f"{reason}: {out}".strip()

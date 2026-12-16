@@ -2,7 +2,7 @@
 
 ReShape turns meshes and displacement data into valid CAD solids on OpenCascade. It has
 three modes. Each mode is available as a CLI command, a Python function in `reshape.api`, and a
-tab in the desktop GUI. Every run writes a job folder: `report.json`, `report.md`, and
+task in the desktop GUI. Every run writes a job folder: `report.json`, `report.md`, and
 `outputs/` (`result.step`, `result.brep`; a `partial_` prefix when the run failed).
 
 ## Install
@@ -44,6 +44,34 @@ reshape-adapters nx --step job1/outputs/result.step --out part.prt
 - **Mode 2.** `--register` first aligns the STL rigidly with the reference.
 - **Mode 1.** `--design-intent` adds relations, features and a replay check, and writes
   `outputs/feature_graph.json` when verified.
+
+## Desktop GUI
+
+`run.bat` (no arguments), `reshape-gui` or `python -m reshape_gui` opens the viewer-centric window.
+
+- **Navigator (left).** The project tree (Inputs: reference CAD, mesh, nodal field; Mode; Settings;
+  Results with one entry per run: result solid, report, issues) sits over a property panel that
+  follows the selected node: file information and counts for an input, the mode choice, the
+  settings (tier, semantics and direction, registration, design intent, output folder), and for a
+  run its status, deciding criterion, best tier, verdicts S1-S6 and the suggested action. A face
+  clicked in the viewer appears as "Picked face" with its surface type, area and extent.
+- **Viewer (right).** An OpenCascade 3D view: left drag rotates, middle drag pans, right drag and the
+  wheel zoom, a click picks a face. Its toolbar has fit all, seven standard views, shaded /
+  wireframe / shaded with edges, transparency, show or hide the reference, the deformed target
+  (STL mesh, or the Mode 3 nodal points coloured by displacement), the reconstructed result, an
+  overlay (the reference as a ghost over the result), mesh edges, the deviation contour with its
+  colour legend, and a screenshot.
+- **Toolbar and menus.** New / Open / Save project (`*.rsproj`, a small JSON file with the input
+  paths, the mode and the settings), open the inputs, Run (F5) and Cancel (Shift+F5), Export STEP,
+  Export to NX (needs Siemens NX; disabled with a tooltip otherwise; it runs
+  `python -m reshape_adapters nx` with a time limit).
+- **Bottom panel.** Stage and progress bar, the message log and the diagnostics (issue codes with
+  suggested actions); collapse it to the thin strip with the arrow.
+- **Deviation contour.** After a run the result's surface is coloured by its signed distance to
+  the STL (Modes 1 and 2; positive outside the mesh) or by the displacement magnitude (Mode 3). It
+  is computed in a separate process and is a visual aid; the accuracy claim stays with the report.
+
+![Mode 2 result coloured by its distance to the deformed STL](images/gui/mode2_deviation.png)
 
 ## Results
 

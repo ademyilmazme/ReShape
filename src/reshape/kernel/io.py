@@ -31,7 +31,7 @@ from OCC.Core.IFSelect import (
 from OCC.Core.Interface import Interface_Static
 from OCC.Core.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCC.Core.TColStd import TColStd_SequenceOfAsciiString
-from OCC.Core.TopAbs import TopAbs_COMPOUND, TopAbs_FACE
+from OCC.Core.TopAbs import TopAbs_COMPOUND, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopLoc import TopLoc_Location
 from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Iterator, TopoDS_Shape
@@ -44,6 +44,8 @@ from .guard import check_done, check_status, occ_guard, quiet_occ
 from .shapes import ShapeHandle
 
 __all__ = [
+    "bodies",
+    "export_bodies",
     "StepImport",
     "StepWriteInfo",
     "flatten_locations",
@@ -282,3 +284,50 @@ def shape_from_bytes(data: bytes, origin: str = "bintools") -> ShapeHandle:
     if shape.IsNull():
         raise InputError.create("INPUT.BREP_READ_FAILED", "BinTools data contained no shape")
     return ShapeHandle.from_shape(shape, origin)
+
+
+def bodies(shape: ShapeHandle | TopoDS_Shape) -> list[TopoDS_Shape]:
+    """The bodies of a shape, as front ends number them (1-based): its solids, else its shells,
+    else the shape itself."""
+    raw = shape.shape if isinstance(shape, ShapeHandle) else shape
+    for kind in (TopAbs_SOLID, TopAbs_SHELL):
+        found, exp = [], TopExp_Explorer(raw, kind)
+        while exp.More():
+            found.append(exp.Current())
+            exp.Next()
+        if found:
+            return found
+    return [raw]
+
+
+def export_bodies(source: str | Path, out: str | Path, numbers=None) -> dict:
+    """Write bodies of a STEP or BREP file (``numbers``: 1-based, ``bodies`` order; all when
+    ``None``) to ``out`` as STEP (``.step``/``.stp``) or BREP (``.brep``)."""
+    src, dst = Path(source), Path(out)
+    suffix = dst.suffix.lower()
+    if suffix not in (".step", ".stp", ".brep"):
+        raise InputError.create("INPUT.WRITE_FAILED", f"unsupported export format {dst.suffix!r}")
+    handle = read_brep(src) if src.suffix.lower() == ".brep" else read_step(src).handle
+    found = bodies(handle)
+    picked = list(range(1, len(found) + 1)) if numbers is None else [int(n) for n in numbers]
+    if not picked or any(not 1 <= n <= len(found) for n in picked):
+        raise InputError.create(
+            "INPUT.WRITE_FAILED", f"body numbers {picked} not in 1..{len(found)} of {src.name}"
+        )
+    if len(picked) == len(found):
+        shape = handle.shape
+    elif len(picked) == 1:
+        shape = found[picked[0] - 1]
+    else:
+        shape = TopoDS_Compound()
+        builder = BRep_Builder()
+        builder.MakeCompound(shape)
+        for n in picked:
+            builder.Add(shape, found[n - 1])
+    if suffix == ".brep":
+        write_brep(shape, dst)
+        fmt = "BREP"
+    else:
+        fmt = write_step(shape, dst).schema
+    return {"path": str(dst), "format": fmt, "bodies": picked, "of": len(found),
+            "size_bytes": dst.stat().st_size}  # fmt: skip

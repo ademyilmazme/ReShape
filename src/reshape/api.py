@@ -426,3 +426,18 @@ def classify(result: RunResult, best_tier: str | None = None) -> dict[str, str]:
 
 
 __all__ += ["classify"]
+
+
+def export_bodies(
+    source: str | os.PathLike[str], out: str | os.PathLike[str], bodies=None
+) -> dict[str, Any]:
+    """Write bodies of a result (STEP or BREP) to ``out`` as STEP or BREP by its suffix.
+
+    ``bodies``: 1-based numbers in the order front ends show them (solids, else shells, else
+    the whole shape); ``None`` writes all. Returns the path, format, bodies and file size."""
+    from .kernel import export_bodies as _export
+
+    return _export(_path(source, "source"), Path(out), bodies)
+
+
+__all__ += ["export_bodies"]

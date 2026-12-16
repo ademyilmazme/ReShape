@@ -22,6 +22,8 @@ from .guard import check_done, check_status, inject_fault, occ_guard
 from .io import (
     StepImport,
     StepWriteInfo,
+    bodies,
+    export_bodies,
     flatten_locations,
     read_brep,
     read_step,
@@ -93,6 +95,8 @@ __all__ = [
     "max_entity_tolerance",
     "occ_guard",
     "occt_version",
+    "bodies",
+    "export_bodies",
     "read_brep",
     "read_step",
     "reference_distance",

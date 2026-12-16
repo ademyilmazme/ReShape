@@ -212,6 +212,14 @@ def replay(
                     body = bodies[f.id].shape
                 elif body is None:
                     raise ReplayError(f.id, "no base body before this feature")
+                elif f.kind == "pocket":
+                    face = sketch_face(f.sketch)
+                    n = np.asarray(f.sketch.plane.normal, float)
+                    m = float(p["margin"])
+                    tool = BRepPrimAPI_MakePrism(
+                        face, gp_Vec(*((float(p["depth"]) + m) * n))
+                    ).Shape()
+                    body = _cut(body, tool, f.id)
                 elif f.kind == "hole":
                     tools[f.id] = hole_tool(p)
                     body = _cut(body, tools[f.id], f.id)

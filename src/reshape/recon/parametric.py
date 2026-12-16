@@ -45,6 +45,7 @@ from .parametric_features import (
     find_fillets,
     find_holes,
     find_patterns,
+    find_pockets,
     removal_faces,
     same_surface,
 )
@@ -72,13 +73,36 @@ def _hole_params(h: Hole, eps: float) -> dict[str, Any]:
 def _unit_features(
     units: list[Unit], holes: list[Hole], F, E, DF, DE, tol: float, eps: float, first: int
 ) -> tuple[list[HistoryFeature], list[dict]]:
-    """Fillets first (their edges belong to the base), then holes and patterns."""
+    """Pockets, fillets (their edges belong to the base), then holes and patterns."""
     feats: list[HistoryFeature] = []
     rejected: list[dict] = []
 
     def fid() -> str:
         return f"F{first + len(feats)}"
 
+    for u in units:
+        if u.pocket is None:
+            continue
+        pk = u.pocket
+        sk = PP.face_profile(F[pk.floor], F, E, tol, same_surface)
+        if sk is None:
+            rejected.append(
+                {
+                    "kind": "pocket",
+                    "faces": [pk.floor, *pk.walls],
+                    "reason": "the floor's walls do not give a closed profile",
+                }
+            )
+            continue
+        feats.append(
+            HistoryFeature(
+                fid(),
+                "pocket",
+                {"depth": pk.depth, "margin": max(0.2, 0.1 * pk.depth)},
+                sk,
+                evidence={"faces": [pk.floor, *pk.walls]},
+            )
+        )
     for u in units:
         if u.fillet is None:
             continue
@@ -102,7 +126,7 @@ def _unit_features(
             )
         )
     for u in units:
-        if u.fillet is not None:
+        if not u.holes:
             continue
         h = holes[u.holes[0]]
         seed = HistoryFeature(
@@ -220,9 +244,12 @@ def build_history(
     eps = 0.1 * tol / max(diag, 1e-9)
     holes, rej_h = find_holes(F, E, tol)
     pats = find_patterns(holes, tol)
-    fills, rej_f = find_fillets(F, E, holes, tol)
+    pockets = find_pockets(F, E, holes, tol)
+    in_pocket = {f for pk in pockets for f in (pk.floor, *pk.walls)}
+    fills, rej_f = find_fillets(F, E, holes, tol, exclude=in_pocket)
     in_pat = {i for p in pats for i in p.holes}
-    units = [Unit("fillet", fillet=f) for f in fills]
+    units = [Unit("pocket", pocket=pk) for pk in pockets]
+    units += [Unit("fillet", fillet=f) for f in fills]
     units += [Unit("pattern", holes=p.holes, pattern=p) for p in pats]
     units += [Unit("hole", holes=(i,)) for i in range(len(holes)) if i not in in_pat]
     rejected = rej_h + rej_f
@@ -246,6 +273,19 @@ def build_history(
                 a = _attempt(S, F, E, good, holes, tol, eps)
                 attempts.append(a)
                 chosen = a if a["ok"] else None
+            if good and chosen is None:  # combine one by one (removing all at once failed)
+                acc: list[Unit] = []
+                for u in good:
+                    b = _attempt(S, F, E, [*acc, u], holes, tol, eps)
+                    attempts.append(b)
+                    if b["ok"]:
+                        acc.append(u)
+                        chosen = b
+                    else:
+                        reason = b.get("reason", "")
+                        rejected.append(
+                            {"kind": u.kind, "reason": f"not with the others: {reason}"}
+                        )
         elif not a["ok"]:
             rejected.append({"kind": units[0].kind, "reason": a.get("reason", "")})
     if chosen is None:
@@ -275,7 +315,12 @@ def build_history(
         "faces": len(F),
         "edges": len(E),
         "diagonal_mm": diag,
-        "recognised": {"holes": len(holes), "patterns": len(pats), "fillets": len(fills)},
+        "recognised": {
+            "holes": len(holes),
+            "patterns": len(pats),
+            "fillets": len(fills),
+            "pockets": len(pockets),
+        },
     }
     if graph is not None:
         kinds: dict[str, int] = {}

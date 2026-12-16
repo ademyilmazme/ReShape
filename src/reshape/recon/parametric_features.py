@@ -224,8 +224,64 @@ class Fillet:
     rails: tuple[tuple[int, int, int], ...]  # (fillet face, neighbour a, neighbour b)
 
 
-def find_fillets(F, E, holes: list[Hole], tol: float) -> tuple[list[Fillet], list[dict]]:
+@dataclass(frozen=True, slots=True)
+class Pocket:
+    floor: int
+    walls: tuple[int, ...]
+    depth: float  # floor to the open face, along the floor's outward normal
+
+
+def find_pockets(F, E, holes: list[Hole], tol: float) -> list[Pocket]:
+    """Planar floors with one wire whose neighbours are walls parallel to the floor normal
+    (planes facing into the pocket, concave cylinders), every wall opening onto planes
+    across the normal at one level above the floor."""
     in_hole = {f for h in holes for f in h.faces}
+    out = []
+    for fl in F:
+        if fl.kind != "plane" or len(fl.wires) != 1:
+            continue
+        n = fl.normal
+        walls = sorted({g for e in fl.wires[0] for g in E[e].faces if g != fl.index})
+        if not walls or any(w in in_hole for w in walls):
+            continue
+        ok = True
+        for w in walls:
+            g = F[w]
+            if g.kind == "plane":
+                ok = abs(g.normal @ n) < 1e-3 and (fl.point - g.point) @ g.normal > tol
+            elif g.kind == "cylinder":
+                a = _unit(g.frame["z"])
+                q = g.point - g.frame["O"]
+                ok = abs(a @ n) > PARALLEL and float(g.normal @ (q - (q @ a) * a)) < 0
+            else:
+                ok = False
+            if not ok:
+                break
+        if not ok:
+            continue
+        levels = []
+        for w in walls:
+            for e in F[w].edges:
+                if E[e].degenerate or E[e].seam:
+                    continue
+                for h in E[e].faces:
+                    if h == w or h == fl.index or h in walls:
+                        continue
+                    t = F[h]
+                    if t.kind != "plane" or t.normal @ n < PARALLEL:
+                        ok = False
+                    else:
+                        levels.append(float((t.point - fl.point) @ n))
+        if not ok or not levels or np.ptp(levels) > tol or min(levels) <= tol:
+            continue
+        out.append(Pocket(fl.index, tuple(walls), float(np.mean(levels))))
+    return out
+
+
+def find_fillets(
+    F, E, holes: list[Hole], tol: float, exclude: set[int] = frozenset()
+) -> tuple[list[Fillet], list[dict]]:
+    in_hole = {f for h in holes for f in h.faces} | set(exclude)
     cand: dict[int, float] = {}
     for f in F:
         if f.index in in_hole or f.kind not in ("cylinder", "torus", "sphere"):
@@ -314,10 +370,11 @@ def fillet_edges(fl: Fillet, F, E, D_faces, D_edges, tol: float) -> list[dict] |
 # -- units of features and their removal ---------------------------------------------------
 @dataclass(frozen=True, slots=True)
 class Unit:
-    kind: str  # hole, pattern or fillet
+    kind: str  # hole, pattern, fillet or pocket
     holes: tuple[int, ...] = ()
     pattern: Pattern | None = None
     fillet: Fillet | None = None
+    pocket: Pocket | None = None
 
 
 def removal_faces(units: list[Unit], holes: list[Hole], F, E) -> list[int]:
@@ -329,6 +386,8 @@ def removal_faces(units: list[Unit], holes: list[Hole], F, E) -> list[int]:
             bottoms.update(holes[i].bottoms)
         if u.fillet is not None:
             rem.update(u.fillet.faces)
+        if u.pocket is not None:
+            rem.update((u.pocket.floor, *u.pocket.walls))
     for b in sorted(bottoms):  # a bottom goes when every neighbour across its edges goes
         if all(h in rem or h == b for e in F[b].edges for h in E[e].faces):
             rem.add(b)
@@ -339,11 +398,13 @@ __all__ = [
     "Fillet",
     "Hole",
     "Pattern",
+    "Pocket",
     "Unit",
     "fillet_edges",
     "find_fillets",
     "find_holes",
     "find_patterns",
+    "find_pockets",
     "removal_faces",
     "same_surface",
 ]

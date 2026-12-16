@@ -340,6 +340,11 @@ def main(prt, out, step_out, base_dir):
                     feat = None
                 elif k == "fillet":
                     feat = blend(part, body, p, tol)
+                elif k == "pocket":
+                    sketch = make_sketch(part, f["sketch"], name + "_SKETCH")
+                    pl = f["sketch"]["plane"]
+                    feat = extrude(part, sketch, pl["origin"], pl["normal"], 0.0,
+                                   float(p["depth"]) + float(p["margin"]), SUBTRACT, body)
                 elif k == "hole":
                     feat = hole(part, body, p, name + "_SKETCH")
                 elif k == "pattern_circular":

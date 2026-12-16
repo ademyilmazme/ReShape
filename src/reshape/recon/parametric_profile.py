@@ -175,6 +175,27 @@ def extrusion(F, E, tol: float, same_surface) -> tuple[HistoryFeature | None, st
     return None, why
 
 
+def face_profile(face, F, E, tol: float, same_surface) -> Sketch | None:
+    """The sketch of a planar face from the traces of its neighbours (normal: the face's
+    outward normal; origin: the foot of the global origin)."""
+    d = _unit(face.normal)
+    origin = (face.point @ d) * d
+    x = _frame(d)
+    y = np.cross(d, x)
+
+    def uv(p):
+        q = np.asarray(p, float) - origin
+        return np.array([q @ x, q @ y])
+
+    loops = []
+    for wire, verts in zip(face.wires, face.wire_vertices, strict=True):
+        loop = _cap_loop(wire, verts, face, F, E, uv, tol, same_surface)
+        if loop is None:
+            return None
+        loops.append(loop)
+    return Sketch(SketchPlane(_t(origin), _t(d), _t(x)), tuple(loops)) if loops else None
+
+
 def _cap_loop(wire, verts, cap, F, E, uv, tol, same_surface):
     """The profile loop of one wire of the start cap: runs of edges on one side surface become
     one trace; the corner guess of a run is the vertex at the start of its first edge."""
@@ -370,4 +391,4 @@ def _axis_end(tr: Trace, corner: np.ndarray, mid: np.ndarray) -> np.ndarray | No
     return max(cands, key=lambda q: float(np.linalg.norm(q - corner)))
 
 
-__all__ = ["extrusion", "revolution"]
+__all__ = ["extrusion", "face_profile", "revolution"]

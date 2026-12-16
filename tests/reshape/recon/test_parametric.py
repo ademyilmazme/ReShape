@@ -22,6 +22,7 @@ from OCC.Core.BRepPrimAPI import (
 )
 from OCC.Core.GeomAbs import GeomAbs_Circle, GeomAbs_Line
 from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt
+from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import topods
@@ -250,3 +251,42 @@ def test_api_reads_a_step_and_writes_the_history(tmp_path):
     c = compare_step_solids(tmp_path / "out" / "feature_history_solid.step", step)
     assert c["n_solids"] == 1
     assert c["distance_mm"] < 1e-6
+
+
+def pocket_plate() -> ShapeHandle:
+    """80 x 50 x 12 plate with a 30 x 20 pocket (depth 5, corner radius 3), a slot of width 8
+    (depth 4) and a through hole d 6."""
+    s = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 80.0, 50.0, 12.0).Shape()
+    s = BRepAlgoAPI_Cut(s, BRepPrimAPI_MakeBox(gp_Pnt(8, 8, 7), 30.0, 20.0, 6.0).Shape()).Shape()
+
+    def pocket_corner(c, p):
+        return (
+            c.GetType() == GeomAbs_Line
+            and abs(c.Line().Direction().Z()) > 0.99
+            and p[0] in (8.0, 38.0)
+            and p[1] in (8.0, 28.0)
+        )
+
+    s = _fillet(s, _edges(s, pocket_corner), 3.0)
+    slot = BRepPrimAPI_MakeBox(gp_Pnt(50, 30, 8), 16.0, 8.0, 5.0).Shape()
+    for x in (50.0, 66.0):
+        slot = BRepAlgoAPI_Fuse(slot, _cyl(x, 34, 8, 4.0, 5)).Shape()
+    s = BRepAlgoAPI_Cut(s, slot).Shape()
+    s = BRepAlgoAPI_Cut(s, _cyl(60, 12, -1, 3.0, 14)).Shape()
+    unify = ShapeUpgrade_UnifySameDomain(s, True, True, False)
+    unify.Build()  # one floor face per pocket, as a modelled or reconstructed part has
+    return _solid(unify.Shape(), "pocket_plate")
+
+
+def test_pockets_and_a_slot_are_extruded_cuts_of_their_floor_profile():
+    h = build_history(pocket_plate(), tolerance_mm=TOL).history
+    assert h.verified
+    assert h.base == "extrude"
+    assert _kinds(h) == ["extrude", "pocket", "pocket", "hole"]
+    pockets = [f for f in h.features if f.kind == "pocket"]
+    depths = sorted(round(f.params["depth"], 6) for f in pockets)
+    assert depths == [4.0, 5.0]
+    shapes = sorted(sorted(s.kind for s in f.sketch.loops[0]) for f in pockets)
+    assert shapes == sorted([["arc", "arc", "line", "line"], ["arc"] * 4 + ["line"] * 4])
+    assert all(f.sketch.plane.normal == pytest.approx((0, 0, 1)) for f in pockets)
+    assert h.verification["distance_mm"] < 1e-6

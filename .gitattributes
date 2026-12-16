@@ -1,3 +1,6 @@
 # Store text files with LF line endings in the repository, independent of each
 # machine's core.autocrlf setting. Git detects binary files automatically.
 * text=auto
+
+# cmd needs CRLF in batch files (labels and goto can fail with LF only).
+*.bat text eol=crlf

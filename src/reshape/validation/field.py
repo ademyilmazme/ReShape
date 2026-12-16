@@ -21,7 +21,7 @@ from ..kernel import bounding_box, read_step, tessellate
 from ..mesh import TriangleIndex
 
 #: Vertices of the result tessellation above which the deflection is relaxed.
-MAX_VERTICES = 30_000
+MAX_VERTICES = 20_000
 #: Linear deflection of the display tessellation as a fraction of the bounding-box diagonal.
 DEFLECTION_FRACTION = 1.0 / 400.0
 IDW_NEIGHBOURS = 4
@@ -33,6 +33,9 @@ class DeviationField:
 
     vertices: np.ndarray  # (n, 3) float64
     triangles: np.ndarray  # (m, 3) int64
+    face_index: (
+        np.ndarray
+    )  # (m,) int64, 0-based B-Rep face of each triangle (smooth shading per face)
     values: np.ndarray  # (n,) float64, signed distance or displacement magnitude
     kind: str  # "distance" (to a target mesh) or "displacement" (nodal field magnitude)
     signed: bool
@@ -65,8 +68,8 @@ def statistics(values: np.ndarray) -> dict[str, float]:
 
 def result_surface(
     step_file: str | Path, linear_deflection_mm: float | None = None
-) -> tuple[np.ndarray, np.ndarray, float]:
-    """Tessellation (vertices, triangles, deflection used) of a STEP file's shape.
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """Tessellation (vertices, triangles, face index per triangle, deflection used) of a STEP file.
 
     The default deflection is 1/400 of the bounding-box diagonal and is doubled (at most five
     times) while the mesh has more than ``MAX_VERTICES`` vertices.
@@ -83,7 +86,7 @@ def result_surface(
         if len(mesh.vertices) <= MAX_VERTICES or linear_deflection_mm:
             break
         lin *= 2.0
-    return np.array(mesh.vertices), np.array(mesh.triangles), lin
+    return np.array(mesh.vertices), np.array(mesh.triangles), np.array(mesh.face_index), lin
 
 
 def signed_distance_to_mesh(
@@ -132,12 +135,12 @@ def mesh_deviation_field(
     cancel_check: Callable[[], None] | None = None,
 ) -> DeviationField:
     """The result's surface coloured by its signed distance to a target triangle mesh."""
-    v, t, lin = result_surface(step_file, linear_deflection_mm)
+    v, t, faces, lin = result_surface(step_file, linear_deflection_mm)
     values = signed_distance_to_mesh(
         v, target_vertices, target_triangles, cancel_check=cancel_check
     )
     return DeviationField(
-        v, t, values, "distance", True, linear_deflection_mm=lin, **statistics(values)
+        v, t, faces, values, "distance", True, linear_deflection_mm=lin, **statistics(values)
     )
 
 
@@ -150,11 +153,11 @@ def nodal_displacement_field(
 ) -> DeviationField:
     """The result's surface coloured by the displacement magnitude of a nodal field. The
     displaced nodes (``nodes + displacements``) are where the result lies."""
-    v, t, lin = result_surface(step_file, linear_deflection_mm)
+    v, t, faces, lin = result_surface(step_file, linear_deflection_mm)
     moved = np.asarray(nodes, dtype=np.float64) + np.asarray(displacements, dtype=np.float64)
     values = displacement_magnitude_at(v, moved, displacements)
     return DeviationField(
-        v, t, values, "displacement", False, linear_deflection_mm=lin, **statistics(values)
+        v, t, faces, values, "displacement", False, linear_deflection_mm=lin, **statistics(values)
     )
 
 

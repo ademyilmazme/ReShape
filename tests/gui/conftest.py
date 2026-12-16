@@ -43,3 +43,23 @@ def qapp():
     from PySide6.QtWidgets import QApplication
 
     return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(scope="session")
+def mesh_files(tmp_path_factory, part_shape):
+    """The part as an STL (Mode 1) and a deformed STL (Mode 2)."""
+    from rsbench.deform import BendingParabolic, make_mode2_input
+
+    root = tmp_path_factory.mktemp("guimesh")
+
+    def stl(name, field):
+        private = BRepBuilderAPI_Copy(part_shape, True, False).Shape()
+        make_mode2_input(private, field, root / name, deflection_mm=0.05, angular_rad=0.2)
+        return root / name
+
+    return {
+        "part": stl("part.stl", UniformExpansion(0.0, 10.0)),
+        "deformed": stl(
+            "deformed.stl", BendingParabolic(0.4, 20.0, axis=(0, 0, 1), centre=(0, 0, 5))
+        ),
+    }

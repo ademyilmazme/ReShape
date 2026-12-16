@@ -1,7 +1,7 @@
 """Architecture rules for ``reshape_gui`` (02 sections 3-4), checked with ``ast``.
 
 It may import from ``reshape`` only the public ``reshape.api``; otherwise the standard library,
-PySide6, its own modules and OCC (display and STEP reading only). No ``print``.
+PySide6, numpy, its own modules and OCC (display, STEP reading, face read-out). No ``print``.
 """
 
 from __future__ import annotations
@@ -15,9 +15,21 @@ import pytest
 GUI = Path(__file__).resolve().parents[2] / "src" / "reshape_gui"
 FILES = sorted(GUI.rglob("*.py"))
 STDLIB = set(sys.stdlib_module_names)
-OCC_ALLOWED = ("OCC.Display", "OCC.Core.STEPControl", "OCC.Core.IFSelect", "OCC.Core.Quantity",
-               "OCC.Core.AIS", "OCC.Core.V3d", "OCC.Core.Graphic3d", "OCC.Core.TopoDS",
-               "OCC.Core.Aspect", "OCC.Core.Prs3d")  # fmt: skip
+OCC_ALLOWED = (
+    # the viewer and reading the STEP file it shows
+    "OCC.Display", "OCC.Core.STEPControl", "OCC.Core.IFSelect", "OCC.Core.Quantity",
+    "OCC.Core.AIS", "OCC.Core.V3d", "OCC.Core.Graphic3d", "OCC.Core.TopoDS",
+    "OCC.Core.Aspect", "OCC.Core.Prs3d",
+    # display tessellation of plain arrays (triangle mesh, contour bands, point cloud)
+    "OCC.Core.Poly", "OCC.Core.BRep", "OCC.Core.gp",
+    # read-out of a picked face (surface type, area, extent) and the faces of a displayed shape
+    "OCC.Core.BRepAdaptor", "OCC.Core.BRepGProp", "OCC.Core.GProp", "OCC.Core.GeomAbs",
+    "OCC.Core.BRepBndLib", "OCC.Core.Bnd", "OCC.Core.TopAbs", "OCC.Core.TopExp",
+    "OCC.Core.TopTools",
+)  # fmt: skip
+NUMPY_ALLOWED = {
+    "numpy"
+}  # arrays handed over by reshape.api (deviation field, nodal points) are drawn, not computed
 
 
 def _imports(tree: ast.AST):
@@ -42,10 +54,12 @@ def test_imports_are_allowed(path):
         top = module.split(".")[0]
         if top == "reshape":
             assert module == "reshape.api", f"{path.name}: {module}"
-        elif top == "reshape_gui" or top in STDLIB or top == "PySide6":
+        elif top == "reshape_gui" or top in STDLIB or top == "PySide6" or top in NUMPY_ALLOWED:
             continue
         elif top == "OCC":
-            assert module.startswith(OCC_ALLOWED), f"{path.name}: {module}"
+            assert any(module == m or module.startswith(m + ".") for m in OCC_ALLOWED), (
+                f"{path.name}: {module}"
+            )
         else:
             pytest.fail(f"{path.name}: disallowed import {module}")
 

@@ -15,9 +15,21 @@ package declares no pip dependencies. From the repository root, in the activated
 pip install --no-deps .
 ```
 
-This installs the `reshape`, `reshape-gui` and `reshape-adapters` commands (version 1.0.0; check
+This installs the `reshape`, `reshape-gui` and `reshape-adapters` commands (version 1.1.0; check
 with `reshape --version`). Without installing, use the launchers `python scripts/reshape.py` and
-`python scripts/reshape_gui.py`, or `python -m reshape` with `src` on `PYTHONPATH`.
+`python scripts/reshape_gui.py`, or `python -m reshape` with `src` on `PYTHONPATH`. On Windows,
+`run.bat` in the repository root activates the environment and starts the GUI (no arguments) or
+the command line (`run.bat mode1 ...`, `run.bat adapters nx ...`).
+
+### Windows executable
+
+`packaging/build.ps1` builds `dist\ReShape\` with `ReShape.exe` (the GUI; a project file
+given on its command line is opened) and `reshape-cli.exe` (the command line:
+`reshape-cli.exe mode1 ...`, `reshape-cli.exe adapters nx ...`). The folder needs no Python or
+Conda. `reshape-cli.exe --self-test FOLDER` runs one job of each mode on the bundled samples
+and opens the window offscreen; `FOLDER\selftest.json` reports each check. Logs of the GUI go
+to `%LOCALAPPDATA%\ReShape\logs`. Building needs the Conda environment and PyInstaller in a
+separate folder (`-PyInstallerSite`, see `packaging/requirements-build.txt`).
 
 ## Modes
 
@@ -25,7 +37,7 @@ with `reshape --version`). Without installing, use the launchers `python scripts
 |---|---|---|---|---|
 | 3 CAD morphing | reference STEP + nodal CSV/TXT (`Node ID, X, Y, Z, UX, UY, UZ`) | morphed solid, reference topology and ids | `reshape morph` | `morph_cad` |
 | 2 reference-assisted | reference STEP + deformed STL | morphed solid matching the STL | `reshape mode2` | `morph_to_mesh` |
-| 1 mesh to CAD | closed STL | valid solid (analytic faces where they fit, else faceted) | `reshape mode1` | `reconstruct_mesh` |
+| 1 mesh to CAD | closed STL | valid solid (analytic faces where they fit, B-spline faces for freeform regions, else faceted) | `reshape mode1` | `reconstruct_mesh` |
 
 ```powershell
 reshape morph --reference part.step --nodes field.csv --tier standard --semantics forward --out job3
@@ -42,7 +54,10 @@ reshape-adapters nx --step job1/outputs/result.step --out part.prt --features --
   `--memory-budget-mb`.
 - **Mode 3 labels.** `--semantics` and `--direction` are recorded labels; vectors are never
   reversed.
-- **Mode 2.** `--register` first aligns the STL rigidly with the reference.
+- **Mode 2.** `--register` first aligns the STL rigidly with the reference. Mesh vertices and
+  sharp feature edges anchor the estimated field; facets are weighted by their chordal error, so
+  coarse STLs bias the result less. A target finer than the STL's faceting is
+  `not_resolvable`.
 - **Mode 1.** `--design-intent` adds relations, features and a replay check, and writes
   `outputs/feature_graph.json` when verified, and `outputs/feature_history.json` (see
   [Siemens NX](#siemens-nx)).
@@ -90,8 +105,10 @@ count, volume and area within 1e-4; with `--features`, see below). A CATIA part 
 checked, so CATIA exits 3. A missing CAD system also exits 3, and a failed import or build
 exits 1.
 
-The console summary names the deciding criterion, the finest tier the result meets, and a
-suggested action. Checks: S1 kernel validity, S2 closed shell, S3 one solid, S4 no
+The console summary names the deciding criterion, the finest tier the result meets, a suggested
+action, and three separate statements: **valid solid** (S1–S3), **geometrically accurate** (a
+tier met with S4 clear; `undecided` while S4 is open) and **parametric model** (`verified` only
+when a feature history was rebuilt and matched the solid). Checks: S1 kernel validity, S2 closed shell, S3 one solid, S4 no
 self-interference, S5 topology and ids (Modes 2–3), S6 entity tolerances (Modes 2–3), STEP round
 trip, accuracy. In Mode 3 accuracy is measured at the nodes; in Modes 1–2 it is the two-sided
 distance to the mesh.
@@ -140,13 +157,14 @@ installation, or `UGII_BASE_DIR`). Every run has a hard timeout (300 s for the f
 
 - It performs no FEM, thermal or structural analysis.
 - In Mode 2 the tangential part of the motion is not observable.
-- Mode 1 fits planes, spheres, cylinders, cones and tori only (no freeform surfaces); other
-  regions stay faceted.
+- Mode 1 fits planes, spheres, cylinders, cones, tori and freeform B-spline faces; regions it
+  cannot assemble (narrow fillet tori broken into small patches, closed ring bands) keep the
+  faceted fallback, which is reported.
 - Design Intent records holes, fillets and circular hole patterns; the parametric history adds
   extrude/revolve bases, pockets and fillet edges, but no chamfers, drafts or freeform
   features (they stay in the base).
 - The CATIA adapter was not run (no CATIA installation); the NX adapter (import and feature
   tree) was verified with NX 2506.
 
-Measured results and open limitations: [Phase 5 report](architecture/21_phase5_report.md) and
-[Phases 6–11](architecture/22_phases_6_to_11.md).
+Measured results and open limitations: [Phase 5 report](architecture/21_phase5_report.md),
+[Phases 6–11](architecture/22_phases_6_to_11.md) and [release 1.1](architecture/24_v1_1_report.md).

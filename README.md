@@ -4,8 +4,8 @@ Standalone engineering software for mesh-to-B-Rep reconstruction, design-intent 
 deformed-geometry reconstruction, with Siemens NX and CATIA V5 adapters. The geometry kernel is
 OpenCascade, used through `pythonocc-core`.
 
-**Status: v1.0.0, Phases 0–11 complete.** Three modes, each a command, a `reshape.api` function
-and a GUI tab:
+**Status: v1.1.0.** Three modes, each a command, a `reshape.api` function and a task in the
+desktop GUI (`ReShape.exe` on Windows, `run.bat` or `reshape-gui` from source):
 
 - **Mode 3, CAD morphing** (`reshape morph`, `morph_cad`). A reference STEP plus an externally
   computed nodal displacement field gives a morphed B-Rep with the reference topology and
@@ -13,8 +13,10 @@ and a GUI tab:
 - **Mode 2, reference-assisted** (`reshape mode2`, `morph_to_mesh`). A reference STEP is
   morphed onto a deformed STL.
 - **Mode 1, mesh to CAD** (`reshape mode1`, `reconstruct_mesh`). A closed STL gives a valid
-  solid, with analytic faces where they fit. `--design-intent` adds relations, holes, fillets,
-  circular patterns and `feature_graph.json`.
+  solid, with analytic faces where they fit and B-spline faces for freeform regions.
+  `--design-intent` adds relations, holes, fillets, circular patterns, `feature_graph.json`
+  and a verified feature history that `reshape-adapters nx --features` builds as native,
+  editable NX features.
 
 **Results.** On the synthetic benchmarks, Mode 2 matches the STL on 75 of 80 runs (62 of them
 within 0.05 mm of the true shape). Mode 1 gives a valid solid on 36 of 36 runs, and 17 of
@@ -287,6 +289,7 @@ thermal or structural analysis. Phases 6–11 were approved in advance (2026-12-
 | 9 | GUI (PySide6 + OpenCascade viewer) | done (`python -m reshape_gui`, report 22) |
 | 10 | Siemens NX and CATIA adapters | done (NX verified; CATIA untested, report 22) |
 | 11 | release hardening (packaging, user guide, end-to-end tests) | done (v1.0.0) |
+| 1.1 | exact S4 hull test, Mode 1 freeform faces, Mode 2 coarse meshes, NX feature tree, GUI redesign, Windows executable | done (report 24) |
 
 Details and acceptance criteria: [docs/architecture/14_implementation_roadmap.md](docs/architecture/14_implementation_roadmap.md).
 

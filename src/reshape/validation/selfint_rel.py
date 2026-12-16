@@ -92,7 +92,7 @@ REF_MAX_PTS_FACE = 8000  # reference samples per face (level 0)
 REF_MAX_POINTS = 3_000_000
 KD_BUDGET_S = 20.0  # kernel face distances per check (then carried samples, estimated)
 KD_HARD_S = 30.0  # P5.1b: no kernel query after this, also for pairs that may touch
-S4_BUDGET_S = 90.0  # P5.1b: the fallback gets what is left of this (at least FALLBACK_MIN_S)
+S4_BUDGET_S = 150.0  # the fallback gets what is left (at least FALLBACK_MIN_S); 1.1: was 90
 FALLBACK_MIN_S = 15.0
 SEMANTICS = ("relative (D2): the morph introduces no self-interference relative to a "
              "BRepCheck-valid reference; reference contacts are reported, not judged")  # fmt: skip
@@ -547,7 +547,7 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
                           time_cap_s=fb_cap)  # fmt: skip
     # 1.1: exact hull separation of the pairs the fallback leaves open
     verdict, hull = hull_after_fallback(result, rel, S, fb, adjacent, p, cancel, res_tol, d,
-                                        contacts, adj_info)  # fmt: skip
+                                        contacts, adj_info, und_pairs + und_adj)  # fmt: skip
     t6 = time.perf_counter()
     n_fb = len(und_faces) + len(und_pairs) + len(und_adj)
     out.update(

@@ -49,8 +49,9 @@ MAX_ACTIVE = 1_000_000  # open patch pairs at one round
 BAND_MIN_MM = 0.05  # smallest band attributed to a shared boundary
 CHUNK = 4_000_000  # pair-matrix entries per broadcast
 PAIR_CHUNK = 100_000  # patch pairs per separation test
-HULL_BUDGET_S = 60.0  # the S4 stage: all undecided pairs of one check
-HULL_PAIR_S = 8.0  # ... and per pair
+HULL_BUDGET_S = 45.0  # the S4 stage: all undecided pairs of one check
+HULL_PAIR_S = 4.0  # ... and per pair
+VERTEX_BAND_MM = 0.1  # band of a pair that shares only vertices (no wedge to measure)
 HULL_REF_PATCH_MM = 0.01  # base patches refined below this and still open: a reference contact
 
 
@@ -403,11 +404,11 @@ def _hull_band(
     ``alpha`` the smallest angle between the faces along them (normals at the edge points), at
     least ``BAND_MIN_MM``, at most the near band of the relative check (``cap``). Faces that
     meet at a small angle can cross within their tolerances farther from the edge; that is the
-    distance this band allows. Vertex-only pairs: ``max(BAND_MIN_MM, 2 eps)``."""
+    distance this band allows. Pairs sharing only vertices: ``VERTEX_BAND_MM``."""
     ids = result.index.edges
     eps = 2.0 * max([res_tol.get(ids[e], 0.0) for e in edges] or [0.0])
-    if not edges:
-        return min(cap, max(BAND_MIN_MM, 2.0 * eps)), {"eps_mm": eps}
+    if not edges:  # shared vertices only: faces converge on a point at an unmeasured angle
+        return min(cap, VERTEX_BAND_MM), {"eps_mm": eps, "vertex_only": True}
     wedges = [w for w in (edge_wedge_deg(result, e, i, j) for e in edges) if w is not None]
     if not wedges:
         return min(cap, max(BAND_MIN_MM, 4.0 * eps)), {"eps_mm": eps, "wedge_deg": None}
@@ -453,7 +454,7 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d) -> dic
             if status == CLEAR:
                 out[f"{kind}_cleared"].append((i, j))
                 continue
-            if kind == "adjacent" and "open_box_mm" in info:
+            if "open_box_mm" in info:  # the same region open on the reference: its contact
                 bst, binf = hb.pair(i, j, p.clear_margin, edges=pair_edges.get((i, j), []),
                                     vertices=pair_vertices.get((i, j), []), band=band,
                                     time_cap_s=min(HULL_PAIR_S, max(left, 1.0)))  # fmt: skip
@@ -463,7 +464,7 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d) -> dic
                                         float(d[i] + d[j]))):  # fmt: skip
                     out["reference_contacts"].append({
                         "pair": [rel.base.index.faces[i], rel.base.index.faces[j]],
-                        "faces": [i + 1, j + 1], "adjacent": True,
+                        "faces": [i + 1, j + 1], "adjacent": kind == "adjacent",
                         "d_ref_mm": p.clear_margin, "how": "hull: the reference pair is open "
                         "in the same region (near-contact within the shared boundary's band "
                         f"{band:.3g} mm not resolved below {HULL_REF_PATCH_MM} mm)"})  # fmt: skip
@@ -482,22 +483,39 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d) -> dic
 
 
 def hull_after_fallback(
-    result, rel, S, fb: dict, adjacent, p, cancel, res_tol, d, contacts: list, adj_info: dict
+    result,
+    rel,
+    S,
+    fb: dict,
+    adjacent,
+    p,
+    cancel,
+    res_tol,
+    d,
+    contacts: list,
+    adj_info: dict,
+    fallback_pairs=(),
 ) -> tuple[str, dict]:
     """1.1: when the sampled fallback ends ``inconclusive`` with every component examined, its
-    open pairs go to ``hull_stage``; the verdict becomes ``clear`` when the stage decides all of
+    open pairs go to ``hull_stage`` (when its time cap stopped it and it had pairs only, all of
+    ``fallback_pairs``); the verdict becomes ``clear`` when the stage decides all of
     them (cleared, or reference contacts: added to ``contacts``) and no face is open. Any other
     fallback outcome is kept as it is (an ``intersecting`` witness is never touched)."""
     hull = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [],
             "reference_contacts": [], "budget_skipped": 0, "seconds": 0.0}  # fmt: skip
     comps = fb.get("components") or []
     complete = comps and len(comps) == fb.get("n_faces_checked", 0) + fb.get("n_pairs_checked", 0)
-    if fb["verdict"] != "inconclusive" or not complete:
+    if fb["verdict"] != "inconclusive":
         return fb["verdict"], hull
-    open_faces = [c for c in comps if c[0][0] == "face" and c[1] != CLEAR]
-    open_pairs = [
-        (int(c[0][1]), int(c[0][2])) for c in comps if c[0][0] == "pair" and c[1] != CLEAR
-    ]
+    if complete:
+        open_faces = [c for c in comps if c[0][0] == "face" and c[1] != CLEAR]
+        open_pairs = [
+            (int(c[0][1]), int(c[0][2])) for c in comps if c[0][0] == "pair" and c[1] != CLEAR
+        ]
+    elif not fb.get("n_faces_checked") and fallback_pairs:  # capped: every pair it was given
+        open_faces, open_pairs = [], list(fallback_pairs)
+    else:
+        return fb["verdict"], hull
     if open_faces or not open_pairs:
         return fb["verdict"], hull
     adj = [ij for ij in open_pairs if ij in adjacent]

@@ -54,10 +54,10 @@ def find_nx() -> Path | None:
 
 
 def adapter_command() -> list[str]:
-    """The adapter launcher: ``reshape.exe adapters`` next to a frozen GUI executable, else
+    """The adapter launcher: ``reshape-cli.exe adapters`` next to a frozen GUI executable, else
     ``python -m reshape_adapters``."""
     if getattr(sys, "frozen", False):
-        return [str(Path(sys.executable).with_name("reshape.exe")), "adapters"]
+        return [str(Path(sys.executable).with_name("reshape-cli.exe")), "adapters"]
     return [sys.executable, "-m", "reshape_adapters"]
 
 

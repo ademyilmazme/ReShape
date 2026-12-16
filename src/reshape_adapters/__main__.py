@@ -20,7 +20,10 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.write(json.dumps(asdict(res), indent=1, default=str) + "\n")
     if not res.available:
         return 3
-    return 0 if getattr(res, "verified", True) else 1
+    if a.system == "catia":
+        # CATIA's part is not checked against the STEP: inconclusive at best, never success.
+        return 3 if res.catpart is not None else 1
+    return 0 if res.verified else 1
 
 
 if __name__ == "__main__":

@@ -54,3 +54,14 @@ def test_nx_native_part_matches_the_step(step, tmp_path):
     assert r.prt is not None, r.record
     assert r.prt.is_file()
     assert r.verified, r.checks
+
+
+@pytest.mark.parametrize(("catpart", "code"), [(None, 1), ("part.CATPart", 3)])
+def test_catia_cli_never_claims_success(monkeypatch, tmp_path, catpart, code):
+    import reshape_adapters.__main__ as cli
+    from reshape_adapters import CatiaExport
+
+    out = tmp_path / "part.CATPart"
+    res = CatiaExport(True, tmp_path / "m.CATScript", out if catpart else None)
+    monkeypatch.setattr(cli, "export_to_catia", lambda step, dst: res)
+    assert cli.main(["catia", "--step", "x.step", "--out", str(out)]) == code

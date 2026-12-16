@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from reshape.api import classify
+
 from .project import (
     DIRECTIONS,
     INPUT_TITLES,
@@ -363,6 +365,10 @@ class PropertyPanel(QFrame):
         rows.append(("Deciding criterion", deciding or "none: all criteria decided"))
         rows.append(("Best tier passed", best or "none"))
         self._section(lay, "Outcome", rows, {"Status": colour})
+        cls = classify(result, best)
+        self._section(lay, "Result", [("Valid solid", cls["valid_solid"]),
+                                      ("Geometrically accurate", cls["geometrically_accurate"]),
+                                      ("Parametric model", cls["parametric_model"])])  # fmt: skip
         verdicts = verdict_rows(result)
         self._section(lay, "Verdicts", [(f"{i}  {n}", v) for i, n, v in verdicts],
                       {f"{i}  {n}": VERDICT_COLOURS.get(v, COLORS.text_secondary) for i, n, v in verdicts})  # fmt: skip

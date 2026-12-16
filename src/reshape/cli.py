@@ -15,7 +15,14 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
 from . import __version__
-from .api import Execution, check_nodal_file, morph_cad, morph_to_mesh, reconstruct_mesh
+from .api import (
+    Execution,
+    check_nodal_file,
+    classify,
+    morph_cad,
+    morph_to_mesh,
+    reconstruct_mesh,
+)
 from .core.config import ConfigError, FieldSemantics
 from .core.tolerance import TIERS_MM, ToleranceSpec
 from .pipeline import RunResult, Status
@@ -230,6 +237,10 @@ def _summary_lines(result: RunResult) -> list[str]:
         name = _NAMES.get(deciding, "")
         lines.append(f"  deciding criterion: {deciding}" + (f" ({name})" if name else ""))
     lines.append(f"  best tier passed: {f'{best} ({TIERS_MM[best]:g} mm)' if best else 'none'}")
+    cls = classify(result, best)
+    lines.append(f"  valid solid: {cls['valid_solid']}")
+    lines.append(f"  geometrically accurate: {cls['geometrically_accurate']}")
+    lines.append(f"  parametric model: {cls['parametric_model']}")
     if deciding is not None:
         if deciding in ("accuracy", "S6") and best is not None:
             action = f"the result meets {best}: re-run with --tier {best} to accept it there"

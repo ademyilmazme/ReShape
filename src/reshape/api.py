@@ -388,3 +388,41 @@ def compare_step_solids(
 
 
 __all__ += ["compare_step_solids", "parametric_history"]
+
+
+# -- result classification (v1.1, appended) --------------------------------------------------
+
+
+def classify(result: RunResult, best_tier: str | None = None) -> dict[str, str]:
+    """Three separate statements about a run (v1.1), for summaries and front ends:
+
+    - ``valid_solid``: S1-S3 pass (a closed, BRepCheck-valid, single solid);
+    - ``geometrically_accurate``: the accuracy of a tier passes with S4 (self-interference)
+      clear and S6 within it (``best_tier`` from the caller), else ``undecided`` (S4 open)
+      or ``no``;
+    - ``parametric_model``: ``verified`` when a feature history was rebuilt and matched the
+      solid within the tier, ``not verified``, or ``not built``.
+    """
+    report = getattr(result, "report", None)
+    v = dict(getattr(report, "verdicts", None) or {})
+    sections = dict(getattr(report, "sections", None) or {})
+    valid = all(v.get(c) == "pass" for c in ("S1", "S2", "S3"))
+    if best_tier is not None and v.get("S4") == "pass":
+        accurate = f"yes ({best_tier})"
+    elif v.get("S4") == "inconclusive" and valid:
+        accurate = "undecided (S4 self-interference not ruled out)"
+    else:
+        accurate = "no"
+    hist = sections.get("feature_history") or {}
+    if not hist:
+        param = "not built"
+    elif hist.get("verified") and hist.get("parametric"):
+        feats = hist.get("features") or []
+        param = f"verified ({hist.get('base')} base, {len(feats)} features)"
+    else:
+        param = "not verified (imported body)"
+    return {"valid_solid": "yes" if valid else "no", "geometrically_accurate": accurate,
+            "parametric_model": param}  # fmt: skip
+
+
+__all__ += ["classify"]

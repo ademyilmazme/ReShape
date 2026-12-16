@@ -30,6 +30,7 @@ instead (``s4_mode`` says which).
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -114,6 +115,9 @@ def _vertex_deviation(a: np.ndarray, b: np.ndarray) -> tuple[float, str]:
     return float(max(d1, d2)), "nearest_neighbour"
 
 
+CARRY_MM = 1e-9  # pole agreement for reusing S4 after the round trip
+
+
 def _relative_after_roundtrip(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4,
                               how: str) -> tuple[RelativeS4 | None, str]:  # fmt: skip
     """Context for ``back`` and ``"relative"``, or ``None`` and why the entity order is not
@@ -135,6 +139,20 @@ def _relative_after_roundtrip(result: ShapeHandle, back: ShapeHandle, rel: Relat
     for e, fs in enumerate(idx.edge_faces):
         for f in fs:
             edge_tol[f] = max(edge_tol[f], tol[idx.edges[e]])
+    prev = rel.cache.get("s4_out") if rel.kind == "morph" else None
+    if prev is not None:
+        res_tol = entity_tolerances(result)
+        rid = result.index.edges
+        same_surfaces = all(b == "exact" and d <= CARRY_MM for d, b in dev)
+        not_looser = all(tol[idx.edges[e]] <= res_tol[rid[e]] + CARRY_MM
+                         for e in range(len(idx.edges)))  # fmt: skip
+        if same_surfaces and not_looser:
+            rel.cache["carry_note"] = (
+                f"STEP round trip: every re-imported face has the same B-spline structure with "
+                f"poles within {CARRY_MM:g} mm (exact comparison) and no edge tolerance grew, so "
+                "the geometry is the in-memory result's; its S4 verdict is reused"
+            )
+            return dataclasses.replace(rel, carried=prev), "relative"
     extra = np.array([d for d, _ in dev]) + edge_tol
     basis = tuple(ESTIMATED for _ in dev)  # the edge-tolerance term is not exact
     note = ("STEP round trip: surface deviation (pole difference or grid) + largest re-imported "

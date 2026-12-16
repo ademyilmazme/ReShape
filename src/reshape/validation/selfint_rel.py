@@ -64,6 +64,7 @@ from ..core.errors import KernelError
 from ..kernel import ShapeHandle, analyzer_report, entity_tolerances
 from ..kernel.facegeom import face_boxes, face_distance, face_is_plane
 from ..kernel.selfint import SIGeometry
+from .hullsep import apply_hull, hull_stage, hull_summary
 from .motion import (
     EXACT,
     CarriedSamples,
@@ -109,6 +110,7 @@ class RelativeS4:
     extra: tuple | None = None  # (per-face extra delta, basis, note) after the round trip
     fallback_time_s: float = 150.0  # time cap of the restricted frozen-rule fallback
     cache: dict = field(default_factory=dict)
+    carried: dict | None = None  # 1.1: S4 of an identical shape (STEP round trip), reused
 
     def motion(self) -> FaceMotion:
         if "motion" not in self.cache:
@@ -324,6 +326,9 @@ def relative_check(
     p = params or SIParams()
     cancel = cancel_check or (lambda: None)
     t0 = time.perf_counter()
+    if rel.carried is not None:
+        return {**rel.carried, "carried_over": rel.cache.get("carry_note", ""),
+                "seconds": time.perf_counter() - t0}  # fmt: skip
     out: dict[str, Any] = {"semantics": SEMANTICS, "witnesses": [], "reasons": [],
                            "margin_mm": None, "params": p.to_dict()}  # fmt: skip
     if rel.kind == "similarity":
@@ -338,7 +343,10 @@ def relative_check(
         return out
     try:
         cap = rel.fallback_time_s if fallback_time_s is None else fallback_time_s
-        return _morph_check(result, rel, p, cancel, cap, out, t0)
+        res = _morph_check(result, rel, p, cancel, cap, out, t0)
+        if res is not None and rel.extra is None:
+            rel.cache["s4_out"] = res  # reused after an identical STEP round trip
+        return res
     except KernelError as exc:
         out.update(verdict=INCONCLUSIVE, reasons=[{"how": f"kernel failure: {exc.issue.message}"}],
                    seconds=time.perf_counter() - t0)  # fmt: skip
@@ -515,6 +523,9 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
         else:
             und_faces.append(k)
             face_info["reasons"][why[:40]] = face_info["reasons"].get(why[:40], 0) + 1
+    # 1.1: exact hull separation on the result for what is still undecided
+    hull = hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d)
+    und_pairs, und_adj = apply_hull(hull, und_pairs, und_adj, contacts, adj_info, counts)
     # reference contacts of adjacent pairs and faces: the frozen rule on the base finds a
     # verified witness (touching away from the shared boundary); excluded like the others
     ref_c = _ref_components(rel, und_faces, und_adj, p, cancel)
@@ -551,9 +562,12 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
             "estimated": counts["box_motion_estimated"]
             + counts["kernel_distance_motion_estimated"] + counts["sample_gap_motion_estimated"]
             + counts["mapped_samples_estimated"] + adj_info["clear"] + face_info["clear"],
+            "exact_hull": len(hull["non_adjacent_cleared"]),
+            "hull_band": len(hull["adjacent_cleared"]),
             "fallback": n_fb,
             "excluded_reference_contacts": len(contacts),
         },
+        hull=hull_summary(hull),
         non_adjacent_pairs=counts,
         adjacent_pairs=adj_info,
         faces=face_info,
@@ -575,7 +589,8 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
         seconds_split={"reference_setup": ref["seconds"], "setup": t2 - t1,
                        "samples_lipschitz_hulls": ts - t2, "non_adjacent_boxes": t3 - ts,
                        "kernel_distances_and_carried": t4 - t3,
-                       "adjacent_and_faces": t5 - t4, "fallback": t6 - t5},
+                       "adjacent_and_faces": t5 - t4 - hull["seconds"],
+                       "hull": hull["seconds"], "fallback": t6 - t5},
     )  # fmt: skip
     if verdict == INTERSECTING and not out["witnesses"]:
         out["verdict"] = INCONCLUSIVE

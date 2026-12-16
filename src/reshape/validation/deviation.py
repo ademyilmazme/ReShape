@@ -119,6 +119,7 @@ def measure_deviation(
     cancel_check: Callable[[], None] | None = None,
     misfit: np.ndarray | None = None,
     misfit_method: str = "nodal data misfit |P(X)-(X+U)|",
+    bounded: np.ndarray | None = None,
 ) -> DeviationReport:
     """Measure the result against the nodal field.
 
@@ -126,7 +127,9 @@ def measure_deviation(
     ``max_distance_nodes`` nodes exist the surface distance is evaluated on a seeded subset;
     its maximum is then only a lower bound of the maximum over all nodes (UB = inf).
     ``misfit`` (per node, NaN where no prediction exists, e.g. unassociated nodes) replaces
-    ``|predicted - (X + U)|``.
+    ``|predicted - (X + U)|``. ``bounded`` (1.1) marks nodes whose misfit is the distance to a
+    point of the result B-Rep, an upper bound of their node-to-surface distance: they enter the
+    combined maximum through the misfit and are not projected again.
     """
     X, U = np.asarray(X, float), np.asarray(U, float)
     target = X + U
@@ -145,16 +148,21 @@ def measure_deviation(
         if (holdout & have).any()
         else None
     )
-    judged = np.flatnonzero(keep)
+    need = keep if bounded is None else keep & ~np.asarray(bounded, bool)
+    judged = np.flatnonzero(need)
     if len(judged) > max_distance_nodes:
         sel = np.sort(np.random.default_rng(seed).choice(judged, max_distance_nodes, replace=False))
     else:
         sel = judged
-    dist = BRepDistance(result).distance(target[sel], cancel_check=cancel_check).distance
-    sd = _exact_max(
-        dist, "distance of X+U to the result surface (exact B-Rep projection)",
-        complete=len(sel) == len(judged),
-    )  # fmt: skip
+    if len(sel):
+        dist = BRepDistance(result).distance(target[sel], cancel_check=cancel_check).distance
+    else:
+        dist = np.zeros(0)
+    how = "distance of X+U to the result surface (exact B-Rep projection)"
+    if bounded is not None:
+        how += (f"; {int((keep & ~need).sum())} nodes bounded by their misfit (distance to a "
+                "point of the result face) are not projected")  # fmt: skip
+    sd = _exact_max(dist, how, complete=len(sel) == len(judged))
     lo = max(mf_train.lower_mm, mf_hold.lower_mm if mf_hold else 0.0, sd.lower_mm)
     hi = max(mf_train.upper_mm, mf_hold.upper_mm if mf_hold else 0.0, sd.upper_mm)
     combined = Measurement(

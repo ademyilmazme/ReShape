@@ -112,6 +112,19 @@ def nodal_misfit(
     return out
 
 
+def misfit_bounds_distance(
+    assoc: Association, misfit: np.ndarray, analytic: Mapping[int, AnalyticFace] | None = None
+) -> np.ndarray:
+    """Per node (1.1): is its ``nodal_misfit`` an upper bound of its distance to the result
+    B-Rep? Yes on morphed faces (the misfit is the distance to the result face's point at the
+    node's fixed (u, v), which lies in the face's domain); no for unassociated nodes and for
+    nodes on a kept analytic face (distance to the untrimmed refitted surface)."""
+    out = np.isfinite(np.asarray(misfit, float))
+    for k in analytic or {}:
+        out[assoc.node[assoc.face == k]] = False
+    return out
+
+
 def analytic_slip(
     result: ShapeHandle, assoc: Association, target: np.ndarray, kept: Mapping[int, AnalyticFace]
 ) -> dict[int, dict[str, float]]:
@@ -133,4 +146,11 @@ def analytic_slip(
     return out
 
 
-__all__ = ["TIE_MM", "Association", "analytic_slip", "associate", "nodal_misfit"]
+__all__ = [
+    "TIE_MM",
+    "Association",
+    "analytic_slip",
+    "associate",
+    "misfit_bounds_distance",
+    "nodal_misfit",
+]

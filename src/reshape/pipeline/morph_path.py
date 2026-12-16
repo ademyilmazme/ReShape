@@ -24,7 +24,7 @@ from ..kernel import ShapeHandle, shape_to_bytes
 from ..kernel.analytic import AnalyticFaceError
 from ..kernel.convert import nurbs_convert
 from ..kernel.update import invalid_faces, update_geometry
-from ..morph.associate import analytic_slip, associate, nodal_misfit
+from ..morph.associate import analytic_slip, associate, misfit_bounds_distance, nodal_misfit
 from ..morph.nodal_io import NodalField
 from ..morph.plan import (
     EDGE_SHARE,
@@ -288,6 +288,7 @@ def run_morph_path(
             res, reference, field_.X, field_.U, None, assoc.holdout, tc,
             max_distance_nodes=th.max_check_nodes, seed=opts.seed, misfit=mis,
             misfit_method=MISFIT_METHOD, cancel_check=lambda: cancel.check("deviation"),
+            bounded=misfit_bounds_distance(assoc, mis, analytic),
         )  # fmt: skip
 
     def extra(res: ShapeHandle) -> dict[str, Any]:

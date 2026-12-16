@@ -1,25 +1,30 @@
 # ReShape
 
-Standalone engineering software for mesh-to-B-Rep reconstruction, parametric CAD
-reconstruction and deformed-geometry reconstruction, with planned Siemens NX and
-CATIA integrations. The geometry kernel is OpenCascade, used through
-`pythonocc-core`.
+Standalone engineering software for mesh-to-B-Rep reconstruction, design-intent recovery and
+deformed-geometry reconstruction, with Siemens NX and CATIA V5 adapters. The geometry kernel is
+OpenCascade, used through `pythonocc-core`.
 
-**Status: Phase 5 (Mode 3 on real FE fields) complete; acceptance targets not met** (see the
-[Phase 5 report](docs/architecture/21_phase5_report.md)). Phases 0 (environment), 1 and 1B
-(literature review, scientific audit), 2 (datasets, benchmark framework, experiments), 3
-(software architecture, [docs/architecture](docs/architecture/00_index.md)) and 4 (production
-foundation, Mode 3 slice, [report](docs/architecture/19_phase4_report.md)) are complete. Mode 3
-(CAD morphing) takes a reference STEP plus an externally computed nodal displacement field and
-gives a morphed B-Rep with the reference topology and entity ids, a strict validation report and
-STEP/BREP outputs. On real SimJEB parts it succeeds on 3 of 32 dev/val runs at 0.05 mm and 6 of
-32 at 0.10 mm; most others end `inconclusive` (self-interference undecided) with a valid STEP.
-Scope and limits: [docs/api/mode3.md](docs/api/mode3.md). **Mode 2** (reference STEP +
-deformed STL, `reshape mode2`, `reshape.api.morph_to_mesh`) morphs the reference onto the
-mesh. **Mode 1** (closed STL, `reshape mode1`, `reshape.api.reconstruct_mesh`) builds a
-valid solid with analytic faces where they fit (`--design-intent`: relations, holes, fillets,
-circular patterns, `feature_graph.json`); see [22](docs/architecture/22_phases_6_to_11.md).
-See [Roadmap](#roadmap).
+**Status: v1.0.0, Phases 0–11 complete.** Three modes, each a command, a `reshape.api` function
+and a GUI tab:
+
+- **Mode 3, CAD morphing** (`reshape morph`, `morph_cad`). A reference STEP plus an externally
+  computed nodal displacement field gives a morphed B-Rep with the reference topology and
+  entity ids. Every run has a strict validation report and STEP/BREP outputs.
+- **Mode 2, reference-assisted** (`reshape mode2`, `morph_to_mesh`). A reference STEP is
+  morphed onto a deformed STL.
+- **Mode 1, mesh to CAD** (`reshape mode1`, `reconstruct_mesh`). A closed STL gives a valid
+  solid, with analytic faces where they fit. `--design-intent` adds relations, holes, fillets,
+  circular patterns and `feature_graph.json`.
+
+**Results.** On the synthetic benchmarks, Mode 2 matches the STL on 75 of 80 runs (62 of them
+within 0.05 mm of the true shape). Mode 1 gives a valid solid on 36 of 36 runs, and 17 of
+them pass every check. Real FE fields do not meet the Mode 3 acceptance targets. On SimJEB parts,
+3 of 32 dev/val runs succeed at 0.05 mm and 6 of 32 at 0.10 mm. Most of the others end
+`inconclusive` (self-interference undecided) with a valid STEP.
+
+Results and limits: [Phase 5 report](docs/architecture/21_phase5_report.md),
+[Phases 6–11](docs/architecture/22_phases_6_to_11.md), [user guide](docs/user_guide.md),
+[docs/api/mode3.md](docs/api/mode3.md). See [Roadmap](#roadmap).
 
 ## Technology stack
 
@@ -168,6 +173,13 @@ python -m pytest                             # everything, including the gui tes
 `test_native_viewer_in_pyside6_widget` (marker `gui`) needs an interactive desktop session with
 OpenGL; it passed in the development environment and is deselected only on headless machines.
 
+## Install and use
+
+After creating and activating the environment (below), `pip install --no-deps .` adds the
+`reshape`, `reshape-gui` and `reshape-adapters` commands. The
+[user guide](docs/user_guide.md) covers all three modes, the GUI, the CAD adapters, statuses
+and limits.
+
 ## Quick start (Mode 3)
 
 Mode 3 morphs a reference CAD (STEP) with a nodal displacement file (`Node ID, X, Y, Z, UX, UY,
@@ -274,7 +286,7 @@ thermal or structural analysis. Phases 6–11 were approved in advance (2026-12-
 | 8 | Mode 1 Design Intent (constraints, features) | done (report 22) |
 | 9 | GUI (PySide6 + OpenCascade viewer) | done (`python -m reshape_gui`, report 22) |
 | 10 | Siemens NX and CATIA adapters | done (NX verified; CATIA untested, report 22) |
-| 11 | release hardening (packaging, user guide, end-to-end tests) | approved |
+| 11 | release hardening (packaging, user guide, end-to-end tests) | done (v1.0.0) |
 
 Details and acceptance criteria: [docs/architecture/14_implementation_roadmap.md](docs/architecture/14_implementation_roadmap.md).
 

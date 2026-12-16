@@ -204,3 +204,26 @@ and its part is not checked against the STEP. The NX verification compares globa
 (volume, area, face count), not a point-wise distance. The adapters import the B-Rep as a dumb
 solid (no NX or CATIA feature tree). Mode 1 design-intent graphs are not turned into native
 features.
+
+## Phase 11 — Release 1.0.0
+
+**Built.**
+- **Packaging.** `pyproject.toml` declares `reshape` 1.0.0 with the console commands `reshape`,
+  `reshape-gui` and `reshape-adapters`. It uses the setuptools `src` layout. Runtime
+  dependencies stay with the Conda environment (pythonocc-core is not on PyPI).
+- **Docs.** `docs/user_guide.md` (install, modes, commands, statuses and exit codes, limits);
+  README status and install section.
+- **Release test.** `tests/e2e/test_release.py`: version and entry points, and one run of each
+  mode through the CLI.
+
+**Validation.**
+- The wheel `reshape-1.0.0-py3-none-any` builds. Installed into a scratch folder (not the
+  environment), its `reshape.exe --version` prints 1.0.0 and the three packages import from the
+  install.
+- Full suite at the release state: 673 passed, 1 skipped (offscreen Qt). Ruff clean.
+
+**Limitations.**
+- `pip install --no-deps .` needs setuptools at build time (pip fetches it unless the build is
+  isolated off). The Conda environment does not include it.
+- No installer or frozen executable. Windows only was tested.
+- The phase results above stand: in particular, Mode 3 acceptance on real FE fields was not met.

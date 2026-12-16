@@ -5,6 +5,20 @@ three modes. Each mode is available as a CLI command, a Python function in `resh
 tab in the desktop GUI. Every run writes a job folder: `report.json`, `report.md`, and
 `outputs/` (`result.step`, `result.brep`; a `partial_` prefix when the run failed).
 
+## Install
+
+ReShape runs in the project's Conda environment (`environment.yml` or `conda-win-64.lock`; see
+the [README](../README.md#environment)). pythonocc-core comes from conda-forge, not PyPI, so the
+package declares no pip dependencies. From the repository root, in the activated environment:
+
+```powershell
+pip install --no-deps .
+```
+
+This installs the `reshape`, `reshape-gui` and `reshape-adapters` commands (version 1.0.0; check
+with `reshape --version`). Without installing, use the launchers `python scripts/reshape.py` and
+`python scripts/reshape_gui.py`, or `python -m reshape` with `src` on `PYTHONPATH`.
+
 ## Modes
 
 | Mode | Input | Output | Command | API |
@@ -14,11 +28,11 @@ tab in the desktop GUI. Every run writes a job folder: `report.json`, `report.md
 | 1 mesh to CAD | closed STL | valid solid (analytic faces where they fit, else faceted) | `reshape mode1` | `reconstruct_mesh` |
 
 ```powershell
-python -m reshape morph --reference part.step --nodes field.csv --tier standard --semantics forward --out job3
-python -m reshape mode2 --reference part.step --mesh deformed.stl --tier standard --out job2
-python -m reshape mode1 --mesh scan.stl --tier standard --design-intent --out job1
-python -m reshape_gui
-python -m reshape_adapters nx --step job1/outputs/result.step --out part.prt
+reshape morph --reference part.step --nodes field.csv --tier standard --semantics forward --out job3
+reshape mode2 --reference part.step --mesh deformed.stl --tier standard --out job2
+reshape mode1 --mesh scan.stl --tier standard --design-intent --out job1
+reshape-gui
+reshape-adapters nx --step job1/outputs/result.step --out part.prt
 ```
 
 - **Tiers.** `ultra` 0.001, `high` 0.005, `engineering` 0.010, `standard` 0.050, `coarse`
@@ -40,6 +54,10 @@ python -m reshape_adapters nx --step job1/outputs/result.step --out part.prt
 | `inconclusive` | 3 | the solid is exported, but a check could not be decided, usually self-interference (S4) |
 | `not_resolvable` | 3 | the target is below what the inputs can resolve (the floor); try a coarser tier |
 | `cancelled` | 130 | cancelled by the user |
+
+`reshape-adapters` exits 0 only when NX's part matches the STEP (one solid, equal face
+count, volume and area within 1e-4). A CATIA part is never checked, so CATIA exits 3. A
+missing CAD system also exits 3, and a failed import exits 1.
 
 The console summary names the deciding criterion, the finest tier the result meets, and a
 suggested action. Checks: S1 kernel validity, S2 closed shell, S3 one solid, S4 no

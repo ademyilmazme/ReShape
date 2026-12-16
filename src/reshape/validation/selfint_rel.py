@@ -64,7 +64,7 @@ from ..core.errors import KernelError
 from ..kernel import ShapeHandle, analyzer_report, entity_tolerances
 from ..kernel.facegeom import face_boxes, face_distance, face_is_plane
 from ..kernel.selfint import SIGeometry
-from .hullsep import apply_hull, hull_stage, hull_summary
+from .hullsep import hull_after_fallback, hull_summary
 from .motion import (
     EXACT,
     CarriedSamples,
@@ -523,9 +523,6 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
         else:
             und_faces.append(k)
             face_info["reasons"][why[:40]] = face_info["reasons"].get(why[:40], 0) + 1
-    # 1.1: exact hull separation on the result for what is still undecided
-    hull = hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d)
-    und_pairs, und_adj = apply_hull(hull, und_pairs, und_adj, contacts, adj_info, counts)
     # reference contacts of adjacent pairs and faces: the frozen rule on the base finds a
     # verified witness (touching away from the shared boundary); excluded like the others
     ref_c = _ref_components(rel, und_faces, und_adj, p, cancel)
@@ -548,8 +545,10 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
     fb_cap = min(fallback_time_s, max(FALLBACK_MIN_S, S4_BUDGET_S - (t5 - t0)))
     fb = restricted_check(result, und_faces, und_pairs + und_adj, p, cancel_check=cancel,
                           time_cap_s=fb_cap)  # fmt: skip
+    # 1.1: exact hull separation of the pairs the fallback leaves open
+    verdict, hull = hull_after_fallback(result, rel, S, fb, adjacent, p, cancel, res_tol, d,
+                                        contacts, adj_info)  # fmt: skip
     t6 = time.perf_counter()
-    verdict = fb["verdict"]
     n_fb = len(und_faces) + len(und_pairs) + len(und_adj)
     out.update(
         verdict=verdict,
@@ -589,8 +588,8 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
         seconds_split={"reference_setup": ref["seconds"], "setup": t2 - t1,
                        "samples_lipschitz_hulls": ts - t2, "non_adjacent_boxes": t3 - ts,
                        "kernel_distances_and_carried": t4 - t3,
-                       "adjacent_and_faces": t5 - t4 - hull["seconds"],
-                       "hull": hull["seconds"], "fallback": t6 - t5},
+                       "adjacent_and_faces": t5 - t4, "fallback": t6 - t5 - hull["seconds"],
+                       "hull": hull["seconds"]},
     )  # fmt: skip
     if verdict == INTERSECTING and not out["witnesses"]:
         out["verdict"] = INCONCLUSIVE

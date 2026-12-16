@@ -115,7 +115,8 @@ def _vertex_deviation(a: np.ndarray, b: np.ndarray) -> tuple[float, str]:
     return float(max(d1, d2)), "nearest_neighbour"
 
 
-CARRY_MM = 1e-9  # pole agreement for reusing S4 after the round trip
+CARRY_MM = 1e-7  # surface agreement (exact bound) for reusing S4 after the round trip
+TOL_GROWTH_MM = 2.5e-4  # edge tolerance growth allowed then (a quarter of the 1 um clear margin)
 
 
 def _relative_after_roundtrip(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4,
@@ -144,13 +145,14 @@ def _relative_after_roundtrip(result: ShapeHandle, back: ShapeHandle, rel: Relat
         res_tol = entity_tolerances(result)
         rid = result.index.edges
         same_surfaces = all(b == "exact" and d <= CARRY_MM for d, b in dev)
-        not_looser = all(tol[idx.edges[e]] <= res_tol[rid[e]] + CARRY_MM
+        not_looser = all(tol[idx.edges[e]] <= res_tol[rid[e]] + TOL_GROWTH_MM
                          for e in range(len(idx.edges)))  # fmt: skip
         if same_surfaces and not_looser:
             rel.cache["carry_note"] = (
-                f"STEP round trip: every re-imported face has the same B-spline structure with "
-                f"poles within {CARRY_MM:g} mm (exact comparison) and no edge tolerance grew, so "
-                "the geometry is the in-memory result's; its S4 verdict is reused"
+                f"STEP round trip: every re-imported surface lies within {CARRY_MM:g} mm of the "
+                "in-memory one (exact bound: pole and knot rounding of the same B-spline, or frame "
+                f"and radii of the same analytic type) and no edge tolerance grew by more than "
+                f"{TOL_GROWTH_MM:g} mm (a quarter of the clear margin), so its S4 verdict is reused"
             )
             return dataclasses.replace(rel, carried=prev), "relative"
     extra = np.array([d for d, _ in dev]) + edge_tol

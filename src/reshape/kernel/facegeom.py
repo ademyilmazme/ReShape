@@ -24,10 +24,26 @@ from OCC.Core.BRepExtrema import BRepExtrema_DistShapeShape
 from OCC.Core.BRepTools import breptools
 from OCC.Core.Extrema import Extrema_ExtFlag_MIN
 from OCC.Core.Geom import Geom_BSplineSurface
-from OCC.Core.GeomAbs import GeomAbs_BSplineSurface, GeomAbs_Plane
+from OCC.Core.GeomAbs import (
+    GeomAbs_BSplineSurface,
+    GeomAbs_Cone,
+    GeomAbs_Cylinder,
+    GeomAbs_Plane,
+    GeomAbs_Sphere,
+    GeomAbs_Torus,
+)
 
 from .guard import occ_guard
 from .shapes import ShapeHandle
+
+KNOT_REL = 1e-9  # knots equal up to the decimal rounding of a STEP file
+_ANALYTIC = {
+    GeomAbs_Plane: lambda s: s.Plane(),
+    GeomAbs_Cylinder: lambda s: s.Cylinder(),
+    GeomAbs_Cone: lambda s: s.Cone(),
+    GeomAbs_Sphere: lambda s: s.Sphere(),
+    GeomAbs_Torus: lambda s: s.Torus(),
+}
 
 
 def face_boxes(handle: ShapeHandle) -> np.ndarray:
@@ -90,14 +106,21 @@ def _bspline(face) -> Geom_BSplineSurface | None:
     return Geom_BSplineSurface.DownCast(BRep_Tool.Surface(face))
 
 
+def _rel_close(x: np.ndarray, y: np.ndarray, rel: float) -> bool:
+    return x.shape == y.shape and bool(np.all(np.abs(x - y) <= rel * np.maximum(1.0, np.abs(x))))
+
+
 def _same_structure(a: Geom_BSplineSurface, b: Geom_BSplineSurface) -> bool:
+    """Same degrees, pole counts and multiplicities, knots equal up to the decimal rounding of
+    a STEP file (relative 1e-9) and weights equal (relative 1e-12; a surface written rational
+    with unit weights may come back non-rational)."""
     if (a.NbUPoles(), a.NbVPoles(), a.UDegree(), a.VDegree()) != (
         b.NbUPoles(), b.NbVPoles(), b.UDegree(), b.VDegree()
     ):  # fmt: skip
         return False
     ka = np.r_[list(a.UKnots()), list(a.VKnots())]
     kb = np.r_[list(b.UKnots()), list(b.VKnots())]
-    if ka.shape != kb.shape or np.abs(ka - kb).max() > 1e-12:
+    if not _rel_close(ka, kb, KNOT_REL):
         return False
     ma = list(a.UMultiplicities()) + list(a.VMultiplicities())
     mb = list(b.UMultiplicities()) + list(b.VMultiplicities())
@@ -105,15 +128,77 @@ def _same_structure(a: Geom_BSplineSurface, b: Geom_BSplineSurface) -> bool:
         return False
     for i in range(1, a.NbUPoles() + 1):
         for j in range(1, a.NbVPoles() + 1):
-            if abs(a.Weight(i, j) - b.Weight(i, j)) > 1e-14 or a.Weight(i, j) <= 0:
+            wa, wb = a.Weight(i, j), b.Weight(i, j)
+            if wa <= 0 or abs(wa - wb) > 1e-12 * wa:
                 return False
     return True
 
 
+def _poles(s: Geom_BSplineSurface) -> np.ndarray:
+    return np.array([[s.Pole(i, j).Coord() for j in range(1, s.NbVPoles() + 1)]
+                     for i in range(1, s.NbUPoles() + 1)])  # fmt: skip
+
+
+def _knot_term(a: Geom_BSplineSurface, b: Geom_BSplineSurface, P: np.ndarray) -> float:
+    """Bound of the effect of the knot rounding: the largest knot change times a bound of the
+    parametric derivative in that direction (degree times the largest pole step over the
+    smallest non-zero knot span)."""
+    out = 0.0
+    for knots_a, knots_b, deg, axis in ((a.UKnots(), b.UKnots(), a.UDegree(), 0),
+                                        (a.VKnots(), b.VKnots(), a.VDegree(), 1)):  # fmt: skip
+        ka, kb = np.array(list(knots_a)), np.array(list(knots_b))
+        dk = float(np.abs(ka - kb).max()) if len(ka) else 0.0
+        if dk == 0.0:
+            continue
+        spans = np.diff(ka)
+        spans = spans[spans > 0]
+        step = np.linalg.norm(np.diff(P, axis=axis), axis=-1).max() if P.shape[axis] > 1 else 0.0
+        out += dk * deg * step / (spans.min() if len(spans) else 1.0)
+    return out
+
+
+def _analytic_bound(fa, fb) -> float | None:
+    """Bound of ``|S_a(u, v) - S_b(u, v)|`` over face ``a``'s (u, v) box for two analytic
+    surfaces of the same type: the frame origin change, the radius changes and twice the
+    largest axis change times the reach (largest distance of a face point from the origin,
+    sampled on a 5 x 5 grid plus the radii). ``None`` for other types."""
+    A, B = BRepAdaptor_Surface(fa, True), BRepAdaptor_Surface(fb, True)
+    t = A.GetType()
+    if t != B.GetType() or t not in _ANALYTIC:
+        return None
+    ga, gb = _ANALYTIC[t](A), _ANALYTIC[t](B)
+    pa, pb = ga.Position(), gb.Position()
+    d_loc = pa.Location().Distance(pb.Location())
+    d_ax = max(
+        _dir_diff(pa.XDirection(), pb.XDirection()),
+        _dir_diff(pa.YDirection(), pb.YDirection()),
+        _dir_diff(pa.Direction(), pb.Direction()),
+    )
+    radii = {GeomAbs_Plane: lambda g: (),
+             GeomAbs_Cylinder: lambda g: (g.Radius(),),
+             GeomAbs_Cone: lambda g: (g.RefRadius(), g.SemiAngle()),
+             GeomAbs_Sphere: lambda g: (g.Radius(),),
+             GeomAbs_Torus: lambda g: (g.MajorRadius(), g.MinorRadius())}[t]  # fmt: skip
+    ra, rb = np.array(radii(ga), float), np.array(radii(gb), float)
+    u0, u1, v0, v1 = breptools.UVBounds(fa)
+    origin = pa.Location()
+    reach = max(A.Value(float(u), float(v)).Distance(origin)
+                for u in np.linspace(u0, u1, 5) for v in np.linspace(v0, v1, 5))  # fmt: skip
+    reach += float(np.abs(ra).sum())
+    d_rad = float(np.abs(ra - rb).sum()) * max(1.0, reach)  # a semi-angle change moves by reach
+    return float(d_loc + d_rad + 2.0 * reach * d_ax)
+
+
+def _dir_diff(a, b) -> float:
+    return float(np.linalg.norm(np.array(a.Coord()) - np.array(b.Coord())))
+
+
 def surface_deviation(a: ShapeHandle, b: ShapeHandle, n_grid: int = 9) -> list[tuple[float, str]]:
     """Per face ``(deviation mm, basis)`` of the surface of ``b`` from that of ``a`` (same entity
-    order). ``basis`` is ``exact`` (pole difference of identical B-spline structures) or
-    ``sampled`` (grid over the face's (u, v) box, both evaluated at the same (u, v))."""
+    order). ``basis`` is ``exact``: B-splines of the same structure up to STEP rounding (the
+    largest pole difference plus a bound of the knot rounding's effect), or analytic surfaces of
+    the same type (frame and radius bound); else ``sampled`` (grid over the face's (u, v) box,
+    both evaluated at the same (u, v))."""
     out: list[tuple[float, str]] = []
     ia, ib = a.index, b.index
     with occ_guard("surface_deviation"):
@@ -121,10 +206,13 @@ def surface_deviation(a: ShapeHandle, b: ShapeHandle, n_grid: int = 9) -> list[t
             fa, fb = ia.face(fa_id), ib.face(fb_id)
             sa, sb = _bspline(fa), _bspline(fb)
             if sa is not None and sb is not None and _same_structure(sa, sb):
-                d = max(sa.Pole(i, j).Distance(sb.Pole(i, j))
-                        for i in range(1, sa.NbUPoles() + 1)
-                        for j in range(1, sa.NbVPoles() + 1))  # fmt: skip
-                out.append((float(d), "exact"))
+                Pa, Pb = _poles(sa), _poles(sb)
+                d = float(np.linalg.norm(Pa - Pb, axis=-1).max()) + _knot_term(sa, sb, Pa)
+                out.append((d, "exact"))
+                continue
+            bound = _analytic_bound(fa, fb) if sa is None and sb is None else None
+            if bound is not None:
+                out.append((bound, "exact"))
                 continue
             u0, u1, v0, v1 = breptools.UVBounds(fa)
             Sa, Sb = BRep_Tool.Surface(fa), BRep_Tool.Surface(fb)

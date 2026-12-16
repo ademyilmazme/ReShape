@@ -481,16 +481,33 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d) -> dic
     return out
 
 
-def apply_hull(hull: dict, und_pairs, und_adj, contacts: list, adj_info: dict, counts: dict):
-    """Remove the pairs the stage decided; add its reference contacts (in place)."""
-    done_n, done_a = set(hull["non_adjacent_cleared"]), set(hull["adjacent_cleared"])
-    ref_n = {tuple(int(x) - 1 for x in c["faces"]) for c in hull["reference_contacts"]}
+def hull_after_fallback(
+    result, rel, S, fb: dict, adjacent, p, cancel, res_tol, d, contacts: list, adj_info: dict
+) -> tuple[str, dict]:
+    """1.1: when the sampled fallback ends ``inconclusive`` with every component examined, its
+    open pairs go to ``hull_stage``; the verdict becomes ``clear`` when the stage decides all of
+    them (cleared, or reference contacts: added to ``contacts``) and no face is open. Any other
+    fallback outcome is kept as it is (an ``intersecting`` witness is never touched)."""
+    hull = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [],
+            "reference_contacts": [], "budget_skipped": 0, "seconds": 0.0}  # fmt: skip
+    comps = fb.get("components") or []
+    complete = comps and len(comps) == fb.get("n_faces_checked", 0) + fb.get("n_pairs_checked", 0)
+    if fb["verdict"] != "inconclusive" or not complete:
+        return fb["verdict"], hull
+    open_faces = [c for c in comps if c[0][0] == "face" and c[1] != CLEAR]
+    open_pairs = [
+        (int(c[0][1]), int(c[0][2])) for c in comps if c[0][0] == "pair" and c[1] != CLEAR
+    ]
+    if open_faces or not open_pairs:
+        return fb["verdict"], hull
+    adj = [ij for ij in open_pairs if ij in adjacent]
+    non = [ij for ij in open_pairs if ij not in adjacent]
+    hull = hull_stage(result, rel, S, non, adj, p, cancel, res_tol, d)
+    done = set(hull["non_adjacent_cleared"]) | set(hull["adjacent_cleared"])
+    ref = {tuple(int(x) - 1 for x in c["faces"]) for c in hull["reference_contacts"]}
     contacts += hull["reference_contacts"]
-    adj_info["reference_contacts"] = adj_info.get("reference_contacts", 0) + len(ref_n)
-    und_pairs = [ij for ij in und_pairs if ij not in done_n]
-    und_adj = [ij for ij in und_adj if ij not in done_a and ij not in ref_n]
-    counts["undecided"] = len(und_pairs)
-    return und_pairs, und_adj
+    adj_info["reference_contacts"] = adj_info.get("reference_contacts", 0) + len(ref)
+    return (CLEAR if all(ij in done or ij in ref for ij in open_pairs) else fb["verdict"]), hull
 
 
 def hull_summary(hull: dict) -> dict:
@@ -514,7 +531,7 @@ __all__ = [
     "CLEAR",
     "UNDECIDED",
     "HullSeparation",
-    "apply_hull",
+    "hull_after_fallback",
     "hull_stage",
     "hull_summary",
 ]

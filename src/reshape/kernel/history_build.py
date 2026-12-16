@@ -133,13 +133,21 @@ def _rotated(shape, axis_point, axis_dir, angle_rad: float):
     return BRepBuilderAPI_Transform(shape, t, True).Shape()
 
 
-def find_edge(body, mid, start, end, tol: float):
-    """The edge of ``body`` through ``mid`` whose ends are ``start`` and ``end`` (any order)
-    within ``tol``, or ``None``."""
-    v = BRepBuilderAPI_MakeVertex(_pnt(mid)).Vertex()
+def _point_edge(p, edge) -> float:
+    ds = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(_pnt(p)).Vertex(), edge)
+    return ds.Value() if ds.IsDone() else math.inf
+
+
+def find_edge(body, rec: dict[str, Any], tol: float):
+    """The edge of ``body`` recorded as ``rec`` (``mid``, ``start``, ``end``, ``closed``,
+    ``points``): every recorded point within ``tol`` of it and, for an open edge, its ends
+    within ``tol`` of ``start`` and ``end`` (any order); a closed edge (a full circle) must be
+    closed, its seam vertex may lie anywhere. ``None`` if there is none."""
     best, best_d = None, math.inf
     exp = TopExp_Explorer(body, TopAbs_EDGE)
-    s, e = np.asarray(start, float), np.asarray(end, float)
+    s, e = np.asarray(rec["start"], float), np.asarray(rec["end"], float)
+    closed = bool(rec.get("closed", False))
+    pts = [rec["mid"], *rec.get("points", [])]
     while exp.More():
         edge = topods.Edge(exp.Current())
         exp.Next()
@@ -147,16 +155,16 @@ def find_edge(body, mid, start, end, tol: float):
             continue
         a = np.array(BRep_Tool.Pnt(topexp.FirstVertex(edge)).Coord())
         b = np.array(BRep_Tool.Pnt(topexp.LastVertex(edge)).Coord())
-        ends = min(
-            max(np.linalg.norm(a - s), np.linalg.norm(b - e)),
-            max(np.linalg.norm(a - e), np.linalg.norm(b - s)),
-        )
+        if closed:
+            ends = 0.0 if np.linalg.norm(a - b) <= tol else math.inf
+        else:
+            ends = min(
+                max(np.linalg.norm(a - s), np.linalg.norm(b - e)),
+                max(np.linalg.norm(a - e), np.linalg.norm(b - s)),
+            )
         if ends > tol:
             continue
-        ds = BRepExtrema_DistShapeShape(v, edge)
-        if not ds.IsDone():
-            continue
-        d = ds.Value()
+        d = max(_point_edge(p, edge) for p in pts)
         if d <= tol and d + ends < best_d:
             best, best_d = edge, d + ends
     return best
@@ -165,7 +173,7 @@ def find_edge(body, mid, start, end, tol: float):
 def _fillet(body, f: HistoryFeature, tol: float):
     mk = BRepFilletAPI_MakeFillet(body)
     for e in f.params["edges"]:
-        edge = find_edge(body, e["mid"], e["start"], e["end"], tol)
+        edge = find_edge(body, e, tol)
         if edge is None:
             raise ReplayError(f.id, f"edge through {np.round(e['mid'], 3).tolist()} not found")
         mk.Add(float(f.params["radius"]), edge)

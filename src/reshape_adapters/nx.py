@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .process import run_tree
+
 JOURNAL = r"""
 import json
 import sys
@@ -134,14 +136,7 @@ def export_to_nx(
         out = Path(tmp) / "result.json"
         cmd = [str(exe), str(journal), "-args", str(step), str(prt), str(out)]
         try:
-            p = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-                stdin=subprocess.DEVNULL,
-                check=False,
-            )
+            p = run_tree(cmd, timeout_s)
         except subprocess.TimeoutExpired:
             return NxExport(True, None, {"error": f"NX did not finish within {timeout_s:.0f} s"})
         if not out.is_file():

@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .process import run_tree
+
 MACRO = """' ReShape: STEP -> CATPart (CATIA V5 CATScript)
 Language="VBSCRIPT"
 Sub CATMain()
@@ -67,14 +69,7 @@ def export_to_catia(
             False, macro, None, {"note": "CATIA V5 not found: macro written, not run, not verified"}
         )
     try:
-        p = subprocess.run(
-            [str(exe), "-batch", "-macro", str(macro)],
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
+        p = run_tree([str(exe), "-batch", "-macro", str(macro)], timeout_s)
     except subprocess.TimeoutExpired:
         return CatiaExport(True, macro, None, {"error": f"CATIA did not finish in {timeout_s} s"})
     ok = catpart.is_file()

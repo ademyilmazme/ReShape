@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from .nx import find_run_journal
+from .process import run_tree
 
 VOLUME_REL_LIMIT = 1e-4
 
@@ -203,12 +204,15 @@ def find_edges(body, edges, tol):
             v1, v2 = edge.GetVertices()
             a = [v1.X, v1.Y, v1.Z]
             b = [v2.X, v2.Y, v2.Z]
-            d1 = max(dist(a, e["start"]), dist(b, e["end"]))
-            d2 = max(dist(a, e["end"]), dist(b, e["start"]))
-            ends = min(d1, d2)
+            if e.get("closed"):  # a full circle: its seam vertex may lie anywhere
+                ends = 0.0 if dist(a, b) <= tol else 1e300
+            else:
+                d1 = max(dist(a, e["start"]), dist(b, e["end"]))
+                d2 = max(dist(a, e["end"]), dist(b, e["start"]))
+                ends = min(d1, d2)
             if ends > tol:
                 continue
-            d = dist(closest(uf, edge, e["mid"]), e["mid"])
+            d = max(dist(closest(uf, edge, q), q) for q in [e["mid"]] + e.get("points", []))
             if d <= tol and (best is None or d + ends < best[0]):
                 best = (d + ends, edge)
         if best is None:
@@ -441,14 +445,7 @@ def build_nx_features(
         out = Path(tmp) / "record.json"
         cmd = [str(exe), str(journal), "-args", str(prt), str(out), str(nx_step), str(work)]
         try:
-            p = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-                stdin=subprocess.DEVNULL,
-                check=False,
-            )
+            p = run_tree(cmd, timeout_s)
         except subprocess.TimeoutExpired:
             return NxFeatureExport(
                 True,

@@ -141,3 +141,31 @@ R3, 4 holes, a pattern of radius 20 mm, accepted relations and a verified replay
 **Limitations.** No parametric feature history: the replay rebuilds faces, not a sequence of
 CAD operations. Features are limited to holes, fillets and circular hole patterns. The
 statistical acceptance of E6 is not used.
+
+## Phase 9 — Desktop GUI
+
+**Built.** `reshape_gui` (PySide6 with the OpenCascade viewer), started by `python -m
+reshape_gui` or `scripts/reshape_gui.py`. It calls only `reshape.api`; an architecture test
+enforces that.
+
+- **Tabs.** Mode 3 (reference STEP, nodal file, semantics, direction), Mode 2 (reference STEP,
+  deformed STL, registration) and Mode 1 (closed STL, design intent), plus tier and output
+  folder.
+- **Running.** Jobs run in the cancellable worker process. A `QThread` waits for them, and
+  progress reaches the window through Qt signals, so the window stays responsive.
+- **Results.** Status, the summary (deciding criterion, best tier passed, suggested action),
+  the issue table, buttons for `report.md` and the output folder.
+- **Viewer.** Reference and result shown in the OCC viewer, with a placeholder when OpenGL is
+  unavailable.
+
+**Validation.** `tests/gui` runs offscreen (8 tests):
+- the window builds; Run stays disabled until the inputs exist;
+- an end-to-end Mode 3 run succeeds while a timer keeps ticking in the event loop (the window
+  stays responsive);
+- Cancel ends the job cancelled;
+- the summary logic; the Mode 1 tab builds a mesh-only request.
+
+The window was also opened on a real display.
+
+**Limitations.** The OpenGL viewer is not exercised by the automated tests (offscreen). There
+is no end-to-end GUI test for Modes 1 and 2 (they share the tested job thread and API calls).

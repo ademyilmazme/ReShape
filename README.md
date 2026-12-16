@@ -272,7 +272,7 @@ thermal or structural analysis. Phases 6–11 were approved in advance (2026-12-
 | 6 | Mode 2 (reference CAD + deformed STL) | done (report 22) |
 | 7 | Mode 1 As-Is (valid B-Rep, analytic recovery) | done (report 22) |
 | 8 | Mode 1 Design Intent (constraints, features) | done (report 22) |
-| 9 | GUI (PySide6 + OpenCascade viewer) | approved |
+| 9 | GUI (PySide6 + OpenCascade viewer) | done (`python -m reshape_gui`, report 22) |
 | 10 | Siemens NX and CATIA adapters | approved |
 | 11 | release hardening (packaging, user guide, end-to-end tests) | approved |
 

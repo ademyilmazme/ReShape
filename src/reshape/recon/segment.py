@@ -294,7 +294,29 @@ def _merge_across(ctx: _Ctx, table: EdgeTable, labels, types, fits, params: SegP
         if time.perf_counter() > deadline:
             break
         ri, rj = root(int(i)), root(int(j))
-        if ri == rj or types[ri] not in F.TYPE_ORDER or types[rj] not in F.TYPE_ORDER:
+        if ri == rj:
+            continue
+        if types[ri] == BSPLINE or types[rj] == BSPLINE:
+            # an analytic sliver at the border of a freeform region (border facets that pass
+            # for a plane within tau) belongs to the B-spline surface when its own vertices
+            # and facets lie on that surface: else its corners with the surface and the next
+            # face are ill-conditioned (a 0.29 mm overshoot on the benchmark)
+            ri, rj = (ri, rj) if types[ri] == BSPLINE else (rj, ri)
+            if types[rj] not in F.TYPE_ORDER or len(members[rj]) > len(members[ri]):
+                continue
+            g = cur[ri].params
+            P = ctx.V[np.unique(ctx.T[members[rj]])]
+            if np.abs(F.residuals(BSPLINE, g, P)).max() > params.tau_mm or (
+                params.facet_check
+                and not F.facet_ok(BSPLINE, g, ctx.V, ctx.T[members[rj]], params.tau_mm,
+                                   cap=ctx.facet_cap).all()
+            ):  # fmt: skip
+                continue
+            parent[rj] = ri
+            members[ri] = np.concatenate([members[ri], members[rj]])
+            n += 1
+            continue
+        if types[ri] not in F.TYPE_ORDER or types[rj] not in F.TYPE_ORDER:
             continue
         if len(members[rj]) > len(members[ri]):
             ri, rj = rj, ri

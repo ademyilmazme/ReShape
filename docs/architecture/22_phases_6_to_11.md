@@ -51,3 +51,55 @@ percentile of the adjacent-facet sagitta below 15°): it misses a few large bent
 and then `success` means "matches the STL", not "matches the true shape". Registration needs a
 start within the correspondence radius (5 % of the diagonal).
 
+## Phase 7 — Mode 1 As-Is (closed STL to a valid B-Rep solid)
+
+**Built.** `reshape.api.reconstruct_mesh`, CLI `reshape mode1`, packages `recon` (promoted
+from the Phase 2 prototypes: tessellation-aware sharp edges (E2), region growing with plane,
+sphere, cylinder, cone and torus fits (E3)) and `kernel.build`.
+
+- **R2, analytic solid.** One face per region on its fitted surface. Corners are placed where
+  the surfaces meeting there intersect; edges lie on the intersection of the two surfaces (a
+  segment between two planes, else a B-spline through the boundary points moved onto both).
+  Faces are built from these shared edges, fixed by ShapeFix and sewn. The solid must keep
+  every face in one shell.
+- **R1, faceted fallback.** When a region has no analytic fit (freeform) or the assembly
+  fails: the mesh triangles as planar faces on shared edges, coplanar faces merged. It is a
+  valid solid identical to the mesh, but curved regions stay faceted (`BREP.FACETED_FALLBACK`).
+- **Checks without a reference.** S1 BRepCheck, S2 closure, S3 one solid, S4 the frozen
+  self-interference rule (not evaluated above 2000 faces: inconclusive), the STEP round trip,
+  and the two-sided distance to the mesh. The floor includes the STL's float32 rounding and
+  its estimated faceting error.
+- **Fixes found on the benchmark.**
+  - Fits are the ones the segmentation accepted, re-tested on the whole region with the
+    facet test capped by the mesh's faceting error: a sphere through two boundary circles had
+    passed for a cone.
+  - Concave regions get their wires reversed for the surface.
+  - Cone half-angles are folded.
+  - Degenerate triangles are dropped.
+
+**Validation.** Synthetic families: the first dev and the first val part of each of the 12
+families (24), and the first test part of each, once (12). The STL is a 0.01 mm / 0.1 rad
+tessellation of the exact part, written as float32 (`p7_mode1_*_standard.json`). Tier standard:
+
+| split | n | valid solid | analytic (R2) | success | inconclusive | failed | true error ≤ 0.05 mm | median wall |
+|---|---|---|---|---|---|---|---|---|
+| dev/val | 24 | 24 | 14 | 11 | 11 | 2 | 23 | 39 s |
+| test | 12 | 12 | 8 | 6 | 4 | 2 | 12 | 29 s |
+
+- **Inconclusive:** S4 undecided on an analytic solid, or not evaluated on a faceted solid.
+- **Failed:**
+  - three analytic solids lose an edge in the STEP round trip (flange_011, prim_cyl_cone_002,
+    disk_005);
+  - one wrong analytic solid (prim_sph_torus_014, 9.7 mm off) is caught by the accuracy check.
+- **True error.** Measured against the original CAD in both directions: ≤ 0.014 mm on every
+  run except that one.
+- **Faceted fallback.** Used for families with freeform faces (bspline_solid, aerofoil) or
+  complex assemblies (shaft_007, bracket, disk_000, block_fillets_005).
+
+Tests: `tests/reshape/pipeline/test_pipeline_mode1.py` (analytic solid, open mesh rejected,
+faceted fallback, CLI).
+
+**Limitations.** No freeform (B-spline) surface fitting: such parts stay faceted (R1).
+Assembly fails on some complex parts (many small regions, nearly tangent surfaces): faceted
+fallback. Three of 22 analytic solids lose an edge in the STEP round trip (reported failed). S4 is often
+inconclusive on larger solids. Only noise-free synthetic meshes were tested.

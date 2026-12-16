@@ -16,7 +16,9 @@ STEP/BREP outputs. On real SimJEB parts it succeeds on 3 of 32 dev/val runs at 0
 32 at 0.10 mm; most others end `inconclusive` (self-interference undecided) with a valid STEP.
 Scope and limits: [docs/api/mode3.md](docs/api/mode3.md). **Mode 2** (reference STEP +
 deformed STL, `reshape mode2`, `reshape.api.morph_to_mesh`) morphs the reference onto the
-mesh; see [22](docs/architecture/22_phases_6_to_11.md). See [Roadmap](#roadmap).
+mesh. **Mode 1** (closed STL, `reshape mode1`, `reshape.api.reconstruct_mesh`) builds a
+valid solid with analytic faces where they fit; see [22](docs/architecture/22_phases_6_to_11.md).
+See [Roadmap](#roadmap).
 
 ## Technology stack
 
@@ -267,7 +269,7 @@ thermal or structural analysis. Phases 6–11 were approved in advance (2026-12-
 | 4 | foundation packages + Mode 3 vertical slice | Mode 3 slice implemented (restricted scope) |
 | 5 | Mode 3 on real FE fields (SimJEB) | done (targets not met, see report 21) |
 | 6 | Mode 2 (reference CAD + deformed STL) | done (report 22) |
-| 7 | Mode 1 As-Is (valid B-Rep, analytic recovery) | approved |
+| 7 | Mode 1 As-Is (valid B-Rep, analytic recovery) | done (report 22) |
 | 8 | Mode 1 Design Intent (constraints, features) | approved |
 | 9 | GUI (PySide6 + OpenCascade viewer) | approved |
 | 10 | Siemens NX and CATIA adapters | approved |

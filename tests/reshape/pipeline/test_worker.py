@@ -313,3 +313,24 @@ def test_a_worker_dies_with_a_supervisor_that_is_killed_hard(part_step, part_nod
             sup.kill()
         if pid and process_memory(pid)["current"] > 0:  # pragma: no cover - cleanup on failure
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+
+
+def test_job_log_keeps_the_traceback_of_an_unexpected_exception():
+    import logging
+
+    from reshape.pipeline.worker import _PipeHandler
+
+    events = []
+    log = logging.getLogger("reshape.test.worker_traceback")
+    handler = _PipeHandler(events.append)
+    log.addHandler(handler)
+    try:
+        try:
+            format(None, ".3g")
+        except TypeError:
+            log.exception("unexpected exception")
+    finally:
+        log.removeHandler(handler)
+    (event,) = events
+    assert event.message.startswith("unexpected exception\nTraceback")
+    assert "TypeError" in event.message

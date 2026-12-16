@@ -471,12 +471,14 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d) -> dic
                         and binf.get("largest_open_patch_mm", 1.0) <= HULL_REF_PATCH_MM
                         and _boxes_meet(info["open_box_mm"], binf["open_box_mm"],
                                         float(d[i] + d[j]))):  # fmt: skip
+                    within = (f"the shared boundary's band {band:.3g} mm" if band is not None
+                              else f"the clear margin {p.clear_margin:.3g} mm")  # fmt: skip
                     out["reference_contacts"].append({
                         "pair": [rel.base.index.faces[i], rel.base.index.faces[j]],
                         "faces": [i + 1, j + 1], "adjacent": kind == "adjacent",
                         "d_ref_mm": p.clear_margin, "how": "hull: the reference pair is open "
-                        "in the same region (near-contact within the shared boundary's band "
-                        f"{band:.3g} mm not resolved below {HULL_REF_PATCH_MM} mm)"})  # fmt: skip
+                        f"in the same region (near-contact within {within} not resolved below "
+                        f"{HULL_REF_PATCH_MM} mm)"})  # fmt: skip
                     continue
             if len(out["open"]) < 40:
                 out["open"].append(

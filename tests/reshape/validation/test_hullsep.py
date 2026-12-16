@@ -4,12 +4,18 @@ crossing faces (never ``clear``)."""
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from OCC.Core.BRep import BRep_Builder
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Sewing
-from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCC.Core.BRepPrimAPI import (
+    BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCylinder,
+    BRepPrimAPI_MakeSphere,
+)
 from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCC.Core.TopAbs import TopAbs_FACE
 from OCC.Core.TopExp import TopExp_Explorer
@@ -18,7 +24,7 @@ from OCC.Core.TopoDS import TopoDS_Compound, topods
 from reshape.kernel import ShapeHandle
 from reshape.kernel.bezier import edge_wedge_deg, face_patches
 from reshape.kernel.selfint import SIGeometry
-from reshape.validation.hullsep import CLEAR, UNDECIDED, HullSeparation
+from reshape.validation.hullsep import CLEAR, UNDECIDED, HullSeparation, hull_stage
 
 
 def _handle(shape) -> ShapeHandle:
@@ -132,3 +138,28 @@ def test_sewn_shell_pairs_are_clear():
                 band=0.05 if adj else None,
             )
             assert status == CLEAR, ((i, j), info)
+
+
+def test_non_adjacent_reference_contact_is_reported_not_raised():
+    # a 1 mm sphere 0.8 um above a plate: a point near-contact (inside the 1 um clear margin)
+    # that the reference already has; the result is the reference itself, so both are open in
+    # the same small region (1.1 regression: the non-adjacent pair has no band, which the
+    # reference-contact message formatted)
+    def build(prefix):
+        ball = _faces(BRepPrimAPI_MakeSphere(gp_Pnt(0, 0, 1.0008), 1).Shape())
+        plate = _faces(BRepPrimAPI_MakeBox(gp_Pnt(-5, -5, -1), 10, 10, 1).Shape())
+        return ShapeHandle.from_shape(_compound(*ball, *plate), "test", prefix=prefix)
+
+    res, base = build("res"), build("ref")
+    k = _face_near(res, 0.0)
+    i, j = min(0, k), max(0, k)  # the sphere is face 0
+    rel = SimpleNamespace(cache={"adj": ({}, {})}, base=base)
+    p = SimpleNamespace(clear_margin=1e-3, rho_h=1.0)
+    d = np.zeros(len(res.index.faces))
+    out = hull_stage(res, rel, None, [(i, j)], [], p, lambda: None, None, d)
+    assert out["non_adjacent_cleared"] == []
+    assert out["open"] == []
+    (rc,) = out["reference_contacts"]
+    assert rc["adjacent"] is False
+    assert rc["faces"] == [i + 1, j + 1]
+    assert "clear margin" in rc["how"]

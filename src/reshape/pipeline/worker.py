@@ -218,7 +218,10 @@ class _PipeHandler(logging.Handler):
         self._emit = emit
 
     def emit(self, record: logging.LogRecord) -> None:
-        self._emit(Log(record.levelname, record.name, record.getMessage()))
+        message = record.getMessage()
+        if record.exc_info:  # the job log is the only place the traceback is kept
+            message += "\n" + logging.Formatter().formatException(record.exc_info)
+        self._emit(Log(record.levelname, record.name, message))
 
 
 def _write_result(layout: JobLayout, result: RunResult, seconds: float) -> None:

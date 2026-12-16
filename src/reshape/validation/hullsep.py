@@ -493,74 +493,10 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d) -> dic
     return out
 
 
-def hull_after_fallback(
-    result,
-    rel,
-    S,
-    fb: dict,
-    adjacent,
-    p,
-    cancel,
-    res_tol,
-    d,
-    contacts: list,
-    adj_info: dict,
-    fallback_pairs=(),
-) -> tuple[str, dict]:
-    """1.1: when the sampled fallback ends ``inconclusive`` with every component examined, its
-    open pairs go to ``hull_stage`` (when its time cap stopped it and it had pairs only, all of
-    ``fallback_pairs``); the verdict becomes ``clear`` when the stage decides all of
-    them (cleared, or reference contacts: added to ``contacts``) and no face is open. Any other
-    fallback outcome is kept as it is (an ``intersecting`` witness is never touched)."""
-    hull = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [],
-            "reference_contacts": [], "budget_skipped": 0, "seconds": 0.0}  # fmt: skip
-    comps = fb.get("components") or []
-    complete = comps and len(comps) == fb.get("n_faces_checked", 0) + fb.get("n_pairs_checked", 0)
-    if fb["verdict"] != "inconclusive":
-        return fb["verdict"], hull
-    if complete:
-        open_faces = [c for c in comps if c[0][0] == "face" and c[1] != CLEAR]
-        open_pairs = [
-            (int(c[0][1]), int(c[0][2])) for c in comps if c[0][0] == "pair" and c[1] != CLEAR
-        ]
-    elif not fb.get("n_faces_checked") and fallback_pairs:  # capped: every pair it was given
-        open_faces, open_pairs = [], list(fallback_pairs)
-    else:
-        return fb["verdict"], hull
-    if open_faces or not open_pairs:
-        return fb["verdict"], hull
-    adj = [ij for ij in open_pairs if ij in adjacent]
-    non = [ij for ij in open_pairs if ij not in adjacent]
-    hull = hull_stage(result, rel, S, non, adj, p, cancel, res_tol, d)
-    done = set(hull["non_adjacent_cleared"]) | set(hull["adjacent_cleared"])
-    ref = {tuple(int(x) - 1 for x in c["faces"]) for c in hull["reference_contacts"]}
-    contacts += hull["reference_contacts"]
-    adj_info["reference_contacts"] = adj_info.get("reference_contacts", 0) + len(ref)
-    return (CLEAR if all(ij in done or ij in ref for ij in open_pairs) else fb["verdict"]), hull
-
-
-def hull_summary(hull: dict) -> dict:
-    """The report section of the stage."""
-    return {
-        "how": "Bezier patches of the result, convex hulls separated by clear_margin (boxes or "
-        "the centroid axis); adjacent pairs: patches within the band of the shared boundary are "
-        f"attributed to it (band = (eps + clear_margin) / sin(wedge / 2), at least {BAND_MIN_MM} "
-        "mm, at most the near band)",
-        "non_adjacent_cleared": len(hull["non_adjacent_cleared"]),
-        "adjacent_cleared": len(hull["adjacent_cleared"]),
-        "reference_contacts": len(hull["reference_contacts"]),
-        "budget_skipped": hull["budget_skipped"],
-        "open": hull["open"],
-        "seconds": hull["seconds"],
-    }
-
-
 __all__ = [
     "BAND_MIN_MM",
     "CLEAR",
     "UNDECIDED",
     "HullSeparation",
-    "hull_after_fallback",
     "hull_stage",
-    "hull_summary",
 ]

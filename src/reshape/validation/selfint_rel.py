@@ -41,7 +41,8 @@ trip):
 - everything else goes to the frozen rule restricted to those faces and pairs on the result
   (``selfint.restricted_check``, time and sample caps; P5.1b: the time cap is what is left of
   ``S4_BUDGET_S``, at least ``FALLBACK_MIN_S``); its verdict is used as is (a cap reached is
-  ``inconclusive``).
+  ``inconclusive``), except that what it leaves open goes to the exact stages: within-face
+  (``facesep``, 1.2) and face pairs (``hullsep``, 1.1).
 
 The reference-side work (adjacency, boxes, samples, kernel distances) is cached in the context
 and reused after the STEP round trip, where the measured in-memory vs re-imported deviation is
@@ -64,7 +65,7 @@ from ..core.errors import KernelError
 from ..kernel import ShapeHandle, analyzer_report, entity_tolerances
 from ..kernel.facegeom import face_boxes, face_distance, face_is_plane
 from ..kernel.selfint import SIGeometry
-from .hullsep import hull_after_fallback, hull_summary
+from .exact import hull_after_fallback, hull_basis, hull_summary
 from .motion import (
     EXACT,
     CarriedSamples,
@@ -545,9 +546,9 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
     fb_cap = min(fallback_time_s, max(FALLBACK_MIN_S, S4_BUDGET_S - (t5 - t0)))
     fb = restricted_check(result, und_faces, und_pairs + und_adj, p, cancel_check=cancel,
                           time_cap_s=fb_cap)  # fmt: skip
-    # 1.1: exact hull separation of the pairs the fallback leaves open
+    given = (und_pairs + und_adj, und_faces)  # 1.1, 1.2: what the exact stages may decide
     verdict, hull = hull_after_fallback(result, rel, S, fb, adjacent, p, cancel, res_tol, d,
-                                        contacts, adj_info, und_pairs + und_adj)  # fmt: skip
+                                        contacts, adj_info, *given)  # fmt: skip
     t6 = time.perf_counter()
     n_fb = len(und_faces) + len(und_pairs) + len(und_adj)
     out.update(
@@ -561,8 +562,7 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
             "estimated": counts["box_motion_estimated"]
             + counts["kernel_distance_motion_estimated"] + counts["sample_gap_motion_estimated"]
             + counts["mapped_samples_estimated"] + adj_info["clear"] + face_info["clear"],
-            "exact_hull": len(hull["non_adjacent_cleared"]),
-            "hull_band": len(hull["adjacent_cleared"]),
+            **hull_basis(hull),
             "fallback": n_fb,
             "excluded_reference_contacts": len(contacts),
         },

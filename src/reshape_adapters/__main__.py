@@ -1,4 +1,10 @@
-"""``python -m reshape_adapters nx|catia --step result.step --out part.prt|part.CATPart``."""
+"""``python -m reshape_adapters nx|catia --step result.step --out part.prt|part.CATPart``.
+
+``nx --features [--feature-graph feature_graph.json] [--tier standard]`` builds the ReShape
+feature history as native NX features (sketch + extrude/revolve, edge blends, holes, circular
+patterns) instead of importing the body. Exit codes: 0 verified, 1 failed, 3 not available or
+inconclusive.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +13,7 @@ import json
 import sys
 from dataclasses import asdict
 
-from . import export_to_catia, export_to_nx
+from . import build_nx_features, export_to_catia, export_to_nx
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -15,8 +21,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("system", choices=["nx", "catia"])
     ap.add_argument("--step", required=True, help="ReShape result STEP")
     ap.add_argument("--out", required=True, help="native part to write")
+    ap.add_argument(
+        "--features",
+        action="store_true",
+        help="NX: build the parametric feature history as native features",
+    )
+    ap.add_argument("--feature-graph", default=None, help="Mode 1 feature_graph.json")
+    ap.add_argument("--tier", default="standard", help="tolerance tier of the verification")
     a = ap.parse_args(argv)
-    res = export_to_nx(a.step, a.out) if a.system == "nx" else export_to_catia(a.step, a.out)
+    if a.features and a.system != "nx":
+        ap.error("--features is available for nx only")
+    if a.system == "nx" and a.features:
+        res = build_nx_features(a.step, a.out, feature_graph=a.feature_graph, tolerance=a.tier)
+    elif a.system == "nx":
+        res = export_to_nx(a.step, a.out)
+    else:
+        res = export_to_catia(a.step, a.out)
     sys.stdout.write(json.dumps(asdict(res), indent=1, default=str) + "\n")
     if not res.available:
         return 3

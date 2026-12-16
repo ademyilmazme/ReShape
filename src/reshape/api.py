@@ -248,3 +248,61 @@ def check_nodal_file(
     """
     opts = _options(options, semantics, direction, unit_factor)
     return check_nodes(_path(reference, "reference"), _path(nodal_file, "nodal_file"), opts, cancel)
+
+
+# -- parametric feature history (v1.1, appended) ---------------------------------------------
+def parametric_history(
+    step_file: str | os.PathLike[str],
+    *,
+    tolerance: ToleranceSpec | str = "standard",
+    feature_graph: str | os.PathLike[str] | Mapping[str, Any] | None = None,
+    output_dir: str | os.PathLike[str] | None = None,
+) -> Any:
+    """The ordered, verified feature history (``reshape.ir.FeatureHistory``) of the solid in
+    ``step_file``: base extrude or revolve (else the imported, defeatured body), fillets, holes
+    and circular patterns, replayed with OpenCascade and compared with the solid within the
+    tolerance (``history.verified``). ``feature_graph`` (Mode 1 ``feature_graph.json`` or its
+    content) is recorded as provenance. With ``output_dir``: ``feature_history.json``, the
+    replayed solid and any imported body are written there as STEP. Raises ``ValueError`` when
+    the file does not hold exactly one solid."""
+    import json
+
+    from .kernel import bounding_box, read_step
+    from .kernel.history_build import solids_of
+    from .recon.parametric import build_history, write_outputs
+
+    spec = _tolerance(tolerance)
+    solid, n = solids_of(read_step(_path(step_file, "step_file")).handle)
+    if solid is None:
+        raise ValueError(f"the STEP file holds {n} solids; one is needed")
+    graph = None
+    if isinstance(feature_graph, Mapping):
+        graph = dict(feature_graph)
+    elif feature_graph is not None:
+        graph = json.loads(_path(feature_graph, "feature_graph").read_text(encoding="utf-8"))
+    tol = spec.value_mm(bounding_box(solid).diagonal)
+    res = build_history(solid, tolerance_mm=tol, graph=graph)
+    if output_dir is not None:
+        write_outputs(res, _path(output_dir, "output_dir"))
+    return res.history
+
+
+def compare_step_solids(
+    step_file: str | os.PathLike[str], reference_step: str | os.PathLike[str]
+) -> dict[str, Any]:
+    """The shape in ``step_file`` against the solid in ``reference_step``: two-sided sampled
+    distance (exact distance of area samples of each to the other), volumes, areas, the
+    relative volume difference and ``n_solids`` of the first file."""
+    from .kernel import read_step
+    from .kernel.history_build import compare_solids, solids_of
+
+    a = read_step(_path(step_file, "step_file")).handle
+    b = read_step(_path(reference_step, "reference_step")).handle
+    sa, n = solids_of(a)
+    sb, _ = solids_of(b)
+    out = compare_solids(sa or a, sb or b)
+    out["n_solids"] = n
+    return out
+
+
+__all__ += ["compare_step_solids", "parametric_history"]

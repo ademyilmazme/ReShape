@@ -7,6 +7,14 @@ import json
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from .history import (
+    FeatureHistory,
+    HistoryFeature,
+    Segment,
+    Sketch,
+    SketchPlane,
+)
+
 
 @dataclass(frozen=True, slots=True)
 class Param:
@@ -59,4 +67,15 @@ class FeatureGraph:
         return json.dumps(self.to_dict(), indent=1, default=float)
 
 
-__all__ = ["Datum", "Feature", "FeatureGraph", "Param", "Relation"]
+__all__ = [
+    "Datum",
+    "Feature",
+    "FeatureGraph",
+    "FeatureHistory",
+    "HistoryFeature",
+    "Param",
+    "Relation",
+    "Segment",
+    "Sketch",
+    "SketchPlane",
+]

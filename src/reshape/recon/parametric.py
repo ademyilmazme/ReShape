@@ -306,9 +306,13 @@ def build_history(
         "volume_abs_diff_mm3": c.get("volume_abs_diff_mm3"),
         "volume_limit_mm3": c.get("volume_limit_mm3"),
         "imported_input": bool(chosen.get("imported_input", False)),
-        "method": "OpenCascade replay (prism, revolution, booleans, fillets) compared with "
-        "the input solid: area samples of each, exact distance to the other "
-        "(two-sided), and volume within tolerance x area",
+        "method": (
+            "none needed: the history is the input body itself, no parametric feature"
+            if chosen.get("imported_input")
+            else "OpenCascade replay (prism, revolution, booleans, fillets) compared with the "
+            "input solid: area samples of each, exact distance to the other (two-sided), and "
+            "volume within tolerance x area"
+        ),
         "attempts": [_summary(x) for x in attempts],
     }
     src = {

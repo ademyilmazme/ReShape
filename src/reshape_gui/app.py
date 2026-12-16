@@ -931,6 +931,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     app.setOrganizationName("ReShape")
     window = MainWindow()
     window.show()
+    args = list(argv if argv is not None else sys.argv)[1:]
+    project = next((a for a in args if a.lower().endswith(".rsproj") and Path(a).is_file()), None)
+    if project is not None:  # ReShape.exe part.rsproj (or a double-click on the file)
+        window.open_project(project)
     return app.exec()
 
 

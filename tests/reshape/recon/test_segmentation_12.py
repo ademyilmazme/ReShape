@@ -79,3 +79,18 @@ def test_a_filleted_shaft_is_its_eighteen_primitive_faces(tmp_path):
     assert solid.index.surface_type_counts() == {"plane": 7, "torus": 3, "cone": 2,
                                                  "cylinder": 6}  # fmt: skip
     assert math.isclose(sum(info["region_types"].values()), 18)
+
+
+def test_an_analytic_solid_must_lie_on_the_mesh():
+    # every region's vertices can be within tau of its surface while a trimmed B-spline face
+    # reaches where no point held it (block_fillets_005: 1.7 mm); the solid is measured
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    from reshape.kernel import ShapeHandle
+    from reshape.recon.reconstruct import mesh_distance
+
+    box = ShapeHandle.from_shape(BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape(), "box")
+    m = ou.tessellate(box.shape, 0.01, 0.5)
+    V, T = np.asarray(m.vertices, float), np.asarray(m.triangles)
+    assert mesh_distance(box, V, T) < 1e-6
+    assert mesh_distance(box, V + [0.0, 0.0, 1.0], T) == pytest.approx(1.0, abs=1e-6)

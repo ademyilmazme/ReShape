@@ -70,7 +70,17 @@ def reconstruct(
             msg = exc.issue.message if isinstance(exc, ReShapeError) else str(exc)
             handle, binfo = None, {"failed": f"{type(exc).__name__}: {msg}"}
         info["analytic_build"] = binfo
-        if handle is not None and analyzer_report(handle).valid:
+        if handle is not None and not analyzer_report(handle).valid:
+            handle = None
+        if handle is not None:
+            dev = mesh_distance(handle, V, T)
+            bound = DEVIATION_TOLS * fit_tol_mm + (facet_cap_mm or 0.0)
+            binfo["mesh_distance_mm"] = dev
+            if dev > bound:  # a face extends beyond what its region's points hold
+                binfo["failed"] = (f"the analytic solid is {dev:.3g} mm from the mesh "
+                                   f"(at most {bound:.3g} mm)")  # fmt: skip
+                handle = None
+        if handle is not None:
             level = "analytic_freeform" if info["freeform_faces"] else "analytic"
             info.update(level=level, seconds=time.perf_counter() - t0)
             model = {"V": V, "T": T, "labels": labels, "fits": fits,
@@ -86,6 +96,23 @@ def reconstruct(
     handle = faceted_solid(V, T, origin="mode1")
     info["seconds"] = time.perf_counter() - t0
     return handle, info, None
+
+
+DEVIATION_TOLS = 4.0  # the analytic solid within this many fit tolerances (+ the facet cap)
+DEVIATION_SAMPLES = 20_000
+
+
+def mesh_distance(handle: ShapeHandle, V: np.ndarray, T: np.ndarray) -> float:
+    """Largest distance from the solid's faces to the mesh (about ``DEVIATION_SAMPLES`` points
+    on its faces, the exact nearest triangle). Every vertex of a region within the tolerance of
+    its surface does not make the face built on it lie on the mesh: a B-spline fitted to a
+    region, trimmed by its boundary, can reach where no point held it."""
+    from ..validation.field import signed_distance_to_mesh
+
+    t = V[T]
+    area = 0.5 * float(np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum())
+    P = area_samples(handle, max(np.sqrt(area / DEVIATION_SAMPLES), 1e-3))[0]
+    return float(np.abs(signed_distance_to_mesh(P, V, T)).max()) if len(P) else 0.0
 
 
 def design_intent(

@@ -19,12 +19,15 @@ desktop GUI (`ReShape.exe` on Windows, `run.bat` or `reshape-gui` from source):
   editable NX features.
 
 **Results.** On the synthetic benchmarks, Mode 2 matches the STL on 75 of 80 runs (62 of them
-within 0.05 mm of the true shape). Mode 1 gives a valid solid on 36 of 36 runs, and 17 of
-them pass every check. Real FE fields do not meet the Mode 3 acceptance targets. On SimJEB parts,
-3 of 32 dev/val runs succeed at 0.05 mm and 6 of 32 at 0.10 mm. Most of the others end
-`inconclusive` (self-interference undecided) with a valid STEP.
+within 0.05 mm of the true shape); on coarse STLs 1.1 brings the median true error from 0.054 mm
+to 0.042 mm. Mode 1 gives a valid solid on 36 of 36 runs (9 with freeform B-spline faces instead
+of facets), and 32 of them pass every check (1.0: 17). Real FE fields still mostly miss the
+Mode 3 acceptance targets. On SimJEB parts, 7 of 32 dev/val runs succeed at 0.05 mm (1.0: 3) and
+at least 10 of 32 at 0.10 mm (1.0: 6). The rest end `inconclusive` (mostly S4 checks within one
+face) or failed (timeouts, invalid shapes, accuracy).
 
-Results and limits: [Phase 5 report](docs/architecture/21_phase5_report.md),
+Results and limits: [1.1 report](docs/architecture/24_v1_1_report.md),
+[Phase 5 report](docs/architecture/21_phase5_report.md),
 [Phases 6–11](docs/architecture/22_phases_6_to_11.md), [user guide](docs/user_guide.md),
 [docs/api/mode3.md](docs/api/mode3.md). See [Roadmap](#roadmap).
 

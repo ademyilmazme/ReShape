@@ -31,12 +31,79 @@ None of them was an observed contact.
   argument.
 
 **Other changes.**
-- After a STEP round trip whose surfaces are pole-for-pole identical (exact comparison, 1e-9 mm)
-  and whose edge tolerances did not grow, S4 is reused instead of recomputed.
+- After a STEP round trip, S4 is reused instead of recomputed when every re-imported surface
+  lies within 1e-7 mm of the in-memory one and no edge tolerance grew by more than 2.5e-4 mm (a
+  quarter of the clear margin). The surface bound is exact: pole, weight and knot rounding of the
+  same B-spline, or frame and radii of the same analytic type.
+- The result's volume and area (integrator `eps` 1e-9) entered both the round trip and the
+  deviation stage. They are now integrated once per run (`kernel.mass_memo`, only around those
+  two read-only stages). On run 348 this saves 25 s (12.6 s volume, 12.9 s area). A looser
+  `eps` was measured as well; it saves little (1e-7: 9.6 s and 8.3 s) and was not adopted.
 - The node-to-surface distance of the deviation stage is no longer re-projected for nodes on
   morphed faces: their misfit is the distance to a point of the result face, an upper bound.
 
-**Measured.** (filled in after the SimJEB runs)
+**Measured.** SimJEB dev and val, 32 runs, tier standard (0.05 mm), the Phase 5 harness, against
+1.0's final runs on the same inputs (`p5_v11d_{dev,val}` against `p5_final_{dev,val}`):
+
+| | 1.0 | 1.1 |
+|---|---|---|
+| success at 0.05 mm | 3 | 7 |
+| success at 0.10 mm | 6 | at least 10 |
+| inconclusive | 10 (9 on S4) | 6 (4 on S4, 2 on the round trip's S4) |
+| failed | 19 | 19 |
+| failed: timeout / S4 / S1 / accuracy / floor / S3 / S6 | 5 / 5 / 3 / 2 / 2 / 1 / 1 | 5 / 4 / 3 / 3 / 2 / 1 / 1 |
+
+- New successes: 166, 479, 515 (dev) and 290 (val). In 1.0 all four were inconclusive on S4.
+  The 1.0 successes 205, 576 and 280 still succeed.
+- 169 now clears S4 and fails on accuracy instead: measured error 0.063 mm against 0.05 mm.
+- 0.10 mm, as in Phase 5: the standard successes plus coarse-tier re-runs. In 1.1 only 1.0's
+  three coarse successes (268, 348, 459) were re-run at the coarse tier, and all three succeed
+  again. The other non-successes were not re-run, so 10 is a lower bound.
+- The hull stage decided 54 adjacent pairs over the 27 runs that reached S4, and no
+  non-adjacent pair. When a face (a within-face check) stays open, the hull stage is skipped,
+  since S4 cannot become `clear` anyway.
+- One dev run (560) ended with an internal error in the first 1.1 run. The reference-contact
+  message formatted the band of a non-adjacent pair, which has none. This is fixed, with a test
+  that reproduces it. Re-run, 560 reaches the export and exceeds the 600 s budget, as in 1.0. The
+  table counts it as a timeout. The job log now keeps the traceback of an unexpected exception;
+  before, it kept only the message.
+
+**Time and memory.** The machine was shared with finite-element jobs of another project. Harness
+preparation, whose code did not change, took a median 29 s in 1.0 and 62 s in 1.1, so wall times
+are only roughly comparable.
+- Median run (the CLI's wall time): 326 s in 1.0, 334 s in 1.1.
+- By stage, summed over the runs that reached the stage:
+  - deviation: 891 s → 320 s (no re-projection of bounded nodes);
+  - strict validation: 1841 s → 1983 s (hull stage; S4 budget raised from 90 s to 150 s);
+  - export: 1379 s → 1780 s. The round trip's S4 was reused on 11 of 17 runs (0 s). Profiled on
+    348: STEP write and read take 2.6 s, the surface comparison 0.6 s and S1–S5 13.4 s; volume
+    and area take 55 s. The duplicate volume and area are now removed (above); these runs
+    predate that change.
+- Peak working set: median 747 MB → 763 MB; largest 3039 MB → 3055 MB. Memory use was not
+  reduced.
+
+**Remaining blockers** (dev and val, tier standard):
+- **Within-face S4.** The fold checks inside one face still use sampled estimates: normals
+  turning between samples, far sample pairs closer than twice the cover radius, Lipschitz
+  estimates up to 1e11 on degenerate parametrisations.
+  - S4 is the only open check on 192 and 417, and on 22 and 55, which also have morph
+    near-contacts (next item).
+  - 473 also fails S6.
+  - An exact within-face test is the next S4 step and is not in 1.1. It would combine tangent
+    cones with hull separation of non-neighbouring patches.
+- **Near-contacts the morph creates.** 22 (corner pair 622/641) and 55 (a sub-micrometre gap
+  between non-adjacent faces 57/105). The reference is clear there, so `inconclusive` is the
+  correct verdict.
+- **STEP round trip.**
+  - 148: the reader grows 21 edge tolerances up to 7.5e-4 mm, above the carry-over limit. S4 is
+    recomputed and stays open.
+  - 446: a nearly tangent pair (wedge 0.08°) stays open on the re-imported shape. Its in-memory
+    S4 is clear.
+- **Other failures.**
+  - Timeouts: 220, 275, 337, 394, 560.
+  - Invalid shape (S1): 9, 270, 121.
+  - Achievability floor above the target: 466, 630.
+  - S3: 248. S6: 268.
 
 ## 2. Mode 2: coarse meshes and sharp edges
 

@@ -81,7 +81,8 @@ def best_tier(result: Any) -> str | None:
     """Finest named tier whose accuracy verdict passes while S1-S5 and the STEP round trip pass
     and the S6 tolerance increase stays within a quarter of that tier; else ``None``."""
     v = _verdicts(result)
-    if any(v.get(c) != "pass" for c in _CRITERIA[:5]) or v.get("step_roundtrip") != "pass":
+    # S5 and S6 are absent where there is no reference (Mode 1)
+    if any(v.get(c, "pass") != "pass" for c in _CRITERIA[:5]) or v.get("step_roundtrip") != "pass":
         return None
     sections = getattr(getattr(result, "report", None), "sections", None) or {}
     crit = (sections.get("strict_validation") or {}).get("criteria") or []
@@ -92,7 +93,7 @@ def best_tier(result: Any) -> str | None:
         if isinstance(excess, int | float) and mm is not None:
             s6_ok = excess <= 0.25 * mm
         else:
-            s6_ok = v.get("S6") == "pass"
+            s6_ok = v.get("S6", "pass") == "pass"
         if v.get(f"accuracy_{name}") == "pass" and s6_ok:
             return name
     return None

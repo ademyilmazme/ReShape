@@ -223,7 +223,12 @@ def _best_tier(result: RunResult) -> str | None:
     s6 = next((c for c in crit if c.get("id") == "S6"), {})
     excess = (s6.get("details") or {}).get("excess_max_mm")
     for name, mm in sorted(TIERS_MM.items(), key=lambda kv: kv[1]):
-        s6_ok = excess <= 0.25 * mm if isinstance(excess, int | float) else v.get("S6") == "pass"
+        # S6 is absent where there is no reference (Mode 1)
+        s6_ok = (
+            excess <= 0.25 * mm
+            if isinstance(excess, int | float)
+            else v.get("S6", "pass") == "pass"
+        )
         if v.get(f"accuracy_{name}") == "pass" and s6_ok:
             return name
     return None

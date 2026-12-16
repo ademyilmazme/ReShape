@@ -28,6 +28,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+CONTINUITY_MAX_FACES = 2000
+G1_DEG = 1.0  # an edge whose faces' normals agree within this is tangent (G1 or G2)
 sys.path.insert(0, str(ROOT / "benchmarks"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 OUT = ROOT / "data" / "benchmarks" / "experiments" / "phase7"
@@ -52,6 +54,7 @@ def run_one(spec: dict, root: str, tier: str) -> dict:
     import numpy as np
     from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
     from rsbench.deform import UniformExpansion, make_mode2_input
+    from rsbench.metrics.continuity import edge_continuity
     from rsbench.synth.generate import generate_part
 
     from reshape.api import reconstruct_mesh
@@ -85,7 +88,11 @@ def run_one(spec: dict, root: str, tier: str) -> dict:
     if res is not None:
         out = read_step(res).handle
         row["result_faces"] = len(out.index.faces)
+        row["result_edges"] = len(out.index.edges)
+        row["result_vertices"] = len(out.index.vertices)
         row["result_types"] = out.index.surface_type_counts()
+        if len(out.index.faces) <= CONTINUITY_MAX_FACES:  # not over a faceted solid's facets
+            row["continuity"] = edge_continuity(out.shape, g1_tol_deg=G1_DEG).summary()
         rng = np.random.default_rng(0)
 
         def sub(P):
@@ -94,7 +101,20 @@ def run_one(spec: dict, root: str, tier: str) -> dict:
         d1 = BRepDistance(out).distance(sub(area_samples(ref, 0.5)[0])).distance
         d2 = BRepDistance(ref).distance(sub(area_samples(out, 0.5)[0])).distance
         row["true_error_max_mm"] = float(max(d1.max(), d2.max()))
+        row["true_error_rms_mm"] = float(np.sqrt(np.mean(np.concatenate([d1, d2]) ** 2)))
+    row["original_edges"] = len(ref.index.edges)
+    row["original_vertices"] = len(ref.index.vertices)
+    row["original_continuity"] = edge_continuity(shape, g1_tol_deg=G1_DEG).summary()
+    row["peak_working_set_mb"] = _peak_mb()
     return row
+
+
+def _peak_mb() -> float | None:
+    """Peak working set of this process (one case per process), MiB."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from run_segmentation_bench import _peak_mb as peak
+
+    return peak()
 
 
 def _worker(spec: dict, root: Path, tier: str) -> dict:
@@ -137,10 +157,15 @@ def summarise(rows: list[dict], split: str, tier: str, tag: str = "") -> dict:
                 (r.get("true_error_max_mm") or 1e9) <= target for r in ok),
             "wall_s_median": walls[len(walls) // 2] if walls else None,
             "wall_s_max": walls[-1] if walls else None,
+            "faces_total": [sum(r.get("original_faces") or 0 for r in rows),
+                            sum(r.get("result_faces") or 0 for r in rows)],
             "cases": [{k: r.get(k) for k in ("case_id", "split", "status", "level",
                                              "fallback_reason", "original_faces",
-                                             "result_faces", "result_types",
-                                             "true_error_max_mm", "wall_s")}
+                                             "result_faces", "original_edges", "result_edges",
+                                             "original_vertices", "result_vertices",
+                                             "result_types", "true_error_max_mm",
+                                             "true_error_rms_mm", "wall_s",
+                                             "peak_working_set_mb")}
                       for r in rows]}  # fmt: skip
 
 

@@ -94,3 +94,26 @@ def test_an_analytic_solid_must_lie_on_the_mesh():
     V, T = np.asarray(m.vertices, float), np.asarray(m.triangles)
     assert mesh_distance(box, V, T) < 1e-6
     assert mesh_distance(box, V + [0.0, 0.0, 1.0], T) == pytest.approx(1.0, abs=1e-6)
+
+
+@pytest.mark.slow
+def test_a_folded_analytic_solid_falls_back_to_facets(tmp_path):
+    # block_fillets_005: the fillet loop as one B-spline gave a BRepCheck-valid solid that a far
+    # point is not outside of (S3 failed, S4 found a crossing); the faceted solid is the result
+    from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
+    from rsbench.deform import UniformExpansion, make_mode2_input
+
+    from reshape.kernel.checks import solid_report
+
+    shape = generate_part("block_fillets", 5).shape
+    make_mode2_input(BRepBuilderAPI_Copy(shape, True, False).Shape(), UniformExpansion(0.0, 10.0),
+                     tmp_path / "p.stl", deflection_mm=0.01, angular_rad=0.1)  # fmt: skip
+    stl = read_stl(tmp_path / "p.stl")
+    solid, info, _model = reconstruct(stl.vertices, stl.triangles, fit_tol_mm=0.025,
+                                      sew_tol_mm=0.005,
+                                      facet_cap_mm=2.0 * stl.sagitta_mm + 1e-4)  # fmt: skip
+    so = solid_report(solid)
+    assert so.n_solids == 1
+    assert so.far_point_outside
+    if info["level"] != "faceted":
+        assert info["analytic_build"]["mesh_distance_mm"] < 0.1

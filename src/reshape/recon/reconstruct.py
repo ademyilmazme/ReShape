@@ -72,6 +72,12 @@ def reconstruct(
         info["analytic_build"] = binfo
         if handle is not None and not analyzer_report(handle).valid:
             handle = None
+        if handle is not None:  # S3: one closed solid, a far point outside it (not inside out
+            # or folded through itself, which BRepCheck does not see)
+            so = solid_report(handle)
+            if not (so.n_solids == 1 and all(so.shells_closed) and so.far_point_outside):
+                binfo["failed"] = "the analytic solid is not one closed solid with its outside out"
+                handle = None
         if handle is not None:
             dev = mesh_distance(handle, V, T)
             bound = DEVIATION_TOLS * fit_tol_mm + (facet_cap_mm or 0.0)

@@ -31,9 +31,10 @@ from OCC.Core.Geom import Geom_BSplineSurface, Geom_RectangularTrimmedSurface
 from OCC.Core.GeomConvert import GeomConvert_BSplineSurfaceToBezierSurface, geomconvert
 from OCC.Core.gp import gp_Pnt, gp_Vec
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
-from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_REVERSED
-from OCC.Core.TopExp import TopExp_Explorer
+from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_REVERSED, TopAbs_VERTEX
+from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import topods
+from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
 from ..core.errors import KernelError
 from .guard import _kernel_error, occ_guard
@@ -303,6 +304,22 @@ def edge_wedge_deg(handle: ShapeHandle, e: int, i: int, j: int, n: int = 33) -> 
     return float(180.0 - np.degrees(np.arccos(cos)).max())
 
 
+def shared_vertex_points(handle: ShapeHandle, i: int, j: int) -> list[np.ndarray]:
+    """Coordinates of the vertices that faces ``i`` and ``j`` share (this shape's geometry)."""
+    idx = handle.index
+    with occ_guard("shared_vertices"):
+        sets = []
+        for k in (i, j):
+            m = TopTools_IndexedMapOfShape()
+            topexp.MapShapes(idx.face(idx.faces[k]), TopAbs_VERTEX, m)
+            sets.append([m.FindKey(n) for n in range(1, m.Size() + 1)])
+        out = []
+        for va in sets[0]:
+            if any(va.IsSame(vb) for vb in sets[1]):
+                out.append(np.array(BRep_Tool.Pnt(topods.Vertex(va)).Coord()))
+    return out
+
+
 def sharp_edge_samples(
     handle: ShapeHandle, spacing: float, max_wedge_deg: float = 150.0
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -334,4 +351,11 @@ def sharp_edge_samples(
     return np.asarray(pts, float), np.asarray(tans, float)
 
 
-__all__ = ["FacePatches", "edge_polyline", "edge_wedge_deg", "face_patches", "sharp_edge_samples"]
+__all__ = [
+    "FacePatches",
+    "edge_polyline",
+    "edge_wedge_deg",
+    "face_patches",
+    "shared_vertex_points",
+    "sharp_edge_samples",
+]

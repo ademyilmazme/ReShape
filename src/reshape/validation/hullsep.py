@@ -40,7 +40,13 @@ from scipy.spatial import cKDTree
 
 from ..core.errors import KernelError
 from ..kernel import ShapeHandle
-from ..kernel.bezier import FacePatches, edge_polyline, edge_wedge_deg, face_patches
+from ..kernel.bezier import (
+    FacePatches,
+    edge_polyline,
+    edge_wedge_deg,
+    face_patches,
+    shared_vertex_points,
+)
 
 CLEAR, UNDECIDED = "clear", "undecided"
 MAX_ROUNDS = 60  # subdivision rounds per pair (one side of each open pair per round)
@@ -448,8 +454,11 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d) -> dic
                 rho = (p.rho_h * max(S[i].h_cov, S[j].h_cov)) if S is not None else 1.0
                 band, binfo = _hull_band(result, res_tol, pair_edges.get((i, j), []), i, j,
                                          p.clear_margin, rho)  # fmt: skip
+            # the result's own shared vertices: the base adjacency holds reference positions,
+            # which the morph moved
+            v_res = shared_vertex_points(result, i, j) if pair_vertices.get((i, j)) else []
             status, info = hs.pair(i, j, p.clear_margin, edges=pair_edges.get((i, j), []),
-                                   vertices=pair_vertices.get((i, j), []), band=band,
+                                   vertices=v_res, band=band,
                                    time_cap_s=min(HULL_PAIR_S, left))  # fmt: skip
             if status == CLEAR:
                 out[f"{kind}_cleared"].append((i, j))

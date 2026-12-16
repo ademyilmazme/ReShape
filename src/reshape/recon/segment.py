@@ -31,12 +31,13 @@ import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
+from .groupspline import freeform_fit as _freeform
+from .groupspline import freeform_regions as _freeform_regions
 from .meshgraph import EdgeTable
 from .partition import refine as refine_partition
 
 FREEFORM = "freeform"  # no surface fit: the region stays faceted
 BSPLINE = "bspline"  # freeform region fitted as a B-spline surface
-SPLIT_OVERLAP = 0.03  # parameter overlap of the two surfaces of a split wrapped region
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,13 +90,14 @@ class _Ctx:
         return np.maximum(self.facet_cap, LOCAL_SAG_FACTOR * self.local_sag[tris])
 
     def facet_ok(self, kind: str, g: dict, tris: np.ndarray, tau: float) -> np.ndarray:
-        """``fits.facet_ok`` of the triangles ``tris`` with their own caps. A B-spline's sag
-        allowance is the facet's chordal bound itself: its own curvature, where the fit is
-        too smooth, would narrow the allowance it is judged by."""
-        cap = self.cap(tris)
-        if kind == BSPLINE and cap is not None:
-            return F.facet_distance(kind, g, self.V, self.T[tris]) <= cap + tau
-        return F.facet_ok(kind, g, self.V, self.T[tris], tau, cap=cap)
+        """``fits.facet_ok`` of the triangles ``tris``. A B-spline's sag allowance is each
+        facet's own chordal bound (``cap``): its own curvature, where the fit is too smooth,
+        would narrow the allowance it is judged by."""
+        if kind == BSPLINE and self.facet_cap is not None:
+            return F.facet_distance(kind, g, self.V, self.T[tris]) <= self.cap(tris) + tau
+        # analytic types keep the mesh's global cap: a larger one per facet lets a sphere
+        # through a cone band's two circles pass for the cone (disk_000, 45 degree bands)
+        return F.facet_ok(kind, g, self.V, self.T[tris], tau, cap=self.facet_cap)
 
     def neighbors(self, tris: np.ndarray) -> np.ndarray:
         if len(tris) == 0:
@@ -447,49 +449,6 @@ def _merge_across(ctx: _Ctx, table: EdgeTable, labels, types, fits, params: SegP
             f = F.Fit(f.kind, g, f.max_resid, f.rms)
         new_fits[new_id[r]] = f
     return remap[labels], new_types, new_fits, n
-
-
-def _freeform(ctx: _Ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarray,
-              params: SegParams) -> tuple[F.Fit, Any] | None:  # fmt: skip
-    """B-spline fit of the triangles ``tris`` accepted like an analytic fit (vertex distance
-    within tau, facet-consistent); ``crease_edges`` (edge-table indices) are sharp edges with
-    both triangles in ``tris`` (the region is cut open there). ``(Fit, FreeformResult)``."""
-    from .freeform import fit_freeform
-
-    vi, inv = np.unique(ctx.T[tris], return_inverse=True)
-    crease = np.searchsorted(vi, table.edges[crease_edges]) if len(crease_edges) else None
-    # without slits first: a crease the classifier found on a smooth, tightly curved strip cut
-    # open makes the surface fold there; the slits only when the region needs them (a wrapped
-    # region is opened along its creases)
-    for cr in (None, crease) if crease is not None else (None,):
-        res = fit_freeform(ctx.V[vi], inv.reshape(-1, 3), params.tau_mm, crease=cr)
-        if res is None or res.max_resid > params.tau_mm:
-            continue
-        g = {"surface": res.surface}
-        if params.facet_check and not ctx.facet_ok(BSPLINE, g, tris, params.tau_mm).all():
-            continue
-        return F.Fit(BSPLINE, g, res.max_resid, res.rms), res
-    return None
-
-
-def _freeform_regions(tris: np.ndarray, fit: F.Fit, res: Any, first_label: int):
-    """The region(s) of an accepted group B-spline: one, or two on either side of the split
-    line of a wrapped region (each with its part of the surface and its twin)."""
-    if res.split_u is None:
-        return [(tris, BSPLINE, fit)]
-    side = res.tri_uv[:, 0] >= res.split_u
-    su = float(res.split_u)
-    out = []
-    for k, sel in enumerate((~side, side)):
-        lo, hi = (0.0, min(1.0, su + SPLIT_OVERLAP)) if k == 0 else (max(0.0, su - SPLIT_OVERLAP),
-                                                                      1.0)  # fmt: skip
-        g = {
-            "surface": fit.params["surface"],
-            "u_range": (lo, hi),
-            "split": {"u": su, "twin": first_label + 1 - k, "side": -1 if k == 0 else 1},
-        }
-        out.append((tris[sel], BSPLINE, F.Fit(BSPLINE, g, fit.max_resid, fit.rms)))
-    return out
 
 
 def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, seed: int = 0,

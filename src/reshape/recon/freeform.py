@@ -437,8 +437,7 @@ def _facet_points(tri: np.ndarray):
 
 def _solve(uv, X, ku, kv, ext, smooth: float, facets=None) -> FreeformSurface | None:
     """Least squares B-spline of the points ``X`` at ``uv`` with a second-difference penalty;
-    ``facets`` ``(uv, points)``: the triangle centroids and edge midpoints, at weight
-    ``FACET_WEIGHT``."""
+    ``facets`` ``(uv, points, weight)``: the triangle centroids and edge midpoints."""
     nu, nv = len(ku) - DEGREE - 1, len(kv) - DEGREE - 1
     B = _design(uv, ku, kv, nv)
     hu, hv = ext[0] / (nu - DEGREE), ext[1] / (nv - DEGREE)
@@ -450,8 +449,8 @@ def _solve(uv, X, ku, kv, ext, smooth: float, facets=None) -> FreeformSurface | 
     rhs = B.T @ X
     if facets is not None:
         Bc = _design(facets[0], ku, kv, nv)
-        M = M + FACET_WEIGHT**2 * (Bc.T @ Bc)
-        rhs = rhs + FACET_WEIGHT**2 * (Bc.T @ facets[1])
+        M = M + facets[2] ** 2 * (Bc.T @ Bc)
+        rhs = rhs + facets[2] ** 2 * (Bc.T @ facets[1])
     M = M.tocsc()
     try:
         lu = spla.splu(M)
@@ -484,12 +483,14 @@ def fit_freeform(
     smooth: float = 1e-4,
     corrections: int = 2,
     max_poles: int = MAX_POLES,
+    facet_weight: float = 0.0,
 ) -> FreeformResult | None:
     """B-spline fit of a region: ``P`` its vertices, ``tri`` its triangles (indices into
     ``P``), ``crease`` vertex pairs of sharp edges inside the region (it is cut open there).
     Refines the knots until the largest vertex distance is within ``target_share * tol`` (or
     the pole budget is spent); returns the best fit, or ``None`` when the region cannot be
-    parametrised one-to-one (or a wrapped region cannot be split cleanly)."""
+    parametrised one-to-one (or a wrapped region cannot be split cleanly). ``facet_weight``:
+    the facets' centroids and edge midpoints are data too, at that weight (``FACET_WEIGHT``)."""
     if len(P) < MIN_POINTS or len(tri) < 4:
         return None
     par = parametrise(P, tri, crease)
@@ -515,13 +516,18 @@ def fit_freeform(
         if (su + DEGREE) * (sv + DEGREE) > max_poles:
             break
         ku, kv = _knots(su, uv0[:, 0]), _knots(sv, uv0[:, 1])
-        uv = uv0
+        uv, uv_c = uv0, facet_uv(uv0)
         surf = None
         for k in range(corrections + 1):
-            surf = _solve(uv, X, ku, kv, ext, smooth, (facet_uv(uv), C))
+            surf = _solve(
+                uv, X, ku, kv, ext, smooth, (uv_c, C, facet_weight) if facet_weight else None
+            )
             if surf is None:
                 break
             uv, d = surf.newton(X, uv)
+            # the facet points at their own closest parameters (their vertices' mean is off
+            # where the parametrisation stretches: a leading edge, a long triangle)
+            uv_c = surf.newton(C, uv_c)[0]
             surf = replace(surf, seed_uv=uv, method=par.method, cache={})
             if k == corrections:
                 break

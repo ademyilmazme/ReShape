@@ -179,6 +179,17 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             fg = layout.outputs / "feature_graph.json"
             fg.write_text(graph.to_json(), encoding="utf-8")
             outputs["feature_graph"] = fg
+            # -- v1.1 parametric feature history (recon.parametric), next to feature_graph.json
+            try:
+                from ..recon.parametric import build_history, write_outputs
+
+                ph = build_history(result, tolerance_mm=tc.target_mm, graph=graph.to_dict())
+                outputs["feature_history"] = write_outputs(ph, layout.outputs)["history"]
+                hd = ph.history.to_dict()
+                sections["feature_history"] = {k: hd[k] for k in ("base", "verified", "parametric")}
+                sections["feature_history"]["features"] = [f["kind"] for f in hd["features"]]
+            except Exception as exc:  # optional output: never fails the run
+                _LOG.warning("feature history not built: %s: %s", type(exc).__name__, exc)
         if layout is not None:
             prefix = "partial_" if status is Status.FAILED else ""
             for key, p in (("step", step), ("brep", brep)):

@@ -24,6 +24,11 @@ ACROSS = math.sin(math.radians(0.5))
 Trace = tuple[str, np.ndarray, Any]
 
 
+def _t(v) -> tuple[float, ...]:
+    """Plain Python floats (the IR is JSON data)."""
+    return tuple(float(x) for x in v)
+
+
 def _unit(v) -> np.ndarray:
     v = np.asarray(v, float)
     return v / np.linalg.norm(v)
@@ -82,11 +87,11 @@ def _intersect(t1: Trace, t2: Trace, guess: np.ndarray, tol: float) -> np.ndarra
 
 def _segment(tr: Trace, a: np.ndarray, b: np.ndarray, mid: np.ndarray | None) -> Segment:
     if tr[0] == "line":
-        return Segment("line", tuple(a), tuple(b))
+        return Segment("line", _t(a), _t(b))
     c, r = tr[1], tr[2]
     m = mid if mid is not None else 0.5 * (a + b)
     m = c + r * (m - c) / max(np.linalg.norm(m - c), 1e-300)
-    return Segment("arc", tuple(a), tuple(b), tuple(m), tuple(c), float(r))
+    return Segment("arc", _t(a), _t(b), _t(m), _t(c), float(r))
 
 
 def _loop(traces: list[Trace], guesses: list[np.ndarray], mids: list, tol: float):
@@ -97,7 +102,7 @@ def _loop(traces: list[Trace], guesses: list[np.ndarray], mids: list, tol: float
         tr = traces[0]
         if tr[0] != "circle":
             return None
-        return (Segment("circle", center=tuple(tr[1]), radius=float(tr[2])),)
+        return (Segment("circle", center=_t(tr[1]), radius=float(tr[2])),)
     corners = []
     for j in range(n):
         v = _intersect(traces[j - 1], traces[j], guesses[j], tol)
@@ -158,7 +163,7 @@ def extrusion(F, E, tol: float, same_surface) -> tuple[HistoryFeature | None, st
         if not loops:
             why = "the cap's wires do not give a closed profile"
             continue
-        plane = SketchPlane(tuple(origin), tuple(d), tuple(x))
+        plane = SketchPlane(_t(origin), _t(d), _t(x))
         sk = Sketch(plane, tuple(loops))
         return HistoryFeature(
             "F1",
@@ -251,7 +256,7 @@ def revolution(F, E, tol: float, same_surface) -> tuple[HistoryFeature | None, s
             continue
         loop, info = res
         x = _frame(a)
-        plane = SketchPlane(tuple(A), tuple(np.cross(x, a)), tuple(x))
+        plane = SketchPlane(_t(A), _t(np.cross(x, a)), _t(x))
         return HistoryFeature(
             "F1",
             "revolve",
@@ -292,17 +297,21 @@ def _revolution_profile(F, E, A, a, tol):
         else:  # a meridian edge between faces of one surface
             parent[root(ed.faces[0])] = root(ed.faces[1])
     elems = sorted({root(i) for i in range(len(F))})
-    adj: dict[int, list[tuple[int, np.ndarray]]] = {r: [] for r in elems}
+    corner: dict[tuple[int, int], np.ndarray] = {}
     for f, g, p in links:
         rf, rg = root(f), root(g)
         if rf == rg:
             return "a circular edge inside one profile element"
+        key = (min(rf, rg), max(rf, rg))
+        if key in corner and np.linalg.norm(corner[key] - p) > tol:
+            return "two faces meet along more than one circle"
+        corner.setdefault(key, p)  # a circle split into several edges is one corner
+    adj: dict[int, list[tuple[int, np.ndarray]]] = {r: [] for r in elems}
+    for (rf, rg), p in corner.items():
         adj[rf].append((rg, p))
         adj[rg].append((rf, p))
     if any(len(v) > 2 for v in adj.values()):
         return "the faces do not form a single meridian chain"
-    if len({tuple(sorted((root(f), root(g)))) for f, g, _ in links}) != len(links):
-        return "two faces meet along more than one circle"
     ends = [r for r in elems if len(adj[r]) == 1]
     if any(len(adj[r]) == 0 for r in elems) or len(ends) not in (0, 2):
         return "the faces do not form a single meridian chain"

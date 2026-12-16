@@ -169,3 +169,38 @@ The window was also opened on a real display.
 
 **Limitations.** The OpenGL viewer is not exercised by the automated tests (offscreen). There
 is no end-to-end GUI test for Modes 1 and 2 (they share the tested job thread and API calls).
+
+## Phase 10 — Siemens NX and CATIA V5 adapters
+
+**Built.** `reshape_adapters` (outside the kernel-neutral `reshape` package; an architecture test
+keeps `reshape` free of it), command `python -m reshape_adapters nx|catia --step result.step
+--out part.prt|part.CATPart`.
+
+- **NX.** `export_to_nx` finds `run_journal.exe` (NX install or `UGII_BASE_DIR`). It runs a
+  journal that imports the STEP into a new part (STEP AP242 importer), saves the `.prt` and
+  writes the solid count, faces, volume and area. `verify` then compares them with the STEP:
+  - exactly one solid and an equal face count;
+  - volume and area within 1e-4 relative.
+- **CATIA V5.** `export_to_catia` writes a CATScript macro (open the STEP, save as CATPart). It
+  runs the macro in batch only if `CNEXT.exe` is found.
+
+The CLI exit codes:
+
+| outcome | NX | CATIA |
+|---|---|---|
+| system missing | 3 | 3 |
+| verified | 0 | — |
+| part written, not verified | — | 3 |
+| failed or no part | 1 | 1 |
+
+**Validation.** `tests/adapters` (5 tests):
+- NX 2506 on this machine: a box with a hole gives one solid with 7 faces, volume 22429.293 mm³
+  against 22429.204 mm³ from OpenCascade (4e-6), verified;
+- the CATIA macro is written and its absence reported;
+- the CATIA CLI never exits 0.
+
+**Limitations.** CATIA is not installed here: the CATIA path is untested beyond the macro text,
+and its part is not checked against the STEP. The NX verification compares global properties
+(volume, area, face count), not a point-wise distance. The adapters import the B-Rep as a dumb
+solid (no NX or CATIA feature tree). Mode 1 design-intent graphs are not turned into native
+features.

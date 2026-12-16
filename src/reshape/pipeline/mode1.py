@@ -32,7 +32,7 @@ from ..core.tolerance import (
 )
 from ..kernel import write_brep
 from ..mesh import TriangleIndex
-from ..mesh.stl import read_stl
+from ..mesh.stl import extent_issue, read_stl
 from ..recon.reconstruct import design_intent, reconstruct, solid_checks
 from ..reference.estimate import ShapeDeviation, sample_spacing, shape_measure
 from ..validation.roundtrip import check_step_roundtrip
@@ -45,17 +45,25 @@ from .result import RunResult, Status
 _LOG = logging.getLogger("reshape.pipeline.mode1")
 
 
-def _tolerance(job: Job, ctx: RunContext, stl) -> ToleranceContext:
+def mesh_tolerance(stl, spec, config) -> ToleranceContext:
+    """The tolerance of a Mode 1 run on ``stl`` (its ``surface_budget_mm`` is the fit
+    tolerance of the regions): ``spec`` resolved against the mesh's diagonal, with the mesh's
+    quantisation and faceting as input uncertainty."""
     lo, hi = stl.vertices.min(axis=0), stl.vertices.max(axis=0)
     diag = float(math.dist(lo.tolist(), hi.tolist()))
-    sigma = math.hypot(stl.quantisation_mm, stl.sagitta_mm) + ctx.config.input_uncertainty_mm
+    sigma = math.hypot(stl.quantisation_mm, stl.sagitta_mm) + config.input_uncertainty_mm
     ch = InputCharacteristics(
         max_abs_coordinate_mm=float(abs(stl.vertices).max()),
         diagonal_mm=diag,
         coordinate_epsilon=EPS64,
         input_uncertainty_mm=sigma,
     )
-    return ToleranceContext.from_spec(job.tolerance, ch, ctx.config.budget)
+    return ToleranceContext.from_spec(spec, ch, config.budget)
+
+
+def facet_cap(stl) -> float:
+    """Bound of the chord error of the mesh's facets (``fits.facet_ok``)."""
+    return 2.0 * stl.sagitta_mm + 1e-4
 
 
 def run_mode1(job: Job, ctx: RunContext) -> RunResult:
@@ -78,6 +86,8 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             stl = read_stl(job.mesh_file, ctx.config.unit_factor or 1.0)
             inputs.append(FileRecord(stl.name, stl.sha256, stl.size_bytes))
             sections["mesh"] = stl.summary()
+            if (small := extent_issue(stl)) is not None:
+                ctx.diagnostics.add(small)
         if not (stl.watertight and stl.winding_consistent):
             ctx.diagnostics.add(Issue(
                 "MESH.NOT_CLOSED", Severity.ERROR, "read_mesh",
@@ -86,7 +96,7 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
                 f"{stl.winding_consistent})"))  # fmt: skip
             raise _Stop
         with recorder.stage("characterise"):
-            tc = _tolerance(job, ctx, stl)
+            tc = mesh_tolerance(stl, job.tolerance, ctx.config)
             tolerance = {"target_mm": tc.target_mm, "floor_mm": tc.floor_mm,
                          "resolvable": tc.resolvable, "floor_terms_mm": tc.floor_terms_mm,
                          "diagonal_mm": tc.diagonal_mm}  # fmt: skip
@@ -96,7 +106,7 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             result, info, model = reconstruct(
                 stl.vertices, stl.triangles, fit_tol_mm=tc.surface_budget_mm,
                 sew_tol_mm=max(1e-4, 0.1 * tc.target_mm),
-                facet_cap_mm=2.0 * stl.sagitta_mm + 1e-4,
+                facet_cap_mm=facet_cap(stl),
                 cancel_check=lambda: cancel.check("reconstruct"),
             )  # fmt: skip
             sections["reconstruction"] = info

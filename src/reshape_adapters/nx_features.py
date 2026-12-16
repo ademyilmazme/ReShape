@@ -25,6 +25,7 @@ the history solid's.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -37,6 +38,37 @@ from .nx import find_run_journal
 from .process import run_tree
 
 VOLUME_REL_LIMIT = 1e-4
+NX_MIN_MM = 0.01  # NX's modelling distance tolerance: shorter sketch curves cannot be built
+
+
+def size_problem(history: dict[str, Any]) -> str:
+    """Why NX cannot build the history at its size ("" when it can): a sketch curve or a
+    feature dimension below ``NX_MIN_MM`` (NX then fails with "Missing section string")."""
+    smallest: tuple[float, str] | None = None
+
+    def see(value: float, what: str) -> None:
+        nonlocal smallest
+        if smallest is None or value < smallest[0]:
+            smallest = (float(value), what)
+
+    for f in history.get("features", []):
+        for loop in (f.get("sketch") or {}).get("loops", []):
+            for seg in loop:
+                a, b = seg.get("start"), seg.get("end")
+                if a is not None and b is not None and seg.get("kind") != "circle":
+                    see(math.dist(a, b), f"a {seg.get('kind')} of the {f['kind']} sketch")
+                if seg.get("radius") is not None:
+                    see(seg["radius"], f"a radius of the {f['kind']} sketch")
+        for key in ("distance", "diameter", "depth", "radius"):
+            value = f.get("params", {}).get(key)
+            if isinstance(value, int | float) and value > 0:
+                see(value, f"the {f['kind']} {key}")
+    if smallest is None or smallest[0] >= NX_MIN_MM:
+        return ""
+    return (f"{smallest[1]} is {smallest[0]:.3g} mm, below NX's modelling tolerance of "
+            f"{NX_MIN_MM} mm: NX cannot build it (is the model in other units, e.g. an STL in "
+            "metres? declare the unit factor)")  # fmt: skip
+
 
 JOURNAL = r"""
 # ReShape: feature history -> native NX features (NX Open Python journal, generated)
@@ -65,7 +97,10 @@ def V(v):
 
 
 def num(x):
-    return "%.12g" % float(x)
+    # an expression value: float noise of the input (a float32 STL) removed, 4.99999988 -> 5
+    x = float(x)
+    r = round(x, 5)
+    return "%.12g" % (r if abs(x - r) <= 1e-6 else x)
 
 
 def cross(a, b):
@@ -441,6 +476,8 @@ def build_nx_features(
         return NxFeatureExport(
             False, None, hd, {"error": "NX run_journal.exe not found"}, journal=journal
         )
+    if why := size_problem(hd):
+        return NxFeatureExport(True, None, hd, {"error": why}, journal=journal)
     if prt.exists():
         prt.unlink()
     nx_step = prt.with_name(f"{prt.stem}_nx.step")
@@ -518,9 +555,11 @@ def verify_features(
 
 __all__ = [
     "JOURNAL",
+    "NX_MIN_MM",
     "NxFeatureExport",
     "VOLUME_REL_LIMIT",
     "build_nx_features",
     "journal_text",
+    "size_problem",
     "verify_features",
 ]

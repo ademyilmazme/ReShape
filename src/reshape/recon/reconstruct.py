@@ -24,47 +24,10 @@ from ..kernel import BRepDistance, ShapeHandle, analyzer_report, closure_report,
 from ..kernel.build import analytic_solid, faceted_solid
 from ..kernel.sampling import area_samples
 from ..validation.selfint import CLEAR, INTERSECTING, restricted_check
-from . import fits as F
-from .edges import INTERIOR, SHARP, classify_ta
+from .edges import INTERIOR, SHARP
 from .intent import infer_intent, sharp_shares, to_graph
-from .meshgraph import build_edge_table
-from .segment import BSPLINE, FREEFORM, SegParams, _Ctx, segment
-
-
-def _fits(
-    seg_fits: dict, types: dict, table, labels, tol: float, cap: float | None
-) -> tuple[dict[int, tuple[str, dict]], list[int], dict]:
-    """The fits the segmentation accepted, each re-tested on its whole region (vertices within
-    ``tol``, facets consistent with the mesh's faceting error ``cap``); a region that fails
-    gets the simplest type that passes, or none (freeform)."""
-    ctx = _Ctx(table)
-    fits, free = {}, []
-    maxres: dict[str, float] = {}
-    for r, kind in types.items():
-        f = seg_fits.get(r)
-        if kind == FREEFORM or f is None:
-            free.append(r)
-            continue
-        tris = np.flatnonzero(labels == r)
-        tri_v = table.triangles[tris]
-        if not F.facet_ok(f.kind, f.params, table.vertices, tri_v, tol, cap=cap).all():
-            _, P, FN, TC, VN = ctx.region_data(tris)
-            f = None
-            for k in F.TYPE_ORDER:
-                g = F.fit_type(k, P, FN, TC, VN)
-                if (
-                    g is not None
-                    and g.max_resid <= tol
-                    and F.facet_ok(k, g.params, table.vertices, tri_v, tol, cap=cap).all()
-                ):
-                    f = g
-                    break
-            if f is None:
-                free.append(r)
-                continue
-        fits[r] = (f.kind, f.params)
-        maxres[f.kind] = max(maxres.get(f.kind, 0.0), f.max_resid)
-    return fits, free, maxres
+from .regions import find_regions
+from .segment import BSPLINE
 
 
 def reconstruct(
@@ -83,23 +46,11 @@ def reconstruct(
     shares) for Design Intent. ``freeform=False``: no B-spline fits (Phase 7 behaviour)."""
     cancel = cancel_check or (lambda: None)
     t0 = time.perf_counter()
-    table = build_edge_table(V, T)
-    edge_label = np.asarray(classify_ta(table))
-    cut = edge_label != INTERIOR  # sharp and tangent boundaries both separate regions
-    cancel()
-    labels, types, seg = segment(
-        table,
-        cut,
-        SegParams(
-            tau_mm=fit_tol_mm,
-            deadline_s=deadline_s,
-            facet_cap_mm=facet_cap_mm,
-            freeform_fit=freeform,
-        ),
-        sharp=edge_label == SHARP,
-    )
-    cancel()
-    fits, free, maxres = _fits(seg.pop("fits"), types, table, labels, fit_tol_mm, facet_cap_mm)
+    reg = find_regions(V, T, fit_tol_mm=fit_tol_mm, facet_cap_mm=facet_cap_mm,
+                       deadline_s=deadline_s, cancel_check=cancel, freeform=freeform)  # fmt: skip
+    table, edge_label, labels, seg = reg.table, reg.edge_label, reg.labels, reg.seg
+    types, fits, free, maxres = reg.types, reg.fits, reg.free, reg.max_residual
+    cut = edge_label != INTERIOR
     counts: dict[str, int] = {}
     for k in types.values():
         counts[k] = counts.get(k, 0) + 1

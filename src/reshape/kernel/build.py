@@ -33,6 +33,7 @@ from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeWire,
     BRepBuilderAPI_Sewing,
 )
+from OCC.Core.BRepCheck import BRepCheck_Analyzer
 from OCC.Core.GC import GC_MakeSegment
 from OCC.Core.Geom import (
     Geom_BSplineSurface,
@@ -54,7 +55,7 @@ from OCC.Core.GeomConvert import geomconvert
 from OCC.Core.GeomLProp import GeomLProp_SLProps
 from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
-from OCC.Core.ShapeFix import ShapeFix_Face, ShapeFix_Shape
+from OCC.Core.ShapeFix import ShapeFix_Shape
 from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCC.Core.TColgp import TColgp_Array2OfPnt, TColgp_HArray1OfPnt
 from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
@@ -62,8 +63,11 @@ from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import TopoDS_Shell, topods
 
+from .buildface import AREA_REL, face_area, pick_face, triangle_area
 from .guard import occ_guard
+from .seam import open_seam, seam_direction, surface_axis
 from .shapes import ShapeHandle
+from .tangency import TANGENT_GAP_MM, is_tangent, ordered_points, refine_tangent
 
 
 def _pnt(p) -> gp_Pnt:
@@ -86,9 +90,20 @@ def _solid_from_shell_shape(sewn) -> Any:
     mk = BRepBuilderAPI_MakeSolid(shell)
     if not mk.IsDone():
         return None
-    fix = ShapeFix_Shape(mk.Solid())
-    fix.Perform()
-    return fix.Shape()
+    # first without reorienting the wires of faces: each face's side was chosen by its area
+    # (``buildface``), and on a closed surface (a sphere band) ShapeFix's reorientation makes a
+    # face the complement of its region; when that leaves the solid invalid (a hole wire of a
+    # planar face the wrong way round), the full fix (the caller checks the areas)
+    out = None
+    for reorient in (False, True):
+        fix = ShapeFix_Shape(mk.Solid())
+        if not reorient:
+            fix.FixFaceTool().SetFixOrientationMode(0)
+        fix.Perform()
+        out = fix.Shape()
+        if BRepCheck_Analyzer(out).IsValid():
+            break
+    return out
 
 
 def faceted_solid(V: np.ndarray, T: np.ndarray, origin: str = "faceted") -> ShapeHandle:
@@ -163,39 +178,6 @@ def _ax3(origin, axis, xdir=None) -> gp_Ax3:
     if xdir is None:
         return gp_Ax3(_pnt(origin), gp_Dir(*axis))
     return gp_Ax3(_pnt(origin), gp_Dir(*axis), gp_Dir(*xdir))
-
-
-def surface_axis(kind: str, g: dict) -> tuple[np.ndarray, np.ndarray] | None:
-    """Origin and axis of a periodic primitive (its seam turns about the axis)."""
-    if kind == "cylinder":
-        return np.asarray(g["p0"], float), np.asarray(g["a"], float)
-    if kind == "sphere":
-        return np.asarray(g["c"], float), np.array([0.0, 0.0, 1.0])
-    if kind == "torus":
-        return np.asarray(g["c"], float), np.asarray(g["a"], float)
-    if kind == "cone":
-        return np.asarray(g["apex"], float), np.asarray(g["a"], float)
-    return None
-
-
-def seam_direction(origin: np.ndarray, axis: np.ndarray, pts) -> np.ndarray | None:
-    """Reference direction (u = 0, the seam) of a periodic surface about ``axis``, in the
-    middle of the largest angular gap between the points ``pts`` (a face's corners)."""
-    a = axis / np.linalg.norm(axis)
-    h = np.array([1.0, 0, 0]) if abs(a[0]) < 0.9 else np.array([0, 1.0, 0])
-    e1 = np.cross(a, h)
-    e1 /= np.linalg.norm(e1)
-    e2 = np.cross(a, e1)
-    q = np.asarray(pts, float) - origin
-    x, y = q @ e1, q @ e2
-    keep = np.hypot(x, y) > 1e-9  # points on the axis have no angle
-    if not keep.any():
-        return None
-    t = np.sort(np.arctan2(y[keep], x[keep]))
-    gaps = np.diff(np.r_[t, t[0] + 2.0 * np.pi])
-    k = int(np.argmax(gaps))
-    mid = t[k] + 0.5 * gaps[k]
-    return np.cos(mid) * e1 + np.sin(mid) * e2
 
 
 def _spindle_torus(g: dict, xdir: np.ndarray | None) -> Geom_SurfaceOfRevolution:
@@ -275,6 +257,13 @@ def on_surfaces(surfs, p0: np.ndarray, iterations: int = 30) -> np.ndarray:
     """Point near ``p0`` on all ``surfs`` (2: on their intersection curve; 3+: the corner),
     by Gauss-Newton on the signed distances with minimal-norm steps."""
     p = np.asarray(p0, float).copy()
+    if len(surfs) == 2 and is_tangent(*(_project(sf, p)[1] for sf in surfs)):
+        # a G1 edge: the point where the surfaces are parallel (``tangency``), if it is on both
+        q = refine_tangent(surfs, p, _project)
+        if q is not p and max(float(np.linalg.norm(q - _project(sf, q)[0])) for sf in surfs) <= (
+            TANGENT_GAP_MM
+        ):
+            return q
     for _ in range(iterations):
         rows, r = [], []
         for s in surfs:
@@ -487,8 +476,10 @@ def analytic_solid(
             ax = surface_axis(k, g)
             if ax is None:
                 continue
+            xdir = open_seam(ax[0], ax[1], V, T[labels == r])
             pts = [vpos[v] for v, regs in corner_regions.items() if r in regs]
-            xdir = seam_direction(ax[0], ax[1], pts) if pts else None
+            if xdir is None and pts:
+                xdir = seam_direction(ax[0], ax[1], pts)
             if xdir is not None:
                 surf[r] = make_surface(k, g, V[np.unique(T[labels == r])], xdir)
         edges: dict[tuple, Any] = {}
@@ -510,6 +501,7 @@ def analytic_solid(
                     pts[-1] = vpos[key[-1]]
                 else:
                     pts[0] = pts[-1] = vpos[key[0]]
+                pts = ordered_points(pts, closed)
                 if len(pts) < 2:
                     raise ValueError("edge without points")
                 if fits[a][0] == fits[b][0] == "plane" and not closed:
@@ -541,27 +533,17 @@ def analytic_solid(
             # the wires follow the mesh (material on the left of the outward normal); on a
             # concave region the surface's own normal points inward, so the wires are reversed
             # for the surface (else the face would be the complement of the region) and the
-            # face is reversed afterwards
+            # face is reversed afterwards. Judged at one triangle; the area decides: a face whose
+            # area is not the mesh region's is the complement (a sphere band whose seam crosses
+            # it), so the other side is tried, and then the solid is not built
             tri = np.flatnonzero(labels == r)
             t = V[T[tri[len(tri) // 2]]]
-            n_mesh = np.cross(t[1] - t[0], t[2] - t[0])
             _q, n_s = _project(surf[r], t.mean(axis=0))
-            inward = bool(n_s @ n_mesh < 0)
-            if inward:
-                wires = [topods.Wire(w.Reversed()) for w in wires]
-            if not wires:  # a closed region (a whole sphere or torus): the natural bounds
-                mf = BRepBuilderAPI_MakeFace(surf[r], 1e-7)
-            else:
-                mf = BRepBuilderAPI_MakeFace(surf[r], wires[0], True)
-                for w in wires[1:]:
-                    mf.Add(w)
-            if not mf.IsDone():
-                return None, {**info, "failed": f"face of region {r}"}
-            fix = ShapeFix_Face(mf.Face())
-            fix.Perform()
-            face = topods.Face(fix.Face())
-            if inward:
-                face.Reverse()
+            inward = bool(n_s @ np.cross(t[1] - t[0], t[2] - t[0]) < 0)
+            mesh_area = triangle_area(V, T[tri])
+            face = pick_face(surf[r], wires, inward, mesh_area, inside=t.mean(axis=0))
+            if face is None:
+                return None, {**info, "failed": f"face of region {r}: area is not the region's"}
             faces.append(face)
         sew = BRepBuilderAPI_Sewing(sew_tolerance_mm)
         for f in faces:
@@ -574,6 +556,10 @@ def analytic_solid(
         if len(built.index.faces) != len(faces) or built.index.counts.get("shells") != 1:
             return None, {**info, "failed": f"sewing kept {len(built.index.faces)} of "
                                             f"{len(faces)} faces in one shell"}  # fmt: skip
+        want = sum(face_area(f) for f in faces)
+        got = sum(face_area(built.index.face(e)) for e in built.index.faces)
+        if abs(got - want) > AREA_REL * want:
+            return None, {**info, "failed": f"solid area {got:.6g} is not its faces' {want:.6g}"}
         info.update(n_faces=len(faces), n_edges=len(edges), n_vertices=len(vtx))
         return built, info
 

@@ -106,6 +106,19 @@ def analyzer_report(handle: ShapeHandle) -> AnalyzerReport:
     return AnalyzerReport(valid, {k: tuple(v) for k, v in found.items()})
 
 
+def face_status(face) -> tuple[str, ...]:
+    """BRepCheck statuses of one face on its own (``()``: valid), e.g.
+    ``BadOrientationOfSubshape`` for wires that run the wrong way round its surface."""
+    an = BRepCheck_Analyzer(face)
+    if an.IsValid():
+        return ()
+    res = an.Result(face)
+    if res is None:
+        return ("Invalid",)
+    out = [s for s in (_name(x) for x in res.Status()) if s != "NoError"]
+    return tuple(out) or ("Invalid",)
+
+
 # -- S2 ----------------------------------------------------------------------------------------
 @dataclass(frozen=True, slots=True)
 class ClosureReport:

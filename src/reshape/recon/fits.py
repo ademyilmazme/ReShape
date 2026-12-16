@@ -4,7 +4,10 @@ Seeds are closed-form (SVD, algebraic sphere, Gauss-map axis, Pluecker axis of t
 lines); cylinder, cone and torus are then refined by Levenberg-Marquardt on the exact
 orthogonal distance. A fit is accepted by the caller through the maximum vertex distance.
 Types are ordered by parameter count: plane (3) < sphere (4) < cylinder (5) < cone (6) <
-torus (7).
+torus (7). ``choose`` takes the simplest accepted type unless a richer one fits at least
+``BETTER`` times closer while the simplest is not already within ``EXACT_FRACTION`` of the
+tolerance: a short cylindrical band (a ring's wall) also passes as a sphere through its
+equator, but the cylinder is the surface.
 """
 
 from __future__ import annotations
@@ -15,6 +18,8 @@ import numpy as np
 from scipy.optimize import least_squares
 
 TYPE_ORDER = ("plane", "sphere", "cylinder", "cone", "torus")
+EXACT_FRACTION = 0.1  # a fit this far inside the tolerance is taken as the surface
+BETTER = 10.0  # a richer type wins when its largest vertex distance is this many times smaller
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,9 +101,17 @@ def _finish(kind, g, P):
 
 
 # ---------------------------------------------------------------- fits -----------------------
-def fit_plane(P):
-    c = P.mean(axis=0)
-    _, _, vt = np.linalg.svd(P - c, full_matrices=False)
+def fit_plane(P, w=None):
+    """Least squares plane; ``w``: point weights (the area each vertex stands for: a mesh
+    samples a surface, and a finely tessellated band of a tangent fillet must not outweigh
+    the large facets of the plane it touches)."""
+    if w is None:
+        c = P.mean(axis=0)
+        _, _, vt = np.linalg.svd(P - c, full_matrices=False)
+    else:
+        w = np.asarray(w, float) / max(float(np.sum(w)), 1e-300)
+        c = w @ P
+        _, _, vt = np.linalg.svd((P - c) * np.sqrt(w)[:, None], full_matrices=False)
     n = vt[-1]
     return _finish("plane", {"n": n, "d": float(n @ c)}, P)
 
@@ -241,14 +254,14 @@ def _stride(n: int, k: int) -> np.ndarray:
     return np.unique(np.linspace(0, n - 1, k).astype(np.int64))
 
 
-def fit_type(kind, P, FN, TC, VN):
+def fit_type(kind, P, FN, TC, VN, W=None):
     """Fit one type. Large regions are fitted on a deterministic subsample (at most
     ``MAX_FIT_POINTS`` vertices / triangles) and the residual is then evaluated on all vertices.
-    """
+    ``W``: per-vertex areas (a plane is fitted area-weighted)."""
     if len(P) < {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}[kind]:
         return None
     if kind == "plane":
-        return fit_plane(P)
+        return fit_plane(P, W)
     sub = len(P) > MAX_FIT_POINTS
     Ps, VNs, FNs, TCs = P, VN, FN, TC
     if sub:
@@ -268,21 +281,34 @@ def fit_type(kind, P, FN, TC, VN):
     return _finish(kind, f.params, P)
 
 
-def fit_simplest(P, FN, TC, VN, tau: float, types=TYPE_ORDER):
-    """Simplest type whose maximum vertex distance is within ``tau``; else the best-fitting one.
-
-    Returns (fit or None, accepted flag).
-    """
+def choose(types, fit_of, accepted, tau: float):
+    """The simplest type of ``types`` whose fit (``fit_of(kind)``) is ``accepted``, unless a
+    richer type's accepted fit is ``BETTER`` times closer and the simplest is not within
+    ``EXACT_FRACTION * tau``; else the best-fitting rejected one. Returns (fit, accepted)."""
     best = None
-    for kind in types:
-        f = fit_type(kind, P, FN, TC, VN)
+    for i, kind in enumerate(types):
+        f = fit_of(kind)
         if f is None:
             continue
-        if f.max_resid <= tau:
+        if accepted(f):
+            if f.max_resid > EXACT_FRACTION * tau:
+                for richer in types[i + 1 :]:
+                    g = fit_of(richer)
+                    if g is not None and g.max_resid * BETTER <= f.max_resid and accepted(g):
+                        return g, True
             return f, True
         if best is None or f.rms < best.rms:
             best = f
     return best, False
+
+
+def fit_simplest(P, FN, TC, VN, tau: float, types=TYPE_ORDER):
+    """``choose`` over ``types`` with the maximum vertex distance within ``tau``.
+
+    Returns (fit or None, accepted flag).
+    """
+    return choose(tuple(types), lambda k: fit_type(k, P, FN, TC, VN),
+                  lambda f: f.max_resid <= tau, tau)  # fmt: skip
 
 
 # ---------------------------------------------------------------- facet consistency ----------
@@ -303,6 +329,13 @@ def kappa_max(kind: str, g: dict, pts: np.ndarray) -> np.ndarray:
     if kind == "bspline":  # largest principal curvature at the closest surface point
         return g["surface"].curvature_max(pts)
     return np.full(n, max(1.0 / g["r"], 1.0 / max(abs(g["R"] - g["r"]), 1e-9)))
+
+
+def facet_distance(kind: str, g: dict, V: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    """Per triangle: the largest distance of its centroid and edge midpoints to the surface."""
+    a, b, c = V[tris[:, 0]], V[tris[:, 1]], V[tris[:, 2]]
+    pts = np.concatenate([(a + b + c) / 3, 0.5 * (a + b), 0.5 * (b + c), 0.5 * (c + a)])
+    return np.abs(residuals(kind, g, pts)).reshape(4, -1).max(axis=0)
 
 
 def facet_ok(
@@ -326,8 +359,7 @@ def facet_ok(
         axis=0,
     )
     cen = (a + b + c) / 3
-    pts = np.concatenate([cen, 0.5 * (a + b), 0.5 * (b + c), 0.5 * (c + a)])
-    d = np.abs(residuals(kind, g, pts)).reshape(4, -1).max(axis=0)
+    d = facet_distance(kind, g, V, tris)
     kap = kappa_max(kind, g, cen)
     sag = longest**2 * kap / 8.0
     if cap is not None:

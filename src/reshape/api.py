@@ -261,6 +261,7 @@ __all__ += [
     "deviation_field",
     "inspect_mesh",
     "inspect_nodal_file",
+    "mesh_segmentation",
 ]
 
 
@@ -291,6 +292,49 @@ def inspect_nodal_file(
     return point_field(field.X, field.U)
 
 
+def mesh_segmentation(
+    mesh_file: str | os.PathLike[str],
+    *,
+    tolerance: ToleranceSpec | str = "standard",
+    unit_factor: float = 1.0,
+    cancel: CancelToken | None = None,
+) -> Any:
+    """The regions Mode 1 would build faces from, for inspection before a run
+    (``recon.regions.MeshSegmentation``: the mesh in mm, the region of each triangle, per
+    region its surface type, triangles, area and fitting error, the sharp, tangent and region
+    boundary edges). Same tolerance as a Mode 1 run at ``tolerance``; ``unit_factor`` converts
+    the STL's unit to mm. Raises ``ValueError`` for an unreadable or open mesh."""
+    import time
+
+    from .core.config import Mode3Options
+    from .mesh import read_stl
+    from .pipeline.mode1 import facet_cap, mesh_tolerance
+    from .recon.regions import MeshSegmentation, edge_sets, find_regions, region_rows
+
+    t0 = time.perf_counter()
+    stl = read_stl(_path(mesh_file, "mesh_file"), unit_factor)
+    if not (stl.watertight and stl.winding_consistent):
+        raise ValueError("the mesh is not closed and consistently oriented")
+    tc = mesh_tolerance(stl, _tolerance(tolerance), Mode3Options())
+    check = None if cancel is None else (lambda: cancel.check("segmentation"))
+    regions = find_regions(stl.vertices, stl.triangles, fit_tol_mm=tc.surface_budget_mm,
+                           facet_cap_mm=facet_cap(stl), cancel_check=check)  # fmt: skip
+    rows = tuple(region_rows(regions))
+    kinds: dict[str, int] = {}
+    for row in rows:
+        kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
+    seg = regions.seg
+    info = {
+        "fit_tolerance_mm": tc.surface_budget_mm, "target_mm": tc.target_mm,
+        "n_regions": len(rows), "region_types": kinds,
+        "n_groups": seg.get("n_groups"), "n_merged": seg.get("n_merged_across_groups"),
+        "n_reassigned": seg.get("n_triangles_reassigned"),
+        "seconds": time.perf_counter() - t0,
+    }  # fmt: skip
+    return MeshSegmentation(stl.vertices, stl.triangles, regions.labels, rows,
+                            edge_sets(regions), info)  # fmt: skip
+
+
 def deviation_field(
     result_step: str | os.PathLike[str],
     *,
@@ -298,6 +342,7 @@ def deviation_field(
     nodal_file: str | os.PathLike[str] | None = None,
     linear_deflection_mm: float | None = None,
     cancel: CancelToken | None = None,
+    mesh_unit_factor: float = 1.0,
 ) -> DeviationField:
     """Colour field of a result for display: its STEP surface tessellated, with one value per
     vertex (``DeviationField``: vertices, triangles, values and statistics, all plain arrays).
@@ -305,8 +350,9 @@ def deviation_field(
     With ``target_mesh`` (Modes 1 and 2) the value is the signed distance to that STL in mm
     (positive outside the mesh); with ``nodal_file`` (Mode 3) it is the displacement magnitude
     of the field carried to the surface. A visual aid, not the accuracy claim of the run.
-    ``cancel`` is checked while the distances are computed. Raises ``ValueError`` for misuse
-    or an unreadable input.
+    ``cancel`` is checked while the distances are computed; ``mesh_unit_factor`` converts the
+    STL's unit to mm (as the run's unit factor). Raises ``ValueError`` for misuse or an
+    unreadable input.
     """
     from .mesh import read_stl
     from .validation.field import mesh_deviation_field, nodal_displacement_field
@@ -315,7 +361,7 @@ def deviation_field(
         raise ValueError("give exactly one of target_mesh and nodal_file")
     step = _path(result_step, "result_step")
     if target_mesh is not None:
-        mesh = read_stl(_path(target_mesh, "target_mesh"))
+        mesh = read_stl(_path(target_mesh, "target_mesh"), mesh_unit_factor)
         check = None if cancel is None else (lambda: cancel.check("deviation_field"))
         return mesh_deviation_field(
             step,

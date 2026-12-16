@@ -175,6 +175,13 @@ _register(
     "Add a '# units: mm' comment line; mm is assumed.",
 )
 _register(
+    "UNITS.MESH_EXTENT_SMALL",
+    "the mesh is less than 1 mm across in the declared units",
+    "STL files carry no unit; those of Ansys Mechanical and other SI tools are in metres. "
+    "Declare the mesh units (unit factor 1000 for metres; GUI: Settings, Mesh units); units are "
+    "never guessed.",
+)
+_register(
     "UNITS.FACTOR_APPLIED",
     "a user-declared unit factor was applied to the nodal data",
     "Informational: coordinates and displacements were multiplied by the factor.",

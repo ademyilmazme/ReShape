@@ -36,6 +36,7 @@ outputs/
 *.igs
 *.brep
 *.stl
+!tests/geo_test/file.stl
 *.obj
 *.ply
 *.off

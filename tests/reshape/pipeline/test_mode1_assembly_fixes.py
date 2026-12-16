@@ -13,7 +13,8 @@ from rsbench.deform import UniformExpansion, make_mode2_input
 
 from reshape.api import Status, reconstruct_mesh
 from reshape.kernel import read_brep
-from reshape.kernel.build import _segments, _start_key, seam_direction
+from reshape.kernel.build import _segments, _start_key
+from reshape.kernel.seam import seam_direction
 
 
 def _stl(shape, path):

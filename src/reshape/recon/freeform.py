@@ -38,6 +38,10 @@ DEGREE = 3
 MAX_TILT_DEG = 80.0  # a PCA projection is accepted only below this triangle tilt
 MARGIN = 0.04  # domain margin around the parameters, share of their extent per side
 MAX_POLES = 6000
+# weight of the triangle centroids and edge midpoints against the vertices: they hold the
+# surface to the facets where the vertices leave it free (between the ends of long triangles),
+# within the chordal error the facet test allows
+FACET_WEIGHT = 0.3
 MIN_POINTS = 16
 RESEEDS = 6  # nearest region vertices tried as closest-point seeds
 GRID_SEEDS = 200  # grid of surface points, the last closest-point seeds
@@ -419,7 +423,22 @@ def _second_differences(nu: int, nv: int, hu: float, hv: float) -> sp.csr_matrix
     return sp.vstack(blocks).tocsr()
 
 
-def _solve(uv, X, ku, kv, ext, smooth: float) -> FreeformSurface | None:
+def _facet_points(tri: np.ndarray):
+    """The points the facet test checks (centroids and edge midpoints) as averages of vertex
+    rows: a function of per-vertex rows (positions or parameters)."""
+    e = np.unique(np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), 1),
+                  axis=0)  # fmt: skip
+
+    def of(rows: np.ndarray) -> np.ndarray:
+        return np.concatenate([rows[tri].mean(axis=1), rows[e].mean(axis=1)])
+
+    return of
+
+
+def _solve(uv, X, ku, kv, ext, smooth: float, facets=None) -> FreeformSurface | None:
+    """Least squares B-spline of the points ``X`` at ``uv`` with a second-difference penalty;
+    ``facets`` ``(uv, points)``: the triangle centroids and edge midpoints, at weight
+    ``FACET_WEIGHT``."""
     nu, nv = len(ku) - DEGREE - 1, len(kv) - DEGREE - 1
     B = _design(uv, ku, kv, nv)
     hu, hv = ext[0] / (nu - DEGREE), ext[1] / (nv - DEGREE)
@@ -427,12 +446,17 @@ def _solve(uv, X, ku, kv, ext, smooth: float) -> FreeformSurface | None:
     # penalty weight: ``smooth`` times the mean data weight per pole, the differences being
     # physical second derivatives times the squared spacing (dimensionless)
     lam = smooth * (hu * hv) ** 2 * len(X) / (nu * nv)
-    M = (B.T @ B + lam * (D.T @ D)).tocsc()
+    M = B.T @ B + lam * (D.T @ D)
+    rhs = B.T @ X
+    if facets is not None:
+        Bc = _design(facets[0], ku, kv, nv)
+        M = M + FACET_WEIGHT**2 * (Bc.T @ Bc)
+        rhs = rhs + FACET_WEIGHT**2 * (Bc.T @ facets[1])
+    M = M.tocsc()
     try:
         lu = spla.splu(M)
     except RuntimeError:
         return None
-    rhs = B.T @ X
     sol = np.stack([lu.solve(np.ascontiguousarray(rhs[:, k])) for k in range(3)], 1)
     if not np.all(np.isfinite(sol)):
         return None
@@ -447,6 +471,7 @@ class FreeformResult:
     spans: tuple[int, int]
     split_u: float | None  # the region wraps: split it into two faces at this u (iso-line)
     tri_uv: np.ndarray  # per region triangle: the parameters of its centroid
+    median_resid: float = 0.0  # median vertex distance (the noise level of a good fit)
 
 
 def fit_freeform(
@@ -480,6 +505,8 @@ def fit_freeform(
         if not (lo.max() < split_u - 0.05 and hi.min() > split_u + 0.05):
             return None  # the opening is not across one direction: no clean split
     X = P[par.orig]
+    facet_uv = _facet_points(par.tri)  # the facets between the vertices (long triangles)
+    C = facet_uv(X)
     longest = float(max(ext))
     best: FreeformResult | None = None
     for div in (6, 10, 16, 24, 34, 46, 60, 76):
@@ -491,7 +518,7 @@ def fit_freeform(
         uv = uv0
         surf = None
         for k in range(corrections + 1):
-            surf = _solve(uv, X, ku, kv, ext, smooth)
+            surf = _solve(uv, X, ku, kv, ext, smooth, (facet_uv(uv), C))
             if surf is None:
                 break
             uv, d = surf.newton(X, uv)
@@ -503,7 +530,7 @@ def fit_freeform(
         ad = np.abs(d)
         tuv = uv[par.tri].mean(axis=1)
         res = FreeformResult(surf, float(ad.max()), float(np.sqrt(np.mean(ad * ad))), (su, sv),
-                             split_u, tuv)  # fmt: skip
+                             split_u, tuv, float(np.median(ad)))  # fmt: skip
         if best is None or res.max_resid < best.max_resid:
             best = res
         if res.max_resid <= target_share * tol:

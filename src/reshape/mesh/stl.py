@@ -161,4 +161,30 @@ def read_stl(path: str | Path, unit_factor: float = 1.0) -> StlMesh:
     )
 
 
-__all__ = ["StlMesh", "facet_sagitta", "feature_points", "read_stl"]
+SMALL_EXTENT_MM = 1.0  # a mesh smaller than this across is suspected to be in other units
+
+
+def extent_issue(stl: StlMesh, stage: str = "read_mesh"):
+    """``UNITS.MESH_EXTENT_SMALL`` when the mesh's bounding-box diagonal is below
+    ``SMALL_EXTENT_MM`` (in mm, after the unit factor); else ``None``. Nothing is converted."""
+    from ..core.issues import Issue, Severity
+
+    v = stl.vertices
+    diag = float(np.linalg.norm(v.max(0) - v.min(0))) if len(v) else 0.0
+    if diag >= SMALL_EXTENT_MM:
+        return None
+    return Issue(
+        "UNITS.MESH_EXTENT_SMALL", Severity.WARNING, stage,
+        f"the mesh is {diag:.3g} mm across: if the STL is in metres (Ansys Mechanical and other "
+        "SI tools), declare the unit factor 1000", measured=diag, limit=SMALL_EXTENT_MM, unit="mm",
+    )  # fmt: skip
+
+
+__all__ = [
+    "SMALL_EXTENT_MM",
+    "StlMesh",
+    "extent_issue",
+    "facet_sagitta",
+    "feature_points",
+    "read_stl",
+]

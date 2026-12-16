@@ -73,8 +73,11 @@ def occ_guard(
         raise _kernel_error(
             "KERNEL.NOT_WRAPPED", operation, str(exc) or "class not wrapped", ents, stage=stage
         ) from exc
-    except (RuntimeError, TypeError) as exc:
-        parsed = parse_occ_error(str(exc))
+    except (RuntimeError, TypeError, IndexError, KeyError, ValueError, ArithmeticError) as exc:
+        # pythonocc maps Standard_OutOfRange to IndexError, Standard_NoSuchObject to KeyError
+        # (whose str() is quoted), ...: converted only when the text is an OpenCascade error
+        raw = exc.args[0] if exc.args and isinstance(exc.args[0], str) else str(exc)
+        parsed = parse_occ_error(raw)
         if parsed is None:
             raise
         name, rest = parsed

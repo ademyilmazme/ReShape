@@ -64,31 +64,50 @@ reshape-adapters nx --step job1/outputs/result.step --out part.prt --features --
 
 ## Desktop GUI
 
-`run.bat` (no arguments), `reshape-gui` or `python -m reshape_gui` opens the viewer-centric window.
+`run.bat` (no arguments), `reshape-gui` or `python -m reshape_gui` opens the window.
 
-- **Navigator (left).** The project tree (Inputs: reference CAD, mesh, nodal field; Mode; Settings;
-  Results with one entry per run: result solid, report, issues) sits over a property panel that
-  follows the selected node: file information and counts for an input, the mode choice, the
-  settings (tier, semantics and direction, registration, design intent, output folder), and for a
-  run its status, deciding criterion, best tier, verdicts S1-S6 and the suggested action. A face
-  clicked in the viewer appears as "Picked face" with its surface type, area and extent.
-- **Viewer (right).** An OpenCascade 3D view: left drag rotates, middle drag pans, right drag and the
-  wheel zoom, a click picks a face. Its toolbar has fit all, seven standard views, shaded /
-  wireframe / shaded with edges, transparency, show or hide the reference, the deformed target
-  (STL mesh, or the Mode 3 nodal points coloured by displacement), the reconstructed result, an
-  overlay (the reference as a ghost over the result), mesh edges, the deviation contour with its
-  colour legend, and a screenshot.
-- **Toolbar and menus.** New / Open / Save project (`*.rsproj`, a small JSON file with the input
-  paths, the mode and the settings), open the inputs, Run (F5) and Cancel (Shift+F5), Export STEP,
-  Export to NX (needs Siemens NX; disabled with a tooltip otherwise; it runs
-  `python -m reshape_adapters nx` with a time limit).
-- **Bottom panel.** Stage and progress bar, the message log and the diagnostics (issue codes with
-  suggested actions); collapse it to the thin strip with the arrow.
-- **Deviation contour.** After a run the result's surface is coloured by its signed distance to
-  the STL (Modes 1 and 2; positive outside the mesh) or by the displacement magnitude (Mode 3). It
+- **Mode first.** The mode selector on the toolbar (or the Mode node) decides the inputs: Mode 1
+  the STL, Mode 2 the reference CAD and the STL, Mode 3 the reference CAD and the nodal field.
+  Inputs the mode does not use are greyed in the tree, their Open buttons and toolbar actions
+  are disabled, and their files are kept for when you return to a mode that needs them. Run is
+  enabled only when every required input exists and can be read; its tooltip says what is
+  missing.
+- **Navigator (left).** The project tree over a property panel that follows the selected node:
+  file information and counts of an input, the mode, the settings, and for a run its status,
+  verdicts and suggested action. Clicking a face in the viewer selects its body in the tree and
+  shows the face's surface type, area and extent there.
+- **Hide and show.** Every geometry object (reference CAD, STL or nodal field, the result) and,
+  when a CAD file holds several solids, each body (`Body 1`, `Body 2`, ...) can be hidden and
+  shown: right-click in the tree (Hide, Show, Show only, Show all, Hide all; several nodes may be
+  selected) or use the Visible check box in the property panel. Hidden objects are drawn in
+  italics with a faded icon. The states are kept when you switch results or display modes; a new
+  result hides the inputs it lies on (the STL in Modes 1 and 2, the reference in Modes 2 and 3)
+  to avoid overlapping surfaces, and you can show them again.
+- **Viewer (right).** An OpenCascade 3D view: left drag rotates, middle drag pans, right drag and
+  the wheel zoom, F fits the visible objects; inputs and results are fitted when they load. Its
+  toolbar has the standard views, shaded (default) / wireframe / shaded with edges, transparency,
+  the object toggles, overlay (the reference as a ghost over the result), mesh edges, the
+  deviation contour and a screenshot.
+- **Deviation contour and colour scale.** The contour button colours the result by its signed
+  distance to the STL (Modes 1 and 2; positive outside the mesh) or by the displacement magnitude
+  (Mode 3); before a run it colours the nodal points. The scale is OpenCascade's colour scale in
+  the top-left corner of the view: ten bands over the field's own minimum and maximum (tagged
+  Min and Max), the same colours as the surface, which is cut exactly along the band
+  boundaries. It is shown only while the contour is on and follows the window size. The field
   is computed in a separate process and is a visual aid; the accuracy claim stays with the report.
+- **Export.** The Export menu (toolbar, File menu, the result's property panel or its context
+  menu) writes the result, or the selected bodies, as STEP or BREP, or as a Siemens NX part (see
+  [Siemens NX](#siemens-nx)): the imported solid, or the feature tree. NX runs in the background
+  with a moving progress bar and the elapsed time; Cancel (Shift+F5) ends it and the NX process.
+  The message log says what was built: an imported solid (not parametric), a native, editable
+  feature tree (sketch-based base feature), or an imported body with native features; an export
+  that is not verified is reported as such and never as a parametric model.
+- **Bottom panel.** Progress, the message log and the diagnostics (issue codes with suggested
+  actions); it is short by default and collapses to a strip with the arrow.
 
-![Mode 2 result coloured by its distance to the deformed STL](images/gui/mode2_deviation.png)
+![Mode 2 result coloured by its signed distance to the deformed STL](images/gui/mode2_deviation.png)
+
+![Context menu of the project tree; the hidden reference in italics](images/gui/tree_context_menu.png)
 
 ## Results
 
@@ -151,7 +170,9 @@ installation, or `UGII_BASE_DIR`). Every run has a hard timeout (300 s for the f
   and straight walls. Sketches carry the inferred coincident constraints but no dimensions:
   the values to edit are the feature parameters (extrude and pocket depths, hole diameters,
   blend radii, pattern count and angle). Chamfers, drafts, bosses, linear patterns and
-  freeform faces stay in the base (revolve profile or imported body). Verified with NX 2506.
+  freeform faces stay in the base (revolve profile or imported body). Verified with NX 2506:
+  a feature-tree part opened in NX, its base Extrude's end expression changed from 20 to 22 mm,
+  updates with no error and its volume grows by the profile area times 2 mm.
 
 ## What ReShape does not do
 

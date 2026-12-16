@@ -184,11 +184,14 @@ class PropertyPanel(QFrame):
             lay.addWidget(self._caption(title))
             self._rows(lay, rows, colours)
 
-    def _buttons(self, lay: QVBoxLayout, items: Sequence[tuple[str, str, bool]]) -> None:
+    def _buttons(self, lay: QVBoxLayout, items: Sequence[tuple]) -> None:
+        """Buttons ``(text, action name, enabled[, tooltip])`` in one row."""
         row = QHBoxLayout()
-        for text, name, enabled in items:
+        for text, name, enabled, *tip in items:
             button = QPushButton(text)
             button.setEnabled(enabled)
+            if tip:
+                button.setToolTip(tip[0])
             button.clicked.connect(lambda _c=False, n=name: self.actionRequested.emit(n))
             self.editors[f"button:{name}"] = button
             row.addWidget(button)
@@ -230,11 +233,16 @@ class PropertyPanel(QFrame):
         self._section(lay, f"Required by {MODE_NAMES[project.mode]}", rows)
         self._finish(lay)
 
-    def show_input(
-        self, key: str, path: str, info: dict[str, Any] | None, used: bool, error: str = ""
-    ) -> None:
+    def show_input(self, key: str, path: str, info: dict[str, Any] | None, used: bool, error: str = "",
+                   *, mode: str = "", visible: bool | None = None,
+                   picked: Sequence[Row] = ()) -> None:  # fmt: skip
+        """An input file. Not ``used`` by the current mode: its controls are disabled and its file
+        is kept. ``visible``: the check box of its object in the 3D view (``None``: not drawn)."""
         self.current = f"in:{key}"
         lay = self._reset(INPUT_TITLES[key])
+        if not used:
+            self._note(lay, f"Not used by {mode or 'the current mode'}. The file is kept and used "
+                            "again when you select a mode that needs it.")  # fmt: skip
         if not path:
             self._section(
                 lay, "File", [("Status", "not set" + (" (required in this mode)" if used else ""))]
@@ -249,10 +257,48 @@ class PropertyPanel(QFrame):
                     {"Cannot read": STATUS_COLOURS["failed"]},
                 )
             self._section(lay, "Contents", info_rows(key, info))
-            if not used:
-                self._section(lay, "Note", [("Mode", "not used by the current mode")])
-        self._buttons(lay, [("Open...", f"open:{key}", True)])
+        if visible is not None:
+            self._visible_box(lay, f"in:{key}", visible)
+        self._section(lay, "Picked face", picked)
+        tip = (f"choose the {INPUT_TITLES[key].lower()} file" if used
+               else f"disabled: {mode or 'the current mode'} does not use this input")  # fmt: skip
+        self._buttons(lay, [("Open...", f"open:{key}", used, tip)])
         self._finish(lay)
+
+    def show_object(self, node: str, title: str, sections: Sequence[tuple[str, Sequence[Row]]], *,
+                    visible: bool | None = None, buttons: Sequence[tuple] = (), note: str = "") -> None:  # fmt: skip
+        """A geometry object (a result solid or one body): its sections, the Visible check box
+        and its buttons."""
+        self.current = node
+        lay = self._reset(title)
+        if note:
+            self._note(lay, note)
+        for caption, rows in sections:
+            self._section(lay, caption, rows)
+        if visible is not None:
+            self._visible_box(lay, node, visible)
+        if buttons:
+            lay.addWidget(self._caption("Export"))
+            for k in range(0, len(buttons), 2):  # two a row: the panel stays narrow
+                self._buttons(lay, buttons[k : k + 2])
+        self._finish(lay)
+
+    def _note(self, lay: QVBoxLayout, text: str) -> None:
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setStyleSheet(f"color: {COLORS.text_muted}; padding: 4px 0 2px 0;")
+        lay.addWidget(label)
+
+    def _visible_box(self, lay: QVBoxLayout, node: str, on: bool) -> None:
+        lay.addWidget(self._caption("Display"))
+        box = QCheckBox("Visible in the 3D view")
+        box.setChecked(on)
+        box.setToolTip("show or hide this object (also: right-click in the project tree)")
+        box.toggled.connect(
+            lambda v, n=node: self.actionRequested.emit(f"visible:{n}:{int(bool(v))}")
+        )
+        self.editors["visible"] = box
+        lay.addWidget(box)
 
     def show_mode(self, project: Project) -> None:
         self.current = "mode"
@@ -401,15 +447,6 @@ class PropertyPanel(QFrame):
             return
         self._section(lay, "Deviation contour", rows)
 
-    def show_solid(self, record: RunRecord) -> None:
-        self.current = f"run:{record.index}:solid"
-        lay = self._reset(f"Result solid (run {record.index})")
-        step = record.step
-        rows = file_rows(str(step)) if step else [("File", "no STEP written")]
-        self._section(lay, "File", rows)
-        self._buttons(lay, [("Export STEP...", "export_step", step is not None)])
-        self._finish(lay)
-
     def show_report(self, record: RunRecord) -> None:
         self.current = f"run:{record.index}:report"
         lay = self._reset(f"Report (run {record.index})")
@@ -438,12 +475,6 @@ class PropertyPanel(QFrame):
         note.setWordWrap(True)
         note.setStyleSheet(f"color: {COLORS.text_muted}; padding-top: 6px;")
         lay.addWidget(note)
-        self._finish(lay)
-
-    def show_face(self, rows: Sequence[Row]) -> None:
-        self.current = "face"
-        lay = self._reset("Picked face")
-        self._section(lay, "Face", rows)
         self._finish(lay)
 
     def show_results(self, runs: Sequence[RunRecord]) -> None:

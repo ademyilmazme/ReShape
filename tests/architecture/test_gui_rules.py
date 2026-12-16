@@ -20,6 +20,8 @@ OCC_ALLOWED = (
     "OCC.Display", "OCC.Core.STEPControl", "OCC.Core.IFSelect", "OCC.Core.Quantity",
     "OCC.Core.AIS", "OCC.Core.V3d", "OCC.Core.Graphic3d", "OCC.Core.TopoDS",
     "OCC.Core.Aspect", "OCC.Core.Prs3d",
+    # the contour legend (AIS_ColorScale): its title and labels
+    "OCC.Core.TCollection", "OCC.Core.TColStd",
     # display tessellation of plain arrays (triangle mesh, contour bands, point cloud)
     "OCC.Core.Poly", "OCC.Core.BRep", "OCC.Core.gp",
     # read-out of a picked face (surface type, area, extent) and the faces of a displayed shape

@@ -1,26 +1,34 @@
 # ruff: noqa: E501
 """The 3D viewport: an OCC V3d/AIS view with its own compact icon toolbar.
 
-Layers (each can be shown or hidden): ``reference`` (the input CAD), ``deformed`` (the target STL
-mesh, or the nodal points of Mode 3 coloured by displacement magnitude), ``result`` (the
-reconstructed solid) and ``deviation`` (the result's surface in contour bands with a colour
-legend). The scene state lives in plain Python (so it works, and is testable, where no OpenGL
-context exists); the OCC objects are created when the canvas is ready.
+Objects: ``reference`` (the input CAD), ``deformed`` (the target STL mesh, or the nodal points of
+Mode 3 coloured by displacement magnitude) and ``result`` (the reconstructed solid). A CAD object
+with more than one body (solid) is displayed body by body, each its own ``AIS_Shape``; a body's
+object id is ``<role>#<k>`` (1-based). Every object and body can be hidden and shown; the hidden
+set is kept by id, so it survives switching the displayed result and every display mode.
 
-Mouse: left drag rotates, middle drag pans, right drag and the wheel zoom, a click selects a
-face of the reference or the result.
+The deviation contour is a way of showing the result: when it is on, the result's surface is drawn
+in the contour bands and the legend (``legend.LegendOverlay``: OpenCascade's ``AIS_ColorScale``)
+appears in the top-left corner. The nodal points of Mode 3 are coloured by the same kind of scale
+and have the legend when no contour is shown. Standard shaded geometry is the default.
+
+The scene state lives in plain Python (so it works, and is testable, where no OpenGL context
+exists); the OCC objects are created when the canvas is ready.
+
+Mouse: left drag rotates, middle drag pans, right drag and the wheel zoom, a click selects a face.
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QPainter, QPen
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -28,13 +36,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QToolBar,
     QVBoxLayout,
-    QWidget,
 )
 
 from . import icons, scene
-from .theme import COLORS, TOOLBAR_ICON_SIZE, VIEWPORT
+from .legend import ContourScale, LegendOverlay
+from .theme import TOOLBAR_ICON_SIZE, VIEWPORT
 
 ROLES = ("reference", "deformed", "result", "deviation")
+OBJECT_ROLES = ("reference", "deformed", "result")
 ROLE_TITLES = {
     "reference": "Reference (original CAD)",
     "deformed": "Deformed (target mesh / nodal field)",
@@ -49,8 +58,7 @@ ROLE_COLOURS = {
 GHOST_TRANSPARENCY = 0.72
 GLASS_TRANSPARENCY = 0.5
 RESULT_IN_OVERLAY = 0.3
-FIT_MARGIN = 0.12
-MIN_RANGE_MM = 1e-4  # a legend narrower than 0.1 micrometre means nothing
+FIT_MARGIN = 0.08
 DEVIATION_COEFFICIENT = 0.0002  # display tessellation: finer than the AIS default (0.001)
 DEVIATION_ANGLE = 0.2
 
@@ -62,75 +70,29 @@ def viewer_available() -> bool:
     return os.environ.get("QT_QPA_PLATFORM", "").lower() not in ("offscreen", "minimal")
 
 
+def role_of(object_id: str) -> str:
+    return object_id.split("#", 1)[0]
+
+
 @dataclass(slots=True)
 class Layer:
-    """One displayed item: its data, its OCC objects (once drawn) and its face map (CAD only)."""
+    """One displayed item: its data, its bodies, their OCC objects (once drawn) and the face map
+    (CAD only). ``scale`` is the colour scale of a coloured layer (bands, points)."""
 
     kind: str  # "shape" | "mesh" | "points" | "bands"
     shape: Any = None
     data: Any = None
-    ais: Any = None
+    bodies: list[Any] = field(default_factory=list)
+    ais: list[Any] = field(default_factory=list)
     faces: Any = None
     band_faces: list[Any] = field(default_factory=list)
-
-
-class LegendBar(QWidget):
-    """Colour legend of the deviation contour: a ramp with value ticks, drawn beside the view."""
-
-    WIDTH = 74
-
-    def __init__(self, parent: Any = None) -> None:
-        super().__init__(parent)
-        self.setFixedWidth(self.WIDTH)
-        self._range = (0.0, 1.0)
-        self._title = ""
-        self._unit = "mm"
-        self.setVisible(False)
-
-    def set_range(self, low: float, high: float, title: str, unit: str = "mm") -> None:
-        self._range, self._title, self._unit = (low, high), title, unit
-        self.update()
-
-    def ticks(self) -> list[tuple[float, float]]:
-        """(fraction from the bottom, value) of the legend labels."""
-        low, high = self._range
-        return [(k / 4, low + (high - low) * k / 4) for k in range(5)]
-
-    def paintEvent(self, _event: Any) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor(COLORS.panel))
-        font = QFont(self.font())
-        font.setPointSizeF(8.0)
-        p.setFont(font)
-        p.setPen(QColor(VIEWPORT.legend_text))
-        p.drawText(QRectF(4, 6, self.width() - 8, 16), Qt.AlignmentFlag.AlignLeft, self._title)
-        top, bottom, x0, bw = 34.0, float(self.height()) - 16.0, 8.0, 14.0
-        n = scene.BANDS
-        h = (bottom - top) / n
-        p.setPen(Qt.PenStyle.NoPen)
-        for band in range(n):
-            r, g, b = scene.ramp_rgb((band + 0.5) / n)
-            p.setBrush(QColor.fromRgbF(r, g, b))
-            p.drawRect(QRectF(x0, bottom - (band + 1) * h, bw, h + 0.6))
-        p.setPen(QPen(QColor(COLORS.border_hover), 1))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(QRectF(x0, top, bw, bottom - top))
-        p.setPen(QColor(VIEWPORT.legend_text))
-        for frac, value in self.ticks():
-            y = bottom - frac * (bottom - top)
-            p.drawLine(int(x0 + bw), int(y), int(x0 + bw + 3), int(y))
-            p.drawText(QRectF(x0 + bw + 5, y - 8, self.width() - x0 - bw - 6, 16),
-                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"{value:.3g}")  # fmt: skip
-        p.setPen(QColor(COLORS.text_muted))
-        p.drawText(
-            QRectF(4, bottom + 1, self.width() - 8, 14), Qt.AlignmentFlag.AlignLeft, self._unit
-        )
-        p.end()
+    scale: ContourScale | None = None
+    coloured: bool = False  # points drawn in the colours of their scale (contour mode)
 
 
 def _canvas_class() -> Any:
-    """``qtViewer3d`` with a click that selects only when the mouse did not drag, and a gentler wheel."""
+    """``qtViewer3d`` with a click that selects only when the mouse did not drag, a gentler wheel
+    and a ``resized`` signal."""
     from OCC.Display import backend
 
     backend.load_backend("pyside6")
@@ -138,6 +100,7 @@ def _canvas_class() -> Any:
 
     class OccCanvas(qtViewer3d):
         clicked = Signal(int, int)
+        resized = Signal()
 
         def __init__(self, parent: Any = None) -> None:
             super().__init__(parent)
@@ -146,6 +109,10 @@ def _canvas_class() -> Any:
 
         def wheelEvent(self, event: Any) -> None:  # noqa: N802
             self._display.ZoomFactor(1.25 if event.angleDelta().y() > 0 else 0.8)
+
+        def resizeEvent(self, event: Any) -> None:  # noqa: N802
+            super().resizeEvent(event)
+            self.resized.emit()
 
         def mousePressEvent(self, event: Any) -> None:  # noqa: N802
             self._press_at = (event.pos().x(), event.pos().y())
@@ -170,30 +137,36 @@ def _canvas_class() -> Any:
 
 
 class ViewerPanel(QFrame):
-    """Viewport with toolbar, legend and banner. ``facePicked(rows)`` carries the (name, value)
-    rows of a clicked face (an empty list when the click hit nothing)."""
+    """Viewport with toolbar and banner.
 
-    facePicked = Signal(list)
+    Signals: ``objectPicked(object_id, rows)`` after a click (the picked body and the (name, value)
+    rows of its face; ``""`` and ``[]`` when the click hit nothing); ``visibilityChanged()`` when
+    an object is hidden or shown; ``stateChanged()`` after any change of the scene."""
+
+    objectPicked = Signal(str, list)
+    visibilityChanged = Signal()
     stateChanged = Signal()
 
     def __init__(self, parent: Any = None) -> None:
         super().__init__(parent)
         self.setObjectName("viewportPanel")
         self._layers: dict[str, Layer] = {}
-        self._visible = {"reference": True, "deformed": True, "result": True, "deviation": True}
+        self._hidden: set[str] = set()  # object ids hidden by the user (roles and bodies)
+        self._contour = False  # the deviation contour replaces the shaded result
         self._display_mode = "shaded"
         self._glass = False
         self._overlay = False
         self._mesh_edges = False
-        self._deviation_range: tuple[float, float] = (0.0, 1.0)
         self._ready = False
         self._selected: tuple[str, int] | None = None
+        self._highlighted: list[Any] = []
+        self._highlight_ids: list[str] = []
+        self.legend: LegendOverlay | None = None
         self.canvas: Any = None
         self.placeholder: QLabel | None = None
         self.banner = QLabel("")
         self.banner.setObjectName("staleBanner")
         self.banner.setVisible(False)
-        self.legend = LegendBar()
         self.actions: dict[str, QAction] = {}
         self.toolbar = self._create_toolbar()
 
@@ -209,8 +182,8 @@ class ViewerPanel(QFrame):
         else:
             self.canvas.setMinimumSize(200, 150)
             self.canvas.clicked.connect(self._on_click)
+            self.canvas.resized.connect(self._relayout_legend)
             body.addWidget(self.canvas, 1)
-        body.addWidget(self.legend)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -221,9 +194,13 @@ class ViewerPanel(QFrame):
 
     # ------------------------------------------------------------------------------------ toolbar
     def _action(self, key: str, text: str, tip: str, slot: Any, *, checkable: bool = False,
-                checked: bool = False, group: QActionGroup | None = None) -> QAction:  # fmt: skip
+                checked: bool = False, group: QActionGroup | None = None, shortcut: str = "") -> QAction:  # fmt: skip
         action = QAction(icons.icon(self._icon_name(key)), text, self)
-        action.setToolTip(f"{text}: {tip}" if tip else text)
+        if shortcut:
+            action.setShortcut(shortcut)
+            action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        suffix = f" ({shortcut})" if shortcut else ""
+        action.setToolTip(f"{text}: {tip}{suffix}" if tip else text + suffix)
         action.setStatusTip(tip or text)
         action.setCheckable(checkable)
         action.setChecked(checked)
@@ -254,59 +231,63 @@ class ViewerPanel(QFrame):
         bar.setIconSize(QSize(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE))
         bar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
         bar.addAction(
-            self._action("fit", "Fit all", "fit the whole scene in the view (F)", self.fit_all)
+            self._action(
+                "fit", "Fit all", "fit the visible objects in the view", self.fit_all, shortcut="F"
+            )
         )
         bar.addSeparator()
         for key, title in (("iso", "Isometric"), ("front", "Front"), ("back", "Back"), ("top", "Top"),
                            ("bottom", "Bottom"), ("left", "Left"), ("right", "Right")):  # fmt: skip
             bar.addAction(
-                self._action(key, title, f"{title.lower()} view", lambda k=key: self.set_view(k))
+                self._action(
+                    key,
+                    title,
+                    f"look at the model from the {title.lower()} direction",
+                    lambda k=key: self.set_view(k),
+                )  # fmt: skip
             )
         bar.addSeparator()
         modes = QActionGroup(self)
-        for key, title, tip in (("shaded", "Shaded", "solid surfaces"), ("wireframe", "Wireframe", "edges only"),
-                                ("shaded_edges", "Shaded with edges", "solid surfaces and edges")):  # fmt: skip
+        for key, title, tip in (("shaded", "Shaded", "solid surfaces (default)"), ("wireframe", "Wireframe", "edges only"),
+                                ("shaded_edges", "Shaded with edges", "solid surfaces and their edges")):  # fmt: skip
             bar.addAction(self._action(key, title, tip, lambda on, k=key: on and self.set_display_mode(k),
                                        checkable=True, checked=key == "shaded", group=modes))  # fmt: skip
         bar.addAction(self._action("transparency", "Transparency", "see through the CAD surfaces",
                                    self.set_glass, checkable=True))  # fmt: skip
         bar.addSeparator()
-        for role in ("reference", "deformed", "result"):
-            bar.addAction(self._action(role, ROLE_TITLES[role], "show or hide",
+        for role, tip in (("reference", "show or hide the reference CAD"),
+                          ("deformed", "show or hide the target mesh or nodal field"),
+                          ("result", "show or hide the reconstructed result")):  # fmt: skip
+            bar.addAction(self._action(role, ROLE_TITLES[role], tip,
                                        lambda on, r=role: self.set_layer_visible(r, on),
                                        checkable=True, checked=True))  # fmt: skip
         bar.addAction(self._action("overlay", "Overlay comparison",
                                    "the reference as a ghost over the result", self.set_overlay, checkable=True))  # fmt: skip
         bar.addSeparator()
-        bar.addAction(self._action("mesh_edges", "Mesh edges", "show the triangle edges of meshes",
+        bar.addAction(self._action("mesh_edges", "Mesh edges", "show the triangle edges of meshes and contours",
                                    self.set_mesh_edges, checkable=True))  # fmt: skip
         bar.addAction(self._action("deviation", ROLE_TITLES["deviation"],
-                                   "colour the result by its distance to the target (with legend)",
+                                   "colour the result by its distance to the target, with the colour scale",
                                    lambda on: self.set_layer_visible("deviation", on),
-                                   checkable=True, checked=True))  # fmt: skip
+                                   checkable=True, checked=False))  # fmt: skip
         bar.addSeparator()
-        bar.addAction(self._action("screenshot", "Save screenshot", "write the view to an image file",
+        bar.addAction(self._action("screenshot", "Save screenshot", "write the view to a PNG image",
                                    self.save_screenshot_dialog))  # fmt: skip
         return bar
 
     def _sync_actions(self) -> None:
         for role in ROLES:
             action = self.actions[role]
-            present = role in self._layers
+            present = role in self._layers or (role == "deviation" and self._points() is not None)
             action.setEnabled(present)
             action.blockSignals(True)
-            action.setChecked(self._visible[role] and present)
+            action.setChecked(self.layer_visible(role))
             action.blockSignals(False)
-        for key in ("overlay",):
-            self.actions[key].setEnabled("reference" in self._layers and "result" in self._layers)
-        self.actions["mesh_edges"].blockSignals(True)
-        self.actions["mesh_edges"].setChecked(self._mesh_edges)
-        self.actions["mesh_edges"].blockSignals(False)
-        self.actions["overlay"].blockSignals(True)
-        self.actions["overlay"].setChecked(self._overlay)
-        self.actions["overlay"].blockSignals(False)
-        legend_on = "deviation" in self._layers and self._visible["deviation"]
-        self.legend.setVisible(legend_on)
+        self.actions["overlay"].setEnabled("reference" in self._layers and "result" in self._layers)
+        for key, on in (("mesh_edges", self._mesh_edges), ("overlay", self._overlay)):
+            self.actions[key].blockSignals(True)
+            self.actions[key].setChecked(on)
+            self.actions[key].blockSignals(False)
         self.stateChanged.emit()
 
     # ------------------------------------------------------------------------------------ canvas
@@ -339,9 +320,12 @@ class ViewerPanel(QFrame):
                 )
                 self._display.display_triedron()
                 self._configure_highlight()
+                self.legend = LegendOverlay(self._display.Context, scene.colour)
+                self.legend.dpr = float(self.canvas.devicePixelRatioF())
                 self._ready = True
                 for role in list(self._layers):
                     self._draw(role)
+                self._apply_all()
                 self.fit_all()
             except Exception:  # noqa: BLE001
                 self._swap_for_placeholder()
@@ -380,7 +364,7 @@ class ViewerPanel(QFrame):
     # ------------------------------------------------------------------------------------ content
     def state(self) -> dict[str, tuple[bool, bool]]:
         """``{role: (present, shown)}`` of every layer, for tests and the status line."""
-        return {r: (r in self._layers, r in self._layers and self._visible[r]) for r in ROLES}
+        return {r: (r in self._layers, self.layer_visible(r)) for r in ROLES}
 
     def loaded(self) -> list[str]:
         return sorted(self._layers)
@@ -389,52 +373,54 @@ class ViewerPanel(QFrame):
         self.banner.setText(text)
         self.banner.setVisible(bool(text))
 
-    def set_shape(self, role: str, shape: Any) -> None:
-        """Show a CAD shape as ``reference`` or ``result``."""
-        self.clear(role)
-        self._layers[role] = Layer("shape", shape=shape, faces=scene.face_map(shape))
-        self._after_change(role, fit=True)
-
-    def set_mesh(self, vertices: np.ndarray, triangles: np.ndarray) -> None:
-        """Show a triangle mesh as the ``deformed`` layer."""
-        self.clear("deformed")
-        self._layers["deformed"] = Layer("mesh", shape=scene.mesh_shape(vertices, triangles))
-        self._after_change("deformed", fit=True)
-
-    def set_points(self, points: np.ndarray, values: np.ndarray) -> None:
-        """Show nodal points coloured by ``values`` (displacement magnitude) as ``deformed``."""
-        self.clear("deformed")
-        high = scene.nice_limit(float(np.max(values))) if len(values) else 1.0
-        self._layers["deformed"] = Layer(
-            "points", data=(np.asarray(points), np.asarray(values), 0.0, high)
+    def set_shape(self, role: str, shape: Any, *, fit: bool = True) -> None:
+        """Show a CAD shape as ``reference`` or ``result`` (one object per body)."""
+        self.clear(role, keep_highlight=True)
+        self._layers[role] = Layer(
+            "shape", shape=shape, bodies=scene.bodies(shape), faces=scene.face_map(shape)
         )
-        self._after_change("deformed", fit=True)
+        self._after_change(role, fit=fit)
+
+    def set_mesh(self, vertices: np.ndarray, triangles: np.ndarray, *, fit: bool = True) -> None:
+        """Show a triangle mesh as the ``deformed`` object."""
+        self.clear("deformed", keep_highlight=True)
+        self._layers["deformed"] = Layer("mesh", shape=scene.mesh_shape(vertices, triangles))
+        self._after_change("deformed", fit=fit)
+
+    def set_points(self, points: np.ndarray, values: np.ndarray, *, fit: bool = True,
+                   title: str = "|Displacement| of the nodes") -> None:  # fmt: skip
+        """Show nodal points coloured by ``values`` (displacement magnitude) as ``deformed``."""
+        self.clear("deformed", keep_highlight=True)
+        scale = ContourScale.of(values, title)
+        self._layers["deformed"] = Layer(
+            "points", data=(np.asarray(points), np.asarray(values)), scale=scale
+        )
+        self._after_change("deformed", fit=fit)
 
     def set_deviation(self, vertices: np.ndarray, triangles: np.ndarray, groups: np.ndarray, values: np.ndarray,
-                      signed: bool, title: str, *, show: bool = True) -> None:  # fmt: skip
-        """Show the result's surface in contour bands of ``values``; sets the legend."""
+                      title: str, *, show: bool | None = None) -> None:  # fmt: skip
+        """The result's surface in contour bands of ``values`` over their own range; ``show``
+        switches the contour on or off (``None``: as it is)."""
         self.clear("deviation")
-        peak = (
-            max(scene.nice_limit(float(np.max(np.abs(values)))), MIN_RANGE_MM)
-            if len(values)
-            else 1.0
-        )
-        low, high = (-peak, peak) if signed else (0.0, peak)
-        self._deviation_range = (low, high)
-        self.legend.set_range(low, high, title)
-        compound, faces = scene.banded_shape(vertices, triangles, groups, values, low, high)
-        self._layers["deviation"] = Layer("bands", shape=compound, band_faces=faces)
-        self._visible["deviation"] = show
+        scale = ContourScale.of(values, title)
+        compound, faces = scene.banded_shape(vertices, triangles, groups, values, scale)
+        self._layers["deviation"] = Layer("bands", shape=compound, band_faces=faces, scale=scale)
+        if show is not None:
+            self._contour = bool(show)
         self._after_change("deviation", fit=False)
 
-    def clear(self, role: str) -> None:
+    def clear(self, role: str, *, keep_highlight: bool = False) -> None:
         layer = self._layers.pop(role, None)
-        if layer is not None and layer.ais is not None and self._ready:
-            self._display.Context.Remove(layer.ais, False)
+        if layer is not None and self._ready:
+            self._clear_highlight()
+            for ais in layer.ais:
+                self._display.Context.Remove(ais, False)
         if self._selected is not None and self._selected[0] == role:
             self._selected = None
         if role == "result":
             self._overlay = False
+        if not keep_highlight:
+            self._highlight_ids = [i for i in self._highlight_ids if role_of(i) != role]
         self._sync_actions()
         self._apply_all()
 
@@ -445,38 +431,51 @@ class ViewerPanel(QFrame):
     def _after_change(self, role: str, *, fit: bool) -> None:
         if self._ready:
             self._draw(role)
-            if fit and len([r for r in self._layers if r != "deviation"]) <= 1:
-                self.fit_all()
         self._sync_actions()
         self._apply_all()
+        if fit:
+            self.fit_all()
 
     def _draw(self, role: str) -> None:
         layer = self._layers[role]
         ctx = self._display.Context
-        if layer.kind in ("shape", "mesh"):
+        layer.ais = []
+        if layer.kind == "shape":
+            from OCC.Core.AIS import AIS_Shape
+
+            for body in layer.bodies:
+                ais = AIS_Shape(body)
+                ais.SetColor(scene.colour(ROLE_COLOURS[role]))
+                ais.Attributes().SetDeviationCoefficient(DEVIATION_COEFFICIENT)
+                ais.Attributes().SetDeviationAngle(DEVIATION_ANGLE)
+                layer.ais.append(ais)
+        elif layer.kind == "mesh":
             from OCC.Core.AIS import AIS_Shape
 
             ais = AIS_Shape(layer.shape)
             ais.SetColor(scene.colour(ROLE_COLOURS[role]))
-            ais.Attributes().SetDeviationCoefficient(DEVIATION_COEFFICIENT)
-            ais.Attributes().SetDeviationAngle(DEVIATION_ANGLE)
+            layer.ais.append(ais)
         elif layer.kind == "bands":
             from OCC.Core.AIS import AIS_ColoredShape
 
             ais = AIS_ColoredShape(layer.shape)
             for face, band in layer.band_faces:
-                ais.SetCustomColor(face, scene.band_colour(band))
+                ais.SetCustomColor(face, scene.band_colour(layer.scale, band))
+            layer.ais.append(ais)
         else:
-            pts, vals, low, high = layer.data
-            ais = scene.point_cloud(pts, vals, low, high)
+            pts, vals = layer.data
+            layer.coloured = self._points_coloured()
+            ais = scene.point_cloud(
+                pts, vals, layer.scale, "" if layer.coloured else VIEWPORT.deformed
+            )
             self._point_style(ais)
-        layer.ais = ais
-        ctx.Display(ais, False)
-        if layer.kind == "shape":
-            ctx.Activate(ais, 4, False)  # face selection
-        else:
-            ctx.Deactivate(ais)
-        self._style(role)
+            layer.ais.append(ais)
+        for ais in layer.ais:
+            ctx.Display(ais, False)
+            if layer.kind == "shape":
+                ctx.Activate(ais, 4, False)  # face selection
+            else:
+                ctx.Deactivate(ais)
 
     @staticmethod
     def _point_style(ais: Any) -> None:
@@ -489,22 +488,172 @@ class ViewerPanel(QFrame):
         except Exception:  # noqa: BLE001 - cosmetic only
             pass
 
+    # ------------------------------------------------------------------------------------ objects
+    def object_ids(self) -> list[str]:
+        """The objects that can be hidden and shown: each present role, then its bodies when it
+        has more than one."""
+        out: list[str] = []
+        for role in OBJECT_ROLES:
+            layer = self._layers.get(role)
+            if layer is None:
+                continue
+            out.append(role)
+            if len(layer.bodies) > 1:
+                out += [f"{role}#{k}" for k in range(1, len(layer.bodies) + 1)]
+        return out
+
+    def body_count(self, role: str) -> int:
+        layer = self._layers.get(role)
+        return (
+            len(layer.bodies)
+            if layer is not None and layer.kind == "shape"
+            else (1 if layer else 0)
+        )
+
+    def body_shape(self, object_id: str) -> Any:
+        """The shape of an object (a role: the whole shape; ``role#k``: the body)."""
+        layer = self._layers.get(role_of(object_id))
+        if layer is None:
+            return None
+        if "#" in object_id:
+            k = int(object_id.split("#", 1)[1])
+            return layer.bodies[k - 1] if 0 < k <= len(layer.bodies) else None
+        return layer.shape
+
+    def is_hidden(self, object_id: str) -> bool:
+        """Hidden by the user, itself or through its role."""
+        return object_id in self._hidden or role_of(object_id) in self._hidden
+
+    def is_shown(self, object_id: str) -> bool:
+        return role_of(object_id) in self._layers and not self.is_hidden(object_id)
+
+    def set_visible(self, object_ids: Iterable[str], on: bool) -> None:
+        """Show or hide objects; showing a body of a hidden role shows that body only."""
+        ids = [i for i in object_ids if role_of(i) in OBJECT_ROLES]
+        for oid in ids:
+            role = role_of(oid)
+            if on:
+                if oid != role and role in self._hidden:
+                    self._hidden.discard(role)
+                    self._hidden.update(f"{role}#{k}" for k in range(1, self.body_count(role) + 1))
+                self._hidden.discard(oid)
+                if oid == role:
+                    self._hidden -= {h for h in self._hidden if role_of(h) == role}
+            else:
+                self._hidden.add(oid)
+        self._visibility_changed()
+
+    def show_only(self, object_ids: Iterable[str]) -> None:
+        """Hide every object except ``object_ids`` (and the roles they belong to)."""
+        keep = {i for i in object_ids if role_of(i) in OBJECT_ROLES}
+        hidden: set[str] = set()
+        for role in OBJECT_ROLES:
+            if role not in self._layers:
+                continue
+            bodies = (
+                [f"{role}#{k}" for k in range(1, self.body_count(role) + 1)]
+                if self.body_count(role) > 1
+                else []
+            )
+            if role in keep:
+                continue
+            picked = [b for b in bodies if b in keep]
+            if picked:
+                hidden.update(b for b in bodies if b not in keep)
+            else:
+                hidden.add(role)
+        self._hidden = hidden
+        self._visibility_changed()
+
+    def show_all(self) -> None:
+        self._hidden.clear()
+        self._visibility_changed()
+
+    def hide_all(self) -> None:
+        self._hidden = {r for r in OBJECT_ROLES if r in self._layers}
+        self._visibility_changed()
+
+    def _visibility_changed(self) -> None:
+        self._sync_actions()
+        self._apply_all()
+        self.visibilityChanged.emit()
+
+    def highlight(self, object_ids: Iterable[str]) -> None:
+        """Highlight objects selected elsewhere (the project tree) in the selection colour."""
+        self._highlight_ids = [i for i in object_ids if role_of(i) in self._layers]
+        self._apply_highlight()
+        self._render()
+
+    def _clear_highlight(self) -> None:
+        """Remove the tree highlight (before anything is erased: an erased object would keep its
+        highlight drawn)."""
+        ctx = self._display.Context
+        for ais in self._highlighted:
+            ctx.Unhilight(ais, False)
+        self._highlighted = []
+
+    def _apply_highlight(self) -> None:
+        if not self._ready:
+            return
+        ctx = self._display.Context
+        self._clear_highlight()
+        try:
+            from OCC.Core.Prs3d import Prs3d_TypeOfHighlight_Selected
+
+            style = ctx.HighlightStyle(Prs3d_TypeOfHighlight_Selected)
+        except Exception:  # noqa: BLE001
+            return
+        for oid in self._highlight_ids:
+            for ais in self._ais_of(oid):
+                if ctx.IsDisplayed(ais):
+                    ctx.HilightWithColor(ais, style, False)
+                    self._highlighted.append(ais)
+
+    def _ais_of(self, object_id: str) -> list[Any]:
+        layer = self._layers.get(role_of(object_id))
+        if layer is None:
+            return []
+        if "#" in object_id:
+            k = int(object_id.split("#", 1)[1])
+            return [layer.ais[k - 1]] if 0 < k <= len(layer.ais) else []
+        return list(layer.ais)
+
     # ------------------------------------------------------------------------------------ styling
+    def _points(self) -> Layer | None:
+        layer = self._layers.get("deformed")
+        return layer if layer is not None and layer.kind == "points" else None
+
+    def _points_coloured(self) -> bool:
+        """Contour mode colours the nodal points by value, unless the result's contour is shown
+        (one scale on screen at a time)."""
+        return self._contour and not self.layer_visible("deviation")
+
+    def _sync_points(self) -> None:
+        layer = self._points()
+        if layer is not None and layer.ais and layer.coloured != self._points_coloured():
+            for ais in layer.ais:
+                self._display.Context.Remove(ais, False)
+            self._draw("deformed")
+
     def _apply_all(self) -> None:
         if not self._ready:
             return
+        self._clear_highlight()
+        self._sync_points()
         for role in self._layers:
             self._style(role)
+        self._update_legend()
+        self._apply_highlight()
         self._render()
 
     def _style(self, role: str) -> None:
         layer = self._layers[role]
-        if layer.ais is None:
+        if not layer.ais:
             return
-        ctx, ais = self._display.Context, layer.ais
-        shown = self._visible[role]
+        ctx = self._display.Context
+        role_shown = self.layer_visible(role)
         if role == "result" and self.layer_visible("deviation"):
-            shown = False  # the contour is the same surface, coloured
+            role_shown = False  # the contour is the same surface, coloured
         overlay = self._overlay and "reference" in self._layers and "result" in self._layers
         if role == "reference" and overlay:
             transparency = GHOST_TRANSPARENCY
@@ -514,26 +663,28 @@ class ViewerPanel(QFrame):
             transparency = GLASS_TRANSPARENCY
         else:
             transparency = 0.0
-        if layer.kind == "mesh" and "result" in self._layers:
+        if layer.kind == "mesh" and self.layer_visible("result"):
             transparency = max(
                 transparency, 0.72
             )  # a target mesh over the result stays see-through
-        if layer.kind in ("shape", "mesh", "bands"):
-            ctx.SetTransparency(ais, transparency, False)
-        if layer.kind == "shape":
-            ctx.SetDisplayMode(ais, 0 if self._display_mode == "wireframe" else 1, False)
-            ghost = role == "reference" and overlay
-            self._set_edges(ais, self._display_mode != "shaded" or ghost, ctx)
-        elif layer.kind == "mesh":
-            self._set_mesh_edges(ais, self._mesh_edges or self._display_mode != "shaded", ctx)
-        elif layer.kind == "bands":
-            self._set_mesh_edges(ais, self._mesh_edges, ctx)
-        if shown:
-            ctx.Display(ais, False)
-            if layer.kind != "shape":
-                ctx.Deactivate(ais)
-        else:
-            ctx.Erase(ais, False)
+        for k, ais in enumerate(layer.ais, start=1):
+            shown = role_shown and not (len(layer.ais) > 1 and f"{role}#{k}" in self._hidden)
+            if layer.kind in ("shape", "mesh", "bands"):
+                ctx.SetTransparency(ais, transparency, False)
+            if layer.kind == "shape":
+                ctx.SetDisplayMode(ais, 0 if self._display_mode == "wireframe" else 1, False)
+                ghost = role == "reference" and overlay
+                self._set_edges(ais, self._display_mode != "shaded" or ghost, ctx)
+            elif layer.kind == "mesh":
+                self._set_mesh_edges(ais, self._mesh_edges or self._display_mode != "shaded", ctx)
+            elif layer.kind == "bands":
+                self._set_mesh_edges(ais, self._mesh_edges, ctx)
+            if shown:
+                ctx.Display(ais, False)
+                if layer.kind != "shape":
+                    ctx.Deactivate(ais)
+            else:
+                ctx.Erase(ais, False)
 
     @staticmethod
     def _set_edges(ais: Any, on: bool, ctx: Any) -> None:
@@ -555,14 +706,49 @@ class ViewerPanel(QFrame):
         except Exception:  # noqa: BLE001 - cosmetic only
             pass
 
+    # ------------------------------------------------------------------------------------ legend
+    def legend_scale(self) -> ContourScale | None:
+        """The scale the legend shows, only in contour mode: the result's contour when it is
+        shown, else the value-coloured nodal points when they are shown; else none."""
+        if not self._contour:
+            return None
+        if self.layer_visible("deviation"):
+            return self._layers["deviation"].scale
+        if self._points() is not None and self.layer_visible("deformed"):
+            return self._points().scale
+        return None
+
+    def _view_height(self) -> int:
+        return int(self.canvas.height() * self.canvas.devicePixelRatioF())
+
+    def _update_legend(self) -> None:
+        if self.legend is None:
+            return
+        scale = self.legend_scale()
+        if scale is None:
+            self.legend.hide()
+        elif scale != self.legend.scale:
+            self.legend.show(scale, self._view_height())
+
+    def _relayout_legend(self) -> None:
+        if self._ready and self.legend is not None and self.legend.shown:
+            self.legend.dpr = float(self.canvas.devicePixelRatioF())
+            self.legend.layout(self._view_height())
+            self._render()
+
     # ------------------------------------------------------------------------------------ slots
     def set_layer_visible(self, role: str, on: bool) -> None:
-        self._visible[role] = bool(on)
-        self._sync_actions()
-        self._apply_all()
+        if role == "deviation":
+            self._contour = bool(on)
+            self._sync_actions()
+            self._apply_all()
+            return
+        self.set_visible([role], on)
 
     def layer_visible(self, role: str) -> bool:
-        return role in self._layers and self._visible[role]
+        if role == "deviation":
+            return "deviation" in self._layers and self._contour and self.layer_visible("result")
+        return role in self._layers and role not in self._hidden
 
     def set_display_mode(self, mode: str) -> None:
         self._display_mode = mode
@@ -575,6 +761,10 @@ class ViewerPanel(QFrame):
     def display_mode(self) -> str:
         return self._display_mode
 
+    @property
+    def contour(self) -> bool:
+        return self._contour
+
     def set_glass(self, on: bool) -> None:
         self._glass = bool(on)
         if self.actions["transparency"].isChecked() != self._glass:
@@ -584,10 +774,10 @@ class ViewerPanel(QFrame):
     def set_overlay(self, on: bool) -> None:
         self._overlay = bool(on)
         if self._overlay:
-            for role in ("reference", "result"):
-                self._visible[role] = True
+            self._hidden -= {"reference", "result"}
         self._sync_actions()
         self._apply_all()
+        self.visibilityChanged.emit()
 
     @property
     def overlay(self) -> bool:
@@ -599,6 +789,7 @@ class ViewerPanel(QFrame):
         self._apply_all()
 
     def fit_all(self) -> None:
+        """Fit the visible objects in the view."""
         if self._ready:
             self._display.View.FitAll(FIT_MARGIN, False)
             self._display.View.ZFitAll()
@@ -633,6 +824,7 @@ class ViewerPanel(QFrame):
         d.MoveTo(x, y)
         d.Select(x, y)
         rows: list[tuple[str, str]] = []
+        picked_id = ""
         self._selected = None
         for picked in d.selected_shapes:
             face = scene.as_face(picked)
@@ -645,6 +837,12 @@ class ViewerPanel(QFrame):
                 index = layer.faces.FindIndex(face)
                 if index > 0:
                     self._selected = (role, index)
+                    picked_id = role
+                    if len(layer.bodies) > 1:
+                        for k, body in enumerate(layer.bodies, start=1):
+                            if scene.face_map(body).Contains(face):
+                                picked_id = f"{role}#{k}"
+                                break
                     rows = [
                         ("Object", ROLE_TITLES[role]),
                         *scene.face_info(layer.shape, face, index),
@@ -652,9 +850,20 @@ class ViewerPanel(QFrame):
                     break
             if rows:
                 break
-        self.facePicked.emit(rows)
+        self.objectPicked.emit(picked_id, rows)
 
     def clear_selection(self) -> None:
         if self._ready:
             self._display.Context.ClearSelected(True)
         self._selected = None
+
+
+__all__ = [
+    "OBJECT_ROLES",
+    "ROLES",
+    "ROLE_TITLES",
+    "Layer",
+    "ViewerPanel",
+    "role_of",
+    "viewer_available",
+]

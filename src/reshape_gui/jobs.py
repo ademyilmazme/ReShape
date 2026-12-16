@@ -13,7 +13,7 @@ from PySide6.QtCore import QThread, Signal
 
 from reshape.api import CancelToken, Execution, morph_cad, morph_to_mesh, reconstruct_mesh
 
-from .workers import field_main, nx_command, run_command
+from .workers import field_main
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +91,6 @@ class JobThread(QThread):
 
 
 FIELD_TIMEOUT_S = 300.0
-NX_TIMEOUT_S = 900.0
 
 
 class FieldThread(QThread):
@@ -174,33 +173,3 @@ def _reap(proc: Any) -> None:
         proc.close()
     except ValueError, OSError:
         pass
-
-
-class NxExportThread(QThread):
-    """Runs ``python -m reshape_adapters nx --step ... --out ...`` in a subprocess with a hard
-    timeout. Signals: ``finished_export(ok, message)``."""
-
-    finished_export = Signal(bool, str)
-
-    def __init__(
-        self, step: str, out: str, timeout_s: float = NX_TIMEOUT_S, parent: Any = None
-    ) -> None:
-        super().__init__(parent)
-        self._step, self._out, self._timeout_s = step, out, timeout_s
-        self._cancelled = False
-
-    def cancel(self) -> None:
-        self._cancelled = True
-
-    def run(self) -> None:
-        try:
-            code, text = run_command(
-                nx_command(self._step, self._out), self._timeout_s, lambda: self._cancelled
-            )
-        except OSError as exc:
-            self.finished_export.emit(False, f"cannot start the NX export: {exc}")
-            return
-        tail = "\n".join(text.strip().splitlines()[-12:])
-        self.finished_export.emit(
-            code == 0, tail if code is not None else f"export stopped ({text})"
-        )

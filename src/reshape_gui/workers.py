@@ -61,9 +61,16 @@ def adapter_command() -> list[str]:
     return [sys.executable, "-m", "reshape_adapters"]
 
 
-def nx_command(step: str | os.PathLike[str], out: str | os.PathLike[str]) -> list[str]:
-    """The adapter command line: ``<adapter launcher> nx --step ... --out ...``."""
-    return [*adapter_command(), "nx", "--step", str(step), "--out", str(out)]
+def adapter_env() -> dict[str, str] | None:
+    """The environment of the adapter subprocess: from source, ``PYTHONPATH`` gets the folder
+    holding ``reshape_adapters`` (however the GUI itself was started); frozen: unchanged."""
+    if getattr(sys, "frozen", False):
+        return None
+    src = Path(__file__).resolve().parents[1]
+    current = os.environ.get("PYTHONPATH", "")
+    if not (src / "reshape_adapters").is_dir() or str(src) in current.split(os.pathsep):
+        return None
+    return {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (str(src), current) if p)}
 
 
 def kill_tree(proc: subprocess.Popen[str]) -> None:
@@ -90,6 +97,7 @@ def run_command(
     timeout_s: float,
     is_cancelled: Callable[[], bool] = lambda: False,
     poll_s: float = 0.1,
+    env: dict[str, str] | None = None,
 ) -> tuple[int | None, str]:
     """Run ``command`` and return ``(exit code, output)``; ``(None, reason)`` if it was killed
     for the hard timeout or a cancel. Only the process started here is ever killed."""
@@ -98,6 +106,7 @@ def run_command(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL,
+        env=env,
         text=True,
         encoding="utf-8",
         errors="replace",

@@ -147,10 +147,17 @@ class BottomPanel(QFrame):
 
     # ----- content ------------------------------------------------------------------------------
     def set_progress(self, stage: str, fraction: float, message: str = "") -> None:
+        self.bar.setRange(0, 1000)
         self.bar.setValue(int(max(0.0, min(1.0, fraction)) * 1000))
         self.stage.setText(f"{stage}: {message}" if message else stage)
 
+    def set_busy(self, text: str) -> None:
+        """Work without a known fraction (an external program): a moving bar and the text."""
+        self.bar.setRange(0, 0)
+        self.stage.setText(text)
+
     def set_idle(self, text: str = "Idle", fraction: float = 0.0) -> None:
+        self.bar.setRange(0, 1000)
         self.bar.setValue(int(fraction * 1000))
         self.stage.setText(text)
 

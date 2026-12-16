@@ -560,6 +560,81 @@ def _t_face(p: QPainter) -> None:
     p.drawPolygon(_poly((3, 12), (8, 5), (17, 5), (12, 12)))
 
 
+def _eye(p: QPainter, colour: str = INK) -> None:
+    p.setPen(_pen(colour, 1.3))
+    path = QPainterPath(QPointF(2.5, 10))
+    path.quadTo(QPointF(10, 2.5), QPointF(17.5, 10))
+    path.quadTo(QPointF(10, 17.5), QPointF(2.5, 10))
+    p.drawPath(path)
+    p.setBrush(_fill(colour))
+    p.drawEllipse(QPointF(10, 10), 2.4, 2.4)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+
+
+@_register("show")
+def _show(p: QPainter) -> None:
+    _eye(p)
+
+
+@_register("hide")
+def _hide(p: QPainter) -> None:
+    _eye(p, "#8A95A3")
+    p.setPen(_pen(RED, 1.6))
+    p.drawLine(QPointF(4, 16), QPointF(16, 4))
+
+
+@_register("show_only")
+def _show_only(p: QPainter) -> None:
+    _eye(p, ACCENT)
+    p.setPen(_pen(INK, 1.1))
+    p.drawRect(QRectF(1.5, 1.5, 17, 17))
+
+
+@_register("export_brep")
+def _export_brep(p: QPainter) -> None:
+    _cube(p, 2.5, INK, scale=0.82)
+    p.setPen(_pen(GREEN, 1.6))
+    p.drawLine(QPointF(11, 16.5), QPointF(18, 16.5))
+    p.drawLine(QPointF(15.2, 14), QPointF(18, 16.5))
+    p.drawLine(QPointF(15.2, 19), QPointF(18, 16.5))
+
+
+@_register("export")
+def _export(p: QPainter) -> None:
+    p.setPen(_pen())
+    p.drawRoundedRect(QRectF(2.5, 6.5, 11, 11), 1.5, 1.5)
+    p.setPen(_pen(ACCENT, 1.6))
+    p.drawLine(QPointF(8, 12), QPointF(17.5, 2.5))
+    p.drawLine(QPointF(12, 2.5), QPointF(17.5, 2.5))
+    p.drawLine(QPointF(17.5, 2.5), QPointF(17.5, 8))
+
+
+@cache
+def hidden(name: str) -> QIcon:
+    """The icon ``name`` faded, with a small struck-through eye: an object hidden in the view."""
+    base = _DRAWERS[name]
+
+    def draw(p: QPainter) -> None:
+        p.save()
+        p.setOpacity(0.35)
+        base(p)
+        p.restore()
+        p.save()
+        p.translate(9.5, 9.5)
+        p.scale(0.52, 0.52)
+        p.setBrush(_fill("#FFFFFF", 0.9))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(10, 10), 9.5, 9.5)
+        _eye(p, "#5C6773")
+        p.setPen(_pen(RED, 2.4))
+        p.drawLine(QPointF(4, 16), QPointF(16, 4))
+        p.restore()
+
+    result = QIcon(_render(draw))
+    result.addPixmap(_render(draw, ICON_DISABLED_OPACITY), QIcon.Mode.Disabled)
+    return result
+
+
 def application_icon() -> QIcon:
     """The window icon: the cube over a contour ramp."""
 

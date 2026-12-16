@@ -35,14 +35,13 @@ from OCC.Core.IFSelect import IFSelect_RetDone
 from OCC.Core.Poly import Poly_Triangle, Poly_Triangulation
 from OCC.Core.Quantity import Quantity_Color, Quantity_TOC_sRGB
 from OCC.Core.STEPControl import STEPControl_Reader
-from OCC.Core.TopAbs import TopAbs_FACE
-from OCC.Core.TopExp import topexp
+from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
+from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Face, TopoDS_Shape, topods
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
 from .icons import RAMP
 
-BANDS = 24
 #: Largest mesh drawn whole; a bigger one is thinned (building a Poly_Triangulation is a Python loop).
 MAX_MESH_TRIANGLES = 120_000
 
@@ -128,6 +127,15 @@ def _face_of(
     acc = np.zeros((len(unique), 3))
     for k in range(3):
         np.add.at(acc, corners[:, k], face_normal)
+    # a triangle wound against its neighbours (a sliver of a tessellation) would bend the
+    # averaged normals: align each with the sums at its corners, rewind it, average again
+    flip = np.einsum("ij,ij->i", face_normal, acc[corners].sum(1)) < 0
+    if flip.any():
+        face_normal[flip] *= -1.0
+        corners[flip] = corners[flip][:, [0, 2, 1]]
+        acc = np.zeros((len(unique), 3))
+        for k in range(3):
+            np.add.at(acc, corners[:, k], face_normal)
     length = np.linalg.norm(acc, axis=1)
     normals = acc / np.where(length > 0.0, length, 1.0)[:, None]
     tri = Poly_Triangulation(len(unique), len(corners), False)
@@ -173,23 +181,77 @@ def nice_limit(value: float) -> float:
     return 10.0 * e
 
 
-def banded_shape(
-    vertices: np.ndarray,
-    triangles: np.ndarray,
-    groups: np.ndarray,
-    values: np.ndarray,
-    low: float,
-    high: float,
-) -> tuple[TopoDS_Compound, list[tuple[TopoDS_Face, int]]]:
-    """The mesh split into contour bands: one triangulated face per band, the band's index in
-    ``range(BANDS)`` of the colour ramp over [low, high] (the triangle's mean value decides).
-    ``groups`` (one per triangle, e.g. the B-Rep face) limits the smoothing of vertex normals."""
+def _clip(poly: list, t: float, above: bool, cache: dict, pts: list, level: int) -> list:
+    """Sutherland-Hodgman on a linear field: the part of ``poly`` with value >= ``t``
+    (``above``) or <= ``t``. A point is ``(id, edge, position, value)``; ``edge`` is the original
+    mesh edge it lies on (``(a, b)``, ``a < b``) or ``None`` for an original vertex. Points cut on
+    the same original edge at the same threshold are shared (one vertex, smooth shading)."""
+    out = []
+    for k in range(len(poly)):
+        p, q = poly[k], poly[(k + 1) % len(poly)]
+        p_in = p[3] >= t if above else p[3] <= t
+        q_in = q[3] >= t if above else q[3] <= t
+        if p_in:
+            out.append(p)
+        if p_in == q_in:
+            continue
+        edge = p[1] or q[1]
+        if p[1] is None and q[1] is None:
+            edge = (min(p[0], q[0]), max(p[0], q[0]))
+        key = (edge, level)
+        if key not in cache:
+            s = (t - p[3]) / (q[3] - p[3])
+            pts.append(p[2] + s * (q[2] - p[2]))
+            cache[key] = len(pts) - 1
+        out.append((cache[key], edge, pts[cache[key]], t))
+    return out
+
+
+def band_split(vertices: np.ndarray, triangles: np.ndarray, groups: np.ndarray, values: np.ndarray,
+               scale: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:  # fmt: skip
+    """The mesh cut along the band boundaries of ``scale`` (the value is linear on each
+    triangle): ``(vertices, triangles, groups, band)``, every new triangle in one band. A
+    triangle whose corners share a band is kept as it is."""
     v = np.asarray(vertices, float)
     t = np.asarray(triangles, np.int64)
-    gr = np.asarray(groups, np.int64)
-    span = high - low if high > low else 1.0
-    mean = np.asarray(values, float)[t].mean(axis=1)
-    band = np.clip(((mean - low) / span * BANDS).astype(int), 0, BANDS - 1)
+    g = np.asarray(groups, np.int64)
+    f = np.asarray(values, float)
+    corner = scale.band_of(f[t])
+    simple = corner.min(1) == corner.max(1)
+    tri, grp, band = [t[simple]], [g[simple]], [corner[simple, 0]]
+    edges = scale.boundaries()
+    pts: list = list(v)
+    cache: dict = {}
+    new_t, new_g, new_b = [], [], []
+    for idx in np.flatnonzero(~simple).tolist():
+        a, b, c = (int(x) for x in t[idx])
+        base = [(n, None, v[n], f[n]) for n in (a, b, c)]
+        for k in range(int(corner[idx].min()), int(corner[idx].max()) + 1):
+            poly = base
+            if k > 0:
+                poly = _clip(poly, edges[k], True, cache, pts, k)
+            if k < scale.intervals - 1 and len(poly) >= 3:
+                poly = _clip(poly, edges[k + 1], False, cache, pts, k + 1)
+            ids = [q[0] for q in poly]
+            for m in range(1, len(ids) - 1):
+                if len({ids[0], ids[m], ids[m + 1]}) == 3:
+                    new_t.append((ids[0], ids[m], ids[m + 1]))
+                    new_g.append(g[idx])
+                    new_b.append(k)
+    if new_t:
+        tri.append(np.asarray(new_t, np.int64))
+        grp.append(np.asarray(new_g, np.int64))
+        band.append(np.asarray(new_b, np.int64))
+    return np.asarray(pts, float), np.concatenate(tri), np.concatenate(grp), np.concatenate(band)
+
+
+def banded_shape(
+    vertices: np.ndarray, triangles: np.ndarray, groups: np.ndarray, values: np.ndarray, scale: Any
+) -> tuple[TopoDS_Compound, list[tuple[TopoDS_Face, int]]]:
+    """The mesh in the bands of ``scale`` (a ``legend.ContourScale``), cut exactly along the
+    band boundaries (``band_split``): one triangulated face per band and the band's index.
+    ``groups`` (one per triangle, e.g. the B-Rep face) limits the smoothing of vertex normals."""
+    v, t, gr, band = band_split(vertices, triangles, groups, values, scale)
     builder = BRep_Builder()
     compound = TopoDS_Compound()
     builder.MakeCompound(compound)
@@ -202,20 +264,57 @@ def banded_shape(
     return compound, faces
 
 
-def band_colour(band: int) -> Quantity_Color:
-    return ramp_colour((band + 0.5) / BANDS)
+def band_colour(scale: Any, band: int) -> Quantity_Color:
+    r, g, b = scale.band_rgb(band)
+    return Quantity_Color(r, g, b, Quantity_TOC_sRGB)
 
 
-def point_cloud(points: np.ndarray, values: np.ndarray, low: float, high: float) -> AIS_PointCloud:
-    """Points coloured by value on the contour ramp."""
+def point_cloud(
+    points: np.ndarray, values: np.ndarray, scale: Any, plain: str = ""
+) -> AIS_PointCloud:
+    """Points in the band colours of ``scale`` (the legend's colours), or all in ``plain``."""
     pts = np.asarray(points, float)
-    span = high - low if high > low else 1.0
+    if plain:
+        colours, bands = [colour(plain)], [0] * len(pts)
+    else:
+        colours = [band_colour(scale, b) for b in range(scale.intervals)]
+        bands = scale.band_of(values).tolist()
     array = Graphic3d_ArrayOfPoints(len(pts), True)
-    for (x, y, z), val in zip(pts.tolist(), np.asarray(values, float).tolist(), strict=True):
-        array.AddVertex(gp_Pnt(x, y, z), ramp_colour((val - low) / span))
+    for (x, y, z), b in zip(pts.tolist(), bands, strict=True):
+        array.AddVertex(gp_Pnt(x, y, z), colours[b])
     cloud = AIS_PointCloud()
     cloud.SetPoints(array)
     return cloud
+
+
+def bodies(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+    """The bodies of a shape shown and hidden one by one: its solids, else its shells, else the
+    shape itself."""
+    for kind in (TopAbs_SOLID, TopAbs_SHELL):
+        found, exp = [], TopExp_Explorer(shape, kind)
+        while exp.More():
+            found.append(exp.Current())
+            exp.Next()
+        if found:
+            return found
+    return [shape]
+
+
+def body_rows(shape: TopoDS_Shape) -> list[tuple[str, str]]:
+    """Type, counts and measures of one body."""
+    kind = {TopAbs_SOLID: "solid", TopAbs_SHELL: "shell"}.get(shape.ShapeType(), "shape")
+    fmap = face_map(shape)
+    rows = [("Type", kind), ("Faces", str(fmap.Size()))]
+    props = GProp_GProps()
+    if kind == "solid":
+        brepgprop.VolumeProperties(shape, props)
+        rows.append(("Volume", f"{props.Mass():.5g} mm\u00b3"))
+        props = GProp_GProps()
+    brepgprop.SurfaceProperties(shape, props)
+    rows.append(("Surface area", f"{props.Mass():.5g} mm\u00b2"))
+    (x0, y0, z0), (x1, y1, z1) = shape_bounds(shape)
+    rows.append(("Extent", f"{x1 - x0:.4g} x {y1 - y0:.4g} x {z1 - z0:.4g} mm"))
+    return rows
 
 
 def face_info(shape: TopoDS_Shape, face: TopoDS_Shape, index: int) -> list[tuple[str, str]]:

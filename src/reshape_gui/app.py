@@ -1,13 +1,21 @@
 # ruff: noqa: E501
 """Main window: project tree over a context-sensitive property panel on the left, the 3D viewer
 with its own toolbar on the right, a collapsible messages and diagnostics panel below it.
-Computation goes through ``reshape.api`` only (jobs in a worker process, see ``jobs``)."""
+Computation goes through ``reshape.api`` only (jobs in a worker process, see ``jobs``; exports
+and the NX adapter in ``exports``).
+
+The mode decides the inputs: the inputs it does not use are greyed in the tree, their controls
+and open actions are disabled, and their files are kept. Geometry nodes of the tree (the inputs
+drawn in the viewer, the result solids and their bodies) are linked to the viewer's objects:
+hiding, showing and selecting go both ways."""
 
 from __future__ import annotations
 
 import multiprocessing
 import shutil
 import sys
+import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -16,10 +24,12 @@ from PySide6.QtCore import QByteArray, QSettings, QSize, Qt, QTimer, QUrl, Signa
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFileDialog,
     QFrame,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QSizePolicy,
     QSplitter,
@@ -33,16 +43,18 @@ import reshape.api as api
 
 from . import icons, scene
 from .bottom import STRIP_HEIGHT, BottomPanel
-from .jobs import FieldThread, JobRequest, JobThread, NxExportThread
+from .exports import NxExportThread, NxOutcome
+from .jobs import FieldThread, JobRequest, JobThread
 from .project import (
     INPUT_TITLES,
+    MODE_INPUTS,
     MODE_NAMES,
     PROJECT_FILTER,
     PROJECT_SUFFIX,
     Project,
     ProjectError,
 )
-from .properties import PropertyPanel
+from .properties import PropertyPanel, file_rows
 from .runs import RUNNING, RunRecord
 from .summary import status_value
 from .theme import (
@@ -57,8 +69,10 @@ from .viewer import ViewerPanel
 from .workers import find_nx
 
 APP_NAME = "ReShape"
-LAYOUT_VERSION = 1
-LEFT_WIDTH = 360
+LAYOUT_VERSION = 2
+LEFT_WIDTH = 330
+BOTTOM_HEIGHT = 140  # px of the messages and diagnostics panel when expanded
+OPEN_KEYS = {"reference": "Ctrl+Shift+C", "mesh": "Ctrl+Shift+M", "nodal": "Ctrl+Shift+N"}
 INPUT_FILTERS = {
     "reference": "STEP (*.step *.stp);;All files (*)",
     "mesh": "STL (*.stl);;All files (*)",
@@ -93,8 +107,16 @@ class MainWindow(QMainWindow):
         self._nx_thread: NxExportThread | None = None
         self._cache: dict[tuple[str, str, float], Any] = {}
         self._viewer_keys: dict[str, tuple[str, str, float] | None] = {}
-        self._face_title = ""
         self._face_rows: list[tuple[str, str]] = []
+        self._picked_node = ""
+        self._picking = False
+        self._links: dict[str, str] = {}  # geometry node -> viewer object ("": not displayed)
+        self._nx_started = 0.0
+        self._nx_label = ""
+        self._nx_tmp: str | None = None
+        self._nx_timer = QTimer(self)
+        self._nx_timer.setInterval(1000)
+        self._nx_timer.timeout.connect(self._nx_tick)
         self.nx_path = find_nx()
 
         self.tree = ProjectTree()
@@ -111,10 +133,13 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self._mode_label)
 
         self.tree.nodeSelected.connect(self._show_node)
+        self.tree.selectionChanged.connect(self._on_tree_selection)
+        self.tree.contextAction.connect(self._on_tree_action)
         self.properties.settingChanged.connect(self._on_setting)
         self.properties.browseRequested.connect(self._on_browse)
         self.properties.actionRequested.connect(self._on_property_action)
-        self.viewer.facePicked.connect(self._on_face_picked)
+        self.viewer.objectPicked.connect(self._on_object_picked)
+        self.viewer.visibilityChanged.connect(self._on_visibility_changed)
         self.bottom.toggled.connect(self._on_bottom_toggled)
         self.apply_default_layout()
         if persist_layout:
@@ -147,7 +172,7 @@ class MainWindow(QMainWindow):
         self.workspace.setChildrenCollapsible(False)
         container = QWidget()
         outer = QVBoxLayout(container)
-        outer.setContentsMargins(4, 4, 4, 4)
+        outer.setContentsMargins(2, 2, 2, 2)
         outer.addWidget(self.workspace)
         self.setCentralWidget(container)
 
@@ -158,9 +183,9 @@ class MainWindow(QMainWindow):
     def apply_default_layout(self) -> None:
         width, height = max(self.width(), 900), max(self.height() - 120, 500)
         self.workspace.setSizes([LEFT_WIDTH, width - LEFT_WIDTH])
-        self.navigator.setSizes([int(height * 0.34), int(height * 0.66)])
-        self.right.setSizes([int(height * 0.74), int(height * 0.26)])
+        self.navigator.setSizes([int(height * 0.38), int(height * 0.62)])
         self.bottom.set_collapsed(False)
+        self.right.setSizes([height - BOTTOM_HEIGHT, BOTTOM_HEIGHT])
 
     def _store(self) -> QSettings:
         return self._settings if self._settings is not None else QSettings("ReShape", "ReShape")
@@ -200,7 +225,7 @@ class MainWindow(QMainWindow):
         if collapsed:
             self.right.setSizes([total - STRIP_HEIGHT, STRIP_HEIGHT])
         else:
-            self.right.setSizes([int(total * 0.72), int(total * 0.28)])
+            self.right.setSizes([total - BOTTOM_HEIGHT, BOTTOM_HEIGHT])
 
     # ----- actions --------------------------------------------------------------------------
     def _act(
@@ -239,13 +264,21 @@ class MainWindow(QMainWindow):
         self.open_nodal_action = self._act("Open &nodal field...", lambda: self.open_input("nodal"), "add_nodal",
                                            "Ctrl+Shift+N", "choose a nodal displacement file (CSV/TXT)")  # fmt: skip
         self.run_action = self._act("&Run", self.start_run, "run", "F5", "run the selected mode")
-        self.cancel_action = self._act(
-            "&Cancel", self.cancel_run, "cancel", "Shift+F5", "cancel the running job"
-        )
-        self.export_step_action = self._act("Export &STEP...", self.export_step, "export_step", "Ctrl+E",
-                                            "copy the result solid to a STEP file")  # fmt: skip
-        self.export_nx_action = self._act("Export to &NX...", self.export_nx, "export_nx", None,
-                                          "write a native NX part through the adapter")  # fmt: skip
+        self.cancel_action = self._act("&Cancel", self.cancel_run, "cancel", "Shift+F5",
+                                       "cancel the running job or NX export")  # fmt: skip
+        self.export_step_action = self._act("Export &STEP...", lambda: self.export_result("step"), "export_step",
+                                            "Ctrl+E", "write the result (or the selected bodies) to a STEP file")  # fmt: skip
+        self.export_brep_action = self._act("Export &BREP...", lambda: self.export_result("brep"), "export_brep",
+                                            None, "write the result (or the selected bodies) to an OpenCascade BREP file")  # fmt: skip
+        self.export_nx_action = self._act("Export to NX (&imported solid)...", lambda: self.export_nx(), "export_nx",
+                                          None, "a Siemens NX part holding the result as an imported solid "
+                                          "(B-Rep, not parametric), verified against the STEP")  # fmt: skip
+        self.export_nx_features_action = self._act(
+            "Export to NX (&feature tree)...", lambda: self.export_nx(features=True), "export_nx", None,
+            "the ReShape feature history built as native NX features and verified; reported as an "
+            "editable feature tree only when its base is a sketch feature")  # fmt: skip
+        self.show_all_action = self._act("Show &all objects", self.viewer.show_all, "show", None,
+                                         "show every object in the 3D view")  # fmt: skip
         self.report_action = self._act(
             "Open &report", self.open_report, "report", None, "open report.md"
         )
@@ -273,8 +306,14 @@ class MainWindow(QMainWindow):
         for a in (self.open_reference_action, self.open_mesh_action, self.open_nodal_action):
             file_menu.addAction(a)
         file_menu.addSeparator()
-        file_menu.addAction(self.export_step_action)
-        file_menu.addAction(self.export_nx_action)
+        self.export_menu = QMenu("&Export", self)
+        self.export_menu.setToolTipsVisible(True)
+        for a in (self.export_step_action, self.export_brep_action):
+            self.export_menu.addAction(a)
+        self.export_menu.addSeparator()
+        for a in (self.export_nx_action, self.export_nx_features_action):
+            self.export_menu.addAction(a)
+        file_menu.addMenu(self.export_menu)
         file_menu.addAction(self.viewer.actions["screenshot"])
         file_menu.addSeparator()
         file_menu.addAction(self.exit_action)
@@ -296,6 +335,7 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         for key in ("reference", "deformed", "result", "overlay", "mesh_edges", "deviation"):
             view_menu.addAction(va[key])
+        view_menu.addAction(self.show_all_action)
         view_menu.addSeparator()
         view_menu.addAction(self.panel_action)
         view_menu.addAction(self.reset_layout_action)
@@ -312,6 +352,15 @@ class MainWindow(QMainWindow):
         for a in (self.new_action, self.open_action, self.save_action):
             bar.addAction(a)
         bar.addSeparator()
+        self.mode_combo = QComboBox()
+        self.mode_combo.setObjectName("modeCombo")
+        self.mode_combo.addItems([MODE_NAMES[m] for m in sorted(MODE_NAMES)])
+        self.mode_combo.setToolTip("Reconstruction mode: it decides which inputs are used\n"
+                                   + "\n".join(f"{MODE_NAMES[m]}: " + " + ".join(INPUT_TITLES[k] for k in MODE_INPUTS[m])
+                                                for m in sorted(MODE_NAMES)))  # fmt: skip
+        self.mode_combo.currentIndexChanged.connect(lambda i: self._on_setting("mode", i + 1))
+        bar.addWidget(self.mode_combo)
+        bar.addSeparator()
         for a in (self.open_reference_action, self.open_mesh_action, self.open_nodal_action):
             bar.addAction(a)
         bar.addSeparator()
@@ -321,8 +370,16 @@ class MainWindow(QMainWindow):
             if isinstance(button, QToolButton):
                 button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         bar.addSeparator()
-        bar.addAction(self.export_step_action)
-        bar.addAction(self.export_nx_action)
+        self.export_button = QToolButton()
+        self.export_button.setText("Export")
+        self.export_button.setIcon(icons.icon("export"))
+        self.export_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.export_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.export_button.setMenu(self.export_menu)
+        self.export_button.setToolTip(
+            "Export the result or the selected bodies: STEP, BREP or a Siemens NX part"
+        )
+        bar.addWidget(self.export_button)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         bar.addWidget(spacer)
@@ -348,27 +405,64 @@ class MainWindow(QMainWindow):
     def active_record(self) -> RunRecord | None:
         return next((r for r in self.runs if r.index == self._active), None)
 
+    @property
+    def nx_busy(self) -> bool:
+        return self._nx_thread is not None and self._nx_thread.isRunning()
+
+    def input_problems(self) -> dict[str, str]:
+        """Per required input of the current mode, why it cannot be used (none: ready)."""
+        out: dict[str, str] = {}
+        for key in self.project.required():
+            path = self.project.input_path(key)
+            if not path:
+                out[key] = "not set"
+            elif not Path(path).is_file():
+                out[key] = "file not found"
+            else:
+                _info, error = self.input_info(key)
+                if error:
+                    out[key] = f"cannot be read ({error})"
+        return out
+
     def update_state(self) -> None:
         running = self.running
-        self.run_action.setEnabled(not running and self.project.ready())
-        missing = self.project.missing_inputs()
-        self.run_action.setStatusTip("run the selected mode" if not missing else
-                                     "needs: " + ", ".join(INPUT_TITLES[k] for k in missing))  # fmt: skip
-        self.run_action.setToolTip("Run (F5)" if not missing else
-                                   "Run is disabled: " + ", ".join(INPUT_TITLES[k] for k in missing) + " missing")  # fmt: skip
-        self.cancel_action.setEnabled(running and not self._cancel_requested())
-        for a in (self.new_action, self.open_action, self.open_reference_action, self.open_mesh_action,
-                  self.open_nodal_action):  # fmt: skip
+        mode = self.project.mode
+        problems = {} if running else self.input_problems()
+        self.run_action.setEnabled(not running and not problems)
+        text = "; ".join(f"{INPUT_TITLES[k]} {why}" for k, why in problems.items())
+        self.run_action.setStatusTip("run the selected mode" if not problems else f"needs: {text}")
+        self.run_action.setToolTip(
+            f"Run {MODE_NAMES[mode]} (F5)" if not problems else f"Run is disabled: {text}"
+        )
+        self.cancel_action.setEnabled((running and not self._cancel_requested()) or self.nx_busy)
+        for a in (self.new_action, self.open_action):
             a.setEnabled(not running)
+        used = set(self.project.required())
+        for key, action in (("reference", self.open_reference_action), ("mesh", self.open_mesh_action),
+                            ("nodal", self.open_nodal_action)):  # fmt: skip
+            action.setEnabled(not running and key in used)
+            title = INPUT_TITLES[key].lower()
+            action.setToolTip(f"Open {title} ({OPEN_KEYS[key]})" if key in used
+                              else f"Open {title}: disabled, {MODE_NAMES[mode]} does not use it")  # fmt: skip
+        self.mode_combo.blockSignals(True)
+        self.mode_combo.setCurrentIndex(mode - 1)
+        self.mode_combo.blockSignals(False)
+        self.mode_combo.setEnabled(not running)
         rec = self.active_record()
         has_step = rec is not None and rec.step is not None
         self.export_step_action.setEnabled(has_step)
-        nx_busy = self._nx_thread is not None and self._nx_thread.isRunning()
-        self.export_nx_action.setEnabled(has_step and self.nx_path is not None and not nx_busy)
-        self.export_nx_action.setToolTip(
-            "Export to NX: write a native NX part with the adapter (python -m reshape_adapters nx)"
-            if self.nx_path is not None else f"Export to NX is disabled: {NX_MISSING_TIP}"
-        )  # fmt: skip
+        self.export_brep_action.setEnabled(has_step)
+        nx_ok = has_step and self.nx_path is not None and not self.nx_busy
+        self.export_nx_action.setEnabled(nx_ok)
+        self.export_nx_features_action.setEnabled(nx_ok)
+        self.tree.nx_available = self.nx_path is not None
+        for a, what in (
+            (self.export_nx_action, "imported solid"),
+            (self.export_nx_features_action, "feature tree"),
+        ):
+            a.setToolTip(f"Export to NX ({what}): " + (a.statusTip() if self.nx_path is not None
+                                                     else f"disabled. {NX_MISSING_TIP}"))  # fmt: skip
+        self.export_button.setEnabled(has_step)
         self.report_action.setEnabled(rec is not None and rec.report_md is not None)
         self.folder_action.setEnabled(
             rec is not None and rec.folder is not None and rec.folder.is_dir()
@@ -392,13 +486,100 @@ class MainWindow(QMainWindow):
         return self._state_label.text()
 
     def refresh_all(self) -> None:
+        self._sync_viewer_inputs()  # first: the tree lists the bodies the viewer has loaded
         self.refresh_tree()
-        self._sync_viewer_inputs()
         self._show_node(self.tree.current_id)
         self.update_state()
 
     def refresh_tree(self) -> None:
-        self.tree.rebuild(self.project, self.runs, self._face_title)
+        geometry, bodies = self._geometry()
+        self.tree.rebuild(self.project, self.runs, geometry, bodies)
+
+    # ----- geometry objects: tree nodes <-> viewer objects -------------------------------------
+    def _geometry(self) -> tuple[dict[str, bool], dict[str, list[tuple[str, str]]]]:
+        """The geometry nodes with their hidden state, and the body children of nodes with more
+        than one body; fills ``_links`` (node -> viewer object, ``""``: a result not shown)."""
+        v, p = self.viewer, self.project
+        loaded = set(v.loaded())
+        links: dict[str, str] = {}
+        if "reference" in loaded and p.mode in (2, 3):
+            links["in:reference"] = "reference"
+        if "deformed" in loaded:
+            links["in:mesh" if p.mode in (1, 2) else "in:nodal"] = "deformed"
+        for r in self.runs:
+            if r.step is not None:
+                shown = r.index == self._active and "result" in loaded
+                links[f"run:{r.index}:solid"] = "result" if shown else ""
+        bodies: dict[str, list[tuple[str, str]]] = {}
+        for node, obj in list(links.items()):
+            if obj and v.body_count(obj) > 1:
+                kids = [(f"{node}#{k}", f"Body {k}") for k in range(1, v.body_count(obj) + 1)]
+                bodies[node] = kids
+                links.update({child: f"{obj}#{child.rsplit('#', 1)[1]}" for child, _t in kids})
+        self._links = links
+        return {n: (not o) or v.is_hidden(o) for n, o in links.items()}, bodies
+
+    def node_of(self, object_id: str) -> str | None:
+        return next((n for n, o in self._links.items() if o == object_id), None)
+
+    def _objects_of(self, nodes: list[str], *, activate: bool = False) -> list[str]:
+        """The viewer objects of geometry nodes; ``activate`` first displays the result of a run
+        that is not the active one."""
+        for node in nodes:
+            if self._links.get(node) == "" and activate:
+                record = self._record(node)
+                if record is not None:
+                    self._activate_run(record)
+                    self.refresh_tree()
+                    break
+        return [self._links[n] for n in nodes if self._links.get(n)]
+
+    def _on_visibility_changed(self) -> None:
+        geometry, _bodies = self._geometry()
+        self.tree.set_geometry(geometry)
+        if self.tree.current_id in self._links:
+            self._show_node(self.tree.current_id)
+
+    def _on_tree_selection(self, nodes: list[str]) -> None:
+        if self._picking:
+            return
+        self.viewer.highlight([self._links[n] for n in nodes if self._links.get(n)])
+
+    def _on_tree_action(self, name: str, nodes: list[str]) -> None:
+        v = self.viewer
+        if name == "show_all":
+            v.show_all()
+        elif name == "hide_all":
+            v.hide_all()
+        elif name == "hide":
+            v.set_visible(self._objects_of(nodes), False)
+        elif name == "show":
+            v.set_visible(self._objects_of(nodes, activate=True), True)
+        elif name == "show_only":
+            v.show_only(self._objects_of(nodes, activate=True))
+        elif name.startswith("export_"):
+            fmt = name[len("export_") :]
+            if fmt in ("step", "brep"):
+                self.export_result(fmt, nodes=nodes)
+            else:
+                self.export_nx(features=fmt == "nx_features", nodes=nodes)
+
+    def _on_object_picked(self, object_id: str, rows: list) -> None:
+        node = self.node_of(object_id) if object_id else None
+        self._face_rows = list(rows) if node else []
+        self._picked_node = node or ""
+        if node is None:
+            if self.tree.current_id in self._links:
+                self._show_node(self.tree.current_id)
+            return
+        self._picking = True
+        try:
+            if self.tree.current_id == node:
+                self._show_node(node)
+            else:
+                self.tree.select(node)
+        finally:
+            self._picking = False
 
     # ----- project files --------------------------------------------------------------------
     def _maybe_discard(self) -> bool:
@@ -423,7 +604,7 @@ class MainWindow(QMainWindow):
         self._clean = project.settings_snapshot()
         self.runs.clear()
         self._active = None
-        self._face_title = ""
+        self._face_rows, self._picked_node = [], ""
         self.viewer.clear_all()
         self._viewer_keys.clear()
         self.bottom.clear_log()
@@ -470,8 +651,13 @@ class MainWindow(QMainWindow):
 
     # ----- inputs ---------------------------------------------------------------------------
     def open_input(self, key: str, path: str | None = None) -> bool:
-        """Set an input file (dialog when ``path`` is ``None``); picks the mode it implies."""
+        """Set an input file of the current mode (dialog when ``path`` is ``None``). An input the
+        mode does not use is refused: select the mode first."""
         if self.running:
+            return False
+        if key not in self.project.required():
+            self.set_state_text(f"{MODE_NAMES[self.project.mode]} does not use the "
+                                f"{INPUT_TITLES[key].lower()}: select a mode that needs it first", "cancelled")  # fmt: skip
             return False
         if path is None:
             path, _ = QFileDialog.getOpenFileName(
@@ -480,22 +666,9 @@ class MainWindow(QMainWindow):
         if not path:
             return False
         setattr(self.project, key, str(Path(path)))
-        implied = self._implied_mode(key)
-        if implied is not None:
-            self.project.mode = implied
-        self.tree.select(f"in:{key}")
         self.refresh_all()
+        self.tree.select(f"in:{key}")
         return True
-
-    def _implied_mode(self, key: str) -> int | None:
-        p = self.project
-        if key == "nodal":
-            return 3
-        if key == "mesh":
-            return 2 if p.reference else 1
-        if key == "reference" and p.mode == 1:
-            return 3 if p.nodal and not p.mesh else 2
-        return None
 
     def input_info(self, key: str) -> tuple[dict[str, Any] | None, str]:
         """``(summary, error)`` of an input from ``reshape.api`` (cached per file version)."""
@@ -566,7 +739,7 @@ class MainWindow(QMainWindow):
 
     # ----- tree and property panel ----------------------------------------------------------
     def _record(self, node_id: str) -> RunRecord | None:
-        parts = node_id.split(":")
+        parts = node_id.split("#")[0].split(":")
         if parts[0] != "run" or len(parts) < 2:
             return None
         return next((r for r in self.runs if r.index == int(parts[1])), None)
@@ -578,20 +751,81 @@ class MainWindow(QMainWindow):
             pp.show_project(p, self.runs)
         elif node_id == "inputs":
             pp.show_inputs_overview(p)
+        elif node_id.startswith("in:") and "#" in node_id:
+            self._show_body(node_id)
         elif node_id.startswith("in:"):
             key = node_id[3:]
             info, error = self.input_info(key)
-            pp.show_input(key, p.input_path(key), info, key in p.required(), error)
+            obj = self._links.get(node_id)
+            pp.show_input(key, p.input_path(key), info, key in p.required(), error,
+                          mode=MODE_NAMES[p.mode], visible=None if not obj else not self.viewer.is_hidden(obj),
+                          picked=self._face_rows if self._picked_node == node_id else ())  # fmt: skip
         elif node_id == "mode":
             pp.show_mode(p)
         elif node_id == "settings":
             pp.show_settings(p)
         elif node_id == "results":
             pp.show_results(self.runs)
-        elif node_id == "face":
-            pp.show_face(self._face_rows)
+        elif record is not None and node_id.split("#")[0].endswith(":solid"):
+            self._activate_run(record)
+            self._show_solid(record, node_id)
         elif record is not None:
             self._show_record(record, node_id)
+
+    def _visible_of(self, node_id: str) -> bool | None:
+        obj = self._links.get(node_id)
+        return None if obj is None else (bool(obj) and not self.viewer.is_hidden(obj))
+
+    def _export_buttons(self, node_id: str) -> list[tuple]:
+        nx_ok = self.nx_path is not None and not self.nx_busy
+        nx_tip = "" if self.nx_path is not None else f" (disabled: {NX_MISSING_TIP})"
+        return [("STEP...", f"export:step:{node_id}", True, "write this result or body to a STEP file"),
+                ("BREP...", f"export:brep:{node_id}", True, "write this result or body to a BREP file"),
+                ("NX solid...", f"export:nx:{node_id}", nx_ok,
+                 "NX part with the imported solid (B-Rep, not parametric)" + nx_tip),
+                ("NX features...", f"export:nx_features:{node_id}", nx_ok,
+                 "the feature history as native NX features, verified" + nx_tip)]  # fmt: skip
+
+    def _show_solid(self, record: RunRecord, node_id: str) -> None:
+        if "#" in node_id:
+            self._show_body(node_id)
+            return
+        obj = self._links.get(node_id)
+        n = self.viewer.body_count("result") if obj else 0
+        sections = [
+            ("File", file_rows(str(record.step)) if record.step else [("File", "no STEP written")])
+        ]
+        if obj:
+            sections.append(
+                (
+                    "Bodies",
+                    [("Bodies", str(n))] if n > 1 else scene.body_rows(self.viewer.body_shape(obj)),
+                )
+            )
+        sections.append(("Picked face", self._face_rows if self._picked_node == node_id else []))
+        note = (
+            ""
+            if obj
+            else "Not displayed: this run is not the active one. Show it from the context menu."
+        )
+        self.properties.show_object(node_id, f"Result solid (run {record.index})", sections,
+                                    visible=self._visible_of(node_id), buttons=self._export_buttons(node_id), note=note)  # fmt: skip
+
+    def _show_body(self, node_id: str) -> None:
+        obj = self._links.get(node_id, "")
+        shape = self.viewer.body_shape(obj) if obj else None
+        k = node_id.rsplit("#", 1)[1]
+        owner = "Result" if node_id.startswith("run:") else INPUT_TITLES[node_id[3:].split("#")[0]]
+        sections = [("Body", scene.body_rows(shape) if shape is not None else [])]
+        sections.append(("Picked face", self._face_rows if self._picked_node == node_id else []))
+        buttons = self._export_buttons(node_id) if node_id.startswith("run:") else []
+        self.properties.show_object(
+            node_id,
+            f"{owner}, body {k}",
+            sections,
+            visible=self._visible_of(node_id),
+            buttons=buttons,
+        )
 
     def _show_record(self, record: RunRecord, node_id: str) -> None:
         pp = self.properties
@@ -599,7 +833,6 @@ class MainWindow(QMainWindow):
         tail = node_id.split(":")[2] if node_id.count(":") == 2 else ""
         {
             "": pp.show_run,
-            "solid": pp.show_solid,
             "report": pp.show_report,
             "issues": pp.show_issues,
         }[tail](record)
@@ -611,7 +844,6 @@ class MainWindow(QMainWindow):
             return
         setattr(self.project, name, value)
         if name == "mode":
-            self._viewer_keys.clear()
             QTimer.singleShot(0, self.refresh_all)  # not inside the radio button's own signal
         else:
             self.refresh_tree()
@@ -629,7 +861,17 @@ class MainWindow(QMainWindow):
                 self.update_state()
 
     def _on_property_action(self, name: str) -> None:
-        if name.startswith("open:"):
+        if name.startswith("visible:"):
+            node, on = name[len("visible:") :].rsplit(":", 1)
+            ids = self._objects_of([node], activate=on == "1")
+            self.viewer.set_visible(ids, on == "1")
+        elif name.startswith("export:"):
+            fmt, node = name[len("export:") :].split(":", 1)
+            if fmt in ("step", "brep"):
+                self.export_result(fmt, nodes=[node])
+            else:
+                self.export_nx(features=fmt == "nx_features", nodes=[node])
+        elif name.startswith("open:"):
             self.open_input(name[5:])
         elif name == "open_report":
             self.open_report()
@@ -637,19 +879,6 @@ class MainWindow(QMainWindow):
             self.open_output_folder()
         elif name == "export_step":
             self.export_step()
-
-    def _on_face_picked(self, rows: list[tuple[str, str]]) -> None:
-        if rows:
-            self._face_rows = rows
-            face = next((v for k, v in rows if k == "Face"), "")
-            self._face_title = f"Picked face {face}"
-            self.refresh_tree()
-            self.tree.select("face")
-        elif self._face_title:
-            self._face_title = ""
-            self._face_rows = []
-            self.refresh_tree()
-            self._show_node(self.tree.current_id)
 
     # ----- running --------------------------------------------------------------------------
     def build_request(self) -> JobRequest:
@@ -696,11 +925,16 @@ class MainWindow(QMainWindow):
         self.update_state()
 
     def cancel_run(self) -> None:
+        """Cancel the running job, else the running NX export."""
         if self.running:
             self.bottom.append_log("cancel requested")
             self.set_state_text("Cancelling...", "cancelled")
             self._thread.cancel()  # type: ignore[union-attr]
-            self.update_state()
+        elif self.nx_busy:
+            self.bottom.append_log("NX export: cancel requested (ending the NX process)")
+            self.set_state_text("Cancelling the NX export...", "cancelled")
+            self._nx_thread.cancel()  # type: ignore[union-attr]
+        self.update_state()
 
     def _on_progress(self, stage: str, fraction: float, message: str) -> None:
         self.bottom.set_progress(stage, fraction, message)
@@ -768,26 +1002,27 @@ class MainWindow(QMainWindow):
             v.set_shape("result", self._cache[key])
             self._viewer_keys["result"] = key
         if record.field is not None:
-            self._show_field(record, show=defaults and record.request.mode == 1)
+            self._show_field(record)
         else:
             v.clear("deviation")
-        if defaults:
-            self._default_visibility(record)
+        if defaults:  # a new result: shown; the inputs it lies on are hidden (no z-fighting)
+            v.set_visible(["result"], True)
+            under = {1: ["deformed"], 2: ["deformed", "reference"], 3: ["reference"]}
+            hide = [r for r in under[record.request.mode] if r in v.loaded()]
+            if hide:
+                v.set_visible(hide, False)
+        self.refresh_tree()
 
-    def _default_visibility(self, record: RunRecord) -> None:
-        v, mode = self.viewer, record.request.mode
-        v.set_layer_visible("result", True)
-        v.set_overlay(mode == 3)
-        v.set_layer_visible("reference", mode == 3)
-        v.set_layer_visible("deformed", mode == 2)
-        v.set_layer_visible("deviation", mode == 1 and record.field is not None)
-
-    def _show_field(self, record: RunRecord, *, show: bool) -> None:
+    def _show_field(self, record: RunRecord) -> None:
+        """The deviation contour of a run (shown when the contour is switched on; standard shaded
+        geometry is the default)."""
         f = record.field
-        title = "Distance" if f.kind == "distance" else "|Displacement|"
-        self.viewer.set_deviation(
-            f.vertices, f.triangles, f.face_index, f.values, f.signed, title, show=show
+        title = (
+            "Signed distance to the target"
+            if f.kind == "distance"
+            else "|Displacement| on the result"
         )
+        self.viewer.set_deviation(f.vertices, f.triangles, f.face_index, f.values, title)
 
     # ----- deviation field (worker process) -------------------------------------------------
     def _start_field(self, record: RunRecord) -> None:
@@ -821,11 +1056,12 @@ class MainWindow(QMainWindow):
             f"deviation field (run {record.index}): {field.kind}, range {field.minimum:.4g} to {field.maximum:.4g} mm"
         )
         if self._active == record.index:
-            self._show_field(record, show=record.request.mode == 1)
-            self.viewer.set_layer_visible("deviation", record.request.mode == 1)
-            self._show_node(self.tree.current_id) if self.tree.current_id.startswith(
-                "run:"
-            ) else None
+            self._show_field(record)
+            self.bottom.append_log(
+                "deviation contour ready: switch it on with the Deviation contour button"
+            )
+            if self.tree.current_id.startswith("run:"):
+                self._show_node(self.tree.current_id)
 
     def _on_field_failed(self, record: RunRecord, message: str) -> None:
         record.field_state = f"error: {message}"
@@ -840,50 +1076,131 @@ class MainWindow(QMainWindow):
         self.field_finished.emit()
 
     # ----- exports and outputs --------------------------------------------------------------
-    def export_step(self, path: str | None = None) -> bool:
-        record = self.active_record()
-        if record is None or record.step is None:
-            return False
-        if path is None:
-            path, _ = QFileDialog.getSaveFileName(
-                self, "Export STEP", record.step.name, "STEP (*.step *.stp)"
+    def _export_target(self, nodes: list[str] | None) -> tuple[RunRecord | None, list[int] | None]:
+        """The run and the body numbers (``None``: the whole result) of ``nodes`` (result solids
+        and their bodies, one run); without nodes, the active run's whole result."""
+        if not nodes:
+            record = self.active_record()
+            return (
+                (record, None) if record is not None and record.step is not None else (None, None)
             )
+        picked = [n for n in nodes if n.startswith("run:") and n.split("#")[0].endswith(":solid")]
+        records = {
+            self._record(n).index: self._record(n) for n in picked if self._record(n) is not None
+        }
+        if len(records) != 1:
+            self.set_state_text("Export: select the bodies of one result", "cancelled")
+            return None, None
+        record = next(iter(records.values()))
+        if record.step is None or any("#" not in n for n in picked):
+            return record if record.step is not None else None, None
+        return record, sorted({int(n.rsplit("#", 1)[1]) for n in picked})
+
+    def export_result(
+        self, fmt: str, path: str | None = None, nodes: list[str] | None = None
+    ) -> bool:
+        """Write the result, or the selected bodies, as ``step`` or ``brep``."""
+        record, numbers = self._export_target(nodes)
+        if record is None:
+            return False
+        suffix = {"step": ".step", "brep": ".brep"}[fmt]
+        if path is None:
+            tail = "" if numbers is None else "_body" + "_".join(map(str, numbers))
+            default = f"{record.step.stem}{tail}{suffix}"
+            filt = "STEP (*.step *.stp)" if fmt == "step" else "OpenCascade BREP (*.brep)"
+            path, _ = QFileDialog.getSaveFileName(self, f"Export {fmt.upper()}", default, filt)
         if not path:
             return False
-        shutil.copyfile(record.step, path)
-        self.bottom.append_log(f"exported STEP: {path}")
-        self.set_state_text(f"Exported {Path(path).name}")
+        brep = record.result.outputs.get("brep") if record.result is not None else None
+        try:
+            if numbers is None and fmt == "step":
+                shutil.copyfile(record.step, path)
+            elif numbers is None and brep is not None and Path(brep).is_file():
+                shutil.copyfile(brep, path)
+            else:
+                api.export_bodies(record.step, path, numbers)
+        except Exception as exc:  # noqa: BLE001 - reported to the user
+            self.bottom.append_log(f"export {fmt.upper()} failed: {type(exc).__name__}: {exc}")
+            self.set_state_text(f"Export failed: {exc}", "failed")
+            return False
+        what = "the result" if numbers is None else f"bodies {numbers}"
+        self.bottom.append_log(f"exported {fmt.upper()} ({what} of run {record.index}): {path}")
+        self.set_state_text(f"Exported {Path(path).name}", "success")
         return True
 
-    def export_nx(self, out: str | None = None) -> bool:
-        record = self.active_record()
-        if record is None or record.step is None or self.nx_path is None:
+    def export_step(self, path: str | None = None) -> bool:
+        return self.export_result("step", path)
+
+    def export_nx(
+        self, out: str | None = None, *, features: bool = False, nodes: list[str] | None = None
+    ) -> bool:
+        """A Siemens NX part of the result (or the selected bodies): the imported solid, or with
+        ``features`` the feature history as native NX features. Runs in the background; the
+        Cancel action stops it."""
+        record, numbers = self._export_target(nodes)
+        if record is None or self.nx_path is None or self.nx_busy:
             return False
         if out is None:
-            default = record.step.with_suffix(".prt").name
+            tail = "" if numbers is None else "_body" + "_".join(map(str, numbers))
+            default = f"{record.step.stem}{tail}{'_features' if features else ''}.prt"
             out, _ = QFileDialog.getSaveFileName(self, "Export to NX", default, "NX part (*.prt)")
         if not out:
             return False
-        thread = NxExportThread(str(record.step), out, parent=self)
+        step = str(record.step)
+        if numbers is not None:
+            self._nx_tmp = tempfile.mkdtemp(prefix="reshape_nx_")
+            step = str(Path(self._nx_tmp) / "selection.step")
+            try:
+                api.export_bodies(record.step, step, numbers)
+            except Exception as exc:  # noqa: BLE001
+                self.set_state_text(f"NX export failed: {exc}", "failed")
+                return False
+        graph = (
+            record.result.outputs.get("feature_graph") if (features and numbers is None) else None
+        )
+        thread = NxExportThread(step, out, features=features, feature_graph=str(graph) if graph else None,
+                                tier=record.request.tier, parent=self)  # fmt: skip
         thread.finished_export.connect(self._on_nx_done)
         thread.finished.connect(self._on_nx_finished)
         self._nx_thread = thread
-        self.bottom.append_log(f"NX export started: {out}")
-        self.set_state_text("Exporting to NX...", "running")
+        self._nx_label = "feature tree" if features else "imported solid"
+        self._nx_started = time.monotonic()
+        self.bottom.append_log(f"NX export ({self._nx_label}) started: {out}")
+        self.bottom.set_busy(f"NX export ({self._nx_label}): starting NX...")
+        self.bottom.set_stage_colour("running")
+        self.set_state_text(
+            f"Exporting to NX ({self._nx_label})... Cancel (Shift+F5) stops it", "running"
+        )
         thread.start()
+        self._nx_timer.start()
         self.update_state()
         return True
 
-    def _on_nx_done(self, ok: bool, message: str) -> None:
-        self.bottom.append_log(f"NX export {'succeeded' if ok else 'failed'}:\n{message}")
-        self.set_state_text(
-            "NX export finished" if ok else "NX export failed", "success" if ok else "failed"
-        )
+    def _nx_tick(self) -> None:
+        if self.nx_busy:
+            elapsed = time.monotonic() - self._nx_started
+            self.bottom.set_busy(f"NX export ({self._nx_label}): NX running, {elapsed:.0f} s")
+
+    def _on_nx_done(self, outcome: NxOutcome) -> None:
+        cancelled = self._nx_thread is not None and self._nx_thread.cancelled
+        self.bottom.append_log(f"{outcome.summary}\n{outcome.detail}".rstrip())
+        key = "success" if outcome.ok else ("cancelled" if cancelled else "failed")
+        self.bottom.set_idle(outcome.summary, 1.0 if outcome.ok else 0.0)
+        self.bottom.set_stage_colour(key)
+        self.set_state_text("NX export cancelled" if cancelled else outcome.summary, key)
+        if not outcome.ok and not cancelled:
+            self.bottom.show_view("messages")
+            if self._confirm:
+                QMessageBox.warning(self, APP_NAME, f"{outcome.summary}\n\n{outcome.detail[:1500]}")
 
     def _on_nx_finished(self) -> None:
+        self._nx_timer.stop()
         thread, self._nx_thread = self._nx_thread, None
         if thread is not None:
             thread.deleteLater()
+        if self._nx_tmp is not None:
+            shutil.rmtree(self._nx_tmp, ignore_errors=True)
+            self._nx_tmp = None
         self.update_state()
 
     def open_report(self) -> None:

@@ -4,6 +4,7 @@ live event loop, cancel, the deviation worker, exports and the viewer scene stat
 
 from __future__ import annotations
 
+import json
 import multiprocessing
 import sys
 from pathlib import Path
@@ -15,7 +16,9 @@ from PySide6.QtWidgets import QApplication
 
 from reshape_gui import icons, scene
 from reshape_gui.app import MainWindow
+from reshape_gui.exports import nx_outcome
 from reshape_gui.jobs import FieldThread
+from reshape_gui.legend import ContourScale
 from reshape_gui.project import Project, ProjectError
 from reshape_gui.summary import best_tier, deciding_criterion, summary_lines, verdict_rows
 from reshape_gui.workers import run_command
@@ -64,6 +67,11 @@ def window(qapp):
     w.deleteLater()
 
 
+def _set_mode(window, mode: int) -> None:
+    window.project.mode = mode
+    window.refresh_all()
+
+
 def _mode3(window, case_files, tmp_path, name="out"):
     window.open_input("reference", str(case_files["step"]))
     window.open_input("nodal", str(case_files["csv"]))
@@ -103,6 +111,7 @@ def test_every_icon_renders(qapp):
         assert not icon.pixmap(16, 16).isNull(), name
         assert not icon.pixmap(16, 16, icons.QIcon.Mode.Disabled).isNull(), name
     assert not icons.application_icon().isNull()
+    assert not icons.hidden("t_solid").pixmap(16, 16).isNull()
     # the viewer actions all have an icon of the set
     assert all(
         not a.icon().isNull() for a in MainWindow(persist_layout=False).viewer.actions.values()
@@ -166,17 +175,48 @@ def test_mode_choice_changes_the_required_inputs(window, case_files, mesh_files)
     assert window.build_request().register is True
 
 
-def test_opening_inputs_picks_the_implied_mode(window, case_files, mesh_files):
-    window.open_input("mesh", str(mesh_files["part"]))
-    assert window.project.mode == 1 and window.run_action.isEnabled()
+def test_inputs_follow_the_mode_and_are_kept(window, case_files, mesh_files):
+    from reshape_gui.tree import DISABLED_COLOUR
+
+    # Mode 3 (the default) does not use a mesh: refused, its controls disabled
+    assert not window.open_input("mesh", str(mesh_files["part"]))
+    assert window.project.mesh == "" and window.project.mode == 3
+    assert (
+        not window.open_mesh_action.isEnabled()
+        and "does not use" in window.open_mesh_action.toolTip()
+    )
+    assert window.open_reference_action.isEnabled() and window.open_nodal_action.isEnabled()
+    _set_mode(window, 1)
+    assert window.mode_combo.currentIndex() == 0
+    assert not window.open_reference_action.isEnabled() and window.open_mesh_action.isEnabled()
+    assert window.open_input("mesh", str(mesh_files["part"]))
+    assert window.run_action.isEnabled()
     request = window.build_request()
     assert request.mode == 1 and request.reference == ""
     window.project.design_intent = True
     assert window.build_request().design_intent
+    # back to Mode 3: the mesh is kept, greyed, its Open button disabled
+    window.mode_combo.setCurrentIndex(2)
+    QApplication.processEvents()
+    assert window.project.mode == 3 and window.project.mesh == str(mesh_files["part"])
+    item = window.tree._items["in:mesh"]
+    assert item.foreground().color().name().upper() == DISABLED_COLOUR.upper()
+    window.tree.select("in:mesh")
+    assert not window.properties.editors["button:open:mesh"].isEnabled()
+    assert not window.run_action.isEnabled()
     window.open_input("reference", str(case_files["step"]))
-    assert window.project.mode == 2
     window.open_input("nodal", str(case_files["csv"]))
-    assert window.project.mode == 3 and window.run_action.isEnabled()
+    assert window.run_action.isEnabled()
+
+
+def test_run_needs_readable_inputs(window, case_files, tmp_path):
+    window.open_input("reference", str(case_files["step"]))
+    bad = tmp_path / "bad.csv"
+    bad.write_text("not, a, nodal, file\n1, 2\n")
+    window.project.nodal = str(bad)
+    window.update_state()
+    assert not window.run_action.isEnabled()
+    assert "cannot be read" in window.run_action.toolTip()
 
 
 def test_run_needs_existing_input_files(window, case_files, tmp_path):
@@ -281,7 +321,10 @@ def test_mode3_run_end_to_end_keeps_the_event_loop_alive(window, case_files, tmp
     assert window.export_step_action.isEnabled() and window.report_action.isEnabled()
     state = window.viewer.state()
     assert state["reference"][0] and state["result"][0] and state["deformed"][0]
-    assert window.viewer.overlay and window.viewer.layer_visible("result")
+    assert not window.viewer.overlay and window.viewer.layer_visible("result")
+    assert not window.viewer.contour  # standard shaded geometry is the default
+    assert window.viewer.is_hidden("reference")  # the result lies on it: hidden for a new result
+    assert window.viewer.legend_scale() is None  # no contour mode: no legend
     # the nodal deviation field is computed in a worker process; the event loop keeps ticking
     if window._field_thread is not None:
         stats = _spin_until(window.field_finished, 120_000)
@@ -290,12 +333,31 @@ def test_mode3_run_end_to_end_keeps_the_event_loop_alive(window, case_files, tmp
     assert record.field.kind == "displacement" and record.field.maximum > 0
     assert window.viewer.state()["deviation"][0] and not window.viewer.layer_visible("deviation")
     window.viewer.set_layer_visible("deviation", True)
-    assert window.viewer.legend.isVisible() or not window.isVisible()
+    scale = window.viewer.legend_scale()
+    assert scale.title.startswith("|Displacement|")
+    assert scale.low == pytest.approx(float(record.field.values.min()))
+    assert scale.high == pytest.approx(float(record.field.values.max()))
+    window.viewer.set_layer_visible("deviation", False)
     window.tree.select("run:1:solid")
     assert window.properties.current == "run:1:solid"
+    assert "visible" in window.properties.editors
     target = tmp_path / "copy.step"
     assert window.export_step(str(target))
     assert target.stat().st_size == record.step.stat().st_size
+    assert window.export_result("brep", str(tmp_path / "copy.brep"))
+    assert (tmp_path / "copy.brep").stat().st_size > 0
+    # hide / show / show only from the tree, kept by object id
+    window._on_tree_action("hide", ["in:reference"])
+    assert window.viewer.is_hidden("reference") and window.tree.is_hidden("in:reference")
+    window._on_tree_action("show_only", ["run:1:solid"])
+    assert window.viewer.is_hidden("deformed") and window.viewer.is_shown("result")
+    window.properties.editors["visible"].setChecked(False)
+    assert window.viewer.is_hidden("result")
+    window._on_tree_action("show_all", [])
+    assert all(window.viewer.is_shown(o) for o in ("reference", "deformed", "result"))
+    window._on_tree_action("hide", ["in:nodal"])
+    window._show_result_in_viewer(record, defaults=False)  # reloading the result keeps the states
+    assert window.viewer.is_hidden("deformed")
     assert multiprocessing.active_children() == []  # no worker left behind
 
 
@@ -316,6 +378,7 @@ def test_cancel_ends_the_job_cancelled(window, case_files, tmp_path):
 
 
 def test_mode1_run_end_to_end_with_deviation_contour(window, mesh_files, tmp_path):
+    _set_mode(window, 1)
     window.open_input("mesh", str(mesh_files["part"]))
     window.project.tier = "coarse"
     window.project.output_dir = str(tmp_path / "out1")
@@ -330,14 +393,23 @@ def test_mode1_run_end_to_end_with_deviation_contour(window, mesh_files, tmp_pat
     assert not stats["timed_out"], record.field_state
     assert record.field_state == "ready" and record.field.kind == "distance"
     assert record.field.p95_abs < 0.5  # the reconstruction lies near the STL it came from
-    assert window.viewer.state()["deviation"] == (True, True)  # Mode 1 shows the contour by default
-    assert window.viewer.legend.ticks()[0][1] < 0 < window.viewer.legend.ticks()[-1][1]
+    assert window.viewer.state()["deviation"] == (True, False)  # shaded by default
+    assert window.viewer.is_hidden("deformed")  # the STL the result lies on
+    assert window.viewer.legend_scale() is None  # no contour shown: no legend
+    window.viewer.set_layer_visible("deviation", True)
+    scale = window.viewer.legend_scale()
+    assert scale.title.startswith("Signed distance")
+    if scale.constant:  # the reconstruction is within 0.1 um of the STL everywhere
+        assert "(constant)" in " ".join(scale.labels())
+    else:
+        assert scale.labels()[0].endswith("Min") and scale.labels()[-1].endswith("Max")
     assert multiprocessing.active_children() == []
 
 
 def test_mode2_run_shows_the_deformed_mesh_over_the_result(
     window, case_files, mesh_files, tmp_path
 ):
+    _set_mode(window, 2)
     window.open_input("reference", str(case_files["step"]))
     window.open_input("mesh", str(mesh_files["deformed"]))
     window.project.tier = "coarse"
@@ -348,7 +420,10 @@ def test_mode2_run_shows_the_deformed_mesh_over_the_result(
     record = window.runs[0]
     assert record.request.mode == 2 and record.step is not None, window.bottom.log.toPlainText()
     state = window.viewer.state()
-    assert state["deformed"] == (True, True) and state["result"] == (True, True)
+    assert state["deformed"] == (True, False) and state["result"] == (True, True)
+    assert window.viewer.is_hidden("reference")  # the inputs the result lies on, hidden
+    window._on_tree_action("show", ["in:mesh"])
+    assert window.viewer.state()["deformed"] == (True, True)
     assert not window.viewer.overlay
     _spin_until(window.field_finished, 120_000)
     assert record.field_state == "ready"
@@ -409,17 +484,43 @@ def test_export_nx_is_disabled_without_nx_and_runs_the_adapter_with_it(
     window.update_state()
     assert not window.export_nx_action.isEnabled()
     assert "NX was not found" in window.export_nx_action.toolTip()
-    monkeypatch.setattr(
-        "reshape_gui.jobs.nx_command", lambda step, out: [sys.executable, "-c", "print('nx stub')"]
-    )
+    checks = {"n_solid_bodies": 1, "faces_nx": 7, "faces_step": 7, "volume_rel_diff": 1e-9}
+    record = {"available": True, "prt": "part.prt", "verified": True, "checks": checks,
+              "record": {"n_solid_bodies": 1}}  # fmt: skip
+    stub = [sys.executable, "-c", f"print({json.dumps(json.dumps(record))})"]
+    monkeypatch.setattr("reshape_gui.exports.nx_command", lambda *a, **k: stub)
     window.nx_path = Path("run_journal.exe")
     window.update_state()
-    assert window.export_nx_action.isEnabled()
+    assert window.export_nx_action.isEnabled() and window.export_nx_features_action.isEnabled()
     assert window.export_nx(str(tmp_path / "part.prt"))
+    assert window.cancel_action.isEnabled()  # Cancel stops a running NX export
     assert window._nx_thread.wait(30_000)
     QApplication.processEvents()
-    assert "NX export succeeded" in window.bottom.log.toPlainText()
-    assert "nx stub" in window.bottom.log.toPlainText()
+    QApplication.processEvents()
+    log = window.bottom.log.toPlainText()
+    assert "imported solid (not parametric), verified" in log, log
+
+
+def test_nx_outcome_names_what_was_built():
+    imported = {"available": True, "prt": "a.prt", "verified": True, "record": {},
+                "checks": {"n_solid_bodies": 1, "faces_nx": 6, "faces_step": 6}}  # fmt: skip
+    out = nx_outcome(0, json.dumps(imported), features=False)
+    assert out.ok and out.kind == "imported solid" and "not parametric" in out.summary
+    native = {"available": True, "prt": "a.prt", "verified": True,
+              "history": {"features": [{"kind": "extrude"}, {"kind": "fillet"}, {"kind": "hole"}]},
+              "record": {"features": [{"built": True, "nx_type": "EXTRUDE", "nx_name": "E(1)"}]},
+              "checks": {"tolerance_mm": 0.05, "vs_input": {"distance_mm": 2e-7}}}  # fmt: skip
+    out = nx_outcome(0, json.dumps(native), features=True)
+    assert out.ok and out.kind == "native feature tree" and "editable" in out.summary
+    assert "Extrude base + 2 features" in out.summary
+    base_only = {**native, "history": {"features": [{"kind": "imported_body"}]}}
+    out = nx_outcome(0, json.dumps(base_only), features=True)
+    assert out.ok and out.kind == "imported solid only" and "editable" not in out.summary
+    failed = {**native, "verified": False, "checks": {"reason": "the NX body does not match"}}
+    out = nx_outcome(1, json.dumps(failed), features=True)
+    assert not out.ok and "not verified" in out.summary
+    assert not nx_outcome(3, json.dumps({"available": False}), features=False).ok
+    assert "cancelled" in nx_outcome(None, "cancelled: ", features=True).summary
 
 
 # ----- layout -------------------------------------------------------------------------------------
@@ -478,13 +579,64 @@ def test_viewer_scene_state_and_toggles(qapp, part_shape):
 
     pts = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
     tri = np.array([[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]])
-    v.set_deviation(pts, tri, np.zeros(4, int), np.array([-0.2, 0.0, 0.1, 0.3]), True, "Distance")
-    assert v.layer_visible("deviation") and v.legend.ticks()[0][1] == pytest.approx(
-        -0.4 / 1.0 * 1.0, abs=0.1
-    )
+    v.set_deviation(pts, tri, np.zeros(4, int), np.array([-0.2, 0.0, 0.1, 0.3]), "Distance")
+    assert not v.layer_visible("deviation") and v.legend_scale() is None  # off by default
+    v.set_layer_visible("deviation", True)
+    scale = v.legend_scale()
+    assert v.layer_visible("deviation")
+    assert (scale.low, scale.high) == pytest.approx((-0.2, 0.3))
+    v.set_layer_visible("result", False)
+    assert v.legend_scale() is None  # the contour is the result's surface: hidden with it
     v.clear("result")
     assert not v.overlay and v.state()["result"] == (False, False)
     assert v.save_screenshot("x.png") is False  # no OpenGL view offscreen
+
+
+def test_viewer_bodies_hide_show_and_keep_their_state(qapp):
+    from OCC.Core.BRep import BRep_Builder
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCC.Core.gp import gp_Pnt
+    from OCC.Core.TopoDS import TopoDS_Compound
+
+    from reshape_gui.viewer import ViewerPanel
+
+    comp, builder = TopoDS_Compound(), BRep_Builder()
+    builder.MakeCompound(comp)
+    builder.Add(comp, BRepPrimAPI_MakeBox(10, 10, 10).Shape())
+    builder.Add(comp, BRepPrimAPI_MakeBox(gp_Pnt(20, 0, 0), 5, 5, 5).Shape())
+    v = ViewerPanel()
+    v.set_shape("reference", comp)
+    v.set_shape("result", BRepPrimAPI_MakeBox(3, 3, 3).Shape())
+    assert v.object_ids() == ["reference", "reference#1", "reference#2", "result"]
+    v.set_visible(["reference#2"], False)
+    assert v.is_hidden("reference#2") and v.is_shown("reference#1") and v.layer_visible("reference")
+    v.set_shape("reference", comp)  # reloaded: the hidden body stays hidden
+    assert v.is_hidden("reference#2")
+    v.show_only(["reference#1"])
+    assert v.is_shown("reference#1") and v.is_hidden("reference#2") and v.is_hidden("result")
+    v.hide_all()
+    assert not any(v.is_shown(o) for o in v.object_ids())
+    v.set_visible(["reference#2"], True)  # a body of a hidden object: that body only
+    assert v.is_shown("reference#2") and v.is_hidden("reference#1") and v.is_hidden("result")
+    v.show_all()
+    assert all(v.is_shown(o) for o in v.object_ids())
+    assert v.body_count("reference") == 2 and v.body_shape("reference#2") is not None
+
+
+def test_contour_scale_labels_and_bands():
+    s = ContourScale.of([-0.0387, 0.0, 0.0412], "Signed distance")
+    assert (s.low, s.high) == pytest.approx((-0.0387, 0.0412))
+    labels = s.labels()
+    assert len(labels) == s.intervals + 1
+    assert labels[0] == "-0.0387  Min" and labels[-1] == "0.0412  Max"
+    assert s.heading == "Signed distance [mm]"
+    assert list(s.band_of([-0.0387, 0.0412, 0.0])) == [0, s.intervals - 1, 4]
+    flat = ContourScale.of([2.5, 2.5 + 1e-8], "|U|")
+    assert flat.constant and "2.5 (constant)" in " ".join(flat.labels())
+    assert set(flat.band_of([2.5, 2.5 + 1e-8]).tolist()) == {flat.intervals // 2}
+    assert flat.band_rgb(0) == flat.band_rgb(flat.intervals - 1)  # one colour
+    wide = ContourScale.of([0.0, 250.0], "x")
+    assert wide.labels()[1] == "25"
 
 
 def test_scene_helpers(part_shape):
@@ -504,10 +656,10 @@ def test_scene_helpers(part_shape):
     v = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]])
     t = np.array([[0, 1, 2], [1, 3, 2]])
     compound, faces = scene.banded_shape(
-        v, t, np.zeros(2, int), np.array([0.0, 0.0, 1.0, 1.0]), 0.0, 1.0
+        v, t, np.zeros(2, int), np.array([0.0, 0.0, 1.0, 1.0]), ContourScale.of([0.0, 1.0], "x")
     )
-    assert not compound.IsNull() and len(faces) == 2
-    assert faces[0][1] != faces[1][1]
+    assert not compound.IsNull() and len(faces) == 10  # cut exactly: every band of 0..1
+    assert sorted(b for _f, b in faces) == list(range(10))
     assert not scene.mesh_shape(v, t).IsNull()
 
 
@@ -557,3 +709,58 @@ def test_summary_deciding_order_and_codes():
     assert "best tier passed: none" in summary_lines(r)
     assert deciding_criterion(_result("cancelled")) == "other"
     assert verdict_rows(_result("cancelled"))[0][2] == "not run"
+
+
+def test_contour_mode_colours_the_nodal_points_and_shows_their_legend(qapp):
+    import numpy as np
+
+    from reshape_gui.viewer import ViewerPanel
+
+    v = ViewerPanel()
+    v.set_points(np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]]), np.array([0.1, 0.2, 0.4]))
+    assert v.legend_scale() is None and v.actions["deviation"].isEnabled()
+    v.set_layer_visible("deviation", True)  # contour mode without a result: the points' scale
+    assert v.legend_scale().title.startswith("|Displacement|")
+    assert v.legend_scale().high == pytest.approx(0.4)
+    v.set_layer_visible("deformed", False)
+    assert v.legend_scale() is None
+
+
+def test_band_split_cuts_triangles_exactly_at_the_band_boundaries():
+    import numpy as np
+
+    v = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]])
+    t = np.array([[0, 1, 2], [1, 3, 2]])
+    values = np.array([0.0, 1.0, 0.3, 0.9])
+    scale = ContourScale.of(values, "x")
+    pv, pt, pg, band = scene.band_split(v, t, np.zeros(2, int), values, scale)
+    area = 0.5 * np.linalg.norm(
+        np.cross(pv[pt[:, 1]] - pv[pt[:, 0]], pv[pt[:, 2]] - pv[pt[:, 0]]), axis=1
+    )
+    assert area.sum() == pytest.approx(1.0)  # nothing lost, nothing doubled
+    # the value is linear: interpolate it at the new vertices from the old triangles' planes
+    f = np.zeros(len(pv))
+    f[:4] = values
+    lo = np.array(scale.boundaries())
+    for k, (a, b, c) in enumerate(pt.tolist()):
+        for n in (a, b, c):
+            if n >= 4:  # a cut point lies on a band boundary
+                assert np.isclose(np.abs(lo - _value_at(pv[n], v, t, values)).min(), 0.0, atol=1e-9)
+        mean = np.mean([_value_at(pv[n], v, t, values) for n in (a, b, c)])
+        assert lo[band[k]] - 1e-9 <= mean <= lo[band[k] + 1] + 1e-9
+    assert len(set(band.tolist())) == scale.intervals
+    assert set(pg.tolist()) == {0}
+
+
+def _value_at(p, v, t, values):
+    import numpy as np
+
+    for a, b, c in t.tolist():
+        m = np.array([v[b] - v[a], v[c] - v[a]])[:, :2].T
+        try:
+            s, r = np.linalg.solve(m, (p - v[a])[:2])
+        except np.linalg.LinAlgError:
+            continue
+        if s >= -1e-9 and r >= -1e-9 and s + r <= 1 + 1e-9:
+            return values[a] + s * (values[b] - values[a]) + r * (values[c] - values[a])
+    raise AssertionError(p)

@@ -25,7 +25,7 @@ from ..core.context import RunContext
 from ..core.errors import ReShapeError
 from ..core.issues import Issue, Severity
 from ..core.tolerance import ToleranceContext, Verdict
-from ..kernel import ShapeHandle, write_brep
+from ..kernel import ShapeHandle, mass_memo, write_brep
 from ..validation import check_step_roundtrip, evaluate_strict
 from ..validation.deviation import DeviationReport
 from ..validation.selfint_rel import RelativeS4
@@ -110,35 +110,38 @@ def conclude(
         out.validation = ValidationSummary(dict(out.verdicts), {"strict": strict.to_dict()})
         return out
 
-    cancel.check("export")
-    ctx.report("export", 0.8, "writing result.step and result.brep")
-    with recorder.stage("export"):
-        scratch = None
-        if layout is not None:
-            layout.ensure()
-            step_path, brep_path = layout.outputs / "result.step", layout.outputs / "result.brep"
-        else:
-            scratch = tempfile.TemporaryDirectory(prefix="reshape_rt_")
-            step_path = Path(scratch.name) / "result.step"
-            brep_path = Path(scratch.name) / "result.brep"
+    # the result's volume and area enter the round trip and the deviation: integrated once
+    with mass_memo():
+        cancel.check("export")
+        ctx.report("export", 0.8, "writing result.step and result.brep")
+        with recorder.stage("export"):
+            scratch = None
+            if layout is not None:
+                layout.ensure()
+                step_path = layout.outputs / "result.step"
+                brep_path = layout.outputs / "result.brep"
+            else:
+                scratch = tempfile.TemporaryDirectory(prefix="reshape_rt_")
+                step_path = Path(scratch.name) / "result.step"
+                brep_path = Path(scratch.name) / "result.brep"
+            try:
+                rt = check_step_roundtrip(result, step_path,
+                                          cancel_check=lambda: cancel.check("export"),
+                                          s4_relative=s4_relative)  # fmt: skip
+                write_brep(result, brep_path)
+            except ReShapeError:
+                if scratch is not None:
+                    scratch.cleanup()
+                raise
+        cancel.check("deviation")
+        ctx.report("deviation", 0.9, "deviation against the nodal field")
         try:
-            rt = check_step_roundtrip(result, step_path,
-                                      cancel_check=lambda: cancel.check("export"),
-                                      s4_relative=s4_relative)  # fmt: skip
-            write_brep(result, brep_path)
-        except ReShapeError:
+            with recorder.stage("deviation"):
+                dev = measure(result)
+                extra_sections = extra(result) if extra is not None else {}
+        finally:
             if scratch is not None:
                 scratch.cleanup()
-            raise
-    cancel.check("deviation")
-    ctx.report("deviation", 0.9, "deviation against the nodal field")
-    try:
-        with recorder.stage("deviation"):
-            dev = measure(result)
-            extra_sections = extra(result) if extra is not None else {}
-    finally:
-        if scratch is not None:
-            scratch.cleanup()
     out.sections["roundtrip"] = rt.to_dict()
     out.sections["deviation"] = {**dev.to_dict(), **extra_sections}
     ctx.diagnostics.extend(rt.issues)

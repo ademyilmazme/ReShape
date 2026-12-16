@@ -155,3 +155,32 @@ def test_tessellated_reference_is_not_modified(part_handle):
     tessellate(part_handle, 0.1)
     for fid in part_handle.index.faces:
         assert BRep_Tool.Triangulation(part_handle.index.face(fid), TopLoc_Location()) is None
+
+
+def test_mass_memo_integrates_each_object_once_inside_the_block(part_handle, monkeypatch):
+    from reshape.kernel import area_precision, mass_memo, queries, volume_precision
+
+    calls = []
+    real = queries.brepgprop
+
+    class Counting:
+        @staticmethod
+        def VolumeProperties(*a):
+            calls.append("volume")
+            return real.VolumeProperties(*a)
+
+        @staticmethod
+        def SurfaceProperties(*a):
+            calls.append("area")
+            return real.SurfaceProperties(*a)
+
+    monkeypatch.setattr(queries, "brepgprop", Counting)
+    outside = volume_precision(part_handle)
+    with mass_memo():
+        first = volume_precision(part_handle)
+        assert volume_precision(part_handle) == first == outside
+        area_precision(part_handle)
+        area_precision(part_handle)
+        volume_precision(part_handle, 1e-6)  # another eps: integrated
+    volume_precision(part_handle)  # the block has ended: integrated again
+    assert calls == ["volume", "volume", "area", "volume", "volume"]

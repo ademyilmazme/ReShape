@@ -21,7 +21,8 @@ probe, ``exact_eval``), reviewed, changes:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
@@ -334,17 +335,52 @@ class MassProperty:
     error_estimate: float  # returned by OpenCascade; an upper limit, not the measured error
 
 
+_MASS_MEMOS: list[dict] = []  # active ``mass_memo`` blocks, innermost last
+
+
+@contextmanager
+def mass_memo() -> Iterator[None]:
+    """Within the block, ``volume_precision`` and ``area_precision`` of the same object (the
+    same ``ShapeHandle`` or ``TopoDS_Shape`` instance) and ``eps`` are integrated once. Only
+    for blocks that do not modify the shapes they measure (export and deviation)."""
+    _MASS_MEMOS.append({})
+    try:
+        yield
+    finally:
+        _MASS_MEMOS.pop()
+
+
+def _memoised(kind: str, shape, eps: float, compute: Callable[[], MassProperty]) -> MassProperty:
+    if not _MASS_MEMOS:
+        return compute()
+    memo, key = _MASS_MEMOS[-1], (kind, id(shape), eps)
+    hit = memo.get(key)
+    if hit is not None and hit[0] is shape:  # the held reference keeps the id from being reused
+        return hit[1]
+    value = compute()
+    memo[key] = (shape, value)
+    return value
+
+
 def volume_precision(shape: ShapeHandle | TopoDS_Shape, eps: float = 1e-9) -> MassProperty:
     """Volume (mm^3) with the requested ``eps`` and the error estimate the integrator returns."""
-    props = GProp_GProps()
-    with occ_guard("volume"):
-        err = brepgprop.VolumeProperties(_shape(shape), props, eps, False, False)
-    return MassProperty(float(props.Mass()), eps, float(err))
+
+    def compute() -> MassProperty:
+        props = GProp_GProps()
+        with occ_guard("volume"):
+            err = brepgprop.VolumeProperties(_shape(shape), props, eps, False, False)
+        return MassProperty(float(props.Mass()), eps, float(err))
+
+    return _memoised("volume", shape, eps, compute)
 
 
 def area_precision(shape: ShapeHandle | TopoDS_Shape, eps: float = 1e-9) -> MassProperty:
     """Surface area (mm^2) with the requested ``eps`` and the returned error estimate."""
-    props = GProp_GProps()
-    with occ_guard("area"):
-        err = brepgprop.SurfaceProperties(_shape(shape), props, eps, False)
-    return MassProperty(float(props.Mass()), eps, float(err))
+
+    def compute() -> MassProperty:
+        props = GProp_GProps()
+        with occ_guard("area"):
+            err = brepgprop.SurfaceProperties(_shape(shape), props, eps, False)
+        return MassProperty(float(props.Mass()), eps, float(err))
+
+    return _memoised("area", shape, eps, compute)

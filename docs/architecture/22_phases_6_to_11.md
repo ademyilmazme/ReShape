@@ -103,3 +103,41 @@ faceted fallback, CLI).
 Assembly fails on some complex parts (many small regions, nearly tangent surfaces): faceted
 fallback. Three of 22 analytic solids lose an edge in the STEP round trip (reported failed). S4 is often
 inconclusive on larger solids. Only noise-free synthetic meshes were tested.
+
+## Phase 8 — Mode 1 Design Intent
+
+**Built.** `reconstruct_mesh(..., design_intent=True)`, CLI `--design-intent`, `recon.intent`,
+`reshape.ir` (FeatureGraph, Feature, Relation, Param, Datum).
+
+- **Relations.** `axis_aligned`, `parallel` (direction clusters within 1°), `coaxial` and
+  `equal_radius` (cylinders, within twice the fit tolerance). A candidate is accepted only
+  when its members, refitted under it, keep every vertex within the fit tolerance and their
+  RMS within a quarter of it of the free fit. This is the residual part of the E6 rule; the
+  statistical part is not promoted.
+- **Features.** `hole` (concave cylinder, diameter and depth), `fillet` (cylinder or torus with
+  a mostly tangent boundary), `pattern_circular` (three or more equal parallel holes on a
+  circle), the rest `imported_geometry`.
+- **Replay check.** The constrained faces are rebuilt on the mesh topology and compared with
+  the As-Is solid (area samples both ways, exact B-Rep distance). Only within the target is
+  the constrained solid delivered (level R3, `feature_graph.json`). Otherwise the As-Is solid
+  is delivered (R2, `RECOGNITION.INTENT_NOT_VERIFIED`).
+
+**Validation.** The Mode 1 benchmark parts with `--design-intent`, tier standard
+(`p8_intent_*_standard.json`):
+
+| split | n | analytic | R3 verified | R2 (intent not used) | features found |
+|---|---|---|---|---|---|
+| dev/val | 24 | 14 | 12 | 2 | 55 holes, 12 fillets, 10 circular patterns |
+| test | 12 | 8 | 6 | 2 | 37 holes, 5 circular patterns |
+
+- **Relations.** 69 accepted on dev/val and 25 on test. No candidate was rejected by the
+  residual rule: the windows are narrow and the parts are exact.
+- **Replay.** It rejected two constrained models that deviated from the As-Is solid (2.91 mm
+  and 14.4 mm). The other R2 cases had no relation to apply (a sphere).
+
+Tests: `tests/reshape/pipeline/test_design_intent.py`: a plate with four holes on a circle gives
+R3, 4 holes, a pattern of radius 20 mm, accepted relations and a verified replay.
+
+**Limitations.** No parametric feature history: the replay rebuilds faces, not a sequence of
+CAD operations. Features are limited to holes, fillets and circular hole patterns. The
+statistical acceptance of E6 is not used.

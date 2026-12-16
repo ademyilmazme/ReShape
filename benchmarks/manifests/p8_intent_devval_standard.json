@@ -1,0 +1,302 @@
+{
+ "created_utc": "2026-12-15T23:59:25Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "increment": "P7 Mode 1 As-Is",
+ "split": "devval",
+ "tier": "standard",
+ "code": {
+  "git_head": {
+   "ref": null,
+   "commit": null,
+   "error": "[Errno 2] No such file or directory: 'C:\\\\Users\\\\Adem\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\s\\\\189369226088\\\\scratchpad\\\\wt_p8\\\\.git\\\\HEAD'"
+  },
+  "src_tree_sha256": "7f014ec08fbdabd8b9ade5962a4ee6fe78854d856b6beac982e3d45659ded802"
+ },
+ "n_cases": 24,
+ "status_counts": {
+  "success": 12,
+  "failed": 1,
+  "inconclusive": 11
+ },
+ "success": 12,
+ "valid_solid_rate": 1.0,
+ "analytic_level": 14,
+ "r3_verified": 12,
+ "success_with_true_error_within_target": 12,
+ "wall_s_median": 48.37630070000887,
+ "wall_s_max": 157.1795809000032,
+ "cases": [
+  {
+   "case_id": "prim_box_000_s96570160",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 6,
+   "result_faces": 6,
+   "true_error_max_mm": 2.441409989728527e-07,
+   "wall_s": 3.40464520000387
+  },
+  {
+   "case_id": "prim_box_004_s1071132773",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 6,
+   "result_faces": 6,
+   "true_error_max_mm": 1.2014782513938306e-06,
+   "wall_s": 2.7608633000636473
+  },
+  {
+   "case_id": "prim_cyl_cone_000_s769374472",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 3,
+   "result_faces": 3,
+   "true_error_max_mm": 4.034056187410893e-06,
+   "wall_s": 8.29179050005041
+  },
+  {
+   "case_id": "prim_cyl_cone_003_s1367494131",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 3,
+   "result_faces": 3,
+   "true_error_max_mm": 2.421510569259141e-06,
+   "wall_s": 14.220793800079264
+  },
+  {
+   "case_id": "prim_sph_torus_000_s604450936",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 1,
+   "result_faces": 1,
+   "true_error_max_mm": 1.0392727060848413e-07,
+   "wall_s": 14.836169500020333
+  },
+  {
+   "case_id": "prim_sph_torus_014_s1947487075",
+   "split": "val",
+   "status": "failed",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 1,
+   "result_faces": 1,
+   "true_error_max_mm": 9.673446986689628,
+   "wall_s": 31.33861680002883
+  },
+  {
+   "case_id": "block_features_000_s1673683666",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 9,
+   "result_faces": 9,
+   "true_error_max_mm": 0.00500006574661563,
+   "wall_s": 9.508210900006816
+  },
+  {
+   "case_id": "block_features_001_s187371792",
+   "split": "val",
+   "status": "inconclusive",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 11,
+   "result_faces": 63,
+   "true_error_max_mm": 0.006087379018597585,
+   "wall_s": 72.51965909998398
+  },
+  {
+   "case_id": "block_fillets_000_s735243550",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 10,
+   "result_faces": 10,
+   "true_error_max_mm": 6.277116048004966e-06,
+   "wall_s": 5.6941407000413164
+  },
+  {
+   "case_id": "block_fillets_005_s774143106",
+   "split": "val",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "1 freeform region(s) without an analytic fit",
+   "original_faces": 10,
+   "result_faces": 170,
+   "true_error_max_mm": 0.002039509983510945,
+   "wall_s": 157.1795809000032
+  },
+  {
+   "case_id": "shaft_001_s1526791694",
+   "split": "dev",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "sewing kept 3 of 189 faces in one shell",
+   "original_faces": 18,
+   "result_faces": 25865,
+   "true_error_max_mm": 0.006746103577439037,
+   "wall_s": 100.97092300001532
+  },
+  {
+   "case_id": "shaft_007_s1548859782",
+   "split": "val",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "ValueError: projection failed",
+   "original_faces": 18,
+   "result_faces": 29996,
+   "true_error_max_mm": 0.011311924063613811,
+   "wall_s": 128.78799660003278
+  },
+  {
+   "case_id": "flange_000_s721875753",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 12,
+   "result_faces": 12,
+   "true_error_max_mm": 0.006621864118611412,
+   "wall_s": 39.040533100022
+  },
+  {
+   "case_id": "flange_011_s1391365947",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 12,
+   "result_faces": 12,
+   "true_error_max_mm": 0.005000108874560609,
+   "wall_s": 33.01751279993914
+  },
+  {
+   "case_id": "disk_000_s1202409645",
+   "split": "dev",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "analytic solid invalid",
+   "original_faces": 26,
+   "result_faces": 10128,
+   "true_error_max_mm": 0.007610043972554935,
+   "wall_s": 52.1694818000542
+  },
+  {
+   "case_id": "disk_002_s178727751",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 23,
+   "result_faces": 23,
+   "true_error_max_mm": 0.004999655473242069,
+   "wall_s": 71.98692019993905
+  },
+  {
+   "case_id": "cover_plate_000_s1210806410",
+   "split": "dev",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 32,
+   "result_faces": 32,
+   "true_error_max_mm": 3.867651596004189e-06,
+   "wall_s": 35.86106979998294
+  },
+  {
+   "case_id": "cover_plate_009_s771637887",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 41,
+   "result_faces": 41,
+   "true_error_max_mm": 0.00011685585181331844,
+   "wall_s": 35.8524030999979
+  },
+  {
+   "case_id": "bspline_solid_000_s683876943",
+   "split": "dev",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "ValueError: projection failed",
+   "original_faces": 6,
+   "result_faces": 2336,
+   "true_error_max_mm": 0.010112015541188282,
+   "wall_s": 60.3489248000551
+  },
+  {
+   "case_id": "bspline_solid_002_s638029417",
+   "split": "val",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "9 freeform region(s) without an analytic fit",
+   "original_faces": 7,
+   "result_faces": 6988,
+   "true_error_max_mm": 0.009981655786116901,
+   "wall_s": 74.43891610007267
+  },
+  {
+   "case_id": "aerofoil_000_s811637165",
+   "split": "dev",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "67 freeform region(s) without an analytic fit",
+   "original_faces": 4,
+   "result_faces": 29053,
+   "true_error_max_mm": 0.013151989319067327,
+   "wall_s": 110.04316270002164
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511",
+   "split": "val",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "86 freeform region(s) without an analytic fit",
+   "original_faces": 4,
+   "result_faces": 27623,
+   "true_error_max_mm": 0.009960641466602596,
+   "wall_s": 127.60382049996406
+  },
+  {
+   "case_id": "bracket_000_s1665945485",
+   "split": "dev",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "KernelError: analytic_solid: StdFail_NotDone: : BRep_API: command not done (in BRepBuilderAPI_MakeEdge::Edge)",
+   "original_faces": 19,
+   "result_faces": 5167,
+   "true_error_max_mm": 0.00969649186636821,
+   "wall_s": 62.304442599997856
+  },
+  {
+   "case_id": "bracket_001_s882844033",
+   "split": "val",
+   "status": "inconclusive",
+   "level": "faceted",
+   "fallback_reason": "30 freeform region(s) without an analytic fit",
+   "original_faces": 19,
+   "result_faces": 9948,
+   "true_error_max_mm": 0.01158251673410039,
+   "wall_s": 48.37630070000887
+  }
+ ]
+}

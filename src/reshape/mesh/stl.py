@@ -28,6 +28,9 @@ class StlMesh:
     watertight: bool = False  # every edge shared by exactly two triangles
     winding_consistent: bool = False
     flipped: bool = False  # triangles reversed so that the enclosed volume is positive
+    facet_sag: np.ndarray | None = None  # (m,) per-facet chordal estimate (1.1)
+    vertex_normals: np.ndarray | None = None  # (n, 3) area-weighted unit normals (1.1)
+    feature_points: np.ndarray | None = None  # (k, 3) points along feature edges (1.1)
 
     @property
     def n_triangles(self) -> int:
@@ -41,7 +44,9 @@ class StlMesh:
                 "flipped_to_outward": self.flipped,
                 "sagitta_estimate_mm": self.sagitta_mm,
                 "sagitta_method": "99.5th percentile over adjacent facets (0 < dihedral < 15 "
-                                  "deg) of d_perp * angle / 8 (estimated)"}  # fmt: skip
+                                  "deg) of d_perp * angle / 8 (estimated)",
+                "sagitta_max_mm": (float(self.facet_sag.max()) if self.facet_sag is not None
+                                   and len(self.facet_sag) else None)}  # fmt: skip
 
 
 def _is_binary(data: bytes) -> bool:
@@ -49,6 +54,48 @@ def _is_binary(data: bytes) -> bool:
         return False
     n = int.from_bytes(data[80:84], "little")
     return len(data) == 84 + 50 * n
+
+
+def _adjacent_sagitta(m: trimesh.Trimesh) -> tuple[np.ndarray, np.ndarray]:
+    """Per adjacent facet pair below ``SHARP_RAD``: the pair and ``d_perp * angle / 8``."""
+    ang = m.face_adjacency_angles
+    keep = ang < SHARP_RAD
+    fa = m.face_adjacency[keep]
+    e = m.vertices[m.face_adjacency_edges[keep]]
+    t = e[:, 1] - e[:, 0]
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-300)
+    d = m.triangles_center[fa[:, 1]] - m.triangles_center[fa[:, 0]]
+    d_perp = np.linalg.norm(d - (d * t).sum(1, keepdims=True) * t, axis=1)
+    return fa, d_perp * ang[keep] / 8.0
+
+
+def facet_sagitta(m: trimesh.Trimesh) -> np.ndarray:
+    """Per facet (1.1): the largest chordal estimate over its smooth adjacencies (0 when it has
+    none): how far the surface the facet approximates may bulge away from it."""
+    out = np.zeros(len(m.faces))
+    if len(m.face_adjacency):
+        fa, s = _adjacent_sagitta(m)
+        np.maximum.at(out, fa[:, 0], s)
+        np.maximum.at(out, fa[:, 1], s)
+    return out
+
+
+FEATURE_RAD = np.radians(30.0)  # dihedral angle of a mesh feature edge (Mode 2 edge anchors)
+
+
+def feature_points(m: trimesh.Trimesh, spacing: float) -> np.ndarray:
+    """Points every ``spacing`` along the mesh edges whose dihedral angle exceeds
+    ``FEATURE_RAD`` (sharp edges of the deformed part)."""
+    if not len(m.face_adjacency):
+        return np.zeros((0, 3))
+    e = m.vertices[m.face_adjacency_edges[m.face_adjacency_angles > FEATURE_RAD]]
+    if not len(e):
+        return np.zeros((0, 3))
+    n = np.maximum(1, np.ceil(np.linalg.norm(e[:, 1] - e[:, 0], axis=1) / spacing)).astype(int)
+    t = np.concatenate([np.linspace(0.0, 1.0, k + 1) for k in n])
+    a = np.repeat(e[:, 0], n + 1, axis=0)
+    b = np.repeat(e[:, 1], n + 1, axis=0)
+    return a + t[:, None] * (b - a)
 
 
 def _sagitta(m: trimesh.Trimesh) -> float:
@@ -108,7 +155,10 @@ def read_stl(path: str | Path, unit_factor: float = 1.0) -> StlMesh:
         watertight=watertight,
         winding_consistent=winding,
         flipped=flipped,
+        facet_sag=facet_sagitta(m),
+        vertex_normals=np.asarray(m.vertex_normals, float),
+        feature_points=feature_points(m, max(float(np.median(m.edges_unique_length)) / 4, 1e-3)),
     )
 
 
-__all__ = ["StlMesh", "read_stl"]
+__all__ = ["StlMesh", "facet_sagitta", "feature_points", "read_stl"]

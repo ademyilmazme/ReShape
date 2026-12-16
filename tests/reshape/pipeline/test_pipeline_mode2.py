@@ -104,3 +104,27 @@ def test_stl_reader_and_slippage(tmp_path):
     s = {d["face"]: d["n_slippable"] for d in slippage(X, N, lab, 3)}
     kinds = sorted(s.values())
     assert kinds == [2, 3, 3], s
+
+
+@pytest.mark.slow
+def test_coarse_mesh_uses_vertices_and_sharp_edges(part_shape, step_of, tmp_path):
+    """1.1: a coarse STL (0.1 mm, 0.35 rad) of a bent part: the facets are weighted by their
+    chordal estimate, the vertices and the sharp edges anchor the field, and the true shape
+    error (exact deformed surface to the result) stays within the coarse tier."""
+    from reshape.kernel import BRepDistance, read_step
+
+    ref = step_of(part_shape)
+    fld = BendingParabolic(0.3, 20.0, axis=(0, 0, 1), centre=(0, 0, 5))
+    stl = tmp_path / "bend_coarse.stl"
+    make_mode2_input(BRepBuilderAPI_Copy(part_shape, True, False).Shape(), fld, stl,
+                     deflection_mm=0.1, angular_rad=0.35)  # fmt: skip
+    r = morph_to_mesh(ref, stl, tolerance="coarse", output_dir=tmp_path / "out")
+    info = r.report.sections["correspondence"]["field"]
+    assert info["vertex_equations"] > 0
+    assert info["edge_equations"] > 0
+    assert info["facet_weighting"]
+    assert r.status in (Status.SUCCESS, Status.INCONCLUSIVE), [i.code for i in r.issues]
+    result = read_step(tmp_path / "out" / "outputs" / "result.step").handle
+    X, _, _ = area_samples(ShapeHandle.from_shape(part_shape, "t"), 1.5)
+    true = X + fld.displacement(X)
+    assert BRepDistance(result).distance(true).distance.max() < 0.1

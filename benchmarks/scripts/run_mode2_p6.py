@@ -46,7 +46,10 @@ def _cases(split: str):
     return out
 
 
-def run_one(spec: dict, root: str, tier: str) -> dict:
+MESHES = {"fine": (0.01, 0.1), "coarse": (0.1, 0.35)}  # tessellation: deflection mm, angle rad
+
+
+def run_one(spec: dict, root: str, tier: str, mesh: str = "fine") -> dict:
     """In the case process: inputs, Mode 2 run, true shape error."""
     import numpy as np
     from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
@@ -65,8 +68,9 @@ def run_one(spec: dict, root: str, tier: str) -> dict:
     shape = make_shape(c)
     fld = make_field(c, shape)
     ou.write_step(shape, work / "reference.step")
+    defl, ang = MESHES[mesh]
     make_mode2_input(BRepBuilderAPI_Copy(shape, True, False).Shape(), fld, work / "mesh.stl",
-                     deflection_mm=0.01, angular_rad=0.1)  # fmt: skip
+                     deflection_mm=defl, angular_rad=ang)  # fmt: skip
     prep = time.perf_counter() - t0
     t1 = time.perf_counter()
     r = morph_to_mesh(work / "reference.step", work / "mesh.stl", tolerance=tier,
@@ -92,10 +96,10 @@ def run_one(spec: dict, root: str, tier: str) -> dict:
     return row
 
 
-def _worker(c, root: Path, tier: str) -> dict:
+def _worker(c, root: Path, tier: str, mesh: str = "fine") -> dict:
     from rsbench.mode3_simjeb import run_tree
 
-    cmd = [sys.executable, __file__, "--one", json.dumps(asdict(c)), str(root), tier]
+    cmd = [sys.executable, __file__, "--one", json.dumps(asdict(c)), str(root), tier, mesh]
     env = {**os.environ, "PYTHONPATH": f"{ROOT / 'benchmarks'};{ROOT / 'src'}"}
     t0 = time.perf_counter()
     try:
@@ -139,7 +143,8 @@ def summarise(rows: list[dict], split: str, tier: str) -> dict:
 
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "--one":
-        row = run_one(json.loads(sys.argv[2]), sys.argv[3], sys.argv[4])
+        mesh = sys.argv[5] if len(sys.argv) > 5 else "fine"
+        row = {**run_one(json.loads(sys.argv[2]), sys.argv[3], sys.argv[4], mesh), "mesh": mesh}
         print("ROW:" + json.dumps(row, default=str))
         return 0
     ap = argparse.ArgumentParser(description=__doc__)
@@ -147,21 +152,29 @@ def main() -> int:
     ap.add_argument("--tier", default="standard")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--budget-min", type=float, default=60.0)
+    ap.add_argument("--mesh", choices=sorted(MESHES), default="fine",
+                    help="STL tessellation of the deformed part (coarse: 0.1 mm, 0.35 rad)")
+    ap.add_argument("--tag", default="", help="suffix of the row file, job folder and manifest")
+    ap.add_argument("--only", help="comma-separated case ids to keep")
     a = ap.parse_args()
     from rsbench.manifest import write_manifest
     from run_mode3_bench import _jsonl
 
-    path = OUT / f"mode2_{a.split}_{a.tier}.jsonl"
+    name = f"mode2_{a.split}_{a.tier}" + (f"_{a.mesh}" if a.mesh != "fine" else "") + (
+        f"_{a.tag}" if a.tag else "")
+    path = OUT / f"{name}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     done = {r["case_id"] for r in _jsonl(path)} if path.exists() else set()
-    todo = [c for c in _cases(a.split) if c.case_id not in done]
-    root = OUT / f"mode2_{a.split}_{a.tier}"
+    only = set(a.only.split(",")) if a.only else None
+    todo = [c for c in _cases(a.split) if c.case_id not in done
+            and (only is None or c.case_id in only)]  # fmt: skip
+    root = OUT / name
     t_end = time.perf_counter() + 60 * a.budget_min
 
     def job(c):
         if time.perf_counter() > t_end:
             return
-        row = _worker(c, root, a.tier)
+        row = _worker(c, root, a.tier, a.mesh)
         with path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(row, default=str) + "\n")
         print(c.case_id, row.get("status"), f"{row.get('wall_s') or 0:.0f}s",
@@ -170,7 +183,7 @@ def main() -> int:
     with ThreadPoolExecutor(max(1, min(a.workers, 2))) as ex:
         list(ex.map(job, todo))
     rows = _jsonl(path)
-    out = write_manifest(ROOT / "benchmarks" / "manifests" / f"p6_mode2_{a.split}_{a.tier}.json",
+    out = write_manifest(ROOT / "benchmarks" / "manifests" / f"p6_{name}.json",
                          summarise(rows, a.split, a.tier))  # fmt: skip
     print("manifest:", out, f"{len(rows)} rows")
     return 0

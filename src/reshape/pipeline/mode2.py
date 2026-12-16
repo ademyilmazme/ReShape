@@ -17,7 +17,8 @@ from typing import Any
 from ..core.context import RunContext
 from ..core.files import FileRecord
 from ..core.issues import Issue, Severity
-from ..kernel import bounding_box
+from ..kernel import BRepDistance, bounding_box
+from ..kernel.bezier import sharp_edge_samples
 from ..kernel.sampling import area_samples
 from ..mesh import TriangleIndex
 from ..mesh.stl import read_stl
@@ -68,7 +69,8 @@ def _front_mode2(
                 cancel_check=lambda: cancel.check("register"),
             )  # fmt: skip
             V, Nt = (V - t) @ R, Nt @ R  # the mesh into the reference frame: R^T (v - t)
-            stl = replace(stl, vertices=V, normals=Nt)
+            vnorm = None if stl.vertex_normals is None else stl.vertex_normals @ R
+            stl = replace(stl, vertices=V, normals=Nt, vertex_normals=vnorm)
             index = TriangleIndex(V, stl.triangles)
             if reg_info["ill_conditioned"]:
                 ctx.diagnostics.add(Issue(
@@ -88,9 +90,15 @@ def _front_mode2(
                          cancel_check=lambda: cancel.check("correspond"))  # fmt: skip
         n_faces = len(ref.index.faces)
         bad, weak = support(labels, cor.supported, n_faces)
-        U, field_info = (regularised_field(X, cor, index, Nt,
-                                           cancel_check=lambda: cancel.check("correspond"))
-                         if not bad else (cor.U, {}))  # fmt: skip
+        E, Et = sharp_edge_samples(ref, h)
+        U, field_info = (regularised_field(
+            X, cor, index, Nt, cancel_check=lambda: cancel.check("correspond"),
+            facet_sag=stl.facet_sag, vertices=stl.vertices, vertex_normals=stl.vertex_normals,
+            normals=vn, sigma_mm=max(stl.quantisation_mm, 1e-3),
+            project_reference=lambda pts: BRepDistance(ref).distance(
+                pts, cancel_check=lambda: cancel.check("correspond")).foot,
+            edge_points=E, edge_tangents=Et, mesh_features=stl.feature_points,
+        ) if not bad else (cor.U, {}))  # fmt: skip
         slip = slippage(X, vn, labels, n_faces)
     sections["correspondence"] = {**cor.summary(), "sample_spacing_mm": h, "field": field_info,
                                   "faces_without_support": [f + 1 for f in bad],

@@ -16,8 +16,8 @@ closed curve, and the parameters follow from the sections themselves:
    the candidate end nearest the previous anchor. It is a **corner** when, at the spacing of
    the section's points there, its excess turning (``chord_turning``) exceeds what the facets'
    sag can produce, and both sides, extrapolated, reach it within the target (the sides of a
-   round meet outside it by about its radius). Corners on most sections: c0 first, else
-   periodic first; the other closure after.
+   round meet outside it by about its radius). Corners on most sections: c0, then periodic;
+   else periodic only.
 4. **Parameters**: u by arc length from the anchor (u = 0 = 1 on the anchor line, the seam);
    v by the station.
 5. **Loft** (``loft``): every section a closed B-spline on common u knots (equidistributing the
@@ -404,10 +404,11 @@ def fit_sections(P: np.ndarray, tri: np.ndarray, end_a: np.ndarray, end_b: np.nd
                  accept: Callable[[FreeformResult], bool] | None = None,
                  target_share: float = 0.5, max_poles: int = MAX_POLES,
                  deadline: float | None = None) -> FreeformResult | None:  # fmt: skip
-    """The surface closed in u of a tube region by its sections (see the module notes): the
-    closure its corners call for first (c0 when most sections have a corner at the anchor,
-    else periodic), then the other; the first fit ``accept`` takes (default: its vertices
-    within ``tol``). ``None`` when the sections cannot be cut or anchored or no fit is taken."""
+    """The surface closed in u of a tube region by its sections (see the module notes): c0
+    along a crease (a corner at the anchor of most sections), then periodic; else periodic
+    only (a seam where the sections show no crease is a kink of the surface the data lack).
+    The first fit ``accept`` takes (default: its vertices within ``tol``); ``None`` when the
+    sections cannot be cut or anchored or no fit is taken."""
     if len(P) < MIN_POINTS:
         return None
     tb = _tube(P, tri, end_a, end_b, holes)
@@ -430,7 +431,7 @@ def fit_sections(P: np.ndarray, tri: np.ndarray, end_a: np.ndarray, end_b: np.nd
     if got is None:
         return None
     secs = got[0]
-    order = [C0, PERIODIC] if 2 * sum(sc.corner for sc in secs) > len(secs) else [PERIODIC, C0]
+    order = [C0, PERIODIC] if 2 * sum(sc.corner for sc in secs) > len(secs) else [PERIODIC]
     ext = np.array([perim, span * (1.0 + 2.0 * MARGIN)])
 
     def vmap(h):
@@ -447,26 +448,21 @@ def fit_sections(P: np.ndarray, tri: np.ndarray, end_a: np.ndarray, end_b: np.nd
         res = _refit(tb, outward, P, tri, secs, surf, su, prof, vmap, ext, target, closure,
                      max_poles, deadline)  # fmt: skip
         if res is not None and _regular(res.surface, vmap(h0), vmap(h1)):
-            if (accept or _within(tol))(res):
+            if accept(res) if accept is not None else res.max_resid <= tol:
                 return res
     return None
-
-
-def _within(tol: float) -> Callable[[FreeformResult], bool]:
-    return lambda res: res.max_resid <= tol
 
 
 def _refit(tb, outward, P, tri, secs, loft_surf, su, prof, vmap, ext, target, closure,
            max_poles, deadline):  # fmt: skip
     """The surface on stations: least squares of the region's vertices (at their closest
-    points on the loft, corrected within ``TRUST``) and the section points (at their own
+    points on the loft, corrected within ``TRUST``) and the section points (their own
     parameters, as facet points: ``FACET_WEIGHT``; they hold the surface between the vertices
     of long facets, where a fit of the vertices alone waves), v knots at the inner stations.
-    Until the vertices are within ``target``: the u spans grow (from the loft's) while the
-    section points are farther than that, and a station is added between two wherever a
-    vertex between them is. On a c0 surface the anchors count as vertices, on both sheets, and
-    must be within ``target`` too: the seam is where the sheets meet, a crease has few
-    vertices (the facets along it are long), and the anchors hold the seam on it."""
+    Until the vertices are within ``target``, the u spans grow (from the loft's) while section
+    points are off by more than that and their section's sag, and a station is added between
+    two where a vertex between them is off. On a c0 surface the anchors count as vertices (on
+    both sheets, within ``target`` too): a crease has few vertices, they hold the seam on it."""
     uv0 = loft_surf.closest(P)[0]
     hv = P @ tb.axis
     best: FreeformResult | None = None
@@ -500,8 +496,11 @@ def _refit(tb, outward, P, tri, secs, loft_surf, su, prof, vmap, ext, target, cl
             best = res
         if res.max_resid <= target or stale > 1:
             break
-        if sd.max() > target:
-            su = int(np.ceil(su * float(np.clip((sd.max() / target) ** 0.25, 1.25, 2.5))))
+        # a section point lies on the facets, up to its section's sag inside the surface
+        off = float((sd - np.concatenate([np.full(len(sc.u) + (closure == C0), sc.sag)
+                                          for sc in secs])).max())  # fmt: skip
+        if off > target:
+            su = int(np.ceil(su * float(np.clip((off / target) ** 0.25, 1.25, 2.5))))
         hs = np.array([sc.h for sc in secs])
         worst = np.zeros(len(hs) - 1)
         np.maximum.at(worst, np.clip(np.searchsorted(hs, hv) - 1, 0, len(hs) - 2), ad)

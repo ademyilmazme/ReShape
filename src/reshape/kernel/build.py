@@ -115,7 +115,8 @@ def _solid_from_shell_shape(sewn) -> Any:
 def bspline_surface(fs, u_range: tuple[float, float] | None = None) -> Geom_BSplineSurface:
     """OCC surface of a fitted freeform surface (``recon.bsurface.FreeformSurface``),
     restricted to ``u_range`` (a segment of it: the same geometry on a smaller domain). A
-    periodic one is periodic in u (its distinct poles and the knots of one period)."""
+    periodic one is periodic in u (its distinct poles and the knots of one period); so is a c0
+    one, its seam knot at full multiplicity (clamped, no face round it was built)."""
     periodic = getattr(fs, "closure", "") == "periodic"
     pp, uknots = fs.periodic_data() if periodic else (fs.poles, fs.uknots)
     nu, nv = pp.shape[0], pp.shape[1]
@@ -135,6 +136,8 @@ def bspline_surface(fs, u_range: tuple[float, float] | None = None) -> Geom_BSpl
     uk, um = arrays(uknots)
     vk, vm = arrays(fs.vknots)
     surf = Geom_BSplineSurface(poles, uk, vk, um, vm, fs.p, fs.q, periodic, False)
+    if getattr(fs, "closure", "") == "c0" and u_range is None and surf.IsUClosed():
+        surf.SetUPeriodic()
     if u_range is not None and (u_range[0] > 0.0 or u_range[1] < 1.0):
         surf.Segment(float(u_range[0]), float(u_range[1]), 0.0, 1.0)
     return surf
@@ -403,11 +406,9 @@ def _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos):
 
 
 def _densified(X: np.ndarray) -> np.ndarray:
-    """A mesh boundary chain with every segment longer than the chain's median cut into equal
-    pieces no longer than it. Interpolated through the boundary's vertices alone, the edge of a
-    freeform face overshoots the surfaces' intersection where long segments meet short ones (a
-    coarse mesh's trailing edge: 0.24 mm, NASA HPT vane 2); its points go onto the intersection
-    (``on_surfaces``) all the same."""
+    """A mesh boundary chain, segments longer than its median cut into equal pieces no longer
+    than it: through the vertices alone, a freeform face's edge overshoots the intersection
+    where long segments meet short ones (a coarse trailing edge: 0.24 mm, NASA HPT vane 2)."""
     seg = np.linalg.norm(np.diff(X, axis=0), axis=1)
     if not len(seg):
         return X

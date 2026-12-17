@@ -61,9 +61,9 @@ def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
       trailing edge, which then folds in the parameters;
     * **sections** (``recon.sections``): planar sections across the span, anchored at their
       sharpest end (a corner of the section where there is one), lofted, refitted on the
-      vertices and the sections; c0 along the anchors when most sections have a corner there,
-      else periodic first. Its parameters come from the sections, so it does not fold where
-      the map does (a thin trailing edge beside a crooked cut).
+      vertices and the sections; c0 along the anchors when most sections have a corner there
+      (then periodic), else periodic. Its parameters come from the sections, so it does not
+      fold where the map does (a thin trailing edge beside a crooked cut).
 
     Of the two routes' accepted fits the one with the smaller largest vertex distance is kept
     (the map's on a tie). ``None`` when the group is no tube or no closed surface holds it."""

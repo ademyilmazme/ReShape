@@ -168,6 +168,41 @@ class TriangleIndex:
             foot[s0 : s0 + b] = q[first]
         return NearestResult(distance, triangle, foot)
 
+    def within(self, points: np.ndarray, radius: float) -> NearestResult:
+        """Nearest triangle of every point that has one within ``radius``; distance ``inf``
+        and triangle -1 elsewhere. Cheaper than ``nearest`` for points far from the mesh (only
+        boxes of half-width ``radius`` are queried)."""
+        pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        n = len(pts)
+        distance = np.full(n, np.inf)
+        triangle = np.full(n, -1, dtype=np.int64)
+        foot = np.full((n, 3), np.nan)
+        tri = self._tri
+        for s0 in range(0, n, BATCH):
+            P = pts[s0 : s0 + BATCH]
+            if self._rtree is not None:
+                cand, counts = self._rtree.intersection_v(P - radius, P + radius)
+                cand = np.asarray(cand, dtype=np.int64)
+                owner = np.repeat(np.arange(len(P)), np.asarray(counts, dtype=np.int64))
+            else:
+                lists = self._tree.query_ball_point(P, radius + self._r_max * (1.0 + 1e-9))
+                owner = np.repeat(np.arange(len(P)), [len(c) for c in lists])
+                cand = np.asarray([i for c in lists for i in c], dtype=np.int64)
+            if not len(cand):
+                continue
+            q = closest_points_on_triangles(P[owner], tri[cand, 0], tri[cand, 1], tri[cand, 2])
+            d = np.linalg.norm(q - P[owner], axis=1)
+            ok = d <= radius
+            owner, cand, q, d = owner[ok], cand[ok], q[ok], d[ok]
+            if not len(d):
+                continue
+            order = np.lexsort((np.arange(len(d)), d, owner))
+            first = order[np.r_[0, np.flatnonzero(np.diff(owner[order])) + 1]]
+            distance[s0 + owner[first]] = d[first]
+            triangle[s0 + owner[first]] = cand[first]
+            foot[s0 + owner[first]] = q[first]
+        return NearestResult(distance, triangle, foot)
+
     def _nearest_each(self, pts: np.ndarray, k: int, cancel_check) -> NearestResult:
         """The ``kdtree`` method, one point at a time (centroid radius candidates)."""
         n = len(pts)

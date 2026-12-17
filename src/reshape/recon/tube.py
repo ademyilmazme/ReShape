@@ -31,7 +31,6 @@ The caller accepts the fit through the same vertex and facet tests as any other.
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -39,6 +38,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 from scipy.sparse.csgraph import dijkstra
 
+from . import workclock
 from .bsurface import C0, DEGREE, PERIODIC
 from .freeform import (
     MARGIN,
@@ -385,9 +385,10 @@ def fit_tube(P: np.ndarray, par: TubeParametrisation, tol: float, closure: str, 
              deadline: float | None = None) -> FreeformResult | None:  # fmt: skip
     """B-spline closed in u (``closure``) through the region's vertices ``P`` at the tube
     parameters ``par``; knots refined until the largest vertex distance is within
-    ``target_share * tol``, the pole budget is spent or ``deadline`` (perf_counter) passes."""
+    ``target_share * tol``, the pole budget is spent or ``deadline`` (``workclock``) passes."""
     if len(P) < MIN_POINTS or closure not in (C0, PERIODIC):
         return None
+    workclock.spend(workclock.FREEFORM_UNITS)
     X = P[par.orig]
     uv0 = np.c_[par.uv[:, 0], (par.uv[:, 1] + MARGIN) / (1.0 + 2.0 * MARGIN)]
     ext = np.array([par.perimeter, par.span * (1.0 + 2.0 * MARGIN)])
@@ -436,7 +437,7 @@ def fit_tube(P: np.ndarray, par: TubeParametrisation, tol: float, closure: str, 
             best = res
         if res.max_resid <= target or stale > MAX_STALE:
             break
-        if deadline is not None and time.perf_counter() > deadline:
+        if deadline is not None and workclock.now() > deadline:
             break
         # the error of a cubic span goes as h^4: more spans by the fourth root of the excess
         K *= float(np.clip((res.max_resid / target) ** 0.25, 1.25, 2.5))

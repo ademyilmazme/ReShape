@@ -84,7 +84,6 @@ def find_regions(
     *,
     fit_tol_mm: float,
     facet_cap_mm: float | None = None,
-    deadline_s: float = 120.0,
     cancel_check: Callable[[], None] | None = None,
     freeform: bool = True,
 ) -> Regions:
@@ -100,7 +99,6 @@ def find_regions(
         cut,
         SegParams(
             tau_mm=fit_tol_mm,
-            deadline_s=deadline_s,
             facet_cap_mm=facet_cap_mm,
             freeform_fit=freeform,
         ),  # fmt: skip

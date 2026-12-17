@@ -7,7 +7,9 @@ partial result, never reported as complete) and ``faceted`` (no fitted face).
 Sharp edges (tessellation-aware classifier, E2) and region growing with analytic fits (E3) give
 regions with a plane, sphere, cylinder, cone or torus within ``fit_tol_mm``; regions without
 an analytic surface are fitted as B-spline surfaces (``recon.freeform``, same acceptance). The
-solid is assembled from them (``kernel.build.analytic_solid``): level ``analytic`` (analytic
+solid is assembled from them (``kernel.arrangement.arrangement_solid``: from the arrangement
+of the surfaces when every region is analytic, else or when that is rejected by the label
+assembly ``kernel.build.analytic_solid``): level ``analytic`` (analytic
 faces only) or ``analytic_freeform`` (some B-spline faces, counted in ``freeform_faces``).
 When a region has no fit at all or the assembly fails, the faceted solid with coplanar faces
 merged is the result (R1 only), labelled as such. The solid checks of Mode 1 (no reference
@@ -25,6 +27,7 @@ import numpy as np
 
 from ..core.errors import ReShapeError
 from ..kernel import BRepDistance, ShapeHandle, analyzer_report, closure_report, solid_report
+from ..kernel.arrangement import arrangement_solid
 from ..kernel.build import analytic_solid, faceted_solid
 from ..kernel.sampling import area_samples
 from ..validation.selfint import CLEAR, INTERSECTING, restricted_check
@@ -41,7 +44,6 @@ def reconstruct(
     fit_tol_mm: float,
     sew_tol_mm: float,
     facet_cap_mm: float | None = None,
-    deadline_s: float = 120.0,
     cancel_check: Callable[[], None] | None = None,
     freeform: bool = True,
 ) -> tuple[ShapeHandle, dict[str, Any], dict[str, Any] | None]:
@@ -51,7 +53,7 @@ def reconstruct(
     cancel = cancel_check or (lambda: None)
     t0 = time.perf_counter()
     reg = find_regions(V, T, fit_tol_mm=fit_tol_mm, facet_cap_mm=facet_cap_mm,
-                       deadline_s=deadline_s, cancel_check=cancel, freeform=freeform)  # fmt: skip
+                       cancel_check=cancel, freeform=freeform)  # fmt: skip
     table, edge_label, labels, seg = reg.table, reg.edge_label, reg.labels, reg.seg
     types, fits, free, maxres = reg.types, reg.fits, reg.free, reg.max_residual
     cut = edge_label != INTERIOR
@@ -71,8 +73,11 @@ def reconstruct(
         demoted: list[int] = []
         while True:  # a region whose face cannot be built is demoted to facets, then retried
             try:
-                handle, binfo = analytic_solid(V, T, labels, fits, sew_tolerance_mm=sew_tol_mm,
-                                               origin="mode1")  # fmt: skip
+                handle, ainfo = arrangement_solid(V, T, labels, fits, tol_mm=fit_tol_mm,
+                                                  sew_tolerance_mm=sew_tol_mm,
+                                                  origin="mode1")  # fmt: skip
+                binfo = {**ainfo.get("labels", {}), "method": ainfo.get("method"),
+                         "arrangement_rejected": ainfo.get("arrangement_rejected")}  # fmt: skip
             except (ValueError, RuntimeError, IndexError, ReShapeError) as exc:  # faceted
                 msg = exc.issue.message if isinstance(exc, ReShapeError) else str(exc)
                 handle, binfo = None, {"failed": f"{type(exc).__name__}: {msg}"}

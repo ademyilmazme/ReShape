@@ -7,6 +7,8 @@ to ``benchmarks/manifests/redesign/<tag>_<job>.jsonl``; ``--summary`` writes
     python benchmarks/scripts/run_redesign_bench.py --job seg --tag v130 [--filter synth]
     python benchmarks/scripts/run_redesign_bench.py --job mode1 --tag v130
     python benchmarks/scripts/run_redesign_bench.py --job seg --tag v130 --summary
+
+RESHAPE_BENCH_INTENT=1: Mode 1 with design intent (rows carry the NX feature history).
 """
 
 from __future__ import annotations
@@ -113,7 +115,8 @@ def run_mode1(case_id: str, method: str) -> dict:
     c = build(case_id, WORK / "meshes")
     work = WORK / "mode1" / case_id.replace(":", "_")
     t0 = time.perf_counter()
-    r = reconstruct_mesh(c.stl_path, tolerance="standard", output_dir=work)
+    intent = os.environ.get("RESHAPE_BENCH_INTENT") == "1"  # design intent + NX feature history
+    r = reconstruct_mesh(c.stl_path, tolerance="standard", output_dir=work, design_intent=intent)
     wall = time.perf_counter() - t0
     rec = r.report.sections.get("reconstruction") or {}
     seg = rec.get("segmentation") or {}
@@ -122,6 +125,10 @@ def run_mode1(case_id: str, method: str) -> dict:
            "fallback_reason": rec.get("fallback_reason"), "regions": seg.get("n_regions"),
            "region_types": rec.get("region_types"), "verdicts": dict(r.report.verdicts),
            "issue_codes": sorted({i.code for i in r.issues}), **c.meta}  # fmt: skip
+    fh = r.report.sections.get("feature_history")
+    if fh is not None:  # the parametric history (recon.parametric): verified features
+        row["feature_history"] = {k: fh.get(k) for k in ("base", "verified", "parametric",
+                                                          "features")}  # fmt: skip
     ref = ShapeHandle.from_shape(c.shape, "gt") if c.shape is not None else None
     if ref is not None:
         row["original"] = _topo(ref)

@@ -33,6 +33,7 @@ import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
+from . import workclock
 from .absorb import absorb_parts, absorb_regions, leftover_splines
 from .groupspline import freeform_fit as _freeform
 from .groupspline import freeform_regions as _freeform_regions
@@ -42,6 +43,7 @@ from .partition import refine as refine_partition
 
 FREEFORM = "freeform"  # no surface fit: the region stays faceted
 BSPLINE = "bspline"  # freeform region fitted as a B-spline surface
+WORK_BUDGET = 15000.0  # segmentation work per mesh (``workclock`` units; ~55-100 per second)
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +53,7 @@ class SegParams:
     n_seeds: int = 4
     max_regions_per_group: int = 80
     refit_rounds: int = 4
-    deadline_s: float = 120.0
+    work_budget: float = WORK_BUDGET  # fitting work (``workclock`` units), not seconds
     facet_cap_mm: float | None = None  # the mesh's faceting error bounds the facet test
     type_order: tuple[str, ...] = F.TYPE_ORDER  # parameter-count order (docs 04 section 7.1B)
     facet_check: bool = True  # facet consistency of docs 02 section 9.3
@@ -259,7 +261,7 @@ def _split_group(ctx, tris, params, rng, deadline, max_regions=None, exact_media
     regions: list[tuple[np.ndarray, str, Any]] = []
     tau = params.tau_mm
     n_min = params.seed_min_tri
-    while len(regions) < max_regions and time.perf_counter() < deadline:
+    while len(regions) < max_regions and workclock.now() < deadline:
         free = np.nonzero(group_mask & ~assigned)[0]
         if len(free) == 0:
             break
@@ -305,7 +307,7 @@ def _merge_regions(ctx, regions, params, deadline):
     """Merge adjacent regions of the same analytic type if a joint fit is within tau."""
     changed = True
     tau = params.tau_mm
-    while changed and len(regions) > 1 and time.perf_counter() < deadline:
+    while changed and len(regions) > 1 and workclock.now() < deadline:
         changed = False
         owner = {}
         for i, (r, *_rest) in enumerate(regions):
@@ -375,7 +377,7 @@ def _merge_across(ctx: _Ctx, table: EdgeTable, labels, types, fits, params: SegP
     n = 0
     order = np.argsort(size[pairs].sum(axis=1), kind="stable")
     for i, j, c in zip(pairs[order, 0], pairs[order, 1], crease[order], strict=True):
-        if time.perf_counter() > deadline:
+        if workclock.now() > deadline:
             break
         ri, rj = root(int(i)), root(int(j))
         if ri == rj:
@@ -469,7 +471,7 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
     edge, default ``cut``) marks the creases along which a wrapped region is cut open."""
     params = params or SegParams()
     t0 = time.perf_counter()
-    deadline = t0 + params.deadline_s
+    deadline = workclock.now() + params.work_budget
     ctx = _Ctx(table, params.facet_cap_mm)
     rng = np.random.default_rng(seed)
     keep = ~cut
@@ -489,7 +491,7 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
     bounds = np.concatenate([[0], np.cumsum(np.bincount(glab, minlength=n_groups))])
     for gi in order:
         tris = members[bounds[gi] : bounds[gi + 1]]
-        if time.perf_counter() > deadline:
+        if workclock.now() > deadline:
             timed_out = True
             labels[tris] = nxt
             types[nxt] = FREEFORM
@@ -555,21 +557,21 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
         # merge, then give the boundary triangles to the surfaces they lie on (``partition``):
         # tilted fits that kept two halves of one face apart are then exact, and merge
         for _ in range(MERGE_PASSES):
-            if time.perf_counter() >= deadline:
+            if workclock.now() >= deadline:
                 break
             labels, types, fits, k = _merge_across(ctx, table, labels, types, fits, params,
                                                    deadline, tried)  # fmt: skip
             n_merged += k
             if not k:
                 break
-        if rnd == 0 and time.perf_counter() < deadline:
+        if rnd == 0 and workclock.now() < deadline:
             labels, types, fits, moved = refine_partition(ctx, table, labels, types, fits, params,
                                                           MERGE_CAP)  # fmt: skip
             n_moved += moved
             if not moved:
                 break
     n_absorbed = 0
-    if params.freeform_fit and time.perf_counter() < deadline:  # pieces across groups
+    if params.freeform_fit and workclock.now() < deadline:  # pieces across groups
         labels, types, fits, n_absorbed = absorb_regions(ctx, table, labels, types, fits, params,
                                                          deadline, _freeform)  # fmt: skip
     info = {

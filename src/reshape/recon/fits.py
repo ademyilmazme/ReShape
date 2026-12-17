@@ -17,6 +17,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import least_squares
 
+from . import workclock
+
 TYPE_ORDER = ("plane", "sphere", "cylinder", "cone", "torus")
 EXACT_FRACTION = 0.1  # a fit this far inside the tolerance is taken as the surface
 BETTER = 10.0  # a richer type wins when its largest vertex distance is this many times smaller
@@ -283,6 +285,7 @@ def fit_type(kind, P, FN, TC, VN, W=None, init=None, refine=True):
     (exact on exact data, e.g. a CAD export; a caller refines only what it keeps)."""
     if len(P) < {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}[kind]:
         return None
+    workclock.spend(1.0)
     if kind == "plane":
         return fit_plane(P, W)
     sub = len(P) > MAX_FIT_POINTS

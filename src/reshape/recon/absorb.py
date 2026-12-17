@@ -15,13 +15,13 @@ Nothing is accepted that a fit test rejects; a region nothing holds stays withou
 
 from __future__ import annotations
 
-import time
 from collections import Counter
 from typing import Any
 
 import numpy as np
 
 from . import fits as F
+from . import workclock
 from .meshgraph import EdgeTable
 
 FREEFORM, BSPLINE = "freeform", "bspline"
@@ -76,7 +76,7 @@ def absorb_free(ctx, table: EdgeTable, labels: np.ndarray, kinds: dict, fits: di
     free = sorted((r for r, k in kinds.items() if k == FREEFORM), key=lambda r: len(members[r]))
     adj = _adjacency(table, labels)
     for r in free:
-        if kinds.get(r) != FREEFORM or time.perf_counter() > deadline:
+        if kinds.get(r) != FREEFORM or workclock.now() > deadline:
             continue
         # 1. with the unfitted regions next to it
         comp, todo = {r}, [r]
@@ -132,7 +132,7 @@ def leftover_splines(ctx, table, parts, params, deadline, freeform_fit):
     """Leftovers of an analytic split without a fit: one B-spline each, if any fits."""
     done = []
     for reg, kind, fit in parts:
-        if kind == FREEFORM and time.perf_counter() < deadline:
+        if kind == FREEFORM and workclock.now() < deadline:
             f2 = freeform_fit(ctx, table, reg, np.zeros(0, int), params)
             if f2 is not None and f2[1].split_u is None:
                 kind, fit = BSPLINE, f2[0]

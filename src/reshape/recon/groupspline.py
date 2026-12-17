@@ -4,12 +4,12 @@ group wraps around; or, for a tube no crease opens (``tube_fit``), one surface c
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
 import numpy as np
 
 from . import fits as F
+from . import workclock
 from .meshgraph import EdgeTable
 
 BSPLINE = "bspline"
@@ -88,7 +88,7 @@ def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
         return None
     order = [(PERIODIC, 0.0), (PERIODIC, FACET_WEIGHT), (C0, 0.0)]
     for closure, w in order:
-        if deadline is not None and time.perf_counter() > deadline:
+        if deadline is not None and workclock.now() > deadline:
             return None
         res = fit_tube(P, par, params.tau_mm, closure, facet_weight=w, deadline=deadline)
         if res is None or res.max_resid > params.tau_mm:

@@ -31,6 +31,7 @@ import scipy.sparse.linalg as spla
 from scipy.sparse.csgraph import connected_components
 
 from ..geometry.bspline import basis_ders
+from . import workclock
 from .bsurface import C0, DEGREE, PERIODIC, FreeformSurface
 
 MAX_TILT_DEG = 80.0  # a PCA projection is accepted only below this triangle tilt
@@ -402,6 +403,7 @@ def fit_freeform(
     the tolerance)."""
     if len(P) < MIN_POINTS or len(tri) < 4:
         return None
+    workclock.spend(workclock.FREEFORM_UNITS)
     if mdl_sigma0 is not None:  # complexity is charged by its effective degrees of freedom:
         smooth = min(smooth, MDL_SMOOTH)  # the penalty only keeps the system regular
     par = parametrise(P, tri, crease)

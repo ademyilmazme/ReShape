@@ -65,8 +65,10 @@ class Facets:
         return e if a < b else e.Reversed()
 
     def polyline(self, chain: list[int]) -> list:
-        """The segments along ``chain`` (mesh vertices, in order)."""
-        return [self.edge(int(a), int(b)) for a, b in zip(chain[:-1], chain[1:], strict=True)]
+        """The segments along ``chain`` (mesh vertices, in order; a vertex repeated in a row, as
+        a loop's closing vertex, makes no segment)."""
+        return [self.edge(int(a), int(b)) for a, b in zip(chain[:-1], chain[1:], strict=True)
+                if a != b]  # fmt: skip
 
     def face(self, a: int, b: int, c: int):
         """The planar face of triangle (a, b, c), or None if it is degenerate."""

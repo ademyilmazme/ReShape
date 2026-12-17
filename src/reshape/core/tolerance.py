@@ -38,6 +38,11 @@ TIERS_MM: dict[str, float] = {
 }
 _TIER_ALIASES = {"ultra_precision": "ultra", "high_precision": "high"}
 
+#: The target a run uses when none is given (0.100 mm): every stage derives its thresholds from
+#: the run's target (fitting 0.5x, edges and vertices 0.25x, ``ErrorBudget``), so this is the
+#: only place the default lives. Any tier or an absolute / relative target can be chosen.
+DEFAULT_TIER = "coarse"
+
 
 def _positive_finite(name: str, value: float) -> None:
     if not (isinstance(value, int | float) and math.isfinite(value) and value > 0):

@@ -1,6 +1,6 @@
 """``python -m reshape_adapters nx|catia --step result.step --out part.prt|part.CATPart``.
 
-``nx --features [--feature-graph feature_graph.json] [--tier standard]`` builds the ReShape
+``nx --features [--feature-graph feature_graph.json] [--tier coarse]`` builds the ReShape
 feature history as native NX features (sketch + extrude/revolve, edge blends, holes, circular
 patterns) instead of importing the body. Exit codes: 0 verified, 1 failed, 3 not available or
 inconclusive.
@@ -12,6 +12,8 @@ import argparse
 import json
 import sys
 from dataclasses import asdict
+
+from reshape.api import DEFAULT_TIER
 
 from . import build_nx_features, export_to_catia, export_to_nx
 
@@ -27,7 +29,11 @@ def main(argv: list[str] | None = None) -> int:
         help="NX: build the parametric feature history as native features",
     )
     ap.add_argument("--feature-graph", default=None, help="Mode 1 feature_graph.json")
-    ap.add_argument("--tier", default="standard", help="tolerance tier of the verification")
+    ap.add_argument(
+        "--tier",
+        default=DEFAULT_TIER,
+        help=f"tolerance tier of the verification (default {DEFAULT_TIER})",
+    )
     a = ap.parse_args(argv)
     if a.features and a.system != "nx":
         ap.error("--features is available for nx only")

@@ -102,12 +102,24 @@ def test_check_nodes_exit_codes(part_step, part_bent, write_nodes, capsys):
     assert "UNITS.COORDINATE_SYSTEM" in out and "result: failed" in out
 
 
+def test_without_a_target_every_mode_uses_the_default_tier_of_0_1_mm():
+    for argv in (["morph", "--reference", "a.step", "--nodes", "n.csv", "--semantics",
+                  "forward", "--out", "o"],
+                 ["mode2", "--reference", "a.step", "--mesh", "m.stl", "--out", "o"],
+                 ["mode1", "--mesh", "m.stl", "--out", "o"]):  # fmt: skip
+        spec = cli._tolerance(cli.build_parser().parse_args(argv))
+        assert spec.absolute_mm == pytest.approx(0.1)
+        assert spec.name == "coarse"
+    args = cli.build_parser().parse_args(["mode1", "--mesh", "m.stl", "--out", "o",
+                                          "--tier", "standard"])  # fmt: skip
+    assert cli._tolerance(args).absolute_mm == pytest.approx(0.05)  # still configurable
+
+
 def test_usage_errors_exit_2(part_step, part_bent, tmp_path, capsys):
     ref, nodes, out = str(part_step), str(part_bent.csv_path), str(tmp_path / "o")
     base = ["morph", "--reference", ref, "--nodes", nodes, "--semantics", "forward", "--out", out]
     assert cli.main([]) == 2  # no command
     assert cli.main(["morph"]) == 2  # missing required arguments
-    assert cli.main([*base]) == 2  # no tolerance
     assert cli.main([*base, "--tier", "coarse", "--target-mm", "0.1"]) == 2  # exclusive group
     assert cli.main([*base, "--tier", "sloppy"]) == 2
     assert cli.main([*base, "--target-mm", "-1"]) == 2

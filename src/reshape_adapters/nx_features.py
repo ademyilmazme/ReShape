@@ -450,7 +450,7 @@ def build_nx_features(
     prt: str | os.PathLike[str],
     *,
     feature_graph: str | os.PathLike[str] | None = None,
-    tolerance: str = "standard",
+    tolerance: str = "coarse",  # reshape.api.DEFAULT_TIER
     run_journal: Path | None = None,
     timeout_s: float = 300.0,
 ) -> NxFeatureExport:

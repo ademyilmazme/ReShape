@@ -17,7 +17,7 @@ from typing import Any
 from .core.config import FieldSemantics, Mode3Options, parse_direction
 from .core.context import CancelToken, ProgressSink, RunContext
 from .core.issues import DiagnosticsSink
-from .core.tolerance import ToleranceSpec, Verdict
+from .core.tolerance import DEFAULT_TIER, ToleranceSpec, Verdict
 from .pipeline import (
     Execution,
     Job,
@@ -33,6 +33,7 @@ from .pipeline import (
 )
 
 __all__ = [
+    "DEFAULT_TIER",
     "Execution",
     "FieldSemantics",
     "Mode3Options",
@@ -92,7 +93,7 @@ def morph_cad(
     reference: str | os.PathLike[str],
     nodal_file: str | os.PathLike[str],
     *,
-    tolerance: ToleranceSpec | str,
+    tolerance: ToleranceSpec | str = DEFAULT_TIER,
     semantics: FieldSemantics | str,
     direction: str = "unspecified",
     options: Mode3Options | Mapping[str, Any] | None = None,
@@ -140,7 +141,7 @@ def morph_to_mesh(
     reference: str | os.PathLike[str],
     mesh_file: str | os.PathLike[str],
     *,
-    tolerance: ToleranceSpec | str,
+    tolerance: ToleranceSpec | str = DEFAULT_TIER,
     register: bool = False,
     options: Mode3Options | Mapping[str, Any] | None = None,
     output_dir: str | os.PathLike[str] | None = None,
@@ -183,7 +184,7 @@ def morph_to_mesh(
 def reconstruct_mesh(
     mesh_file: str | os.PathLike[str],
     *,
-    tolerance: ToleranceSpec | str,
+    tolerance: ToleranceSpec | str = DEFAULT_TIER,
     design_intent: bool = False,
     options: Mode3Options | Mapping[str, Any] | None = None,
     output_dir: str | os.PathLike[str] | None = None,
@@ -296,7 +297,7 @@ def inspect_nodal_file(
 def mesh_segmentation(
     mesh_file: str | os.PathLike[str],
     *,
-    tolerance: ToleranceSpec | str = "standard",
+    tolerance: ToleranceSpec | str = DEFAULT_TIER,
     unit_factor: float = 1.0,
     cancel: CancelToken | None = None,
 ) -> Any:
@@ -383,7 +384,7 @@ def deviation_field(
 def parametric_history(
     step_file: str | os.PathLike[str],
     *,
-    tolerance: ToleranceSpec | str = "standard",
+    tolerance: ToleranceSpec | str = DEFAULT_TIER,
     feature_graph: str | os.PathLike[str] | Mapping[str, Any] | None = None,
     output_dir: str | os.PathLike[str] | None = None,
 ) -> Any:

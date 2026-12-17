@@ -823,7 +823,7 @@ def test_segmentation_is_inspected_per_region_and_dropped_when_stale(window):
     assert "Fit error (max)" in text and "Cylinder" in text
     window._on_tree_action("hide", [regions[2]])
     assert window.viewer.is_hidden(window._links[regions[2]])
-    window._on_setting("tier", "coarse")  # another tolerance: the regions shown are stale
+    window._on_setting("tier", "standard")  # another tolerance: the regions shown are stale
     QApplication.processEvents()
     QApplication.processEvents()
     assert "segmentation" not in window.viewer.loaded()

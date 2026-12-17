@@ -40,16 +40,18 @@ separate folder (`-PyInstallerSite`, see `packaging/requirements-build.txt`).
 | 1 mesh to CAD | closed STL | valid solid (analytic faces where they fit, B-spline faces for freeform regions, else faceted) | `reshape mode1` | `reconstruct_mesh` |
 
 ```powershell
-reshape morph --reference part.step --nodes field.csv --tier standard --semantics forward --out job3
-reshape mode2 --reference part.step --mesh deformed.stl --tier standard --out job2
-reshape mode1 --mesh scan.stl --tier standard --design-intent --out job1
+reshape morph --reference part.step --nodes field.csv --semantics forward --out job3
+reshape mode2 --reference part.step --mesh deformed.stl --tier standard --out job2   # 0.050 mm
+reshape mode1 --mesh scan.stl --design-intent --out job1   # default target 0.100 mm
 reshape-gui
 reshape-adapters nx --step job1/outputs/result.step --out part.prt
 reshape-adapters nx --step job1/outputs/result.step --out part.prt --features --feature-graph job1/outputs/feature_graph.json
 ```
 
 - **Tiers.** `ultra` 0.001, `high` 0.005, `engineering` 0.010, `standard` 0.050, `coarse`
-  0.100 mm; or `--target-mm` / `--target-rel`.
+  0.100 mm; or `--target-mm` / `--target-rel`. Without one, the target is 0.100 mm (`coarse`);
+  every threshold of a run (fitting, segmentation, assembly, entity tolerances) follows the
+  target chosen, and the validity checks (S1-S6, round trip) are the same at every target.
 - **Worker mode.** `--worker` runs the job in a cancellable process with `--timeout-s` and
   `--memory-budget-mb`.
 - **Mode 3 labels.** `--semantics` and `--direction` are recorded labels; vectors are never
@@ -163,7 +165,7 @@ installation, or `UGII_BASE_DIR`). Every run has a hard timeout (300 s for the f
   `verified` (exit 0) only when every feature was built, NX has one solid, the NX body is within
   the tier's tolerance of the history solid and of the input solid (two-sided sampled distance)
   and its volume within 1e-4 of the history solid's. `--tier` sets the tolerance (default
-  `standard`); `--feature-graph` records the Mode 1 design intent as provenance. The journal
+  `coarse`, 0.100 mm); `--feature-graph` records the Mode 1 design intent as provenance. The journal
   (`<part>_features.py`, the history embedded) can be re-run in NX.
 - **Limits.** Holes are cut as extrudes (flat bottom; no drill-point, countersink or thread),
   patterns are circular only, fillets are constant-radius edge blends, pockets have one floor

@@ -24,7 +24,7 @@ from .api import (
     reconstruct_mesh,
 )
 from .core.config import ConfigError, FieldSemantics
-from .core.tolerance import TIERS_MM, ToleranceSpec
+from .core.tolerance import DEFAULT_TIER, TIERS_MM, ToleranceSpec
 from .pipeline import RunResult, Status
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_NOT_RESOLVABLE, EXIT_CANCELLED = 0, 1, 2, 3, 130
@@ -58,8 +58,12 @@ def build_parser() -> argparse.ArgumentParser:
     morph = sub.add_parser("morph", help="morph a reference CAD with a nodal displacement file")
     morph.add_argument("--reference", required=True, help="reference STEP file")
     morph.add_argument("--nodes", required=True, help="nodal CSV/TXT: Node ID, X, Y, Z, UX, UY, UZ")
-    target = morph.add_mutually_exclusive_group(required=True)
-    target.add_argument("--tier", choices=sorted(TIERS_MM, key=TIERS_MM.get), help="named target")
+    target = morph.add_mutually_exclusive_group()
+    target.add_argument(
+        "--tier",
+        choices=sorted(TIERS_MM, key=TIERS_MM.get),
+        help=f"named target (default {DEFAULT_TIER}, {TIERS_MM[DEFAULT_TIER]:g} mm)",
+    )
     target.add_argument("--target-mm", type=_positive, help="absolute target in mm")
     target.add_argument("--target-rel", type=_positive, help="target as fraction of the diagonal")
     morph.add_argument(
@@ -94,8 +98,12 @@ def build_parser() -> argparse.ArgumentParser:
     m2 = sub.add_parser("mode2", help="morph a reference CAD onto a deformed mesh (STL)")
     m2.add_argument("--reference", required=True, help="reference STEP file")
     m2.add_argument("--mesh", required=True, help="deformed geometry as STL (ASCII or binary)")
-    t2 = m2.add_mutually_exclusive_group(required=True)
-    t2.add_argument("--tier", choices=sorted(TIERS_MM, key=TIERS_MM.get), help="named target")
+    t2 = m2.add_mutually_exclusive_group()
+    t2.add_argument(
+        "--tier",
+        choices=sorted(TIERS_MM, key=TIERS_MM.get),
+        help=f"named target (default {DEFAULT_TIER}, {TIERS_MM[DEFAULT_TIER]:g} mm)",
+    )
     t2.add_argument("--target-mm", type=_positive, help="absolute target in mm")
     t2.add_argument("--target-rel", type=_positive, help="target as fraction of the diagonal")
     m2.add_argument("--register", action="store_true", help="rigid registration of the mesh first")
@@ -112,8 +120,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     m1 = sub.add_parser("mode1", help="reconstruct a B-Rep solid from a closed mesh (STL)")
     m1.add_argument("--mesh", required=True, help="closed triangle mesh as STL")
-    t1 = m1.add_mutually_exclusive_group(required=True)
-    t1.add_argument("--tier", choices=sorted(TIERS_MM, key=TIERS_MM.get), help="named target")
+    t1 = m1.add_mutually_exclusive_group()
+    t1.add_argument(
+        "--tier",
+        choices=sorted(TIERS_MM, key=TIERS_MM.get),
+        help=f"named target (default {DEFAULT_TIER}, {TIERS_MM[DEFAULT_TIER]:g} mm)",
+    )
     t1.add_argument("--target-mm", type=_positive, help="absolute target in mm")
     t1.add_argument("--target-rel", type=_positive, help="target as fraction of the diagonal")
     m1.add_argument("--unit-factor", type=_positive, help="mesh units to mm (default 1)")
@@ -150,11 +162,11 @@ def _console_logging(verbosity: int) -> Iterator[None]:
 
 
 def _tolerance(args: argparse.Namespace) -> ToleranceSpec:
-    if args.tier:
-        return ToleranceSpec.tier(args.tier)
     if args.target_mm:
         return ToleranceSpec(absolute_mm=args.target_mm, name="target-mm")
-    return ToleranceSpec(relative=args.target_rel, name="target-rel")
+    if args.target_rel:
+        return ToleranceSpec(relative=args.target_rel, name="target-rel")
+    return ToleranceSpec.tier(args.tier or DEFAULT_TIER)
 
 
 _CRITERIA = ("S1", "S2", "S3", "S4", "S5", "S6")

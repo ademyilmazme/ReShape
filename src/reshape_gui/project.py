@@ -46,7 +46,7 @@ class Project:
     reference: str = ""
     mesh: str = ""
     nodal: str = ""
-    tier: str = "standard"
+    tier: str = "coarse"  # reshape.api.DEFAULT_TIER: 0.100 mm
     semantics: str = "forward"
     direction: str = "unspecified"
     register: bool = False

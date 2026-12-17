@@ -331,7 +331,9 @@ def run_one(name: str, res: str, tag: str) -> dict:
         )
         row["step"] = str(Path(res_step).relative_to(ROOT)).replace("\\", "/")
         graph = r.outputs.get("feature_graph")
-        row["feature_graph"] = None if graph is None else str(graph)
+        row["feature_graph"] = (
+            None if graph is None else str(Path(graph).relative_to(ROOT)).replace("\\", "/")
+        )
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from run_segmentation_bench import _peak_mb
 
@@ -347,8 +349,9 @@ def nx_check(row: dict) -> dict:
         return {"nx": "not applicable" if not row.get("features") else "NX not found"}
     work = DATA / "runs" / row["tag"] / f"{row['model']}_{row['resolution']}"
     t0 = time.perf_counter()
+    graph = row.get("feature_graph")
     nx = build_nx_features(ROOT / row["step"], work / "nx" / "features.prt",
-                           feature_graph=row.get("feature_graph"))  # fmt: skip
+                           feature_graph=None if graph is None else ROOT / graph)  # fmt: skip
     rec = nx.record or {}
     return {"nx": "verified" if nx.verified else "not verified",
             "nx_seconds": time.perf_counter() - t0,

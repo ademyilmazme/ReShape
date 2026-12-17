@@ -354,3 +354,55 @@ MyMiniFactory NGV is STL for printing only.
 - Meshes at three resolutions per model: linear deflection 5e-5, 2e-4 and 1e-3 of the
   bounding-box diagonal, angular 0.2, 0.35 and 0.6 rad (combustor: 264 108 / 68 590 / 16 256
   triangles; HPT vane 1: 152 860 / 25 404 / 4696).
+
+**Results** (Mode 1, standard tier, design intent on; `benchmarks/manifests/nasa_eee_v12.json`;
+run while the last 1.2 fixes landed; HPT vane 1 medium and LPT vane 5 coarse rerun on the final
+code: the same results, 53 and 799 regions without a surface fit):
+
+| model | mesh | triangles | result | faces (original) | max / RMS error to the original | time | peak |
+|---|---|---|---|---|---|---|---|
+| combustor | fine | 264 108 | over the 30 min case limit (pipeline 1067 s: reconstruct 376, validate 93, STEP/BREP 598) | – (441) | – | > 1800 s | 5.9 GB |
+| combustor | medium | 68 590 | faceted, valid | 66 435 (441) | 0.143 / 0.025 mm | 316 s | 1.8 GB |
+| combustor | coarse | 16 256 | faceted, valid | 14 821 (441) | 0.434 / 0.111 mm | 164 s | 1.2 GB |
+| HPT vane 1 | fine | 152 860 | over the case limit | – (3) | – | > 1800 s | – |
+| HPT vane 1 | medium | 25 404 | faceted, valid | 25 053 (3) | 0.018 / 0.003 mm | 229 s | 0.7 GB |
+| HPT vane 1 | coarse | 4 696 | faceted, valid | 4579 (3) | 0.098 / 0.018 mm | 132 s | 0.4 GB |
+| HPT vane 2 | fine | 130 952 | over the case limit | – (3) | – | > 1800 s | – |
+| HPT vane 2 | medium | 25 576 | faceted, valid | 25 228 (3) | 0.022 / 0.004 mm | 187 s | 0.7 GB |
+| HPT vane 2 | coarse | 5 208 | faceted, valid | 5087 (3) | 0.104 / 0.022 mm | 120 s | 0.4 GB |
+| LPT vane 5 | fine | 77 024 | faceted, valid | 76 915 (3) | 0.053 / 0.011 mm | 345 s | 1.9 GB |
+| LPT vane 5 | medium | 33 642 | faceted, valid | 33 642 (3) | 0.084 / 0.013 mm | 226 s | 0.9 GB |
+| LPT vane 5 | coarse | 7 862 | faceted, valid | 7862 (3) | 0.248 / 0.061 mm | 140 s | 0.4 GB |
+
+No industrial case is reconstructed with analytic or B-spline faces: every result is the valid
+faceted solid (inconclusive, as designed). No feature graph is inferred from a faceted solid,
+so the native NX feature tree is not applicable here. Failures found:
+- **Segmentation, edge classification.** On the combustor (medium mesh) the classifier cuts
+  7499 mesh edges inside true faces (median dihedral 24 degrees: small fillets and cylinders
+  at a coarse angular deflection), splitting 83 of the 441 faces; 652 groups, 268 of them single
+  triangles (coarse: 1523 groups).
+- **Segmentation, time.** With hundreds of groups the 120 s deadline passes (combustor,
+  LPT vane 5), and every group not reached stays without a surface: 664 and 1507 freeform
+  regions on the combustor; one such region makes the whole result faceted.
+- **Freeform fitting, topology.** Each airfoil is one B-spline face around the blade. Its
+  group is a tube (two boundary loops), and false creases on the leading and trailing edges
+  (1143 on HPT vane 1, median 19.9 degrees) cut two-triangle islands out of it (Euler
+  characteristic -2). The B-spline fit parametrises a disk only, so the airfoil gets no
+  surface, and its analytic tiling leaves 45-192 freeform regions.
+- **B-Rep assembly.** Not reached: the fallback happens before it.
+- **Scale.** The fine meshes exceed the 30-minute case limit; on the 264 108-triangle combustor
+  most of the time is the faceted solid's STEP and BREP export (598 s) and the peak is 5.9 GB.
+
+**Prototype, not adopted.** Cutting a tube open along the shortest edge path between its two
+loops, and absorbing islands of up to 4 triangles behind creases of at most 35 degrees, makes
+HPT vane 1 (medium) an analytic-and-B-spline solid: 2 planes and the airfoil as one wrapped
+B-spline split into twin faces (4 faces), 0.021 mm from the mesh, in 199 s. It leaves the Mode 1
+benchmark unchanged, but on the segmentation benchmark accuracy falls (fine 0.972 → 0.945,
+noisy 0.960 → 0.928) and merged faces rise (noisy 82 → 153): a cylinder band with its fillets is
+a tube too, and its spline beats the primitives on noisy meshes. Next step: open a tube only
+when no split into primitives exists, and take islands only where the classifier's crease is
+false (not merely shallow).
+
+**Regression use.** `python benchmarks/scripts/run_nasa_eee.py --fetch --run --nx --tag <tag>`
+rebuilds the models from the verified originals and reruns the 12 cases; the originals are never
+modified.

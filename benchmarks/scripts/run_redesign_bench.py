@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "benchmarks" / "manifests" / "redesign"
-WORK = ROOT / "data" / "benchmarks" / "redesign"
+WORK = Path(os.environ.get("RESHAPE_BENCH_DATA", str(ROOT / "data"))) / "benchmarks" / "redesign"
 TIMEOUT_S = {"seg": 600, "mode1": 900}
 # the ReShape sources under test (a clean export of a tagged release for a baseline)
 SRC = Path(os.environ.get("RESHAPE_BENCH_SRC", str(ROOT / "src")))

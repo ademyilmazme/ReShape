@@ -16,6 +16,7 @@ are in millimetres as documented by their sources. Nothing is rescaled or guesse
 from __future__ import annotations
 
 import math
+import os
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,7 +24,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[3]
-SUBSETS = ROOT / "data" / "benchmarks" / "subsets"
+DATA = Path(os.environ.get("RESHAPE_BENCH_DATA", str(ROOT / "data")))  # data/ of another tree
+SUBSETS = DATA / "benchmarks" / "subsets"
 ANALYTIC = ("plane", "cylinder", "cone", "sphere", "torus")
 # synthetic parts: absolute settings of the 1.2/1.3 segmentation benchmark (mm, rad, sigma mm)
 SYNTH_SETTINGS = {"fine": (0.05, 0.5, 0.0), "coarse": (0.5, 0.5, 0.0), "noisy": (0.05, 0.5, 0.005)}

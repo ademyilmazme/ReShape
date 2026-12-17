@@ -39,7 +39,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "data" / "external" / "nasa_eee"
+DATA = Path(os.environ.get("RESHAPE_BENCH_DATA", str(ROOT / "data"))) / "external" / "nasa_eee"
 NTRS = "https://ntrs.nasa.gov/api/citations/20150003286/downloads/20150003286_data.zip"
 DNG = "https://data.nasa.gov/docs/datasets/public/geometry_grid_boundary_condition/EEE_Files.zip"
 # archive, member, local path, sha256 of the member

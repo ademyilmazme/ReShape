@@ -25,13 +25,13 @@ from dataclasses import dataclass
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
-from OCC.Core.BRepTools import breptools
+from OCC.Core.BRepTools import BRepTools_WireExplorer, breptools
 from OCC.Core.GCPnts import GCPnts_AbscissaPoint, GCPnts_QuasiUniformDeflection
 from OCC.Core.Geom import Geom_BSplineSurface, Geom_RectangularTrimmedSurface
 from OCC.Core.GeomConvert import GeomConvert_BSplineSurfaceToBezierSurface, geomconvert
 from OCC.Core.gp import gp_Pnt, gp_Vec
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
-from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_REVERSED, TopAbs_VERTEX
+from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_REVERSED, TopAbs_VERTEX, TopAbs_WIRE
 from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import topods
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
@@ -46,6 +46,9 @@ TRIM_SAG_REL = 2e-5  # target midpoint deviation of the trimming polygon, of the
 PIECE = 0.125 * math.pi  # largest periodic piece converted at once (positive weights)
 PARAM_SAMPLES = 33  # per direction, measuring the conversion's parametrisation error
 PARAM_SAFETY = 1.5
+CLOSE_GAP_REL = 1e-3  # largest gap between consecutive pcurves closed, of the (u, v) ranges
+COVER_TOL_REL = 1e-4  # pcurve overshoot of the patch cover accepted, of the (u, v) span
+PARAM_DEGENERATE_REL = 1e-4  # a parameter direction this much slower than its fastest collapses
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,9 +106,65 @@ def _sampled_pcurve(c2d, f: float, last: float, scale: np.ndarray):
         n *= 4
 
 
+def _wire_polygons(face, scale: np.ndarray) -> tuple[list, list] | None:
+    """Sampled pcurves wire by wire in traversal order (``BRepTools_WireExplorer``), each wire
+    closed in the parameter plane (R7): consecutive pcurves of a valid wire meet at their vertex
+    only within its tolerance, and a STEP re-import leaves such gaps (SimJEB 515, face 78: the
+    end of one pcurve and the start of the next 1e-4 apart in v). The even-odd rule of an open
+    polygon is undefined; it classified the whole strip between the two ends as inside, so
+    patches 0.046 mm beyond the trimmed face were examined as part of it and the hull test of
+    S4 could not separate them from the neighbouring face. A gap is closed by its segment (sag
+    0) when it is below ``CLOSE_GAP_REL`` of the (u, v) ranges, the vertex scale; a larger gap
+    (a period shift, an unsewn wire) returns ``None`` and the pcurves are taken edge by edge as
+    before. A closing segment lies on the boundary of the region the wire bounds within the
+    vertex tolerance, so the test stays conservative (it only selects patches)."""
+    segs, sags = [], []
+    wires = TopExp_Explorer(face, TopAbs_WIRE)
+    n_wire_edges = 0
+    while wires.More():
+        wire = topods.Wire(wires.Current())
+        wires.Next()
+        ends: list[tuple[np.ndarray, np.ndarray]] = []
+        ex = BRepTools_WireExplorer(wire, face)
+        while ex.More():
+            edge = ex.Current()
+            ex.Next()
+            n_wire_edges += 1
+            c2d, f, last = BRep_Tool.CurveOnSurface(edge, face)
+            if c2d is None:
+                return None
+            a, b, sag = _sampled_pcurve(c2d, f, last, scale)
+            if edge.Orientation() == TopAbs_REVERSED:
+                a, b, sag = b[::-1], a[::-1], sag[::-1]
+            segs.append(np.stack([a, b], axis=1))
+            sags.append(sag)
+            ends.append((a[0], b[-1]))
+        for (_, end), (start, _) in zip(ends, ends[1:] + ends[:1], strict=True):
+            gap = (start - end) / scale
+            if np.abs(gap).max() > CLOSE_GAP_REL:
+                return None
+            if np.abs(gap).max() > 0.0:
+                segs.append(np.stack([end, start])[None])
+                sags.append(np.zeros(1))
+    n_edges = 0
+    exp = TopExp_Explorer(face, TopAbs_EDGE)
+    while exp.More():
+        n_edges += 1
+        exp.Next()
+    if n_wire_edges != n_edges:  # the explorer skipped edges (an unordered wire)
+        return None
+    return segs, sags
+
+
 def _trim_segments(face, bounds) -> tuple[np.ndarray, np.ndarray]:
     u0, u1, v0, v1 = bounds
     scale = np.array([max(u1 - u0, 1e-12), max(v1 - v0, 1e-12)])
+    try:
+        closed = _wire_polygons(face, scale)
+    except RuntimeError:
+        closed = None
+    if closed is not None and closed[0]:
+        return np.concatenate(closed[0]), np.concatenate(closed[1])
     segs, sags = [], []
     exp = TopExp_Explorer(face, TopAbs_EDGE)
     while exp.More():
@@ -186,8 +245,16 @@ def face_patches(handle: ShapeHandle, k: int, max_patches: int = 40000) -> FaceP
             parts = [(c, r, np.zeros((len(r), 2)))]
         else:
             parts = []
+            # R7: a sphere's v is an angle too (not periodic): up to a half turn in one rational
+            # piece, whose parametrisation error (0.024 rad over a quarter turn, SimJEB 22, face
+            # 476) grew every rectangle beyond the trimmed face
+            sphere = surface.IsKind("Geom_SphericalSurface")
+            v_angle = surface.IsVPeriodic() or sphere
+            # a sphere's v ends at the poles; a STEP re-import gave v1 = pi/2 + 1e-13, which the
+            # conversion rejects (SimJEB 446 round trip, face 305): the range is the surface's
+            w0, w1 = (max(v0, -0.5 * math.pi), min(v1, 0.5 * math.pi)) if sphere else (v0, v1)
             for a0, a1 in _pieces(u0, u1, surface.IsUPeriodic()):
-                for b0, b1 in _pieces(v0, v1, surface.IsVPeriodic()):
+                for b0, b1 in _pieces(w0, w1, v_angle):
                     bs = _bspline_over_bounds(surface, a0, a1, b0, b1)
                     if bs is None:
                         raise _fail(k, "no B-spline form")
@@ -204,9 +271,14 @@ def face_patches(handle: ShapeHandle, k: int, max_patches: int = 40000) -> FaceP
         perr = np.concatenate([p[2] for p in parts])
         trim, tsag = _trim_segments(face, (u0, u1, v0, v1))
         # the trimming test is only used when the rectangles cover the face's (u, v) bounds in
-        # the pcurves' own parametrisation; otherwise every patch is examined
+        # the pcurves' own parametrisation (a pcurve in another period would drop patches the
+        # face holds); otherwise every patch is examined. R7: a pcurve may overshoot the
+        # B-spline's box by a tolerance-level amount (SimJEB 348, face 6: 7.8e-6 in u of a
+        # 1.57 range), which switched the test off and left the untrimmed surface near the
+        # neighbouring face to the hull test. The points beyond the box are not patches either
+        # way; the cover is checked to ``COVER_TOL_REL`` of the span, far below any period.
         span = max(u1 - u0, v1 - v0, 1e-12)
-        tol = 1e-6 * span
+        tol = COVER_TOL_REL * span
         covered = (
             rect[:, 0].min() <= u0 + tol
             and rect[:, 1].max() >= u1 - tol
@@ -227,20 +299,39 @@ def _param_error(surface, bs, piece) -> tuple[float, float]:
     su0, su1, sv0, sv1 = bs.Bounds()
     sa = ShapeAnalysis_Surface(surface)
     g = np.linspace(0.0, 1.0, PARAM_SAMPLES)
+    grid = [(x, y) for x in g for y in g]
+    if surface.IsKind("Geom_ElementarySurface"):
+        # R7 (speed): the conversion of a plane, cylinder, cone, sphere or torus is a tensor
+        # product of circle-arc (or linear) maps, so the u error depends on u only and the v
+        # error on v only: three rows and three columns measure what the full grid does
+        cut = (0.25, 0.5, 0.75)
+        grid = [(x, y) for x in g for y in cut] + [(x, y) for x in cut for y in g]
+    rows = []
+    p, d1u, d1v = gp_Pnt(), gp_Vec(), gp_Vec()
+    for x, y in grid:
+        pnt = bs.Value(su0 + x * (su1 - su0), sv0 + y * (sv1 - sv0))
+        uv = sa.ValueOfUV(pnt, 1e-9)
+        du = uv.X() - (a0 + x * (a1 - a0))
+        dv = uv.Y() - (b0 + y * (b1 - b0))
+        if surface.IsUPeriodic():
+            per = surface.UPeriod()
+            du -= per * round(du / per)
+        if surface.IsVPeriodic():
+            per = surface.VPeriod()
+            dv -= per * round(dv / per)
+        surface.D1(uv.X(), uv.Y(), p, d1u, d1v)
+        rows.append((abs(du), abs(dv), d1u.Magnitude(), d1v.Magnitude()))
+    # R7: a parameter is undefined where its direction collapses (a sphere's pole: every u is
+    # the same point, and the inversion returned u 4.7 off, which grew every rectangle of the
+    # face over its whole range; SimJEB 22, face 476). Such samples carry no position error in
+    # that parameter; the conversion of a surface of revolution maps u independently of v (and
+    # v of u), so the other samples measure it.
+    arr = np.array(rows)
     err = [0.0, 0.0]
-    for x in g:
-        for y in g:
-            pnt = bs.Value(su0 + x * (su1 - su0), sv0 + y * (sv1 - sv0))
-            uv = sa.ValueOfUV(pnt, 1e-9)
-            du = uv.X() - (a0 + x * (a1 - a0))
-            dv = uv.Y() - (b0 + y * (b1 - b0))
-            if surface.IsUPeriodic():
-                per = surface.UPeriod()
-                du -= per * round(du / per)
-            if surface.IsVPeriodic():
-                per = surface.VPeriod()
-                dv -= per * round(dv / per)
-            err[0], err[1] = max(err[0], abs(du)), max(err[1], abs(dv))
+    for c in (0, 1):
+        speed = arr[:, 2 + c]
+        ok = speed > PARAM_DEGENERATE_REL * float(speed.max(initial=0.0))
+        err[c] = float(arr[ok, c].max(initial=0.0)) if ok.any() else float(arr[:, c].max())
     tol = 1e-9 * max(a1 - a0, b1 - b0, 1.0)
     return (PARAM_SAFETY * err[0] + tol, PARAM_SAFETY * err[1] + tol)
 

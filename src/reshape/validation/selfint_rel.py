@@ -39,8 +39,8 @@ trip):
   the base. ``L`` is the sampled Lipschitz estimate times ``SAFETY``; faces with ``L >= 0.5``
   are listed (``motion.faces_lipschitz_ge_half``);
 - everything else goes to the frozen rule restricted to those faces and pairs on the result
-  (``selfint.restricted_check``, time and sample caps; P5.1b: the time cap is what is left of
-  ``S4_BUDGET_S``, at least ``FALLBACK_MIN_S``); its verdict is used as is (a cap reached is
+  (``selfint.restricted_check``, sample caps and a fixed wall-clock guard; P5.1b-1.2: the
+  time cap was what was left of 150 s); its verdict is used as is (a cap reached is
   ``inconclusive``), except that what it leaves open goes to the exact stages: within-face
   (``facesep``, 1.2) and face pairs (``hullsep``, 1.1).
 
@@ -91,10 +91,9 @@ from .selfint import (
 SAFETY = 1.5  # factor on sampled Lipschitz estimates
 REF_MAX_PTS_FACE = 8000  # reference samples per face (level 0)
 REF_MAX_POINTS = 3_000_000
-KD_BUDGET_S = 20.0  # kernel face distances per check (then carried samples, estimated)
-KD_HARD_S = 30.0  # P5.1b: no kernel query after this, also for pairs that may touch
-S4_BUDGET_S = 150.0  # the fallback gets what is left (at least FALLBACK_MIN_S); 1.1: was 90
-FALLBACK_MIN_S = 15.0
+# R7: kernel face distances by count (1.2: by wall time, 20 s / 30 s; about 70 ms a query)
+KD_SOFT_QUERIES = 250  # kernel face distances per check (then carried samples, estimated)
+KD_HARD_QUERIES = 400  # P5.1b: no kernel query after this, also for pairs that may touch
 SEMANTICS = ("relative (D2): the morph introduces no self-interference relative to a "
              "BRepCheck-valid reference; reference contacts are reported, not judged")  # fmt: skip
 
@@ -413,18 +412,18 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
         rest = ~c1 & ~c2
         cand += [(float(g), i, int(j)) for g, j in zip(g_base[rest], js[rest], strict=True)]
     t3 = time.perf_counter()
-    # kernel distances in order of the base box gap (contacts first) within KD_BUDGET_S. No
+    # kernel distances in order of the base box gap (contacts first), KD_SOFT_QUERIES. No
     # query where the base samples show that it cannot decide (their closest pair is an upper
     # bound of the base distance) and cannot be a contact; none either for a pair with an
     # estimated motion that the sampled base gap already clears (the basis is estimated
     # either way); after the budget only pairs whose base samples could touch, none after
-    # KD_HARD_S. The others use the carried samples.
-    t_kd = 0.0
+    # KD_HARD_QUERIES. The others use the carried samples.
+    t_kd, n_kd = 0.0, 0
     counts["sample_gap_motion_estimated"] = 0
     for _g, i, j in sorted(cand):
         cancel()
         both = bool(exact[i] and exact[j])
-        if (i, j) not in rel.cache["dref"] and t_kd > KD_HARD_S:
+        if (i, j) not in rel.cache["dref"] and n_kd >= KD_HARD_QUERIES:
             pend.append((i, j))
             counts["kernel_budget_skipped"] += 1
             continue
@@ -440,11 +439,12 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
             if not both and lb - bnd >= cm:
                 counts["sample_gap_motion_estimated"] += 1
                 continue
-            if t_kd > KD_BUDGET_S and lb >= cm:
+            if n_kd >= KD_SOFT_QUERIES and lb >= cm:
                 pend.append((i, j))
                 counts["kernel_budget_skipped"] += 1
                 continue
         tq = time.perf_counter()
+        n_kd += (i, j) not in rel.cache["dref"]
         dr = _dref(rel, i, j)
         t_kd += time.perf_counter() - tq
         if dr is None:
@@ -465,6 +465,7 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
         else:
             pend.append((i, j))
     counts["kernel_distance_seconds"] = t_kd
+    counts["kernel_distance_queries_new"] = n_kd
     t4 = time.perf_counter()
     M = (CarriedSamples(motion, S, L, SAFETY, rel.cache.setdefault("mapped", {}))
          if S is not None else None)  # fmt: skip
@@ -543,7 +544,7 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
     adj_info["undecided"] = len(und_adj)
     face_info["undecided"] = len(und_faces)
     t5 = time.perf_counter()
-    fb_cap = min(fallback_time_s, max(FALLBACK_MIN_S, S4_BUDGET_S - (t5 - t0)))
+    fb_cap = fallback_time_s  # R7: a fixed guard (1.2: what the stages before left of 150 s)
     fb = restricted_check(result, und_faces, und_pairs + und_adj, p, cancel_check=cancel,
                           time_cap_s=fb_cap)  # fmt: skip
     given = (und_pairs + und_adj, und_faces)  # 1.1, 1.2: what the exact stages may decide

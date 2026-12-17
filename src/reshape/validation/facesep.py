@@ -55,8 +55,13 @@ from .hullsep import (
 MAX_FACE_CELLS = 65_536  # cells of the uniform grid of one face (all levels)
 MAX_FACE_PAIRS = 2_000_000  # near cell pairs of one face (16 bytes each, and their boxes)
 WINDOW = 3  # non-touching cells this close in the grid: cone test of the block between them
-FACE_S = 8.0  # per face
-FACE_BUDGET_S = 40.0  # all faces of one check
+# R7: deterministic work budgets (grid cells of every level plus the subdivision work of
+# ``hullsep._refine``) decide; the wall clock is a backstop only (1.2: 8 s per face, 40 s per
+# check, and a level was skipped when its predicted time passed the face's deadline)
+FACE_WORK = 2_000_000  # per face
+FACE_STAGE_WORK = 8_000_000  # all faces of one check
+FACE_S = 60.0  # wall-clock guard per face
+FACE_BUDGET_S = 240.0  # wall-clock guard of the stage
 PAIR_CHUNK = 20_000
 ANGLE_EPS = 1e-9  # radians, floating-point margin of the cone conditions
 WRAP_REL = 1e-9  # closed seam: boundary control points equal to this fraction of the face size
@@ -297,10 +302,16 @@ def _block_ok(lv: _Level, a: np.ndarray, b: np.ndarray, wu: bool, wv: bool) -> n
 
 
 def _global(
-    lv: _Level, fp: FacePatches, cm: float, wu: bool, wv: bool, deadline: float
+    lv: _Level,
+    fp: FacePatches,
+    cm: float,
+    wu: bool,
+    wv: bool,
+    deadline: float,
+    work_cap: float = math.inf,
 ) -> tuple[str, dict]:
     """Non-touching cells inside the domain: apart, or injective together, or separated by
-    subdivision."""
+    subdivision (within ``work_cap`` work units of ``hullsep._refine``, ``info["work"]``)."""
     ins = np.flatnonzero(lv.inside)
     if len(ins) < 2:
         return CLEAR, {}
@@ -328,10 +339,12 @@ def _global(
         keep = ~_block_ok(lv, ins[a], ins[b], wu, wv)
         a, b = a[keep], b[keep]
     info["subdivided_pairs"] = int(len(a))
+    info["work"] = 0
     for x, y in zip(a.tolist(), b.tolist(), strict=True):
         A = _Cells.of(C.P[[x]], C.rect[[x]], C.perr[[x]])
         B = _Cells.of(C.P[[y]], C.rect[[y]], C.perr[[y]])
-        status, sub = _refine(A, B, fp, fp, cm, None, deadline)
+        status, sub = _refine(A, B, fp, fp, cm, None, deadline, work_cap - info["work"])
+        info["work"] += int(sub.get("work", 0))
         if status != CLEAR:
             info.update(sub)
             info.update(
@@ -342,10 +355,16 @@ def _global(
 
 
 def face_injective(
-    handle: ShapeHandle, k: int, cm: float, time_cap_s: float = FACE_S
+    handle: ShapeHandle,
+    k: int,
+    cm: float,
+    time_cap_s: float = FACE_S,
+    work_cap: float = FACE_WORK,
 ) -> tuple[str, dict]:
     """``clear`` when face ``k`` of ``handle`` is shown one-to-one and free of near
-    self-contact (see the module doc); else ``undecided`` with the reason."""
+    self-contact (see the module doc); else ``undecided`` with the reason. Levels are refined up
+    to ``MAX_FACE_CELLS`` cells and ``work_cap`` work units (cells of every level and the
+    subdivision work; ``info["work"]``); ``time_cap_s`` is a wall-clock guard."""
     deadline = time.perf_counter() + time_cap_s
     try:
         fp = face_patches(handle, k)
@@ -362,25 +381,26 @@ def face_injective(
     info: dict = {"patches": int(len(GI)), "wrap_u": wu, "wrap_v": wv}
     try:
         lv = _Level(fp.ctrl, fp.rect, fp.perr, GI, GJ, ni, nj, fp)
+        work = 0
         while True:
-            t_level = time.perf_counter()
             bad = _local(lv, wu, wv)
+            work += int(len(lv.GI))
             info.update(level=int(math.log2(lv.ni // ni)), cells=int(len(lv.GI)),
-                        cells_inside=int(lv.inside.sum()))  # fmt: skip
+                        cells_inside=int(lv.inside.sum()), work=work)  # fmt: skip
             if not bad.any():
                 break
-            now = time.perf_counter()
-            too_slow = now + 5.0 * (now - t_level) > deadline  # the next level costs about 4x
-            if len(lv.GI) * 4 > MAX_FACE_CELLS or too_slow:
+            late = time.perf_counter() > deadline
+            if len(lv.GI) * 4 > MAX_FACE_CELLS or work + 4 * len(lv.GI) > work_cap or late:
                 pts = (lv.P[bad][..., :3] / lv.P[bad][..., 3:4]).reshape(-1, 3)
                 box = [pts.min(0).round(4).tolist(), pts.max(0).round(4).tolist()]
                 info.update(why="local injectivity not shown (tangent cones)",
                             cells_failing=int(bad.sum()), open_box_mm=box)  # fmt: skip
                 return UNDECIDED, info
             lv = lv.finer(fp)
-        status, sub = _global(lv, fp, cm, wu, wv, deadline)
+        status, sub = _global(lv, fp, cm, wu, wv, deadline, work_cap - work)
     except (ValueError, FloatingPointError, MemoryError) as exc:
         return UNDECIDED, {**info, "why": f"failed: {type(exc).__name__}: {exc}"}
+    sub["work"] = work + int(sub.get("work", 0))
     info.update(sub)
     return status, info
 
@@ -389,20 +409,27 @@ def face_stage(result: ShapeHandle, base: ShapeHandle, faces, cm: float, d, canc
     """``face_injective`` for each face; a face left open by a near self-contact that the base
     face has as well, in the same region, is a reference contact (excluded and warned, D2)."""
     t0 = time.perf_counter()
-    out: dict = {"cleared": [], "open": [], "reference_contacts": [], "budget_skipped": 0}
+    out: dict = {"cleared": [], "open": [], "reference_contacts": [], "budget_skipped": 0,
+                 "work": 0, "work_budget": FACE_STAGE_WORK}  # fmt: skip
     for k in faces:
         cancel()
         left = FACE_BUDGET_S - (time.perf_counter() - t0)
-        if left <= 0:
+        work_left = FACE_STAGE_WORK - out["work"]
+        if left <= 0 or work_left <= 0:
             out["budget_skipped"] += 1
-            out["open"].append({"face": k + 1, "why": "face budget spent"})
+            out["open"].append({"face": k + 1, "why": "face work budget spent" if left > 0
+                                else "wall-clock backstop reached"})  # fmt: skip
             continue
-        status, info = face_injective(result, k, cm, min(FACE_S, left))
+        status, info = face_injective(result, k, cm, min(FACE_S, left),
+                                      min(FACE_WORK, work_left))  # fmt: skip
+        out["work"] += int(info.get("work", 0))
         if status == CLEAR:
             out["cleared"].append(k)
             continue
         if "open_box_mm" in info and info.get("why", "").startswith("cells of the face"):
-            bst, binf = face_injective(base, k, cm, min(FACE_S, max(left, 1.0)))
+            base_work = min(FACE_WORK, max(FACE_STAGE_WORK - out["work"], 0))
+            bst, binf = face_injective(base, k, cm, min(FACE_S, max(left, 1.0)), base_work)
+            out["work"] += int(binf.get("work", 0))
             if (
                 bst != CLEAR
                 and "open_box_mm" in binf

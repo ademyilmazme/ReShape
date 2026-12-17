@@ -62,8 +62,15 @@ BAND_MIN_MM = 0.05  # smallest band attributed to a shared boundary
 BAND_SAG_ROOM = 0.75
 CHUNK = 4_000_000  # pair-matrix entries per broadcast
 PAIR_CHUNK = 100_000  # patch pairs per separation test
-HULL_BUDGET_S = 60.0  # the S4 stage: all undecided pairs of one check (1.2: was 45)
-HULL_PAIR_S = 4.0  # ... and per pair
+# R7: the stage and each pair are held to deterministic work budgets (patch-pair separation
+# tests plus four per child patch made); the wall-clock caps of 1.1/1.2 (60 s per check, 4 s
+# per pair) decided verdicts by machine load (SimJEB 479: three pairs at their time cap). The
+# wall clock stays as a backstop of the stage only, far above what the work budget takes.
+HULL_WORK = 15_000_000  # work units of the S4 stage: all undecided pairs of one check
+HULL_PAIR_WORK = 3_000_000  # ... and per pair
+HULL_BACKSTOP_S = 300.0  # wall-clock guard of the stage (reported as such, not a budget)
+HULL_BUDGET_S = HULL_BACKSTOP_S  # 1.2 name, kept for callers
+HULL_PAIR_S = 60.0  # wall-clock guard per pair
 VERTEX_BAND_MM = 0.1  # band of a pair that shares only vertices (no wedge to measure)
 HULL_REF_PATCH_MM = 0.01  # base patches refined below this and still open: a reference contact
 
@@ -125,21 +132,60 @@ def _children(P: np.ndarray, rect: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return kids, r.reshape(-1, 4)
 
 
+def _crossings(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Per point of ``p``: how many segments ``a -> b`` its ray towards +u crosses."""
+    out = np.zeros(len(p), int)
+    step = max(1, CHUNK // max(len(a), 1))
+    for s in range(0, len(p), step):
+        q = p[s : s + step, None, :]
+        ya, yb = a[None, :, 1], b[None, :, 1]
+        crosses = (ya <= q[..., 1]) != (yb <= q[..., 1])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = (q[..., 1] - ya) / (yb - ya)
+            x = a[None, :, 0] + t * (b[None, :, 0] - a[None, :, 0])
+        out[s : s + step] = (crosses & (x > q[..., 0])).sum(1)
+    return out
+
+
 def _inside(pts: np.ndarray, segs: np.ndarray) -> np.ndarray:
-    """Even-odd rule: is each (u, v) point inside the closed boundary given as segments?"""
+    """Even-odd rule: is each (u, v) point inside the closed boundary given as segments?
+
+    R7 (speed only, the same arithmetic): a segment can be crossed only by a point whose v lies
+    in its v-span, so the segments are binned by v and each point is tested against its bin
+    (bins from the same monotone formula for points and span ends, so no segment is missed).
+    The brute-force test of every point against every segment was most of the hull stage's
+    time (SimJEB 446: 7 of 11 s)."""
     out = np.zeros(len(pts), bool)
     if not len(segs):
         return ~out
+    if not len(pts):
+        return out
     a, b = segs[:, 0], segs[:, 1]
-    step = max(1, CHUNK // max(len(segs), 1))
-    for s in range(0, len(pts), step):
-        p = pts[s : s + step, None, :]
-        ya, yb = a[None, :, 1], b[None, :, 1]
-        crosses = (ya <= p[..., 1]) != (yb <= p[..., 1])
-        with np.errstate(divide="ignore", invalid="ignore"):
-            t = (p[..., 1] - ya) / (yb - ya)
-            x = a[None, :, 0] + t * (b[None, :, 0] - a[None, :, 0])
-        out[s : s + step] = (crosses & (x > p[..., 0])).sum(1) % 2 == 1
+    lo, hi = np.minimum(a[:, 1], b[:, 1]), np.maximum(a[:, 1], b[:, 1])
+    v0, v1 = float(lo.min()), float(hi.max())
+    nb = int(np.clip(len(segs) // 4, 1, 4096))
+    w = (v1 - v0) / nb
+    if not w > 0.0 or nb == 1:
+        return _crossings(pts, a, b) % 2 == 1
+
+    def bin_of(v: np.ndarray) -> np.ndarray:
+        return np.clip(np.floor((v - v0) / w), 0, nb - 1).astype(np.int64)
+
+    s0, s1 = bin_of(lo), bin_of(hi)
+    cnt = s1 - s0 + 1
+    seg_ids = np.repeat(np.arange(len(segs)), cnt)
+    bins = np.repeat(s0, cnt) + (np.arange(int(cnt.sum())) - np.repeat(np.cumsum(cnt) - cnt, cnt))
+    order = np.argsort(bins, kind="stable")
+    seg_ids, bins = seg_ids[order], bins[order]
+    start = np.searchsorted(bins, np.arange(nb + 1))
+    py = pts[:, 1]
+    live = np.flatnonzero((py >= v0) & (py <= v1))  # outside the v-span: no crossing at all
+    pb = bin_of(py[live])
+    for k in np.unique(pb):
+        sel = live[pb == k]
+        ids = seg_ids[start[k] : start[k + 1]]
+        if len(ids):
+            out[sel] = _crossings(pts[sel], a[ids], b[ids]) % 2 == 1
     return out
 
 
@@ -278,14 +324,17 @@ def _refine(
     cm: float,
     boundary: _Boundary | None,
     deadline: float,
+    work_cap: float = math.inf,
 ) -> tuple[str, dict]:
-    """Subdivide the larger patch of every open pair until all pairs are decided."""
+    """Subdivide the larger patch of every open pair until all pairs are decided, within
+    ``work_cap`` work units (separation tests + 4 per child patch; ``info["work"]``)."""
     ia, ib = _candidates(A, B, cm)
-    info: dict = {"rounds": 0, "pairs_tested": 0}
+    info: dict = {"rounds": 0, "pairs_tested": 0, "work": 0}
     for rnd in range(MAX_ROUNDS + 1):
         if len(ia):
             sep = _separated(A, B, ia, ib, cm)
             info["pairs_tested"] += len(ia)
+            info["work"] += len(ia)
             keep = ~sep
             if boundary is not None and keep.any():
                 keep &= ~(boundary.in_band(A, ia) & boundary.in_band(B, ib))
@@ -294,7 +343,9 @@ def _refine(
         if not len(ia):
             return CLEAR, info
         tiny = max(A.diag[ia].max(), B.diag[ib].max()) < MIN_PATCH_MM
-        if rnd == MAX_ROUNDS or len(ia) * 4 > MAX_ACTIVE or tiny or time.perf_counter() > deadline:
+        over = info["work"] + len(ia) * 8 > work_cap  # the next round's splits and tests
+        late = time.perf_counter() > deadline
+        if rnd == MAX_ROUNDS or len(ia) * 4 > MAX_ACTIVE or tiny or over or late:
             info.update(
                 open_pairs=int(len(ia)),
                 largest_open_patch_mm=float(max(A.diag[ia].max(), B.diag[ib].max())),
@@ -305,7 +356,9 @@ def _refine(
                     if len(ia) * 4 > MAX_ACTIVE
                     else "patches below the size floor"
                     if tiny
-                    else "time cap"
+                    else "work cap"
+                    if over
+                    else "time backstop"
                 ),
             )
             pts = np.concatenate([A.ctr[ia], B.ctr[ib]])
@@ -315,6 +368,7 @@ def _refine(
                 info["open_distance_to_boundary_mm"] = [float(d.min()), float(d.max())]
             return UNDECIDED, info
         sa = A.diag[ia] >= B.diag[ib]  # split the larger patch of each pair
+        info["work"] += 4 * (len(np.unique(ia[sa])) + len(np.unique(ib[~sa])))
         A, kids_a = _split_side(A, fa, ia[sa])
         B, kids_b = _split_side(B, fb, ib[~sa])
         ia = np.concatenate([kids_a.ravel(), np.repeat(ia[~sa], 4)])
@@ -381,9 +435,11 @@ class HullSeparation:
         vertices=(),
         band: float | None = None,
         time_cap_s: float = 5.0,
+        work_cap: float = math.inf,
     ) -> tuple[str, dict]:
         """``clear`` or ``undecided`` for faces ``i`` and ``j`` of the result. Adjacent pairs
-        pass their shared edge indices and vertex points and the band width."""
+        pass their shared edge indices and vertex points and the band width. ``work_cap``:
+        deterministic budget of the subdivision; ``time_cap_s``: wall-clock guard."""
         fi, fj = self._face(i), self._face(j)
         if fi is None or fj is None:
             return UNDECIDED, {"why": "no Bezier form (conversion failed or weight <= 0)"}
@@ -396,9 +452,8 @@ class HullSeparation:
                 return UNDECIDED, {"why": "adjacent pair without a shared boundary"}
             boundary = _Boundary(np.vstack(pts), sag, band)
         try:
-            status, info = _refine(
-                fi[1], fj[1], fi[0], fj[0], cm, boundary, time.perf_counter() + time_cap_s
-            )
+            status, info = _refine(fi[1], fj[1], fi[0], fj[0], cm, boundary,
+                                   time.perf_counter() + time_cap_s, work_cap)  # fmt: skip
         except (ValueError, FloatingPointError) as exc:
             return UNDECIDED, {"why": f"subdivision failed: {exc}"}
         if band is not None:
@@ -437,7 +492,9 @@ def _boxes_meet(a, b, grow: float) -> bool:
 
 def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d) -> dict:
     """Exact hull separation (``hullsep``) of the undecided non-adjacent and adjacent pairs on
-    the result; returns the decided pairs and a summary. Within ``HULL_BUDGET_S``.
+    the result; returns the decided pairs and a summary. Within ``HULL_WORK`` work units
+    (``HULL_PAIR_WORK`` per pair, the base test of a pair included): deterministic, so the
+    verdict does not depend on the machine's load; ``HULL_BACKSTOP_S`` only guards the wall time.
 
     An adjacent pair left open on the result is tested on the base with the same band: when
     the base pair is open as well, with patches refined below ``HULL_REF_PATCH_MM``, in a
@@ -448,14 +505,17 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d) -> dic
     hs = HullSeparation(result)
     hb = rel.cache.setdefault("hull_base", HullSeparation(rel.base))
     out = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [], "budget_skipped": 0,
-           "reference_contacts": []}  # fmt: skip
+           "reference_contacts": [], "work": 0, "work_budget": HULL_WORK}  # fmt: skip
     for kind, pairs in (("non_adjacent", und_pairs), ("adjacent", und_adj)):
         for i, j in pairs:
             cancel()
-            left = HULL_BUDGET_S - (time.perf_counter() - t0)
-            if left <= 0:
+            left = HULL_BACKSTOP_S - (time.perf_counter() - t0)
+            work_left = HULL_WORK - out["work"]
+            if work_left <= 0 or left <= 0:
                 out["budget_skipped"] += 1
+                out["backstop_reached"] = out.get("backstop_reached", False) or left <= 0
                 continue
+            cap = min(HULL_PAIR_WORK, work_left)
             band, binfo = None, {}
             if kind == "adjacent":
                 rho = (p.rho_h * max(S[i].h_cov, S[j].h_cov)) if S is not None else 1.0
@@ -466,14 +526,18 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d) -> dic
             v_res = shared_vertex_points(result, i, j) if pair_vertices.get((i, j)) else []
             status, info = hs.pair(i, j, p.clear_margin, edges=pair_edges.get((i, j), []),
                                    vertices=v_res, band=band,
-                                   time_cap_s=min(HULL_PAIR_S, left))  # fmt: skip
+                                   time_cap_s=min(HULL_PAIR_S, left), work_cap=cap)  # fmt: skip
+            out["work"] += int(info.get("work", 0))
             if status == CLEAR:
                 out[f"{kind}_cleared"].append((i, j))
                 continue
             if "open_box_mm" in info:  # the same region open on the reference: its contact
                 bst, binf = hb.pair(i, j, p.clear_margin, edges=pair_edges.get((i, j), []),
                                     vertices=pair_vertices.get((i, j), []), band=band,
-                                    time_cap_s=min(HULL_PAIR_S, max(left, 1.0)))  # fmt: skip
+                                    time_cap_s=min(HULL_PAIR_S, max(left, 1.0)),
+                                    work_cap=min(HULL_PAIR_WORK,
+                                                 max(HULL_WORK - out["work"], 0)))  # fmt: skip
+                out["work"] += int(binf.get("work", 0))
                 if (bst != CLEAR and "open_box_mm" in binf
                         and binf.get("largest_open_patch_mm", 1.0) <= HULL_REF_PATCH_MM
                         and _boxes_meet(info["open_box_mm"], binf["open_box_mm"],

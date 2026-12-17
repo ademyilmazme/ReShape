@@ -1,32 +1,29 @@
 """Closed freeform regions by sections (R5): a tube (a blade between hub and tip, a duct) as
-one B-spline surface closed in u, built from planar sections across its span.
+one B-spline surface closed in u, built from planar sections across its span. ``recon.tube``
+maps the whole region onto a square, and the map folds where a thin trailing edge meets a cut
+that is not straight; here the parameters follow from the sections themselves:
 
-``recon.tube`` maps the whole region onto a square; where a thin trailing edge meets a cut
-that is not straight the map folds. In a plane section the trailing edge is the end of one
-closed curve, and the parameters follow from the sections themselves:
-
-1. **Span axis** (``span_axis``): the direction in which both end loops are flattest (least
-   squares over the two loops); the stations are planes across it, strictly between the ends.
+1. **Span axis** (``span_axis``): the direction in which both end loops are flattest; the
+   stations are planes across it, from end to end as far as a plane cuts one loop.
 2. **Sections** (``slice_loop``): the exact intersection of a station plane with the region's
-   triangles (holes filled with fans of virtual triangles for this only): one closed polyline,
-   oriented so that ``Su x Sv`` (u along the section, v along the axis) agrees with the facets.
-3. **Anchor** (``anchor``): the end of the section that turns the most within a sixteenth of
-   its length (a trailing edge), at the polyline point farthest out along the bisector there
-   (a corner is that point for every direction in its normal cone); consecutive sections take
-   the candidate end nearest the previous anchor. It is a **corner** when, at the spacing of
-   the section's points there, its excess turning (``chord_turning``) exceeds what the facets'
-   sag can produce, and both sides, extrapolated, reach it within the target (the sides of a
-   round meet outside it by about its radius). Corners on most sections: c0, then periodic;
-   else periodic only.
+   triangles (holes filled with fans for this only): one closed polyline, oriented so that
+   ``Su x Sv`` (u along it, v along the axis) agrees with the facets.
+3. **Anchor** (``anchor``): the end that turns the most within a sixteenth of the section's
+   length (a trailing edge), at the point farthest out along the bisector there (a corner is
+   that point for every direction in its normal cone); consecutive sections take the
+   candidate nearest the previous anchor. It is a **corner** when, at the spacing of the
+   points there, its excess turning (``chord_turning``) exceeds what the facets' sag can
+   produce and both sides, extrapolated, reach it within the target (the sides of a round
+   meet outside it by about its radius). Corners on most sections: c0, then periodic; else
+   periodic only.
 4. **Parameters**: u by arc length from the anchor (u = 0 = 1 on the anchor line, the seam);
    v by the station.
-5. **Loft** (``loft``): every section a closed B-spline on common u knots (equidistributing the
-   sections' curvature; not across a c0 seam), lofted across the stations by one tensor-product
-   least squares of the section points (the poles beyond the end stations extrapolated by the
-   smoothing term). Its u spans grow until the sections are within the target; a station is
-   added between two where vertices lie off the loft by more than the tolerance and the
-   facets' sag, and on a c0 crease where the anchor halfway lies off the seam: the twist and
-   curvature along the span set the stations, not a constant.
+5. **Loft** (``loft``): the sections on common u knots (equidistributing their curvature; not
+   across a c0 seam), one tensor-product least squares of the section points (the poles past
+   the end stations extrapolated by the smoothing term); u spans grow until the sections are
+   within the target, and a station is added between two where vertices are off the loft by
+   more than the tolerance and the facets' sag (on a c0 crease also where the anchor halfway
+   is off the seam): the twist and curvature along the span set the stations.
 6. **Refit** (``_refit``): the section points lie on the facets, up to their sag inside the
    surface; the vertices lie on it. Least squares of the vertices (at their closest points on
    the loft) and the section points (as facet points) on stations, refined until the
@@ -81,11 +78,18 @@ def edge_table(tri: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def span_axis(P: np.ndarray, end_a: np.ndarray, end_b: np.ndarray) -> np.ndarray | None:
     """Unit span axis from end ``a`` to end ``b``: the direction in which both end loops are
     flattest (least squares over the two loops, each about its own centroid: their common
-    normal for planar parallel ends, the mean normal for tilted ones). ``None`` when the
-    loops overlap along it (no plane across the span separates them)."""
+    normal for planar parallel ends, the mean normal for tilted ones), again without the
+    points off by more than thrice the median (a notch of a loop up the side). ``None`` when
+    the loops overlap along it (no plane across the span separates them)."""
     A, B = P[end_a], P[end_b]
-    S = np.concatenate([A - A.mean(axis=0), B - B.mean(axis=0)])
-    axis = np.linalg.svd(S, full_matrices=False)[2][2]
+    keep = [np.ones(len(A), bool), np.ones(len(B), bool)]
+    for _ in range(2):  # each loop about the centroid of its kept points
+        S = [L - L[k].mean(axis=0) for L, k in zip((A, B), keep, strict=True)]
+        axis = np.linalg.svd(np.concatenate([x[k] for x, k in zip(S, keep, strict=True)]),
+                             full_matrices=False)[2][2]  # fmt: skip
+        r = [np.abs(x @ axis) for x in S]
+        lim = 3.0 * float(np.median(np.concatenate(r))) + 1e-12 * float(np.ptp(P))
+        keep = [x <= lim for x in r]
     if axis @ (B.mean(axis=0) - A.mean(axis=0)) < 0.0:
         axis = -axis
     if (A @ axis).max() >= (B @ axis).min():
@@ -134,19 +138,14 @@ def _edge_data(P: np.ndarray, tri: np.ndarray, E: np.ndarray, TE: np.ndarray):
     t = P[tri]
     fn = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     en = np.zeros((len(E), 3))
-    for k in range(3):
-        np.add.at(en, TE[:, k], fn)
-    owner = np.full((len(E), 2), -1, np.int64)
-    flat = TE.T.ravel()
-    order = np.argsort(flat, kind="stable")
-    first = np.r_[True, flat[order][1:] != flat[order][:-1]]
-    owner[flat[order][first], 0] = order[first] % len(tri)
-    owner[flat[order][~first], 1] = order[~first] % len(tri)
-    inner = owner[:, 1] >= 0
-    a, b = owner[inner, 0], owner[inner, 1]
-    na = fn[a] / np.maximum(np.linalg.norm(fn[a], axis=1, keepdims=True), 1e-300)
-    nb = fn[b] / np.maximum(np.linalg.norm(fn[b], axis=1, keepdims=True), 1e-300)
-    alpha = np.arccos(np.clip((na * nb).sum(axis=1), -1.0, 1.0))
+    np.add.at(en, TE.T.ravel(), np.tile(fn, (3, 1)))
+    order = np.argsort(TE.T.ravel(), kind="stable")  # the edge's triangles, side by side
+    flat = TE.T.ravel()[order]
+    pair = np.flatnonzero(flat[1:] == flat[:-1])
+    inner = flat[pair]
+    a, b = order[pair] % len(tri), order[pair + 1] % len(tri)
+    un = fn / np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
+    alpha = np.arccos(np.clip((un[a] * un[b]).sum(axis=1), -1.0, 1.0))
     d = t[b].mean(axis=1) - t[a].mean(axis=1)
     u = P[E[inner, 1]] - P[E[inner, 0]]
     u /= np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-300)
@@ -168,8 +167,7 @@ def _arc(Q: np.ndarray) -> tuple[np.ndarray, float]:
     return np.r_[0.0, np.cumsum(d)[:-1]], float(d.sum())
 
 
-def _apart(s: np.ndarray, s0: float, L: float) -> np.ndarray:
-    """Arc distance from ``s0`` round a closed curve of length ``L``."""
+def _apart(s: np.ndarray, s0: float, L: float) -> np.ndarray:  # arc distance round a loop
     return np.abs((s - s0 + 0.5 * L) % L - 0.5 * L)
 
 
@@ -279,14 +277,34 @@ def _tube(P, tri, end_a, end_b, holes) -> _Tube | None:
     en, noise = _edge_data(Pa, allt, E, TE)
     e1 = np.cross(axis, np.eye(3)[int(np.argmin(np.abs(axis)))])
     e1 /= np.linalg.norm(e1)
-    lo, hi = float((P[end_a] @ axis).max()), float((P[end_b] @ axis).min())
+    ha, hb = P[end_a] @ axis, P[end_b] @ axis
+    inset = 1e-6 * float(hb.min() - ha.max())
+    # from the first plane past each end loop to the plane through its bulk, as far as planes
+    # still cut one loop (a notch of an end loop up the side would keep the stations off it)
+    lo = _reach(Pa, E, TE, axis, float(ha.max()) + inset, float(np.median(ha)) + inset)
+    hi = _reach(Pa, E, TE, axis, float(hb.min()) - inset, float(np.median(hb)) - inset)
     return _Tube(Pa, E, TE, en, noise, axis, np.stack([e1, np.cross(axis, e1)]), lo, hi)
 
 
-def _raw(tb: _Tube, h: float):
-    """One station: ``(points, 2D points, edge ids)`` counter-clockwise about the axis, with
-    repeated points dropped; ``None`` when the plane does not cut one loop."""
-    got = slice_loop(tb.P, tb.E, tb.TE, tb.axis, h)
+def _reach(P, E, TE, axis, inner: float, outer: float, steps: int = 20) -> float:
+    """The station nearest ``outer`` that still cuts one loop, from ``inner`` (bisection)."""
+    if slice_loop(P, E, TE, axis, outer) is not None:
+        return outer
+    for _ in range(steps):
+        mid = 0.5 * (inner + outer)
+        inner, outer = (mid, outer) if slice_loop(P, E, TE, axis, mid) is not None else (inner, mid)
+    return inner
+
+
+def _raw(tb: _Tube, h: float, room: float = 0.0):
+    """One station: ``(height, points, 2D points, edge ids)`` counter-clockwise about the axis,
+    repeated points dropped; at ``h``, or where the plane cuts one loop within a third of
+    ``room`` of it (not through a filled hole's fan). ``None`` when there is no such plane."""
+    for x in h + room * np.array([0.0, 0.01, -0.01, 0.1, -0.1, 0.3, -0.3]):
+        got = slice_loop(tb.P, tb.E, tb.TE, tb.axis, x) if tb.lo <= x <= tb.hi else None
+        if got is not None:
+            h = float(x)
+            break
     if got is None:
         return None
     X, le = got
@@ -299,7 +317,7 @@ def _raw(tb: _Tube, h: float):
     area = 0.5 * float(np.sum(Q[:, 0] * np.roll(Q[:, 1], -1) - np.roll(Q[:, 0], -1) * Q[:, 1]))
     if area < 0.0:
         X, Q, le = X[::-1], Q[::-1], le[::-1]
-    return X, Q, le
+    return h, X, Q, le
 
 
 def cut_sections(tb: _Tube, heights: np.ndarray, target: float,
@@ -309,9 +327,12 @@ def cut_sections(tb: _Tube, heights: np.ndarray, target: float,
     takes its candidate end nearest the previous anchor. ``(sections, outward)``: ``outward``
     whether the facets face away from the axis (the sections run counter-clockwise about it;
     else clockwise). ``None`` when a station does not cut one loop."""
-    raw = [_raw(tb, float(h)) for h in heights]
+    gap = np.diff(np.r_[tb.lo, heights, tb.hi]).clip(0.0)
+    room = np.minimum(gap[:-1], gap[1:])
+    raw = [_raw(tb, float(h), float(r)) for h, r in zip(heights, room, strict=True)]
     if any(r is None for r in raw):
         return None
+    heights, raw = [r[0] for r in raw], [r[1:] for r in raw]
     if outward is None:  # the facets' normals against the outer side of the loops
         side = 0.0
         for _X, Q, le in raw:
@@ -409,25 +430,16 @@ def fit_sections(P: np.ndarray, tri: np.ndarray, end_a: np.ndarray, end_b: np.nd
     only (a seam where the sections show no crease is a kink of the surface the data lack).
     The first fit ``accept`` takes (default: its vertices within ``tol``); ``None`` when the
     sections cannot be cut or anchored or no fit is taken."""
-    if len(P) < MIN_POINTS:
-        return None
-    tb = _tube(P, tri, end_a, end_b, holes)
-    if tb is None:
-        return None
-    workclock.spend(workclock.FREEFORM_UNITS)
-    target = target_share * tol
-    hv = P @ tb.axis
-    h0, h1 = float(hv.min()), float(hv.max())
-    span = h1 - h0
-    inset = 1e-6 * (tb.hi - tb.lo)
-    probe = cut_sections(tb, np.linspace(tb.lo + inset, tb.hi - inset, 3), target)
+    tb = _tube(P, tri, end_a, end_b, holes) if len(P) >= MIN_POINTS else None
+    probe = None if tb is None else cut_sections(tb, np.linspace(tb.lo, tb.hi, 3), tol)
     if probe is None:
         return None
-    perim = float(np.mean([sc.length for sc in probe[0]]))
+    workclock.spend(workclock.FREEFORM_UNITS)
+    target, outward = target_share * tol, probe[1]
+    h0, h1 = float((P @ tb.axis).min()), float((P @ tb.axis).max())
+    span, perim = h1 - h0, float(np.mean([sc.length for sc in probe[0]]))
     count = max(4, int(np.ceil((tb.hi - tb.lo) / (perim / SECTION_SPACING)))) + 1
-    heights = np.linspace(tb.lo + inset, tb.hi - inset, count)
-    outward = probe[1]
-    got = cut_sections(tb, heights, target, outward)
+    got = cut_sections(tb, np.linspace(tb.lo, tb.hi, count), target, outward)
     if got is None:
         return None
     secs = got[0]
@@ -583,15 +595,5 @@ def _loft_refined(tb, secs, outward, closure, vmap, ext, P, tol, target, max_pol
     return best
 
 
-__all__ = [
-    "Section",
-    "anchor",
-    "candidates",
-    "chord_turning",
-    "cut_sections",
-    "edge_table",
-    "fit_sections",
-    "loft",
-    "slice_loop",
-    "span_axis",
-]
+__all__ = ["Section", "chord_turning", "cut_sections", "edge_table", "fit_sections", "slice_loop",
+           "span_axis"]  # fmt: skip

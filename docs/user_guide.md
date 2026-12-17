@@ -15,7 +15,7 @@ package declares no pip dependencies. From the repository root, in the activated
 pip install --no-deps .
 ```
 
-This installs the `reshape`, `reshape-gui` and `reshape-adapters` commands (version 1.1.0; check
+This installs the `reshape`, `reshape-gui` and `reshape-adapters` commands (version 1.3.0; check
 with `reshape --version`). Without installing, use the launchers `python scripts/reshape.py` and
 `python scripts/reshape_gui.py`, or `python -m reshape` with `src` on `PYTHONPATH`. On Windows,
 `run.bat` in the repository root activates the environment and starts the GUI (no arguments) or

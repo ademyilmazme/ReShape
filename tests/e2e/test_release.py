@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_version_and_entry_points_resolve():
     meta = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert meta["project"]["version"] == reshape.__version__ == "1.1.0"
+    assert meta["project"]["version"] == reshape.__version__ == "1.3.0"
     for target in meta["project"]["scripts"].values():
         module, func = target.split(":")
         assert callable(getattr(importlib.import_module(module), func))

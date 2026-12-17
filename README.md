@@ -4,7 +4,7 @@ Standalone engineering software for mesh-to-B-Rep reconstruction, design-intent 
 deformed-geometry reconstruction, with Siemens NX and CATIA V5 adapters. The geometry kernel is
 OpenCascade, used through `pythonocc-core`.
 
-**Status: v1.1.0.** Three modes, each a command, a `reshape.api` function and a task in the
+**Status: v1.3.0.** Three modes, each a command, a `reshape.api` function and a task in the
 desktop GUI (`ReShape.exe` on Windows, `run.bat` or `reshape-gui` from source):
 
 - **Mode 3, CAD morphing** (`reshape morph`, `morph_cad`). A reference STEP plus an externally

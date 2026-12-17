@@ -402,6 +402,20 @@ def _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos):
     return pts[keep]
 
 
+def _densified(X: np.ndarray) -> np.ndarray:
+    """A mesh boundary chain with every segment longer than the chain's median cut into equal
+    pieces no longer than it. Interpolated through the boundary's vertices alone, the edge of a
+    freeform face overshoots the surfaces' intersection where long segments meet short ones (a
+    coarse mesh's trailing edge: 0.24 mm, NASA HPT vane 2); its points go onto the intersection
+    (``on_surfaces``) all the same."""
+    seg = np.linalg.norm(np.diff(X, axis=0), axis=1)
+    if not len(seg):
+        return X
+    k = np.maximum(np.ceil(seg / max(float(np.median(seg)), 1e-12)), 1).astype(np.int64)
+    out = [X[i] + (X[i + 1] - X[i]) * (np.arange(n) / n)[:, None] for i, n in enumerate(k)]
+    return np.concatenate([*out, X[-1:]])
+
+
 def _as_step(handle: ShapeHandle, origin: str) -> ShapeHandle:
     """The solid as a STEP file holds it (written and read back). A face that ``ShapeFix_Face``
     closed with a seam round a closed B-spline (``recon.tube``) is unreliable in memory: the
@@ -480,7 +494,11 @@ def analytic_solid(
                 edges[key] = _iso_edge(iso_chains[key], vpos[key[0]], vpos[key[-1]],
                                        vtx[key[0]], vtx[key[-1]])  # fmt: skip
             if key not in edges:
-                pts = np.array([on_surfaces([surf[a], surf[b]], V[i]) for i in key])
+                raw = V[list(key)]
+                free = "bspline" in (fits[a][0], fits[b][0])
+                if free and key[0] not in iso_corner and key[-1] not in iso_corner:
+                    raw = _densified(raw)
+                pts = np.array([on_surfaces([surf[a], surf[b]], p) for p in raw])
                 pts = _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos)
                 v0, v1 = vtx[key[0]], vtx[key[-1]]
                 closed = key[0] == key[-1]

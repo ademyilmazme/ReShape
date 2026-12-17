@@ -406,12 +406,9 @@ def _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos):
 
 
 def _densified(X: np.ndarray) -> np.ndarray:
-    """A mesh boundary chain, segments longer than its median cut into equal pieces no longer
-    than it: through the vertices alone, a freeform face's edge overshoots the intersection
-    where long segments meet short ones (a coarse trailing edge: 0.24 mm, NASA HPT vane 2)."""
+    """A boundary chain, segments longer than its median cut into pieces no longer than it: a
+    freeform edge through the vertices alone overshoots where long segments meet short ones."""
     seg = np.linalg.norm(np.diff(X, axis=0), axis=1)
-    if not len(seg):
-        return X
     k = np.maximum(np.ceil(seg / max(float(np.median(seg)), 1e-12)), 1).astype(np.int64)
     out = [X[i] + (X[i + 1] - X[i]) * (np.arange(n) / n)[:, None] for i, n in enumerate(k)]
     return np.concatenate([*out, X[-1:]])
@@ -494,12 +491,11 @@ def analytic_solid(
             if key not in edges and key in iso_chains:
                 edges[key] = _iso_edge(iso_chains[key], vpos[key[0]], vpos[key[-1]],
                                        vtx[key[0]], vtx[key[-1]])  # fmt: skip
-            if key not in edges:
-                raw = V[list(key)]
-                free = "bspline" in (fits[a][0], fits[b][0])
-                if free and key[0] not in iso_corner and key[-1] not in iso_corner:
-                    raw = _densified(raw)
-                pts = np.array([on_surfaces([surf[a], surf[b]], p) for p in raw])
+            raws = [V[list(key)]]
+            if "bspline" in (fits[a][0], fits[b][0]) and not {key[0], key[-1]} & iso_corner.keys():
+                raws.insert(0, _densified(raws[0]))  # and the vertices alone if that fails
+            while key not in edges:
+                pts = np.array([on_surfaces([surf[a], surf[b]], p) for p in raws.pop(0)])
                 pts = _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos)
                 v0, v1 = vtx[key[0]], vtx[key[-1]]
                 closed = key[0] == key[-1]
@@ -514,16 +510,21 @@ def analytic_solid(
                 if fits[a][0] == fits[b][0] == "plane" and not closed:
                     seg = GC_MakeSegment(_pnt(pts[0]), _pnt(pts[-1])).Value()
                     edges[key] = BRepBuilderAPI_MakeEdge(seg, v0, v1).Edge()
-                else:
-                    q = pts[:-1] if closed else pts
-                    arr = TColgp_HArray1OfPnt(1, len(q))
-                    for i, p in enumerate(q):
-                        arr.SetValue(i + 1, _pnt(p))
-                    itp = GeomAPI_Interpolate(arr, closed, 1e-9)
+                    continue
+                q = pts[:-1] if closed else pts
+                arr = TColgp_HArray1OfPnt(1, len(q))
+                for i, p in enumerate(q):
+                    arr.SetValue(i + 1, _pnt(p))
+                itp = GeomAPI_Interpolate(arr, closed, 1e-9)
+                try:
                     itp.Perform()
-                    if not itp.IsDone():
-                        raise ValueError("edge interpolation failed")
+                    done = itp.IsDone()
+                except RuntimeError:
+                    done = False
+                if done:
                     edges[key] = BRepBuilderAPI_MakeEdge(itp.Curve(), v0, v1).Edge()
+                elif not raws:
+                    raise ValueError("edge interpolation failed")
             e = edges[key]
             return e if fwd == key else e.Reversed()
 

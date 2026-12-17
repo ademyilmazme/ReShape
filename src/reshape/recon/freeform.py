@@ -358,7 +358,7 @@ def _factor(M: sp.csc_matrix, ns: int, nv: int, closure: str):
     ns - 1, 1, ns - 2, ...: the seam's neighbours are then near, about ``8 nv``); it is
     factored in that order without pivoting, the fill confined to the band. The fill-reducing
     order with partial pivoting took from one second to a minute at 4000 poles on the wrapped
-    grid. A factorisation that fails falls back to it."""
+    grid. A factorisation that fails (or a singular one, without pivots) falls back to it."""
     if closure:
         grid = np.arange(ns * nv).reshape(ns, nv)  # old index of (iu, iv)
         fold = np.empty(ns, np.int64)  # the u columns in the order 0, ns - 1, 1, ns - 2, ...
@@ -376,7 +376,7 @@ def _factor(M: sp.csc_matrix, ns: int, nv: int, closure: str):
                            options={"SymmetricMode": True})  # fmt: skip
         except RuntimeError:
             lu = None
-        if lu is not None:
+        if lu is not None and np.all(np.isfinite(lu.solve(np.ones(ns * nv)))):
 
             def banded(rhs: np.ndarray) -> np.ndarray:
                 out = np.empty_like(rhs)

@@ -31,6 +31,7 @@ from ..core.tolerance import (
     judge,
 )
 from ..kernel import write_brep
+from ..kernel.facets import faceted_solid
 from ..mesh import TriangleIndex
 from ..mesh.stl import extent_issue, read_stl
 from ..recon.reconstruct import design_intent, reconstruct, solid_checks
@@ -134,6 +135,63 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
                         ctx.diagnostics.add(Issue(
                             "RECOGNITION.INTENT_NOT_VERIFIED", Severity.WARNING, "design_intent",
                             f"the constrained model was not used: {why}"))  # fmt: skip
+
+        def check(result):
+            """S1-S5, the STEP round trip and the accuracy of a result (its verdicts)."""
+            cancel.check("validate")
+            ctx.report("validate", 0.6, "solid checks S1-S4")
+            with recorder.stage("validate"):
+                checks = solid_checks(result)
+                sections["strict_validation"] = {"criteria": checks}
+                verdicts.update({c["id"]: c["status"] for c in checks})
+            cancel.check("export")
+            ctx.report("export", 0.75, "writing result.step and result.brep")
+            with recorder.stage("export"):
+                scratch = None
+                if layout is not None:
+                    layout.ensure()
+                    step, brep = layout.outputs / "result.step", layout.outputs / "result.brep"
+                else:
+                    scratch = tempfile.TemporaryDirectory(prefix="reshape_m1_")
+                    step = Path(scratch.name) / "result.step"
+                    brep = Path(scratch.name) / "result.brep"
+                # a faceted solid is S1-checked once above; its round trip checks closure, the
+                # solid and the topology (a second BRepCheck of thousands of faces is skipped)
+                faceted = info["level"] == "faceted"
+                crit = ("S2", "S3", "S5") if faceted else ("S1", "S2", "S3", "S5")
+                rt = check_step_roundtrip(result, step,
+                                          cancel_check=lambda: cancel.check("export"),
+                                          criteria=crit)  # fmt: skip
+                write_brep(result, brep)
+                sections["roundtrip"] = rt.to_dict()
+                verdicts["step_roundtrip"] = "pass" if rt.passed else "fail"
+                if scratch is not None:
+                    scratch.cleanup()
+            cancel.check("deviation")
+            ctx.report("deviation", 0.85, "two-sided distance to the mesh")
+            with recorder.stage("deviation"):
+                if faceted:
+                    dev = _faceted_deviation(tc)
+                else:
+                    index = TriangleIndex(stl.vertices, stl.triangles)
+                    dev = shape_measure(stl, index, lambda: tc, sample_spacing(result),
+                                        lambda: cancel.check("deviation"))(result)  # fmt: skip
+                sections["deviation"] = dev.to_dict()
+                verdicts["accuracy_target"] = dev.verdict.value
+                verdicts.update({f"accuracy_{k}": v.value for k, v in dev.tier_verdicts.items()})
+            return checks, rt, dev, step, brep
+
+        checks, rt, dev, step, brep = check(result)
+        failed = any(c["status"] == "fail" for c in checks) or not rt.passed
+        if info["level"] == "mixed" and (failed or dev.verdict is Verdict.FAIL):
+            # a partial solid that fails a check or the accuracy is not delivered: the faceted
+            # solid (the mesh itself) is, validated in its turn
+            why = "accuracy" if not failed else "solid checks / round trip"
+            info.update(level="faceted", mixed_rejected=why,
+                        fallback_reason=f"the mixed solid failed its {why}")  # fmt: skip
+            result, model = faceted_solid(stl.vertices, stl.triangles, origin="mode1"), None
+            checks, rt, dev, step, brep = check(result)
+            failed = any(c["status"] == "fail" for c in checks) or not rt.passed
         if info["level"] == "faceted":
             ctx.diagnostics.add(Issue(
                 "BREP.FACETED_FALLBACK", Severity.WARNING, "reconstruct",
@@ -148,45 +206,6 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
         verdicts["cad_reconstruction"] = {"faceted": "none", "mixed": "partial"}.get(
             info["level"], "complete"
         )
-        cancel.check("validate")
-        ctx.report("validate", 0.6, "solid checks S1-S4")
-        with recorder.stage("validate"):
-            checks = solid_checks(result)
-            sections["strict_validation"] = {"criteria": checks}
-            verdicts.update({c["id"]: c["status"] for c in checks})
-        cancel.check("export")
-        ctx.report("export", 0.75, "writing result.step and result.brep")
-        with recorder.stage("export"):
-            scratch = None
-            if layout is not None:
-                layout.ensure()
-                step, brep = layout.outputs / "result.step", layout.outputs / "result.brep"
-            else:
-                scratch = tempfile.TemporaryDirectory(prefix="reshape_m1_")
-                step, brep = Path(scratch.name) / "result.step", Path(scratch.name) / "result.brep"
-            # a faceted solid is S1-checked once above; its round trip checks closure, the
-            # solid and the topology (a second BRepCheck of thousands of faces is skipped)
-            crit = ("S2", "S3", "S5") if info["level"] == "faceted" else ("S1", "S2", "S3", "S5")
-            rt = check_step_roundtrip(result, step, cancel_check=lambda: cancel.check("export"),
-                                      criteria=crit)  # fmt: skip
-            write_brep(result, brep)
-            sections["roundtrip"] = rt.to_dict()
-            verdicts["step_roundtrip"] = "pass" if rt.passed else "fail"
-            if scratch is not None:
-                scratch.cleanup()
-        cancel.check("deviation")
-        ctx.report("deviation", 0.85, "two-sided distance to the mesh")
-        with recorder.stage("deviation"):
-            if info["level"] == "faceted":
-                dev = _faceted_deviation(tc)
-            else:
-                index = TriangleIndex(stl.vertices, stl.triangles)
-                dev = shape_measure(stl, index, lambda: tc, sample_spacing(result),
-                                    lambda: cancel.check("deviation"))(result)  # fmt: skip
-            sections["deviation"] = dev.to_dict()
-            verdicts["accuracy_target"] = dev.verdict.value
-            verdicts.update({f"accuracy_{k}": v.value for k, v in dev.tier_verdicts.items()})
-        failed = any(c["status"] == "fail" for c in checks) or not rt.passed
         if failed or dev.verdict is Verdict.FAIL:
             status = Status.FAILED
         elif any(c["status"] == "inconclusive" for c in checks):

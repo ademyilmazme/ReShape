@@ -110,3 +110,31 @@ def test_cli_mode1(tmp_path, capsys):
     out = capsys.readouterr().out
     assert code == cli.EXIT_OK, out
     assert "best tier passed:" in out
+
+
+def test_a_mixed_solid_that_fails_its_accuracy_is_replaced_by_the_faceted_solid(tmp_path,
+                                                                             monkeypatch):  # fmt: skip
+    import reshape.pipeline.mode1 as m1
+    from reshape.core.tolerance import Measurement, Verdict
+    from reshape.reference.estimate import ShapeDeviation
+
+    real = m1.reconstruct
+
+    def mixed(*a, **k):  # the real solid, reported as a partial (mixed) result
+        handle, info, _model = real(*a, **k)
+        info.update(level="mixed", freeform_regions=1, fitted_area_share=0.9)
+        return handle, info, None
+
+    def failing(*_a, **_k):
+        m = Measurement(1.0, 1.0, "estimated", "forced", 1)
+        return lambda _res: ShapeDeviation(m, m, m, Verdict.FAIL, {})
+
+    monkeypatch.setattr(m1, "reconstruct", mixed)
+    monkeypatch.setattr(m1, "shape_measure", failing)
+    r = reconstruct_mesh(_stl(_box_with_hole(), tmp_path / "part.stl"), tolerance="standard",
+                         output_dir=tmp_path / "job")  # fmt: skip
+    rec = r.report.sections["reconstruction"]
+    assert rec["level"] == "faceted"
+    assert rec["mixed_rejected"] == "accuracy"
+    assert r.report.verdicts["cad_reconstruction"] == "none"
+    assert "BREP.FACETED_FALLBACK" in {i.code for i in r.issues}

@@ -120,3 +120,57 @@ MAX_SUBDIVISION = 64  # a tessellation triangle is cut into at most this many ro
 
 
 __all__ = ["area_samples", "tessellation_points"]
+
+
+def local_maxima(
+    handle: ShapeHandle,
+    points: np.ndarray,
+    faces: np.ndarray,
+    objective,
+    radius_mm: float,
+    *,
+    iterations: int = 8,
+    grid: int = 5,
+) -> np.ndarray:
+    """Values of ``objective`` (points (n, 3) -> values (n,)) climbed from each start point to
+    a local maximum over its face (0-based ``faces``): a grid of ``grid`` x ``grid`` parameter
+    steps spanning about ``radius_mm`` around the current point, inside the trimmed face, the
+    best taken, the span shrunk by three, ``iterations`` times. Starts from different samples
+    of the same peak end at the same value: a sampled maximum no longer depends on where the
+    samples fell."""
+    from OCC.Core.BRepClass import BRepClass_FaceClassifier
+    from OCC.Core.gp import gp_Pnt2d
+    from OCC.Core.TopAbs import TopAbs_IN, TopAbs_ON
+
+    idx = handle.index
+    out = np.asarray(objective(points), float).copy()
+    steps = np.linspace(-1.0, 1.0, grid)
+    with occ_guard("local_maxima"):
+        for i, (p, k) in enumerate(zip(points, faces, strict=True)):
+            face = idx.face(idx.faces[int(k)])
+            sas = ShapeAnalysis_Surface(BRep_Tool.Surface(face))
+            uv = sas.ValueOfUV(gp_Pnt(*p), 1e-7)
+            u, v = uv.X(), uv.Y()
+            q, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+            sas.Surface().D1(u, v, q, du, dv)
+            ru = radius_mm / max(du.Magnitude(), 1e-12)
+            rv = radius_mm / max(dv.Magnitude(), 1e-12)
+            best = out[i]
+            for _ in range(iterations):
+                cand, uvs = [], []
+                for a in steps:
+                    for b in steps:
+                        uu, vv = u + a * ru, v + b * rv
+                        st = BRepClass_FaceClassifier(face, gp_Pnt2d(uu, vv), 1e-7).State()
+                        if st in (TopAbs_IN, TopAbs_ON):
+                            cand.append(sas.Surface().Value(uu, vv).Coord())
+                            uvs.append((uu, vv))
+                if cand:
+                    val = np.asarray(objective(np.asarray(cand, float)), float)
+                    j = int(np.argmax(val))
+                    if val[j] > best:
+                        best = float(val[j])
+                        u, v = uvs[j]
+                ru, rv = ru / 3.0, rv / 3.0
+            out[i] = best
+    return out

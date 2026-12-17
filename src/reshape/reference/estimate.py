@@ -13,13 +13,14 @@ import numpy as np
 from ..core.config import FieldSemantics
 from ..core.tolerance import TIERS_MM, Measurement, ToleranceContext, Verdict, judge
 from ..kernel import BRepDistance, ShapeHandle, area
-from ..kernel.sampling import area_samples
+from ..kernel.sampling import area_samples, local_maxima
 from ..mesh import TriangleIndex
 from ..mesh.stl import StlMesh
 from ..morph.nodal_io import FileSource, NodalField
 
 MAX_SAMPLES = 60_000  # reference samples (tessellation vertices)
 MAX_STL_CHECK = 30_000  # mesh vertices checked against the result (exact B-Rep distance)
+PEAKS = 48  # largest result-to-mesh samples refined to their local maxima
 MAX_DISTANCE_REL = 0.05  # correspondence search radius, relative to the model diagonal
 MISMATCH_SHARE = 0.2  # a face with less support than this is a topology mismatch
 WEAK_SHARE = 0.8  # below this a face's support is reported
@@ -75,16 +76,25 @@ def shape_measure(
     def measure(res: ShapeHandle) -> ShapeDeviation:
         tc = tolerance()
         d1 = BRepDistance(res).distance(V[sel], cancel_check=cancel).distance
-        P = area_samples(res, h)[0]
+        P, _n, F = area_samples(res, h)
         if len(P) > MAX_SAMPLES:
-            P = P[np.sort(rng.choice(len(P), MAX_SAMPLES, replace=False))]
+            keep = np.sort(rng.choice(len(P), MAX_SAMPLES, replace=False))
+            P, F = P[keep], F[keep]
         d2 = index.nearest(P, cancel_check=cancel).distance
+        # the largest distances climbed to their local maxima on the result's faces: a sampled
+        # maximum alone moved with where the samples fell (a 1e-15 change of a solid moved
+        # them and flipped a verdict at the target, report 27)
+        top = np.argsort(d2)[-PEAKS:]
+        peaks = local_maxima(res, P[top], F[top],
+                             lambda Q: index.nearest(Q, cancel_check=cancel).distance, h)
+        d2 = np.concatenate([d2, peaks])
         m1 = Measurement(float(d1.max()), float(d1.max()), "estimated",
                          "mesh vertices to the result B-Rep (exact at the vertices)"
                          + ("" if len(sel) == len(V) else f", {len(sel)} of {len(V)} vertices"),
                          len(sel))  # fmt: skip
         m2 = Measurement(float(d2.max()), float(d2.max()), "estimated",
-                         "result area samples to the mesh triangles (exact at the samples)",
+                         "result area samples, the largest climbed to local maxima, to the "
+                         "mesh triangles (exact at the samples)",
                          len(P))  # fmt: skip
         mx = max(m1.upper_mm, m2.upper_mm)
         comb = Measurement(mx, mx, "estimated", "max of both directions (sampled)",

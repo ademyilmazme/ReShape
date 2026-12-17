@@ -138,3 +138,18 @@ def test_nearest_in_batches_is_the_same_as_one_point_at_a_time(needle_mesh):
     assert a.distance == pytest.approx(b.distance, abs=1e-9)
     sub = rng.choice(len(pts), 80, replace=False)
     assert a.distance[sub] == pytest.approx(_brute_force(vertices, triangles, pts[sub]), abs=1e-9)
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_within_is_nearest_inside_the_radius(method, needle_mesh):
+    vertices, triangles = needle_mesh
+    rng = np.random.default_rng(11)
+    span = np.ptp(vertices, axis=0)
+    pts = rng.uniform(vertices.min(0) - 0.2 * span, vertices.max(0) + 0.2 * span, (300, 3))
+    index = TriangleIndex(vertices, triangles, method)
+    full = index.nearest(pts)
+    near = index.within(pts, 0.5)
+    hit = full.distance <= 0.5
+    assert hit.any() and (~hit).any()
+    assert near.distance[hit] == pytest.approx(full.distance[hit], abs=1e-9)
+    assert np.isinf(near.distance[~hit]).all() and (near.triangle[~hit] == -1).all()

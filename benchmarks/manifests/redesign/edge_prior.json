@@ -1,0 +1,49 @@
+{
+ "rule": "Classes: the 1.3 edge label after crease confirmation (sharp, tangent) and, for the other\nedges, the dihedral angle in bins. Counts over the synthetic, ABC and Fusion 360 cases of\nredesign_cases.json (NASA and SimJEB stay held out); Laplace-smoothed probabilities go to\nbenchmarks/manifests/redesign/edge_prior.json.",
+ "cases": 100,
+ "bins_deg": [
+  0.0,
+  1.0,
+  3.0,
+  10.0,
+  30.0,
+  180.0
+ ],
+ "classes": {
+  "sharp": {
+   "edges": 35568,
+   "boundary": 33713,
+   "p": 0.9478211976384594
+  },
+  "tangent": {
+   "edges": 2312,
+   "boundary": 1615,
+   "p": 0.6983578219533275
+  },
+  "dihedral_0_1_deg": {
+   "edges": 92675,
+   "boundary": 352,
+   "p": 0.003808927781434444
+  },
+  "dihedral_1_3_deg": {
+   "edges": 46360,
+   "boundary": 638,
+   "p": 0.013782839394331564
+  },
+  "dihedral_3_10_deg": {
+   "edges": 44420,
+   "boundary": 1973,
+   "p": 0.04443744090765837
+  },
+  "dihedral_10_30_deg": {
+   "edges": 21860,
+   "boundary": 524,
+   "p": 0.02401427133839539
+  },
+  "dihedral_30_180_deg": {
+   "edges": 252,
+   "boundary": 80,
+   "p": 0.3188976377952756
+  }
+ }
+}

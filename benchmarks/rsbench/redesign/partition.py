@@ -1,24 +1,35 @@
-"""Phase 2b experiment: global fit-driven partition of a mesh into surfaces.
+"""Global fit-driven partition of a mesh into surfaces (R1: per-model residual scales).
 
 Energy over a labelling ``l`` of the triangles with candidate surface models (and the outlier
-label -1, "no surface"):
+label -1, "no surface"), in units of q = twice the negative log-likelihood:
 
     E(l) = sum_t D(t, l_t) + sum_(t,u) V_e [l_t != l_u] + sum_(m used) h(m)
 
-* data: ``D(t, m) = q`` with ``q = (r_t / sigma)^2`` for ``q < C`` (else not allowed),
-  ``r_t`` the largest vertex distance of triangle t to surface m, or the centroid's distance
-  beyond the facet's sag allowance; ``D(t, -1) = C_OUT``. Per triangle, not per area: in
-  description-length terms an unexplained triangle costs its own vertices whatever its size
-  (area weights make a fillet strip of small facets cheaper to leave unexplained);
-* smoothness: ``V_e = LAMBDA * (1 - 0.9 s_e)`` (``s_e``: boundary evidence of the edge in
-  [0, 1]: a confirmed crease costs a tenth to cut);
-* label cost: ``h(m) = k_m ln(n)`` (``k_m``: parameters of the surface type, ``n`` the number
-  of triangles: the BIC cost of the parameters in the units of ``q``, which is twice the
-  negative log-likelihood); ``C_OUT`` is the raw cost of a triangle no surface explains.
+* data: ``D(t, m) = (r_t / sigma_m)^2 + 2 ln(sigma_m / sigma_0)``: each surface carries its own
+  residual scale ``sigma_m`` (the RMS of its fit, at least ``sigma_0``, the coordinate
+  quantisation of the mesh), the Gaussian likelihood with an unknown per-model variance.
+  ``r_t`` is the largest vertex distance of triangle t, or its centroid's distance beyond the
+  facet's sag allowance; a triangle with ``r_t`` above the tolerance is not explained (hard
+  validity). Per triangle: an unexplained triangle costs its own vertices whatever its size;
+* outlier: ``C_OUT = 3 ln(L / sigma_0)`` (about 1.5 free coordinates per triangle, each coded
+  to sigma_0 over the part's diagonal L);
+* boundary: ``V_e = 2 ln 3 + max(0, 2 ln((1 - P_c) / P_c))``: a chain code of the boundary
+  (one of three directions per edge) and the prior odds against a face boundary at an edge of
+  evidence class c (confirmed crease, tangent, dihedral bins), ``P_c`` calibrated on the
+  ground-truth cases (``calibrate_edge_prior.py``, ``edge_prior.json``): a boundary across a
+  smooth edge asserts a CAD edge the data give little reason to expect;
+* label cost: ``h(m) = k_m ln(n)`` (BIC; k_m parameters, 3 per pole of a B-spline).
 
-Minimised PEARL-style (Isack & Boykov 2012): propose models from regions and sampled patches,
-alpha-expansion over the models (each move a min cut), drop labels whose removal lowers E,
-refit each model to its triangles, propose again where triangles are badly explained.
+Why per-model scales (report 27, section 4): with one sigma for all models, a chain of exact
+analytic faces joined by tangent edges and its smoothing B-spline, or a freeform surface and
+its tiling by local cylinders, are all "within tolerance" and only label and boundary costs
+decide (wrongly either way). The scale term separates them: exact faces of a CAD export fit to
+the quantisation (sigma_m ~ 1e-6 mm) while a surface that smooths a curvature jump or tiles a
+freeform face has a larger residual and pays 2 ln(sigma_m / sigma_0) on every triangle.
+
+Minimised PEARL-style (Isack & Boykov 2012): propose models from topology regions and grown
+patches, alpha-expansion over the models (each move a min cut), drop labels whose removal lowers
+E, refit each model to its triangles, propose again where triangles are unexplained.
 """
 
 from __future__ import annotations
@@ -31,12 +42,8 @@ import scipy.sparse as sp
 from scipy.sparse.csgraph import breadth_first_order, connected_components, maximum_flow
 
 K_PARAMS = {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}
-C_TRUNC = 16.0  # (4 sigma)^2: beyond this a surface does not explain a triangle
-C_OUT = 32.0  # an unexplained triangle: its own vertices, about 1.5 free coordinates each
-# encoded to sigma over the part (~10 nats each), in units of q (2 nats)
-LAMBDA = 8.0  # a boundary across a smooth (no-evidence) mesh edge asserts a CAD edge there:
-# a quarter of an unexplained triangle per edge (at 1.0, tiling a freeform face with dozens of
-# small cylinders cost less than one B-spline surface)
+LAMBDA = 2.0 * float(np.log(3.0))  # chain code of a boundary edge, in q units
+SIGMA_0_MIN = 1e-7  # mm, the scale floor when the mesh reports no quantisation
 MAX_OUTER = 4
 MIN_BSPLINE_TRIS = 30  # a freeform proposal needs this many unexplained triangles
 
@@ -49,6 +56,7 @@ class Model:
     cost: np.ndarray = field(default_factory=lambda: np.zeros(0))  # their data cost
 
     n_log: float = 1.0  # ln(number of triangles)
+    rms: float = 0.0  # residual RMS of the fit (mm): its scale sigma_m, floored at sigma_0
 
     @property
     def h(self) -> float:
@@ -58,8 +66,26 @@ class Model:
         return K_PARAMS[self.kind] * self.n_log
 
 
+def _prior_cost(table, strength: np.ndarray) -> np.ndarray:
+    """Per edge: max(0, 2 ln((1 - P) / P)) for its evidence class (edge_prior.json)."""
+    import json
+    from pathlib import Path
+
+    prior = json.loads((Path(__file__).resolve().parents[2] / "manifests" / "redesign"
+                        / "edge_prior.json").read_text())  # fmt: skip
+    cls = list(prior["classes"].values())
+    bins = np.asarray(prior["bins_deg"])
+    p_cls = np.array([c["p"] for c in cls])
+    a = np.degrees(table.alpha)
+    k = 2 + np.clip(np.searchsorted(bins, a, side="right") - 1, 0, len(bins) - 2)
+    k = np.where(strength >= 1.0, 0, np.where(np.isclose(strength, 0.6), 1, k))
+    p = p_cls[k]
+    return np.maximum(0.0, 2.0 * np.log((1.0 - p) / p))
+
+
 class Problem:
-    def __init__(self, table, tol: float, cap: float | None, strength: np.ndarray | None = None):
+    def __init__(self, table, tol: float, cap: float | None, strength: np.ndarray | None = None,
+                 quantisation_mm: float = 0.0):  # fmt: skip
         from reshape.recon.segment import _Ctx
 
         self.table = table
@@ -67,7 +93,9 @@ class Problem:
         self.V, self.T = table.vertices, table.triangles
         self.m = len(self.T)
         self.tol = tol
-        self.sigma = tol / 2.0
+        self.sigma0 = max(float(quantisation_mm), SIGMA_0_MIN)
+        diag = float(np.linalg.norm(self.V.max(axis=0) - self.V.min(axis=0)))
+        c_out = 3.0 * float(np.log(max(diag, 1e-9) / self.sigma0))
         self.w = np.ones(self.m)
         self.cen = self.ctx.cen
         self.sag = self.ctx.cap(np.arange(self.m))
@@ -76,9 +104,9 @@ class Problem:
         s = np.zeros(table.n_edges) if strength is None else strength
         self.strength = s
         self.cap_mm = cap
-        self.edge_w = LAMBDA * (1.0 - 0.9 * s)
+        self.edge_w = LAMBDA + _prior_cost(table, s)
         self.ei, self.ej = table.tri[:, 0], table.tri[:, 1]
-        self.w_out = self.w * C_OUT
+        self.w_out = self.w * c_out
 
     # -- data term ----------------------------------------------------------------------------
     def evaluate(self, mdl: Model, near: np.ndarray | None = None) -> Model:
@@ -90,11 +118,11 @@ class Problem:
         r = np.abs(F.residuals(mdl.kind, mdl.params, self.V[vi]))
         rt = r[inv.reshape(-1, 3)].max(axis=1)
         rc = np.abs(F.residuals(mdl.kind, mdl.params, self.cen[tri]))
-        q = (np.maximum(rt, np.maximum(rc - self.sag[tri], 0.0)) / self.sigma) ** 2
-        q[~np.isfinite(q)] = np.inf
-        keep = q < C_TRUNC
+        r = np.maximum(rt, np.maximum(rc - self.sag[tri], 0.0))
+        keep = np.isfinite(r) & (r <= self.tol)  # validity: within the tolerance
+        sm = max(self.sigma0, float(mdl.rms))
+        q = (r[keep] / sm) ** 2 + 2.0 * float(np.log(sm / self.sigma0))
         idx = tri[keep]
-        q = q[keep]
         order = np.argsort(idx)
         idx, q = idx[order], q[order]
         mdl.idx, mdl.cost = idx, self.w[idx] * q
@@ -118,7 +146,7 @@ class Problem:
                          self.tol)  # fmt: skip
         if not ok or f is None:
             return None
-        return self.evaluate(Model(f.kind, f.params))
+        return self.evaluate(Model(f.kind, f.params, rms=float(f.rms)))
 
     def fit_bspline(self, tris: np.ndarray) -> Model | None:
         """An open B-spline patch on ``tris`` (the 1.3 freeform fit and acceptance), explaining
@@ -131,7 +159,8 @@ class Problem:
         inside[tris] = True
         crease = np.flatnonzero(inside[e[:, 0]] & inside[e[:, 1]] & (self.strength >= 1.0))
         par = SegParams(tau_mm=self.tol, facet_cap_mm=self.cap_mm)
-        got = freeform_fit(self.ctx, self.table, tris, crease, par)
+        mdl = _MdlParams(par, self.sigma0)
+        got = freeform_fit(self.ctx, self.table, tris, crease, mdl)
         if got is None:  # a closed tube (an airfoil, a duct): the closed-in-u fit
             got = tube_fit(self.ctx, self.table, tris, par, time.perf_counter() + 120.0)
         if got is None:
@@ -141,7 +170,17 @@ class Problem:
         # freeform surface never takes over faces an analytic surface holds elsewhere
         near = np.union1d(tris, self.ctx.neighbors(tris))
         near = np.union1d(near, self.ctx.neighbors(near))
-        return self.evaluate(Model("bspline", fit.params), near)
+        return self.evaluate(Model("bspline", fit.params, rms=float(fit.rms)), near)
+
+
+class _MdlParams:
+    """Segmentation parameters with the description-length stopping rule of the freeform fit."""
+
+    def __init__(self, par, sigma0: float):
+        self._par, self.mdl_sigma0 = par, sigma0
+
+    def __getattr__(self, name):
+        return getattr(self._par, name)
 
 
 # ---------------------------------------------------------------- min cut ------------------------
@@ -408,7 +447,7 @@ def propose(prob: Problem, part: Partition, regions: np.ndarray, blocked: np.nda
 
 def propose_bad(prob: Problem, part: Partition, blocked: np.ndarray) -> int:
     """Patches where triangles are unexplained (outlier label) or poorly explained."""
-    bad = np.flatnonzero((part.lab < 0) | (part.cur > 0.5 * C_TRUNC * prob.w))
+    bad = np.flatnonzero((part.lab < 0) | (part.cur > 0.5 * prob.w_out))
     if len(bad) < 6:
         return 0
     g = _graph(prob, blocked)
@@ -431,11 +470,18 @@ def propose_bad(prob: Problem, part: Partition, blocked: np.ndarray) -> int:
     return added
 
 
-def partition(table, tol: float, cap: float | None, regions: np.ndarray, strength: np.ndarray,
-              deadline_s: float = 600.0) -> tuple[Partition, dict]:  # fmt: skip
+def partition(
+    table,
+    tol: float,
+    cap: float | None,
+    regions: np.ndarray,
+    strength: np.ndarray,
+    deadline_s: float = 600.0,
+    quantisation_mm: float = 0.0,
+) -> tuple[Partition, dict]:
     """Global partition starting from proposal ``regions`` (cut components)."""
     t0 = time.perf_counter()
-    prob = Problem(table, tol, cap, strength)
+    prob = Problem(table, tol, cap, strength, quantisation_mm)
     part = Partition(prob)
     blocked = strength >= 0.5  # sharp and tangent evidence: patches do not cross it
     info = {"proposed": propose(prob, part, regions, blocked)}

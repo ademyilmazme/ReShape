@@ -35,7 +35,8 @@ def freeform_fit(ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarr
         if best is not None and w > 0.0:
             break  # the facets as data only when no fit of the vertices alone holds them
         res = fit_freeform(ctx.V[vi], inv.reshape(-1, 3), params.tau_mm, crease=cr,
-                           facet_weight=w)  # fmt: skip
+                           facet_weight=w,
+                           mdl_sigma0=getattr(params, "mdl_sigma0", None))  # fmt: skip
         if res is None or res.max_resid > params.tau_mm:
             continue
         g = {"surface": res.surface}

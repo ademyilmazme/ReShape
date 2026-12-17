@@ -371,13 +371,18 @@ def fit_freeform(
     corrections: int = 2,
     max_poles: int = MAX_POLES,
     facet_weight: float = 0.0,
+    mdl_sigma0: float | None = None,
 ) -> FreeformResult | None:
     """B-spline fit of a region: ``P`` its vertices, ``tri`` its triangles (indices into
     ``P``), ``crease`` vertex pairs of sharp edges inside the region (it is cut open there).
     Refines the knots until the largest vertex distance is within ``target_share * tol`` (or
     the pole budget is spent); returns the best fit, or ``None`` when the region cannot be
     parametrised one-to-one (or a wrapped region cannot be split cleanly). ``facet_weight``:
-    the facets' centroids and edge midpoints are data too, at that weight (``FACET_WEIGHT``)."""
+    the facets' centroids and edge midpoints are data too, at that weight (``FACET_WEIGHT``).
+    ``mdl_sigma0`` (mm, the data's quantisation): refine on past the target while the
+    description length ``2 N ln(rms / sigma0) + 3 n_poles ln N`` falls, and return the accepted
+    fit of least description length (the complexity the data supports, not the first within
+    the tolerance)."""
     if len(P) < MIN_POINTS or len(tri) < 4:
         return None
     par = parametrise(P, tri, crease)
@@ -397,6 +402,7 @@ def fit_freeform(
     C = facet_uv(X)
     longest = float(max(ext))
     best: FreeformResult | None = None
+    best_dl: float | None = None
     for div in (6, 10, 16, 24, 34, 46, 60, 76):
         h = longest / div
         su, sv = max(2, int(np.ceil(ext[0] / h))), max(2, int(np.ceil(ext[1] / h)))
@@ -424,6 +430,16 @@ def fit_freeform(
         tuv = uv[par.tri].mean(axis=1)
         res = FreeformResult(surf, float(ad.max()), float(np.sqrt(np.mean(ad * ad))), (su, sv),
                              split_u, tuv, float(np.median(ad)))  # fmt: skip
+        if mdl_sigma0 is not None:  # least description length among the accepted fits
+            n, poles = len(X), (su + DEGREE) * (sv + DEGREE)
+            dl = 2 * n * np.log(max(res.rms, mdl_sigma0) / mdl_sigma0) + 3 * poles * np.log(n)
+            if res.max_resid <= tol and (best_dl is None or dl < best_dl):
+                best, best_dl = res, dl
+            elif best is None or (best_dl is None and res.max_resid < best.max_resid):
+                best = res
+            elif best_dl is not None and dl > best_dl:
+                break  # longer than the best accepted fit: finer grids only add poles
+            continue
         if best is None or res.max_resid < best.max_resid:
             best = res
         if res.max_resid <= target_share * tol:

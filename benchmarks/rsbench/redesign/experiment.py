@@ -18,7 +18,8 @@ def segment_case(method: str, c, tc):
     tol, cap = tc.surface_budget_mm, 2.0 * c.sagitta_mm + 1e-4
     table = build_edge_table(c.V, c.T)
     regions, strength = proposal(table, tol)
-    part, info = partition(table, tol, cap, regions, strength, deadline_s=400.0)
+    part, info = partition(table, tol, cap, regions, strength, deadline_s=400.0,
+                           quantisation_mm=c.quantisation_mm)
     labels, kinds, _fits = part.labels_and_fits()
     info = {k: v for k, v in info.items() if k != "energy"}
     return labels, kinds, info

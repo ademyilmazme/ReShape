@@ -91,4 +91,32 @@ def area_samples(
     return np.asarray(pts, float), np.asarray(nrm, float), np.asarray(lab, np.int64)
 
 
-__all__ = ["area_samples"]
+def tessellation_points(handle: ShapeHandle, spacing_mm: float,
+                        deflection_mm: float) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
+    """Points about ``spacing_mm`` apart on every face of a tessellation of ``handle`` at
+    ``deflection_mm`` (its triangles subdivided on barycentric grids, not projected: each
+    point is within ``deflection_mm`` of its face), and their 0-based face indices. A cheap
+    stand-in for ``area_samples`` where a distance known to within the deflection will do."""
+    if not spacing_mm > 0 or not deflection_mm > 0:
+        raise ValueError("spacing_mm and deflection_mm must be positive")
+    fm = tessellate(handle, deflection_mm, 0.2)
+    t = fm.vertices[fm.triangles]  # (m, 3, 3)
+    longest = np.linalg.norm(t - np.roll(t, -1, axis=1), axis=2).max(axis=1)
+    k = np.clip(np.ceil(longest / spacing_mm), 1, MAX_SUBDIVISION).astype(np.int64)
+    pts, lab = [], []
+    for kk in np.unique(k):
+        sel = np.flatnonzero(k == kk)
+        i, j = np.meshgrid(np.arange(kk + 1), np.arange(kk + 1), indexing="ij")
+        keep = (i + j) <= kk
+        w = np.c_[i[keep], j[keep], kk - i[keep] - j[keep]] / float(kk)  # (g, 3)
+        pts.append(np.einsum("gk,mkc->mgc", w, t[sel]).reshape(-1, 3))
+        lab.append(np.repeat(fm.face_index[sel], len(w)))
+    P, F = np.concatenate(pts), np.concatenate(lab)
+    _, first = np.unique(np.round(P, 9), axis=0, return_index=True)
+    return P[first], F[first]
+
+
+MAX_SUBDIVISION = 64  # a tessellation triangle is cut into at most this many rows
+
+
+__all__ = ["area_samples", "tessellation_points"]

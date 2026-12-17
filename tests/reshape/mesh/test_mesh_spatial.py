@@ -120,3 +120,21 @@ def test_index_validation_and_cancellation(sphere_mesh):
     with pytest.raises(Cancelled):
         TriangleIndex(vertices, triangles).nearest(np.zeros((5, 3)), cancel_check=stop)
     assert TriangleIndex(vertices, triangles).n_triangles == len(triangles)
+
+
+def test_nearest_in_batches_is_the_same_as_one_point_at_a_time(needle_mesh):
+    # rtree answers in batches of BATCH points (one box query, one vectorised distance per
+    # batch); kdtree one point at a time: across batch boundaries both are exact and equal
+    from reshape.mesh.spatial import BATCH
+
+    vertices, triangles = needle_mesh
+    rng = np.random.default_rng(9)
+    span = np.ptp(vertices, axis=0)
+    pts = rng.uniform(vertices.min(0) - 0.2 * span, vertices.max(0) + 0.2 * span,
+                      (2 * BATCH + 37, 3))  # fmt: skip
+    pts[:50] = vertices[:50]  # on the mesh: nearest at a vertex shared by triangles
+    a = TriangleIndex(vertices, triangles, "rtree").nearest(pts)
+    b = TriangleIndex(vertices, triangles, "kdtree").nearest(pts)
+    assert a.distance == pytest.approx(b.distance, abs=1e-9)
+    sub = rng.choice(len(pts), 80, replace=False)
+    assert a.distance[sub] == pytest.approx(_brute_force(vertices, triangles, pts[sub]), abs=1e-9)

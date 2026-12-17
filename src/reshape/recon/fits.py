@@ -31,18 +31,27 @@ class Fit:
 
 
 def _unit(v):
-    n = np.linalg.norm(v)
+    n = float(np.sqrt(v.dot(v)))  # np.linalg.norm of a vector, without its overhead
     return v / n if n > 0 else v
+
+
+def _cross3(a, b):
+    """``np.cross`` of two 3-vectors (the same arithmetic, without its overhead: the fits
+    build an axis at every residual evaluation)."""
+    return np.array([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+                     a[0] * b[1] - a[1] * b[0]])  # fmt: skip
 
 
 def _frame(a):
     h = np.array([1.0, 0, 0]) if abs(a[0]) < 0.9 else np.array([0, 1.0, 0])
-    e1 = _unit(np.cross(a, h))
-    return e1, np.cross(a, e1)
+    e1 = _unit(_cross3(a, h))
+    return e1, _cross3(a, e1)
 
 
-def _axis(a0, u, v):
-    e1, e2 = _frame(a0)
+def _axis(a0, u, v, frame=None):
+    """Unit axis ``a0`` tilted by ``(u, v)`` in its frame (``frame``: ``_frame(a0)``, given
+    once by a fit that builds many axes about one ``a0``)."""
+    e1, e2 = _frame(a0) if frame is None else frame
     return _unit(a0 + u * e1 + v * e2)
 
 
@@ -163,7 +172,7 @@ def fit_cylinder(P, FN):
     p0 = c0 + cx * e1 + cy * e2
 
     def build(x):
-        a = _axis(a0, x[0], x[1])
+        a = _axis(a0, x[0], x[1], (e1, e2))
         return {"p0": p0 + x[2] * e1 + x[3] * e2, "a": a, "R": x[4]}
 
     return _refine("cylinder", np.array([0, 0, 0, 0, R]), P, build, 1e-10)
@@ -194,7 +203,7 @@ def fit_cone(P, FN, TC):
         def build(x, aa=aa, apex=apex, e1=e1, e2=e2):
             return {
                 "apex": apex + x[0] * aa + x[1] * e1 + x[2] * e2,
-                "a": _axis(aa, x[3], x[4]),
+                "a": _axis(aa, x[3], x[4], (e1, e2)),
                 "beta": x[5],
             }
 
@@ -236,7 +245,7 @@ def fit_torus(P, VN):
         def build(x, cen_=cen_, a_=a_, f1=f1, f2=f2):
             return {
                 "c": cen_ + x[0] * f1 + x[1] * f2 + x[2] * a_,
-                "a": _axis(a_, x[3], x[4]),
+                "a": _axis(a_, x[3], x[4], (f1, f2)),
                 "R": x[5],
                 "r": x[6],
             }
@@ -331,10 +340,16 @@ def kappa_max(kind: str, g: dict, pts: np.ndarray) -> np.ndarray:
     return np.full(n, max(1.0 / g["r"], 1.0 / max(abs(g["R"] - g["r"]), 1e-9)))
 
 
-def facet_distance(kind: str, g: dict, V: np.ndarray, tris: np.ndarray) -> np.ndarray:
-    """Per triangle: the largest distance of its centroid and edge midpoints to the surface."""
+def facet_distance(kind: str, g: dict, V: np.ndarray, tris: np.ndarray,
+                   accept_mm=None) -> np.ndarray:  # fmt: skip
+    """Per triangle: the largest distance of its centroid and edge midpoints to the surface.
+    ``accept_mm`` (per triangle or scalar, B-spline only): the caller only asks whether the
+    distances are within it, so a point within it is not searched further (exact above)."""
     a, b, c = V[tris[:, 0]], V[tris[:, 1]], V[tris[:, 2]]
     pts = np.concatenate([(a + b + c) / 3, 0.5 * (a + b), 0.5 * (b + c), 0.5 * (c + a)])
+    if kind == "bspline" and accept_mm is not None:
+        acc = np.tile(np.broadcast_to(np.asarray(accept_mm, float), (len(tris),)), 4)
+        return np.abs(g["surface"].distance(pts, accept=acc)).reshape(4, -1).max(axis=0)
     return np.abs(residuals(kind, g, pts)).reshape(4, -1).max(axis=0)
 
 

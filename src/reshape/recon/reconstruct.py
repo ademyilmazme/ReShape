@@ -79,8 +79,8 @@ def reconstruct(
                 binfo["failed"] = "the analytic solid is not one closed solid with its outside out"
                 handle = None
         if handle is not None:
-            dev = mesh_distance(handle, V, T)
             bound = DEVIATION_TOLS * fit_tol_mm + (facet_cap_mm or 0.0)
+            dev = mesh_distance(handle, V, T, DEVIATION_SHARE * bound)
             binfo["mesh_distance_mm"] = dev
             if dev > bound:  # a face extends beyond what its region's points hold
                 binfo["failed"] = (f"the analytic solid is {dev:.3g} mm from the mesh "
@@ -106,19 +106,25 @@ def reconstruct(
 
 DEVIATION_TOLS = 4.0  # the analytic solid within this many fit tolerances (+ the facet cap)
 DEVIATION_SAMPLES = 20_000
+DEVIATION_SHARE = 0.1  # the sample tessellation's deflection, share of the bound
 
 
-def mesh_distance(handle: ShapeHandle, V: np.ndarray, T: np.ndarray) -> float:
-    """Largest distance from the solid's faces to the mesh (about ``DEVIATION_SAMPLES`` points
-    on its faces, the exact nearest triangle). Every vertex of a region within the tolerance of
-    its surface does not make the face built on it lie on the mesh: a B-spline fitted to a
-    region, trimmed by its boundary, can reach where no point held it."""
+def mesh_distance(handle: ShapeHandle, V: np.ndarray, T: np.ndarray,
+                  deflection_mm: float) -> float:  # fmt: skip
+    """Largest distance from the solid's faces to the mesh, from above: about
+    ``DEVIATION_SAMPLES`` points of its faces' tessellation at ``deflection_mm`` (each within
+    that of its face; the exact nearest triangle) plus the deflection. Every vertex of a region
+    within the tolerance of its surface does not make the face built on it lie on the mesh: a
+    B-spline fitted to a region, trimmed by its boundary, can reach where no point held it."""
+    from ..kernel.sampling import tessellation_points
     from ..validation.field import signed_distance_to_mesh
 
     t = V[T]
     area = 0.5 * float(np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum())
-    P = area_samples(handle, max(np.sqrt(area / DEVIATION_SAMPLES), 1e-3))[0]
-    return float(np.abs(signed_distance_to_mesh(P, V, T)).max()) if len(P) else 0.0
+    P = tessellation_points(handle, max(np.sqrt(area / DEVIATION_SAMPLES), 1e-3), deflection_mm)[0]
+    if not len(P):
+        return 0.0
+    return float(np.abs(signed_distance_to_mesh(P, V, T)).max()) + deflection_mm
 
 
 def design_intent(

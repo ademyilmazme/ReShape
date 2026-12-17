@@ -23,6 +23,7 @@ from rtree import index as rtree_index
 from scipy.spatial import cKDTree
 
 METHODS = ("rtree", "kdtree")
+BATCH = 2048  # points per batch of ``TriangleIndex.nearest``
 
 
 def _closest_on_segments(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -127,13 +128,52 @@ class TriangleIndex:
     def nearest(
         self, points: np.ndarray, *, cancel_check: Callable[[], None] | None = None
     ) -> NearestResult:
-        """Exact nearest triangle of every point. ``cancel_check`` runs every 256 points."""
+        """Exact nearest triangle of every point; ``rtree``: in batches of ``BATCH`` points
+        (one box query and one vectorised distance computation per batch, the same result as
+        one point at a time). ``cancel_check`` runs every batch (every 256 points)."""
         pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
         n = len(pts)
         distance = np.empty(n)
         triangle = np.empty(n, dtype=np.int64)
         foot = np.empty((n, 3))
         k = min(4, self.n_triangles)
+        if self._rtree is None:
+            return self._nearest_each(pts, k, cancel_check)
+        tri = self._tri
+        for s0 in range(0, n, BATCH):
+            if cancel_check is not None:
+                cancel_check()
+            P = pts[s0 : s0 + BATCH]
+            b = len(P)
+            _, seeds = self._tree.query(P, k=k)
+            seeds = np.asarray(seeds).reshape(b, k)
+            rows = np.repeat(np.arange(b), k)
+            sid = seeds.ravel()
+            q = closest_points_on_triangles(P[rows], tri[sid, 0], tri[sid, 1], tri[sid, 2])
+            d_ub = np.linalg.norm(q - P[rows], axis=1).reshape(b, k).min(axis=1)
+            d_ub = d_ub * (1.0 + 1e-9) + 1e-12
+            cand, counts = self._rtree.intersection_v(P - d_ub[:, None], P + d_ub[:, None])
+            cand = np.asarray(cand, dtype=np.int64)
+            counts = np.asarray(counts, dtype=np.int64)
+            # the seeds too (each point then has a candidate whatever the rounding of its box)
+            owner = np.r_[np.repeat(np.arange(b), counts), rows]
+            cand = np.r_[cand, sid]
+            q = closest_points_on_triangles(P[owner], tri[cand, 0], tri[cand, 1], tri[cand, 2])
+            d = np.linalg.norm(q - P[owner], axis=1)
+            # the first minimum of each point's candidates (in query order, as one at a time)
+            order = np.lexsort((np.arange(len(d)), d, owner))
+            first = order[np.r_[0, np.flatnonzero(np.diff(owner[order])) + 1]]
+            distance[s0 : s0 + b] = d[first]
+            triangle[s0 : s0 + b] = cand[first]
+            foot[s0 : s0 + b] = q[first]
+        return NearestResult(distance, triangle, foot)
+
+    def _nearest_each(self, pts: np.ndarray, k: int, cancel_check) -> NearestResult:
+        """The ``kdtree`` method, one point at a time (centroid radius candidates)."""
+        n = len(pts)
+        distance = np.empty(n)
+        triangle = np.empty(n, dtype=np.int64)
+        foot = np.empty((n, 3))
         _, seeds = self._tree.query(pts, k=k)
         seeds = np.asarray(seeds).reshape(n, k)
         for i in range(n):
@@ -142,15 +182,9 @@ class TriangleIndex:
             p = pts[i]
             d_seed, _ = self._exact(p, seeds[i])
             d_ub = float(d_seed.min()) * (1.0 + 1e-9) + 1e-12
-            if self._rtree is not None:
-                cand = np.fromiter(
-                    self._rtree.intersection((*(p - d_ub), *(p + d_ub))), dtype=np.int64
-                )
-            else:
-                cand = np.asarray(
-                    self._tree.query_ball_point(p, d_ub + self._r_max * (1.0 + 1e-9)),
-                    dtype=np.int64,
-                )
+            cand = np.asarray(
+                self._tree.query_ball_point(p, d_ub + self._r_max * (1.0 + 1e-9)), dtype=np.int64
+            )
             d, q = self._exact(p, cand)
             j = int(d.argmin())
             distance[i], triangle[i], foot[i] = d[j], cand[j], q[j]

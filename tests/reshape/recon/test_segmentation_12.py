@@ -92,8 +92,9 @@ def test_an_analytic_solid_must_lie_on_the_mesh():
     box = ShapeHandle.from_shape(BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape(), "box")
     m = ou.tessellate(box.shape, 0.01, 0.5)
     V, T = np.asarray(m.vertices, float), np.asarray(m.triangles)
-    assert mesh_distance(box, V, T) < 1e-6
-    assert mesh_distance(box, V + [0.0, 0.0, 1.0], T) == pytest.approx(1.0, abs=1e-6)
+    # from above: the faces' tessellation at the deflection, plus the deflection (planes: exact)
+    assert mesh_distance(box, V, T, 1e-3) == pytest.approx(1e-3, abs=1e-6)
+    assert mesh_distance(box, V + [0.0, 0.0, 1.0], T, 1e-3) == pytest.approx(1.001, abs=1e-6)
 
 
 @pytest.mark.slow

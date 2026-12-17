@@ -1,9 +1,10 @@
 """The B-spline of a whole group of the segmentation (``segment``): fitted with and without
 its creases cut open, accepted like an analytic fit, and split into two twin regions when the
-group wraps around."""
+group wraps around; or, for a tube no crease opens (``tube_fit``), one surface closed in u."""
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import numpy as np
@@ -46,6 +47,58 @@ def freeform_fit(ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarr
     return None if best is None else best[1:]
 
 
+def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
+             deadline: float | None = None) -> tuple[F.Fit, Any] | None:  # fmt: skip
+    """B-spline closed in u of a group that is a tube (``recon.tube``: two ends, holes filled
+    for the parameters only), accepted like any fit (vertices within tau, facet-consistent):
+    periodic first, then with its facets as data, then c0 at the cut (the tightest ridge
+    between the ends: an airfoil's trailing edge). The cut does not seek the classifier's
+    sharp edges: on a tessellated airfoil many are facet angles, and a cut through them zigzags
+    across the trailing edge, which then folds in the parameters. ``None`` when the group
+    is no tube or no closed surface holds it."""
+    from .bsurface import C0, PERIODIC
+    from .freeform import FACET_WEIGHT, cut_open
+    from .tube import cut_path, fit_tube, parametrise_tube, tube_topology
+
+    vi, inv = np.unique(ctx.T[tris], return_inverse=True)
+    # a vertex where two boundary loops touch (an island at a corner of another) is split, one
+    # copy per fan of triangles around it: the loops are then each a simple cycle
+    lt, un = cut_open(inv.reshape(-1, 3), np.zeros((0, 2), np.int64))
+    P = ctx.V[vi[un]]
+    topo = tube_topology(P, lt)
+    if topo is None:
+        return None
+    ing = np.zeros(ctx.m, bool)
+    ing[tris] = True
+    e = np.flatnonzero(ing[table.tri[:, 0]] & ing[table.tri[:, 1]])
+    d = ctx.cen[table.tri[e, 1]] - ctx.cen[table.tri[e, 0]]
+    u = table.direction[e]
+    width = np.linalg.norm(d - (d * u).sum(1, keepdims=True) * u, axis=1)
+    # the ridge as vertex pairs of the split region (a pinched vertex: each of its copies)
+    first = np.full(len(vi), -1, np.int64)
+    first[un[::-1]] = np.arange(len(un))[::-1]
+    ridge = (first[np.searchsorted(vi, table.edges[e])],
+             table.alpha[e] / np.maximum(width, 1e-12))  # fmt: skip
+    path = cut_path(P, lt, *topo, ridge=ridge)
+    if path is None:
+        return None
+    par = parametrise_tube(P, lt, *topo, path)
+    if par is None:
+        return None
+    order = [(PERIODIC, 0.0), (PERIODIC, FACET_WEIGHT), (C0, 0.0)]
+    for closure, w in order:
+        if deadline is not None and time.perf_counter() > deadline:
+            return None
+        res = fit_tube(P, par, params.tau_mm, closure, facet_weight=w, deadline=deadline)
+        if res is None or res.max_resid > params.tau_mm:
+            continue
+        g = {"surface": res.surface}
+        if params.facet_check and not ctx.facet_ok(BSPLINE, g, tris, params.tau_mm).all():
+            continue
+        return F.Fit(BSPLINE, g, res.max_resid, res.rms), res
+    return None
+
+
 def freeform_regions(tris: np.ndarray, fit: F.Fit, res: Any, first_label: int):
     """The region(s) of an accepted group B-spline: one, or two on either side of the split
     line of a wrapped region (each with its part of the surface and its twin)."""
@@ -66,4 +119,4 @@ def freeform_regions(tris: np.ndarray, fit: F.Fit, res: Any, first_label: int):
     return out
 
 
-__all__ = ["SPLIT_OVERLAP", "freeform_fit", "freeform_regions"]
+__all__ = ["SPLIT_OVERLAP", "freeform_fit", "freeform_regions", "tube_fit"]

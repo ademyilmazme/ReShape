@@ -1,7 +1,8 @@
 """The regions of a mesh as Mode 1 finds them, for the reconstruction and for inspection before
 it (``api.mesh_segmentation``).
 
-Sharp and tangent edges (``edges.classify_ta``) separate the mesh into groups; the segmentation
+Sharp and tangent edges (``edges.classify_ta``, sharp ones confirmed by the shape around them:
+``creases``) separate the mesh into groups; the segmentation
 (``segment``) splits and merges them into regions with one surface each; every accepted fit is
 re-tested on its whole region (vertices within the tolerance, facets consistent with the mesh's
 faceting error), and a region that fails gets the simplest type that passes or none (freeform).
@@ -17,6 +18,7 @@ from typing import Any
 import numpy as np
 
 from . import fits as F
+from .creases import confirm_creases
 from .edges import INTERIOR, SHARP, TANGENT, classify_ta
 from .meshgraph import EdgeTable, build_edge_table
 from .segment import BSPLINE, FREEFORM, SegParams, _Ctx, segment
@@ -88,7 +90,9 @@ def find_regions(
 ) -> Regions:
     cancel = cancel_check or (lambda: None)
     table = build_edge_table(V, T)
-    edge_label = np.asarray(classify_ta(table))
+    # sharp edges below 60 degrees that one smooth surface holds within the tolerance are not
+    # creases (``creases``: the facets of a coarse or anisotropic freeform tessellation)
+    edge_label = confirm_creases(table, np.asarray(classify_ta(table)), fit_tol_mm)
     cut = edge_label != INTERIOR  # sharp and tangent boundaries both separate regions
     cancel()
     labels, types, seg = segment(

@@ -17,7 +17,9 @@ or more than ``split_max_regions`` regions: analytic patches approximating a fre
 surface); a clean split keeps its analytic regions. Leftovers of a split without a group
 B-spline are fitted one by one. A group that wraps around a crease (a blade cut at its
 trailing edge) becomes two B-spline regions on one surface, split along an iso-parameter line
-(``split`` in their parameters: the twin region and the line).
+(``split`` in their parameters: the twin region and the line). A tube that no crease opens
+(an airfoil whose trailing edge fades) is one region on a surface closed round it
+(``recon.tube``), unless its analytic split is all primitives.
 """
 
 from __future__ import annotations
@@ -31,8 +33,10 @@ import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
+from .absorb import absorb_parts, absorb_regions, leftover_splines
 from .groupspline import freeform_fit as _freeform
 from .groupspline import freeform_regions as _freeform_regions
+from .groupspline import tube_fit as _tube
 from .meshgraph import EdgeTable
 from .partition import refine as refine_partition
 
@@ -94,7 +98,8 @@ class _Ctx:
         facet's own chordal bound (``cap``): its own curvature, where the fit is too smooth,
         would narrow the allowance it is judged by."""
         if kind == BSPLINE and self.facet_cap is not None:
-            return F.facet_distance(kind, g, self.V, self.T[tris]) <= self.cap(tris) + tau
+            lim = self.cap(tris) + tau
+            return F.facet_distance(kind, g, self.V, self.T[tris], accept_mm=lim) <= lim
         # analytic types keep the mesh's global cap: a larger one per facet lets a sphere
         # through a cone band's two circles pass for the cone (disk_000, 45 degree bands)
         return F.facet_ok(kind, g, self.V, self.T[tris], tau, cap=self.facet_cap)
@@ -332,6 +337,7 @@ def _merge_regions(ctx, regions, params, deadline):
     return regions
 
 
+PRIMITIVE_SHARE = 0.5  # exact primitives over this share of a tube's area: no closed surface
 MERGE_CAP = 60.0 * np.pi / 180.0  # across a sharper crease only the larger region's own type
 MERGE_PASSES = 6
 
@@ -451,6 +457,12 @@ def _merge_across(ctx: _Ctx, table: EdgeTable, labels, types, fits, params: SegP
     return remap[labels], new_types, new_fits, n
 
 
+def _cover(ctx, table, parts, params, deadline):
+    """The leftovers of a split: a B-spline each, else with their neighbours (``absorb``)."""
+    parts = leftover_splines(ctx, table, parts, params, deadline, _freeform)
+    return absorb_parts(ctx, table, parts, params, deadline, _freeform)
+
+
 def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, seed: int = 0,
             sharp: np.ndarray | None = None):  # fmt: skip
     """Segment the mesh; returns (labels per triangle, {label: type}, info). ``sharp`` (per
@@ -492,13 +504,33 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
             nxt += 1
             continue
         n_split += 1
-        ff = None
+        ff = tube = None
         if params.freeform_fit:
             ing = np.zeros(ctx.m, bool)
             ing[tris] = True
             ce = np.flatnonzero(sharp & ing[table.tri[:, 0]] & ing[table.tri[:, 1]])
             ff = _freeform(ctx, table, tris, ce, params)
-        if ff is not None:
+            if ff is None:  # a tube that no crease opens: one surface closed round it
+                tube = _tube(ctx, table, tris, params, deadline)
+        if tube is not None:
+            # its primitives when every region is one (the faces of a rounded box's side band,
+            # however many); else the split of a group without a surface (1.2: analytic regions,
+            # leftovers one B-spline each) when that covers it (a noisy band, whose primitives
+            # are not exact) or exact primitives hold most of it (the closed surface would
+            # swallow a part's fillets); else the closed surface (an airfoil: its split is
+            # patches of cylinders and leftovers, which left it faceted)
+            exact = primitive_median(tube[1].median_resid, params.tau_mm)
+            parts = _split_group(ctx, tris, params, rng, deadline, exact_median=exact)
+            if parts is None or any(k == FREEFORM for _r, k, _f in parts):
+                parts = _cover(ctx, table, _split_group(ctx, tris, params, rng, deadline),
+                               params, deadline)  # fmt: skip
+                prim = sum(float(ctx.area[r].sum()) for r, k, f in parts
+                           if k in F.TYPE_ORDER and _median_resid(ctx, r, f) <= exact)  # fmt: skip
+                if (any(k == FREEFORM for _r, k, _f in parts)
+                        and prim < PRIMITIVE_SHARE * float(ctx.area[tris].sum())):  # fmt: skip
+                    parts = [(tris, BSPLINE, tube[0])]
+                    n_freeform_groups += 1
+        elif ff is not None:
             # the group is one smooth surface within tau: analytic regions only when they are
             # the part's primitives (each as close as the B-spline, or exact), else that surface
             exact = primitive_median(ff[1].median_resid, params.tau_mm)
@@ -510,15 +542,8 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
                 n_freeform_groups += 1
         else:
             parts = _split_group(ctx, tris, params, rng, deadline)
-            if params.freeform_fit:  # leftovers without a fit: one B-spline each, if any fits
-                done = []
-                for reg, kind, fit in parts:
-                    if kind == FREEFORM and time.perf_counter() < deadline:
-                        f2 = _freeform(ctx, table, reg, np.zeros(0, int), params)
-                        if f2 is not None and f2[1].split_u is None:
-                            kind, fit = BSPLINE, f2[0]
-                    done.append((reg, kind, fit))
-                parts = done
+            if params.freeform_fit:
+                parts = _cover(ctx, table, parts, params, deadline)
         for reg, kind, fit in parts:
             labels[reg] = nxt
             types[nxt] = kind
@@ -543,12 +568,17 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
             n_moved += moved
             if not moved:
                 break
+    n_absorbed = 0
+    if params.freeform_fit and time.perf_counter() < deadline:  # pieces across groups
+        labels, types, fits, n_absorbed = absorb_regions(ctx, table, labels, types, fits, params,
+                                                         deadline, _freeform)  # fmt: skip
     info = {
         "n_groups": int(n_groups),
         "n_groups_split": n_split,
         "n_groups_freeform": n_freeform_groups,
         "n_merged_across_groups": n_merged,
         "n_triangles_reassigned": n_moved,
+        "n_regions_absorbed": n_absorbed,
         "n_regions": len(types),
         "timed_out": timed_out,
         "seconds": time.perf_counter() - t0,

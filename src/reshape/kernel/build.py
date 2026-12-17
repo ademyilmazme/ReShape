@@ -147,13 +147,16 @@ def faceted_solid(V: np.ndarray, T: np.ndarray, origin: str = "faceted") -> Shap
 
 
 def bspline_surface(fs, u_range: tuple[float, float] | None = None) -> Geom_BSplineSurface:
-    """OCC surface of a fitted freeform surface (``recon.freeform.FreeformSurface``),
-    restricted to ``u_range`` (a segment of it: the same geometry on a smaller domain)."""
-    nu, nv = fs.shape
+    """OCC surface of a fitted freeform surface (``recon.bsurface.FreeformSurface``),
+    restricted to ``u_range`` (a segment of it: the same geometry on a smaller domain). A
+    periodic one is periodic in u (its distinct poles and the knots of one period)."""
+    periodic = getattr(fs, "closure", "") == "periodic"
+    pp, uknots = fs.periodic_data() if periodic else (fs.poles, fs.uknots)
+    nu, nv = pp.shape[0], pp.shape[1]
     poles = TColgp_Array2OfPnt(1, nu, 1, nv)
     for i in range(nu):
         for j in range(nv):
-            poles.SetValue(i + 1, j + 1, _pnt(fs.poles[i, j]))
+            poles.SetValue(i + 1, j + 1, _pnt(pp[i, j]))
 
     def arrays(full):
         k, m = fs.knots_mults(full)
@@ -163,9 +166,9 @@ def bspline_surface(fs, u_range: tuple[float, float] | None = None) -> Geom_BSpl
             ma.SetValue(i + 1, y)
         return ka, ma
 
-    uk, um = arrays(fs.uknots)
+    uk, um = arrays(uknots)
     vk, vm = arrays(fs.vknots)
-    surf = Geom_BSplineSurface(poles, uk, vk, um, vm, fs.p, fs.q)
+    surf = Geom_BSplineSurface(poles, uk, vk, um, vm, fs.p, fs.q, periodic, False)
     if u_range is not None and (u_range[0] > 0.0 or u_range[1] < 1.0):
         surf.Segment(float(u_range[0]), float(u_range[1]), 0.0, 1.0)
     return surf

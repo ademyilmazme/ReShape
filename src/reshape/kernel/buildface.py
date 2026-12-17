@@ -33,7 +33,33 @@ def region_face(surface, wires: list, inward: bool):
     fix = ShapeFix_Face(mf.Face())
     fix.Perform()
     face = topods.Face(fix.Face())
+    if _closed_bspline(surface):
+        _same_range(face)
     return topods.Face(face.Reversed()) if inward else face
+
+
+def _closed_bspline(surface) -> bool:
+    """A B-spline surface closed in u (a tube: ``recon.tube``)."""
+    from OCC.Core.Geom import Geom_BSplineSurface
+
+    if surface.DynamicType().Name() != "Geom_BSplineSurface":
+        return False
+    b = Geom_BSplineSurface.DownCast(surface)
+    return b.IsUPeriodic() or b.IsUClosed()
+
+
+def _same_range(face) -> None:
+    """The seam ``ShapeFix_Face`` adds to a face bounded by two loops round a closed surface
+    has its 3D and parameter ranges unequal (BRepCheck ``InvalidSameRangeFlag``): set them."""
+    from OCC.Core.BRepLib import breplib
+    from OCC.Core.TopAbs import TopAbs_EDGE
+    from OCC.Core.TopExp import TopExp_Explorer
+
+    ex = TopExp_Explorer(face, TopAbs_EDGE)
+    while ex.More():
+        breplib.SameRange(topods.Edge(ex.Current()))
+        ex.Next()
+    breplib.SameParameter(face, 1e-7, True)
 
 
 def face_area(face) -> float:

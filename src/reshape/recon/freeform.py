@@ -23,18 +23,16 @@ vertex and facet tests as an analytic fit; nothing here relaxes them.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
-from typing import Any
+from dataclasses import dataclass, replace
 
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 from scipy.sparse.csgraph import connected_components
-from scipy.spatial import cKDTree
 
 from ..geometry.bspline import basis_ders
+from .bsurface import C0, DEGREE, PERIODIC, FreeformSurface
 
-DEGREE = 3
 MAX_TILT_DEG = 80.0  # a PCA projection is accepted only below this triangle tilt
 MARGIN = 0.04  # domain margin around the parameters, share of their extent per side
 MAX_POLES = 6000
@@ -43,142 +41,6 @@ MAX_POLES = 6000
 # within the chordal error the facet test allows
 FACET_WEIGHT = 0.3
 MIN_POINTS = 16
-RESEEDS = 6  # nearest region vertices tried as closest-point seeds
-GRID_SEEDS = 200  # grid of surface points, the last closest-point seeds
-RESEED_MM = 1e-3  # a closest point farther than this is retried from the other seeds
-
-
-@dataclass(frozen=True, slots=True, eq=False)
-class FreeformSurface:
-    """Clamped bicubic B-spline surface ``S(u, v)`` on ``[0, 1]^2`` with the region's vertex
-    parameters (they seed the closest-point search)."""
-
-    poles: np.ndarray  # (nu, nv, 3)
-    uknots: np.ndarray  # full knot vectors
-    vknots: np.ndarray
-    seed_xyz: np.ndarray  # region vertices ...
-    seed_uv: np.ndarray  # ... and their parameters on the surface
-    method: str  # "pca" or "lscm"
-    cache: dict = field(default_factory=dict, repr=False)  # closest-point seed trees
-
-    p = DEGREE
-    q = DEGREE
-
-    @property
-    def shape(self) -> tuple[int, int]:
-        return int(self.poles.shape[0]), int(self.poles.shape[1])
-
-    # -- evaluation ----------------------------------------------------------------------------
-    def _basis(self, u, v, nd):
-        su, du = basis_ders(np.clip(u, 0.0, 1.0), self.uknots, self.p, nd)
-        sv, dv = basis_ders(np.clip(v, 0.0, 1.0), self.vknots, self.q, nd)
-        iu = (su - self.p)[:, None] + np.arange(self.p + 1)[None, :]
-        iv = (sv - self.q)[:, None] + np.arange(self.q + 1)[None, :]
-        return iu, iv, du, dv
-
-    def derivatives(self, u, v, nd: int = 2) -> list[np.ndarray]:
-        """``[S, Su, Sv]`` (nd 1) or ``[S, Su, Sv, Suu, Suv, Svv]`` (nd 2), each (m, 3)."""
-        u, v = np.atleast_1d(np.asarray(u, float)), np.atleast_1d(np.asarray(v, float))
-        iu, iv, du, dv = self._basis(u, v, nd)
-        pc = self.poles[iu[:, :, None], iv[:, None, :]]  # (m, p+1, q+1, 3)
-        out = []
-        pairs = [(0, 0), (1, 0), (0, 1)] + ([(2, 0), (1, 1), (0, 2)] if nd >= 2 else [])
-        for a, b in pairs:
-            out.append(np.einsum("im,in,imnc->ic", du[a].T, dv[b].T, pc))
-        return out
-
-    def evaluate(self, u, v) -> np.ndarray:
-        return self.derivatives(u, v, 1)[0]
-
-    # -- closest points ------------------------------------------------------------------------
-    def closest(self, X: np.ndarray, iterations: int = 12) -> tuple[np.ndarray, np.ndarray]:
-        """Parameters ``(m, 2)`` of the closest surface points and the signed distances
-        (along ``Su x Sv``)."""
-        X = np.asarray(X, float).reshape(-1, 3)
-        if "tree" not in self.cache:
-            self.cache["tree"] = cKDTree(self.seed_xyz)
-        k = min(RESEEDS, len(self.seed_xyz))
-        _, j = self.cache["tree"].query(X, k=k)
-        j = j.reshape(len(X), k)
-        uv, d = self.newton(X, self.seed_uv[j[:, 0]], iterations)
-        # a region cut open at a crease has two copies of the crease vertices (two sheets):
-        # where the nearest seed may lie on the wrong sheet, retry from the other near seeds
-        far = np.flatnonzero(np.abs(d) > RESEED_MM)
-        for c in range(1, k):
-            if not len(far):
-                break
-            uv2, d2 = self.newton(X[far], self.seed_uv[j[far, c]], iterations)
-            better = np.abs(d2) < np.abs(d[far])
-            uv[far[better]], d[far[better]] = uv2[better], d2[better]
-        if len(far):  # last resort: seeds from a dense grid of surface points
-            if "grid" not in self.cache:
-                g = np.linspace(0.0, 1.0, GRID_SEEDS)
-                gu, gv = np.meshgrid(g, g, indexing="ij")
-                guv = np.stack([gu.ravel(), gv.ravel()], 1)
-                self.cache["grid"] = (cKDTree(self.evaluate(guv[:, 0], guv[:, 1])), guv)
-            tree, guv = self.cache["grid"]
-            _, jg = tree.query(X[far], k=3)
-            for c in range(3):
-                uv2, d2 = self.newton(X[far], guv[jg[:, c]], iterations)
-                better = np.abs(d2) < np.abs(d[far])
-                uv[far[better]], d[far[better]] = uv2[better], d2[better]
-        return uv, d
-
-    def newton(self, X, uv, iterations: int = 12):
-        uv = np.clip(np.asarray(uv, float).copy(), 0.0, 1.0)
-        for _ in range(iterations):
-            S, Su, Sv, Suu, Suv, Svv = self.derivatives(uv[:, 0], uv[:, 1], 2)
-            r = S - X
-            g = np.stack([np.einsum("ij,ij->i", Su, r), np.einsum("ij,ij->i", Sv, r)], 1)
-            a = np.einsum("ij,ij->i", Su, Su) + np.einsum("ij,ij->i", Suu, r)
-            b = np.einsum("ij,ij->i", Su, Sv) + np.einsum("ij,ij->i", Suv, r)
-            c = np.einsum("ij,ij->i", Sv, Sv) + np.einsum("ij,ij->i", Svv, r)
-            det = a * c - b * b
-            ok = (det > 1e-30) & (a > 0)
-            # Gauss-Newton step where the full Hessian is not positive definite
-            a2 = np.where(ok, a, np.einsum("ij,ij->i", Su, Su))
-            b2 = np.where(ok, b, np.einsum("ij,ij->i", Su, Sv))
-            c2 = np.where(ok, c, np.einsum("ij,ij->i", Sv, Sv))
-            det = np.maximum(a2 * c2 - b2 * b2, 1e-300)
-            du = -(c2 * g[:, 0] - b2 * g[:, 1]) / det
-            dv = -(-b2 * g[:, 0] + a2 * g[:, 1]) / det
-            uv[:, 0] = np.clip(uv[:, 0] + du, 0.0, 1.0)
-            uv[:, 1] = np.clip(uv[:, 1] + dv, 0.0, 1.0)
-            if max(np.abs(du).max(initial=0.0), np.abs(dv).max(initial=0.0)) < 1e-12:
-                break
-        S, Su, Sv = self.derivatives(uv[:, 0], uv[:, 1], 1)
-        n = np.cross(Su, Sv)
-        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
-        return uv, np.einsum("ij,ij->i", X - S, n)
-
-    def distance(self, X: np.ndarray) -> np.ndarray:
-        return self.closest(X)[1]
-
-    def curvature_max(self, X: np.ndarray) -> np.ndarray:
-        """Largest absolute principal curvature at the closest points of ``X``."""
-        uv, _ = self.closest(X)
-        _S, Su, Sv, Suu, Suv, Svv = self.derivatives(uv[:, 0], uv[:, 1], 2)
-        n = np.cross(Su, Sv)
-        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
-        E, Fm, G = (np.einsum("ij,ij->i", Su, Su), np.einsum("ij,ij->i", Su, Sv),
-                    np.einsum("ij,ij->i", Sv, Sv))  # fmt: skip
-        L, M, N = (np.einsum("ij,ij->i", Suu, n), np.einsum("ij,ij->i", Suv, n),
-                   np.einsum("ij,ij->i", Svv, n))  # fmt: skip
-        den = np.maximum(E * G - Fm * Fm, 1e-300)
-        H = (E * N - 2 * Fm * M + G * L) / (2 * den)
-        K = (L * N - M * M) / den
-        disc = np.sqrt(np.maximum(H * H - K, 0.0))
-        return np.maximum(np.abs(H + disc), np.abs(H - disc))
-
-    # -- OCC -----------------------------------------------------------------------------------
-    def knots_mults(self, full: np.ndarray) -> tuple[list[float], list[int]]:
-        k, m = np.unique(np.round(full, 14), return_counts=True)
-        return [float(x) for x in k], [int(x) for x in m]
-
-    def to_dict(self) -> dict[str, Any]:
-        nu, nv = self.shape
-        return {"type": "bspline", "degree": [self.p, self.q], "n_poles": [nu, nv],
-                "parametrisation": self.method}  # fmt: skip
 
 
 # -- parametrisation -------------------------------------------------------------------------
@@ -385,23 +247,42 @@ def _knots(spans: int, x: np.ndarray, density: float = 0.6) -> np.ndarray:
     return np.concatenate([np.zeros(DEGREE + 1), inner, np.ones(DEGREE + 1)])
 
 
-def _design(uv: np.ndarray, ku: np.ndarray, kv: np.ndarray, nv: int) -> sp.csr_matrix:
-    su, du = basis_ders(uv[:, 0], ku, DEGREE, 0)
+def umap(nu: int, closure: str = "") -> np.ndarray:
+    """Per pole column of the (unrolled) u basis, the column solved for: a closed surface
+    shares columns (periodic: the last ``p`` are the first ``p``; c0: the last is the first)."""
+    out = np.arange(nu)
+    if closure == PERIODIC:
+        return out % (nu - DEGREE)
+    if closure == C0:
+        out[-1] = 0
+    return out
+
+
+def _design(uv: np.ndarray, ku: np.ndarray, kv: np.ndarray, nv: int,
+            closure: str = "") -> sp.csr_matrix:  # fmt: skip
+    u = np.mod(uv[:, 0], 1.0) if closure == PERIODIC else uv[:, 0]
+    su, du = basis_ders(u, ku, DEGREE, 0)
     sv, dv = basis_ders(uv[:, 1], kv, DEGREE, 0)
     m = len(uv)
-    iu = (su - DEGREE)[:, None] + np.arange(DEGREE + 1)[None, :]
+    nu = len(ku) - DEGREE - 1
+    cmap = umap(nu, closure)
+    iu = cmap[(su - DEGREE)[:, None] + np.arange(DEGREE + 1)[None, :]]
     iv = (sv - DEGREE)[:, None] + np.arange(DEGREE + 1)[None, :]
     cols = (iu[:, :, None] * nv + iv[:, None, :]).reshape(m, -1)
     vals = (du[0].T[:, :, None] * dv[0].T[:, None, :]).reshape(m, -1)
     rows = np.repeat(np.arange(m), cols.shape[1])
-    nu = len(ku) - DEGREE - 1
-    return sp.csr_matrix((vals.ravel(), (rows, cols.ravel())), shape=(m, nu * nv))
+    ns = int(cmap.max()) + 1
+    return sp.csr_matrix((vals.ravel(), (rows, cols.ravel())), shape=(m, ns * nv))
 
 
-def _second_differences(nu: int, nv: int, hu: float, hv: float) -> sp.csr_matrix:
+def _second_differences(nu: int, nv: int, hu: float, hv: float,
+                        closure: str = "") -> sp.csr_matrix:  # fmt: skip
     """Second differences of the pole grid along u, along v and mixed, scaled to physical
-    second derivatives (mean pole spacing ``hu``, ``hv``)."""
-    idx = np.arange(nu * nv).reshape(nu, nv)
+    second derivatives (mean pole spacing ``hu``, ``hv``); on a closed surface over the
+    unrolled grid (periodic: also across the seam; c0: not across it)."""
+    cmap = umap(nu, closure)
+    ns = int(cmap.max()) + 1
+    idx = cmap[:, None] * nv + np.arange(nv)[None, :]
     blocks = []
 
     def rows(stencil, scale):
@@ -410,7 +291,7 @@ def _second_differences(nu: int, nv: int, hu: float, hv: float) -> sp.csr_matrix
         r = np.repeat(np.arange(k), len(cs))
         c = np.stack([x.ravel() for x in cs], 1).ravel()
         w = np.tile(np.array(ws, float), k) * scale
-        return sp.csr_matrix((w, (r, c)), shape=(k, nu * nv))
+        return sp.csr_matrix((w, (r, c)), shape=(k, ns * nv))
 
     if nu >= 3:
         blocks.append(rows([(idx[:-2], 1), (idx[1:-1], -2), (idx[2:], 1)], 1.0 / hu**2))
@@ -435,20 +316,25 @@ def _facet_points(tri: np.ndarray):
     return of
 
 
-def _solve(uv, X, ku, kv, ext, smooth: float, facets=None) -> FreeformSurface | None:
+def _solve(uv, X, ku, kv, ext, smooth: float, facets=None, closure: str = "",
+           weights: np.ndarray | None = None) -> FreeformSurface | None:  # fmt: skip
     """Least squares B-spline of the points ``X`` at ``uv`` with a second-difference penalty;
-    ``facets`` ``(uv, points, weight)``: the triangle centroids and edge midpoints."""
+    ``facets`` ``(uv, points, weight)``: the triangle centroids and edge midpoints;
+    ``closure``: closed in u (``bsurface``); ``weights``: per point (default 1)."""
     nu, nv = len(ku) - DEGREE - 1, len(kv) - DEGREE - 1
-    B = _design(uv, ku, kv, nv)
+    cmap = umap(nu, closure)
+    ns = int(cmap.max()) + 1
+    B = _design(uv, ku, kv, nv, closure)
     hu, hv = ext[0] / (nu - DEGREE), ext[1] / (nv - DEGREE)
-    D = _second_differences(nu, nv, hu, hv)
+    D = _second_differences(nu, nv, hu, hv, closure)
     # penalty weight: ``smooth`` times the mean data weight per pole, the differences being
     # physical second derivatives times the squared spacing (dimensionless)
-    lam = smooth * (hu * hv) ** 2 * len(X) / (nu * nv)
-    M = B.T @ B + lam * (D.T @ D)
-    rhs = B.T @ X
+    lam = smooth * (hu * hv) ** 2 * len(X) / (ns * nv)
+    BW = B if weights is None else sp.diags(weights) @ B
+    M = BW.T @ B + lam * (D.T @ D)
+    rhs = BW.T @ X
     if facets is not None:
-        Bc = _design(facets[0], ku, kv, nv)
+        Bc = _design(facets[0], ku, kv, nv, closure)
         M = M + facets[2] ** 2 * (Bc.T @ Bc)
         rhs = rhs + facets[2] ** 2 * (Bc.T @ facets[1])
     M = M.tocsc()
@@ -459,7 +345,8 @@ def _solve(uv, X, ku, kv, ext, smooth: float, facets=None) -> FreeformSurface | 
     sol = np.stack([lu.solve(np.ascontiguousarray(rhs[:, k])) for k in range(3)], 1)
     if not np.all(np.isfinite(sol)):
         return None
-    return FreeformSurface(sol.reshape(nu, nv, 3), ku, kv, X, uv, "")
+    poles = sol.reshape(ns, nv, 3)[cmap]
+    return FreeformSurface(poles, ku, kv, X, uv, "", closure=closure)
 
 
 @dataclass(frozen=True, slots=True)
@@ -544,4 +431,4 @@ def fit_freeform(
     return best
 
 
-__all__ = ["FreeformResult", "FreeformSurface", "cut_open", "fit_freeform", "parametrise"]
+__all__ = ["FreeformResult", "FreeformSurface", "cut_open", "fit_freeform", "parametrise", "umap"]

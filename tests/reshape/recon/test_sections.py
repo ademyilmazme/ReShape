@@ -217,3 +217,42 @@ def test_ends_that_no_plane_across_separates_have_no_span_axis():
     Q = np.concatenate([ring, ring + [3.0, 0.0, 5.0]])
     axis = span_axis(Q, np.arange(24), np.arange(24, 48))
     assert np.allclose(axis, [0.0, 0.0, 1.0])
+
+
+@pytest.mark.parametrize("closure", [PERIODIC, C0])
+def test_a_closed_surface_is_solved_in_band_order_as_by_the_pivoting_lu(closure, monkeypatch):
+    import scipy.sparse.linalg as spla
+
+    import reshape.recon.freeform as ff
+    from reshape.recon.tube import _full
+
+    rng = np.random.default_rng(0)
+    uv = rng.uniform(0.0, 1.0, (6000, 2))
+    X = np.c_[np.cos(2 * np.pi * uv[:, 0]), np.sin(2 * np.pi * uv[:, 0]), 3.0 * uv[:, 1]]
+    ku = _full(np.sort(rng.uniform(0.02, 0.98, 40)), closure)
+    kv = _full(np.linspace(0.0, 1.0, 13)[1:-1], "")
+    ext = np.array([6.3, 3.0])
+    band = ff._solve(uv, X, ku, kv, ext, 1e-4, None, closure)
+    monkeypatch.setattr(ff, "_factor", lambda M, ns, nv, c: spla.splu(M).solve)
+    lu = ff._solve(uv, X, ku, kv, ext, 1e-4, None, closure)
+    assert np.abs(band.poles - lu.poles).max() < 1e-9
+    assert band.edf == pytest.approx(lu.edf, rel=1e-9)
+
+
+def test_a_c0_surface_is_the_same_periodic_surface_in_opencascade():
+    from reshape.kernel.build import bspline_surface
+    from reshape.recon.bsurface import FreeformSurface
+    from reshape.recon.tube import _full
+
+    rng = np.random.default_rng(3)
+    ku = _full(np.sort(rng.uniform(0.05, 0.95, 7)), C0)
+    kv = np.r_[np.zeros(4), [0.4], np.ones(4)]
+    poles = rng.normal(size=(len(ku) - 4, len(kv) - 4, 3))
+    poles[-1] = poles[0]  # c0: the seam's pole columns are one
+    fs = FreeformSurface(poles, ku, kv, np.zeros((1, 3)), np.zeros((1, 2)), "sections",
+                         closure=C0)  # fmt: skip
+    occ = bspline_surface(fs)
+    assert occ.IsUPeriodic()  # a face round it is built as round a periodic one
+    u, v = rng.uniform(0.0, 1.0, 40), rng.uniform(0.0, 1.0, 40)
+    got = np.array([occ.Value(float(a), float(b)).Coord() for a, b in zip(u, v, strict=True)])
+    assert np.abs(got - fs.evaluate(u, v)).max() < 1e-9

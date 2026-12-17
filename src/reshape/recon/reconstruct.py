@@ -86,6 +86,15 @@ def reconstruct(
                 binfo["failed"] = (f"the analytic solid is {dev:.3g} mm from the mesh "
                                    f"(at most {bound:.3g} mm)")  # fmt: skip
                 handle = None
+        if handle is not None:  # and holds all of it: a face that misses a strip of its region
+            # is still within ``AREA_REL`` and on the mesh; the volumes differ by more than
+            # the mesh's area times the bound
+            dv, allow = volume_gap(handle, V, T), mesh_area(V, T) * bound
+            binfo["volume_gap_mm3"] = dv
+            if dv > allow:
+                binfo["failed"] = (f"the analytic solid's volume differs from the mesh's by "
+                                   f"{dv:.4g} mm^3 (at most {allow:.4g})")  # fmt: skip
+                handle = None
         if handle is not None:
             level = "analytic_freeform" if info["freeform_faces"] else "analytic"
             info.update(level=level, seconds=time.perf_counter() - t0)
@@ -109,6 +118,20 @@ DEVIATION_SAMPLES = 20_000
 DEVIATION_SHARE = 0.1  # the sample tessellation's deflection, share of the bound
 
 
+def mesh_area(V: np.ndarray, T: np.ndarray) -> float:
+    t = V[T]
+    return 0.5 * float(np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum())
+
+
+def volume_gap(handle: ShapeHandle, V: np.ndarray, T: np.ndarray) -> float:
+    """``|volume of the solid - volume of the closed mesh|`` (mm^3)."""
+    from ..kernel.queries import volume
+
+    t = V[T]
+    mesh = float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum()) / 6.0
+    return abs(abs(volume(handle, 1e-6)) - abs(mesh))
+
+
 def mesh_distance(handle: ShapeHandle, V: np.ndarray, T: np.ndarray,
                   deflection_mm: float) -> float:  # fmt: skip
     """Largest distance from the solid's faces to the mesh, from above: about
@@ -119,8 +142,7 @@ def mesh_distance(handle: ShapeHandle, V: np.ndarray, T: np.ndarray,
     from ..kernel.sampling import tessellation_points
     from ..validation.field import signed_distance_to_mesh
 
-    t = V[T]
-    area = 0.5 * float(np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum())
+    area = mesh_area(V, T)
     P = tessellation_points(handle, max(np.sqrt(area / DEVIATION_SAMPLES), 1e-3), deflection_mm)[0]
     if not len(P):
         return 0.0

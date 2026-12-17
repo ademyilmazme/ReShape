@@ -342,20 +342,28 @@ def run_one(name: str, res: str, tag: str) -> dict:
 
 
 def nx_check(row: dict) -> dict:
-    """The native NX feature tree of a run's result, when it has a feature graph."""
-    from reshape_adapters import build_nx_features, find_run_journal
+    """The result in Siemens NX: its native feature tree when the run has a feature graph,
+    else the STEP imported into a native part; both verified against the STEP (one solid,
+    face count, volume and area; ``inconclusive`` when OCC does not resolve the STEP's own
+    volume to the limit)."""
+    from reshape_adapters import build_nx_features, export_to_nx, find_run_journal
 
-    if not row.get("step") or not row.get("features") or find_run_journal() is None:
-        return {"nx": "not applicable" if not row.get("features") else "NX not found"}
+    if not row.get("step") or find_run_journal() is None:
+        return {"nx": "not applicable" if not row.get("step") else "NX not found"}
     work = DATA / "runs" / row["tag"] / f"{row['model']}_{row['resolution']}"
     t0 = time.perf_counter()
-    graph = row.get("feature_graph")
-    nx = build_nx_features(ROOT / row["step"], work / "nx" / "features.prt",
-                           feature_graph=None if graph is None else ROOT / graph)  # fmt: skip
-    rec = nx.record or {}
-    return {"nx": "verified" if nx.verified else "not verified",
-            "nx_seconds": time.perf_counter() - t0,
-            "nx_features": [(f.get("nx_type"), f.get("built")) for f in rec.get("features", [])],
+    if row.get("features"):
+        graph = row.get("feature_graph")
+        nx = build_nx_features(ROOT / row["step"], work / "nx" / "features.prt",
+                               feature_graph=None if graph is None else ROOT / graph)  # fmt: skip
+        rec = nx.record or {}
+        how = {"nx_features": [(f.get("nx_type"), f.get("built"))
+                               for f in rec.get("features", [])]}  # fmt: skip
+    else:
+        nx = export_to_nx(ROOT / row["step"], work / "nx" / "import.prt")
+        rec, how = nx.record or {}, {"nx_import": True}
+    state = {True: "verified", False: "not verified", None: "inconclusive"}[nx.verified]
+    return {"nx": state, "nx_seconds": time.perf_counter() - t0, **how,
             "nx_faces": rec.get("n_faces"), "nx_checks": nx.checks}  # fmt: skip
 
 

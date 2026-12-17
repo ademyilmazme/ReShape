@@ -222,13 +222,14 @@ def reconstruct_mesh(
     return run_mode1(job, ctx)
 
 
-def step_properties(step_file: str | os.PathLike[str]) -> dict[str, Any]:
-    """Volume (mm^3), area (mm^2) and topology counts of a STEP file (exact integration), for
-    comparing an exported or a CAD-native model with the ReShape result."""
+def step_properties(step_file: str | os.PathLike[str], *, eps: float = 1e-9) -> dict[str, Any]:
+    """Volume (mm^3), area (mm^2) and topology counts of a STEP file (exact integration to the
+    relative accuracy ``eps``), for comparing an exported or a CAD-native model with the
+    ReShape result."""
     from .kernel import area, read_step, volume
 
     h = read_step(_path(step_file, "step_file")).handle
-    return {"volume_mm3": volume(h), "area_mm2": area(h), **h.index.counts}
+    return {"volume_mm3": volume(h, eps), "area_mm2": area(h, eps), **h.index.counts}
 
 
 def check_nodal_file(

@@ -157,12 +157,24 @@ def export_to_nx(
 
 def verify(step: Path, record: dict[str, Any]) -> tuple[bool | None, dict[str, Any]]:
     """NX's part against the STEP: one solid, equal face count, volume and area within the
-    limits of NX's mass-property accuracy."""
+    limits of NX's mass-property accuracy (``None``: the STEP's own volume is not resolved
+    to that limit)."""
     if "error" in record or not record.get("n_solid_bodies"):
         return None if "error" in record else False, {"reason": record.get("error", "no solid")}
     from reshape.api import step_properties
 
     ref = step_properties(step)
+    # OCC's adaptive integration is not always stable on a closed freeform face with many
+    # spans (an HPT vane: 9720, 9664 and 9526 mm^3 at eps 1e-9, 1e-6 and 1e-4; the mesh 9667,
+    # NX 9672): a reference that moves more than the limit between two accuracies cannot
+    # decide the comparison, which is then inconclusive, not failed
+    alt = step_properties(step, eps=1e-6)["volume_mm3"]
+    if abs(alt - ref["volume_mm3"]) > VOLUME_REL_LIMIT * abs(ref["volume_mm3"]):
+        return None, {"reason": "the STEP's volume is not resolved to the limit by OCC",
+                      "volume_step_eps_1e-9": ref["volume_mm3"], "volume_step_eps_1e-6": alt,
+                      "volume_nx": record["volume_mm3"], "faces_nx": record["n_faces"],
+                      "faces_step": ref["faces"],
+                      "n_solid_bodies": record["n_solid_bodies"]}  # fmt: skip
     dv = abs(record["volume_mm3"] - ref["volume_mm3"]) / abs(ref["volume_mm3"])
     da = abs(record["area_mm2"] - ref["area_mm2"]) / abs(ref["area_mm2"])
     checks = {

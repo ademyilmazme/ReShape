@@ -39,9 +39,12 @@ def region_face(surface, wires: list, inward: bool):
 
 
 def _closed_bspline(surface) -> bool:
-    """A B-spline surface closed in u (a tube: ``recon.tube``)."""
-    from OCC.Core.Geom import Geom_BSplineSurface
+    """A B-spline surface closed in u (a tube: ``recon.tube``), also under the rectangular
+    trim that a face made on it may carry."""
+    from OCC.Core.Geom import Geom_BSplineSurface, Geom_RectangularTrimmedSurface
 
+    if surface.DynamicType().Name() == "Geom_RectangularTrimmedSurface":
+        surface = Geom_RectangularTrimmedSurface.DownCast(surface).BasisSurface()
     if surface.DynamicType().Name() != "Geom_BSplineSurface":
         return False
     b = Geom_BSplineSurface.DownCast(surface)

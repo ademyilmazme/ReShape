@@ -1,5 +1,5 @@
 {
- "created_utc": "2026-12-17T07:57:35Z",
+ "created_utc": "2026-12-17T09:29:07Z",
  "environment": {
   "python": "3.14.11",
   "platform": "Windows-10-10.0.19045-SP0",
@@ -9,7 +9,7 @@
   "rtree": "1.4.1",
   "pythonocc-core": "8.0.1.2"
  },
- "increment": "P7 Mode 1 As-Is (v13b)",
+ "increment": "P7 Mode 1 As-Is (v13c)",
  "split": "devval",
  "tier": "standard",
  "code": {
@@ -18,7 +18,7 @@
    "commit": null,
    "error": "FileNotFoundError"
   },
-  "src_tree_sha256": "45db2c6dec93ba08c2967d0085e33d8a2ad009c7d4ba81e5d7e363b9938ac135"
+  "src_tree_sha256": "d9b704a7eef1e52d3e44bba205bb1d5bcf6424911187fb2afab2f212d5a6cf4c"
  },
  "n_cases": 24,
  "status_counts": {
@@ -32,33 +32,13 @@
  "faceted_level": 2,
  "r3_verified": 0,
  "success_with_true_error_within_target": 22,
- "wall_s_median": 25.47609129990451,
- "wall_s_max": 150.60429139994085,
+ "wall_s_median": 25.043652900028974,
+ "wall_s_max": 146.1808708999306,
  "faces_total": [
   301,
   30427
  ],
  "cases": [
-  {
-   "case_id": "prim_box_004_s1071132773",
-   "split": "val",
-   "status": "success",
-   "level": "analytic",
-   "fallback_reason": null,
-   "original_faces": 6,
-   "result_faces": 6,
-   "original_edges": 12,
-   "result_edges": 12,
-   "original_vertices": 8,
-   "result_vertices": 8,
-   "result_types": {
-    "plane": 6
-   },
-   "true_error_max_mm": 1.2014782513938306e-06,
-   "true_error_rms_mm": 4.0419958456972956e-07,
-   "wall_s": 1.1654135999269783,
-   "peak_working_set_mb": 226.296875
-  },
   {
    "case_id": "prim_box_000_s96570160",
    "split": "dev",
@@ -76,8 +56,28 @@
    },
    "true_error_max_mm": 2.441409989728527e-07,
    "true_error_rms_mm": 1.3620768237501201e-07,
-   "wall_s": 1.2442737999372184,
-   "peak_working_set_mb": 226.87890625
+   "wall_s": 1.3206680000294,
+   "peak_working_set_mb": 227.89453125
+  },
+  {
+   "case_id": "prim_box_004_s1071132773",
+   "split": "val",
+   "status": "success",
+   "level": "analytic",
+   "fallback_reason": null,
+   "original_faces": 6,
+   "result_faces": 6,
+   "original_edges": 12,
+   "result_edges": 12,
+   "original_vertices": 8,
+   "result_vertices": 8,
+   "result_types": {
+    "plane": 6
+   },
+   "true_error_max_mm": 1.2014782513938306e-06,
+   "true_error_rms_mm": 4.0419958456972956e-07,
+   "wall_s": 1.3209838999900967,
+   "peak_working_set_mb": 227.0859375
   },
   {
    "case_id": "prim_cyl_cone_000_s769374472",
@@ -95,10 +95,10 @@
     "cylinder": 1,
     "plane": 2
    },
-   "true_error_max_mm": 4.034056827660158e-06,
-   "true_error_rms_mm": 3.154721052460638e-07,
-   "wall_s": 17.624305099947378,
-   "peak_working_set_mb": 330.0625
+   "true_error_max_mm": 4.034056187410893e-06,
+   "true_error_rms_mm": 3.154721075248201e-07,
+   "wall_s": 19.949304500129074,
+   "peak_working_set_mb": 330.83984375
   },
   {
    "case_id": "prim_cyl_cone_003_s1367494131",
@@ -118,8 +118,8 @@
    },
    "true_error_max_mm": 2.421510569259141e-06,
    "true_error_rms_mm": 9.615310495782297e-07,
-   "wall_s": 19.443129800027236,
-   "peak_working_set_mb": 355.84375
+   "wall_s": 21.746931900037453,
+   "peak_working_set_mb": 355.80859375
   },
   {
    "case_id": "prim_sph_torus_000_s604450936",
@@ -138,8 +138,8 @@
    },
    "true_error_max_mm": 1.0392727060848413e-07,
    "true_error_rms_mm": 6.094135599730843e-08,
-   "wall_s": 8.798825799953192,
-   "peak_working_set_mb": 287.11328125
+   "wall_s": 9.367399899987504,
+   "peak_working_set_mb": 288.43359375
   },
   {
    "case_id": "prim_sph_torus_014_s1947487075",
@@ -158,8 +158,8 @@
    },
    "true_error_max_mm": 1.1084512385168254e-07,
    "true_error_rms_mm": 4.7619610756792506e-08,
-   "wall_s": 17.43322869995609,
-   "peak_working_set_mb": 264.640625
+   "wall_s": 18.208910800050944,
+   "peak_working_set_mb": 263.328125
   },
   {
    "case_id": "block_features_000_s1673683666",
@@ -179,8 +179,8 @@
    },
    "true_error_max_mm": 0.004999959541363634,
    "true_error_rms_mm": 0.00018447261837197288,
-   "wall_s": 14.171376299811527,
-   "peak_working_set_mb": 287.78125
+   "wall_s": 14.395228700013831,
+   "peak_working_set_mb": 283.94921875
   },
   {
    "case_id": "block_fillets_000_s735243550",
@@ -200,8 +200,8 @@
    },
    "true_error_max_mm": 0.002627835237959175,
    "true_error_rms_mm": 3.373527867375171e-05,
-   "wall_s": 9.836369399912655,
-   "peak_working_set_mb": 227.328125
+   "wall_s": 9.86407330003567,
+   "peak_working_set_mb": 226.8359375
   },
   {
    "case_id": "block_features_001_s187371792",
@@ -222,8 +222,8 @@
    },
    "true_error_max_mm": 0.0050001012226340924,
    "true_error_rms_mm": 0.00018886811220320435,
-   "wall_s": 23.976525800069794,
-   "peak_working_set_mb": 273.84375
+   "wall_s": 24.301745500182733,
+   "peak_working_set_mb": 267.4609375
   },
   {
    "case_id": "shaft_001_s1526791694",
@@ -245,8 +245,8 @@
    },
    "true_error_max_mm": 0.005000102222638483,
    "true_error_rms_mm": 0.00025733118978404223,
-   "wall_s": 65.87795040011406,
-   "peak_working_set_mb": 311.79296875
+   "wall_s": 67.10098719992675,
+   "peak_working_set_mb": 323.9609375
   },
   {
    "case_id": "block_fillets_005_s774143106",
@@ -265,8 +265,8 @@
    },
    "true_error_max_mm": 0.002039509983510945,
    "true_error_rms_mm": 0.0004604985529927697,
-   "wall_s": 120.68451880011708,
-   "peak_working_set_mb": 820.71875
+   "wall_s": 124.51492300000973,
+   "peak_working_set_mb": 820.08984375
   },
   {
    "case_id": "flange_000_s721875753",
@@ -287,8 +287,8 @@
    },
    "true_error_max_mm": 0.005000163945344484,
    "true_error_rms_mm": 0.0002603140594524994,
-   "wall_s": 24.032575299963355,
-   "peak_working_set_mb": 305.47265625
+   "wall_s": 23.49664400005713,
+   "peak_working_set_mb": 311.1171875
   },
   {
    "case_id": "flange_011_s1391365947",
@@ -309,8 +309,8 @@
    },
    "true_error_max_mm": 0.005000147663206149,
    "true_error_rms_mm": 0.0005606586696137645,
-   "wall_s": 25.47609129990451,
-   "peak_working_set_mb": 332.8359375
+   "wall_s": 25.043652900028974,
+   "peak_working_set_mb": 338.83984375
   },
   {
    "case_id": "disk_000_s1202409645",
@@ -332,8 +332,8 @@
    },
    "true_error_max_mm": 0.007009131186983804,
    "true_error_rms_mm": 0.001169140110047023,
-   "wall_s": 32.44004600006156,
-   "peak_working_set_mb": 402.33203125
+   "wall_s": 32.6458747999277,
+   "peak_working_set_mb": 401.24609375
   },
   {
    "case_id": "disk_002_s178727751",
@@ -355,8 +355,8 @@
    },
    "true_error_max_mm": 0.0049996816137703876,
    "true_error_rms_mm": 0.00047311887108625165,
-   "wall_s": 29.0059559000656,
-   "peak_working_set_mb": 408.35546875
+   "wall_s": 29.218893399927765,
+   "peak_working_set_mb": 412.24609375
   },
   {
    "case_id": "cover_plate_000_s1210806410",
@@ -376,8 +376,8 @@
    },
    "true_error_max_mm": 1.6603487833294214e-05,
    "true_error_rms_mm": 4.707095531161425e-07,
-   "wall_s": 31.305444499943405,
-   "peak_working_set_mb": 347.8359375
+   "wall_s": 31.200762999942526,
+   "peak_working_set_mb": 346.82421875
   },
   {
    "case_id": "cover_plate_009_s771637887",
@@ -397,8 +397,8 @@
    },
    "true_error_max_mm": 2.868999985139453e-06,
    "true_error_rms_mm": 3.4523697033771866e-07,
-   "wall_s": 35.68619679985568,
-   "peak_working_set_mb": 327.23828125
+   "wall_s": 35.45266510010697,
+   "peak_working_set_mb": 326.7890625
   },
   {
    "case_id": "bspline_solid_000_s683876943",
@@ -418,8 +418,8 @@
    },
    "true_error_max_mm": 0.007571690458221782,
    "true_error_rms_mm": 0.0004785446048764648,
-   "wall_s": 8.482787399785593,
-   "peak_working_set_mb": 227.72265625
+   "wall_s": 8.491957900114357,
+   "peak_working_set_mb": 228.07421875
   },
   {
    "case_id": "shaft_007_s1548859782",
@@ -438,8 +438,8 @@
    },
    "true_error_max_mm": 0.011311924063613811,
    "true_error_rms_mm": 0.002338647851245637,
-   "wall_s": 150.60429139994085,
-   "peak_working_set_mb": 865.90625
+   "wall_s": 146.1808708999306,
+   "peak_working_set_mb": 865.8359375
   },
   {
    "case_id": "bspline_solid_002_s638029417",
@@ -460,8 +460,8 @@
    },
    "true_error_max_mm": 0.0076700202330808685,
    "true_error_rms_mm": 0.0003654710337910866,
-   "wall_s": 23.655338099924847,
-   "peak_working_set_mb": 260.25
+   "wall_s": 23.496727799996734,
+   "peak_working_set_mb": 258.8828125
   },
   {
    "case_id": "aerofoil_002_s1958856511",
@@ -481,8 +481,8 @@
    },
    "true_error_max_mm": 0.037962641795611374,
    "true_error_rms_mm": 0.0015144011876740441,
-   "wall_s": 56.809584400150925,
-   "peak_working_set_mb": 373.3984375
+   "wall_s": 55.273211100138724,
+   "peak_working_set_mb": 373.7265625
   },
   {
    "case_id": "aerofoil_000_s811637165",
@@ -502,8 +502,8 @@
    },
    "true_error_max_mm": 0.022014153932138677,
    "true_error_rms_mm": 0.0013462155718556926,
-   "wall_s": 76.17378000007011,
-   "peak_working_set_mb": 414.65234375
+   "wall_s": 75.09031099989079,
+   "peak_working_set_mb": 414.453125
   },
   {
    "case_id": "bracket_000_s1665945485",
@@ -524,8 +524,8 @@
    },
    "true_error_max_mm": 0.011424016133190707,
    "true_error_rms_mm": 0.0005466711251703226,
-   "wall_s": 37.21330519998446,
-   "peak_working_set_mb": 335.09375
+   "wall_s": 37.163936799857765,
+   "peak_working_set_mb": 335.2109375
   },
   {
    "case_id": "bracket_001_s882844033",
@@ -546,8 +546,8 @@
    },
    "true_error_max_mm": 0.013284891983159273,
    "true_error_rms_mm": 0.00047421124172116646,
-   "wall_s": 58.41331940004602,
-   "peak_working_set_mb": 479.10546875
+   "wall_s": 59.72668580012396,
+   "peak_working_set_mb": 477.4296875
   }
  ]
 }

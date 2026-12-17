@@ -21,10 +21,11 @@ where that curve meets the other surfaces.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
-from OCC.Core.BRep import BRep_Builder
+from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
@@ -63,7 +64,7 @@ from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import TopoDS_Shell, topods
 
-from .buildface import AREA_REL, face_area, pick_face, triangle_area
+from .buildface import AREA_REL, _closed_bspline, face_area, pick_face, triangle_area
 from .guard import occ_guard
 from .seam import open_seam, seam_direction, surface_axis
 from .shapes import ShapeHandle
@@ -436,6 +437,22 @@ def _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos):
     return pts[keep]
 
 
+def _as_step(handle: ShapeHandle, origin: str) -> ShapeHandle:
+    """The solid as a STEP file holds it (written and read back). A face that ``ShapeFix_Face``
+    closed with a seam round a closed B-spline (``recon.tube``) is unreliable in memory: the
+    HPT vane's solid gave 8931 mm^3 and mesh vertices 10 mm off it, its STEP file 9664 mm^3
+    (the mesh: 9667) and 0.013 mm. The STEP file is what the user gets."""
+    import tempfile
+
+    from .io import read_step, write_step
+
+    with tempfile.TemporaryDirectory(prefix="reshape_closed_") as tmp:
+        path = Path(tmp) / "solid.step"
+        write_step(handle, path)
+        back = read_step(path, stage="analytic_solid").handle
+    return ShapeHandle.from_shape(back.shape, origin)
+
+
 def analytic_solid(
     V: np.ndarray,
     T: np.ndarray,
@@ -556,6 +573,8 @@ def analytic_solid(
         if solid is None:
             return None, {**info, "failed": "no closed shell after sewing"}
         built = ShapeHandle.from_shape(solid, origin)
+        if any(_closed_bspline(BRep_Tool.Surface(f)) for f in faces):
+            built = _as_step(built, origin)
         if len(built.index.faces) != len(faces) or built.index.counts.get("shells") != 1:
             return None, {**info, "failed": f"sewing kept {len(built.index.faces)} of "
                                             f"{len(faces)} faces in one shell"}  # fmt: skip

@@ -82,7 +82,7 @@ def test_a_tube_maps_one_to_one_onto_the_unit_square(tmp_path):
     assert tube_topology(V[np.unique(disk)], dinv.reshape(-1, 3)) is None  # a disk
 
 
-def test_a_periodic_surface_is_the_same_surface_in_opencascade():
+def test_a_periodic_surface_is_the_same_closed_surface_in_opencascade():
     from reshape.kernel.build import bspline_surface
 
     rng = np.random.default_rng(1)
@@ -92,9 +92,9 @@ def test_a_periodic_surface_is_the_same_surface_in_opencascade():
     base = rng.normal(size=(n, len(kv) - 4, 3))
     fs = FreeformSurface(base[np.r_[0:n, 0:p]], ku, kv, np.zeros((1, 3)), np.zeros((1, 2)),
                          "tube", closure=PERIODIC)  # fmt: skip
-    occ = bspline_surface(fs)
-    assert occ.IsUPeriodic()
-    assert not occ.IsVPeriodic()
+    occ = bspline_surface(fs)  # held clamped and closed in u, as a STEP file holds it
+    assert occ.IsUClosed()
+    assert not occ.IsVClosed()
     u, v = rng.uniform(0.0, 1.0, 40), rng.uniform(0.0, 1.0, 40)
     got = np.array([occ.Value(float(a), float(b)).Coord() for a, b in zip(u, v, strict=True)])
     assert np.abs(got - fs.evaluate(u, v)).max() < 1e-9

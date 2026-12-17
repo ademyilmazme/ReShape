@@ -40,6 +40,7 @@ class FreeformSurface:
     method: str  # "pca", "lscm" or "tube"
     cache: dict = field(default_factory=dict, repr=False)  # closest-point seed trees
     closure: str = ""
+    edf: float = 0.0  # effective degrees of freedom per coordinate (trace of the hat matrix)
 
     p = DEGREE
     q = DEGREE

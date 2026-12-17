@@ -346,7 +346,21 @@ def _solve(uv, X, ku, kv, ext, smooth: float, facets=None, closure: str = "",
     if not np.all(np.isfinite(sol)):
         return None
     poles = sol.reshape(ns, nv, 3)[cmap]
-    return FreeformSurface(poles, ku, kv, X, uv, "", closure=closure)
+    return FreeformSurface(poles, ku, kv, X, uv, "", closure=closure,
+                           edf=_edf(lu, (BW.T @ B).tocsr()))  # fmt: skip
+
+
+def _edf(lu, G, probes: int = 8) -> float:
+    """Effective degrees of freedom of a penalised least-squares fit, tr((G + P)^-1 G) with
+    G the data's normal matrix (Hutchinson's estimate with +-1 probes, seeded): what a
+    smoothing spline really spends of its poles, for a description length."""
+    rng = np.random.default_rng(0)
+    n = G.shape[0]
+    tr = 0.0
+    for _ in range(probes):
+        z = rng.choice((-1.0, 1.0), n)
+        tr += float(z @ lu.solve(np.ascontiguousarray(G @ z)))
+    return max(tr / probes, 1.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,6 +372,9 @@ class FreeformResult:
     split_u: float | None  # the region wraps: split it into two faces at this u (iso-line)
     tri_uv: np.ndarray  # per region triangle: the parameters of its centroid
     median_resid: float = 0.0  # median vertex distance (the noise level of a good fit)
+
+
+MDL_SMOOTH = 1e-7  # penalty weight of a fit judged by description length
 
 
 def fit_freeform(
@@ -385,6 +402,8 @@ def fit_freeform(
     the tolerance)."""
     if len(P) < MIN_POINTS or len(tri) < 4:
         return None
+    if mdl_sigma0 is not None:  # complexity is charged by its effective degrees of freedom:
+        smooth = min(smooth, MDL_SMOOTH)  # the penalty only keeps the system regular
     par = parametrise(P, tri, crease)
     if par is None:
         return None
@@ -431,8 +450,9 @@ def fit_freeform(
         res = FreeformResult(surf, float(ad.max()), float(np.sqrt(np.mean(ad * ad))), (su, sv),
                              split_u, tuv, float(np.median(ad)))  # fmt: skip
         if mdl_sigma0 is not None:  # least description length among the accepted fits
-            n, poles = len(X), (su + DEGREE) * (sv + DEGREE)
-            dl = 2 * n * np.log(max(res.rms, mdl_sigma0) / mdl_sigma0) + 3 * poles * np.log(n)
+            n = len(X)
+            dl = 2 * n * np.log(max(res.rms, mdl_sigma0) / mdl_sigma0) \
+                + 3 * surf.edf * np.log(n)  # fmt: skip
             if res.max_resid <= tol and (best_dl is None or dl < best_dl):
                 best, best_dl = res, dl
             elif best is None or (best_dl is None and res.max_resid < best.max_resid):

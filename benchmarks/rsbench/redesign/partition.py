@@ -45,6 +45,8 @@ K_PARAMS = {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}
 LAMBDA = 2.0 * float(np.log(3.0))  # chain code of a boundary edge, in q units
 SIGMA_0_MIN = 1e-7  # mm, the scale floor when the mesh reports no quantisation
 MAX_OUTER = 4
+EXACT_SIGMAS = 3.0  # an exact surface: RMS within this many sigma_0
+FIT_BUDGET = 400_000  # analytic fits (a deterministic safety bound, recorded in info)
 MIN_BSPLINE_TRIS = 30  # a freeform proposal needs this many unexplained triangles
 
 
@@ -57,12 +59,14 @@ class Model:
 
     n_log: float = 1.0  # ln(number of triangles)
     rms: float = 0.0  # residual RMS of the fit (mm): its scale sigma_m, floored at sigma_0
+    near: np.ndarray | None = None  # the only triangles it may explain (None: all)
 
     @property
     def h(self) -> float:
-        if self.kind == "bspline":
-            nu, nv = self.params["surface"].poles.shape[:2]
-            return 3 * nu * nv * self.n_log
+        if self.kind == "bspline":  # its effective degrees of freedom, not its poles
+            srf = self.params["surface"]
+            dof = srf.edf if srf.edf > 0 else srf.poles.shape[0] * srf.poles.shape[1]
+            return 3 * dof * self.n_log
         return K_PARAMS[self.kind] * self.n_log
 
 
@@ -93,9 +97,11 @@ class Problem:
         self.V, self.T = table.vertices, table.triangles
         self.m = len(self.T)
         self.tol = tol
-        self.sigma0 = max(float(quantisation_mm), SIGMA_0_MIN)
-        diag = float(np.linalg.norm(self.V.max(axis=0) - self.V.min(axis=0)))
-        c_out = 3.0 * float(np.log(max(diag, 1e-9) / self.sigma0))
+        self.fits_done = 0  # analytic fits so far (the work budget counts them)
+        self.w = np.ones(self.m)
+        self.diag = float(np.linalg.norm(self.V.max(axis=0) - self.V.min(axis=0)))
+        self.set_sigma0(max(float(quantisation_mm), SIGMA_0_MIN))
+        self.exact_cover = np.zeros(self.m, bool)
         self.w = np.ones(self.m)
         self.cen = self.ctx.cen
         self.sag = self.ctx.cap(np.arange(self.m))
@@ -106,21 +112,33 @@ class Problem:
         self.cap_mm = cap
         self.edge_w = LAMBDA + _prior_cost(table, s)
         self.ei, self.ej = table.tri[:, 0], table.tri[:, 1]
-        self.w_out = self.w * c_out
+
+    def set_sigma0(self, sigma0: float) -> None:
+        """The data's scale, and with it the outlier cost (3 ln(L / sigma_0) per triangle)."""
+        self.sigma0 = sigma0
+        self.w_out = self.w * 3.0 * float(np.log(max(self.diag, 1e-9) / sigma0))
 
     # -- data term ----------------------------------------------------------------------------
     def evaluate(self, mdl: Model, near: np.ndarray | None = None) -> Model:
         """Data cost of ``mdl`` on all triangles (``near``: only these can be explained)."""
         from reshape.recon import fits as F
 
+        mdl.near = near
         tri = np.arange(self.m) if near is None else np.asarray(near)
+        if mdl.kind == "bspline":
+            tri = tri[~self.exact_cover[tri]]
         vi, inv = np.unique(self.T[tri], return_inverse=True)
         r = np.abs(F.residuals(mdl.kind, mdl.params, self.V[vi]))
         rt = r[inv.reshape(-1, 3)].max(axis=1)
         rc = np.abs(F.residuals(mdl.kind, mdl.params, self.cen[tri]))
         r = np.maximum(rt, np.maximum(rc - self.sag[tri], 0.0))
         keep = np.isfinite(r) & (r <= self.tol)  # validity: within the tolerance
+        # two regimes: an exact surface (consistent with the data's own scale) is judged at its
+        # scale; an approximation of an unknown smooth surface at the tolerance's, whatever
+        # its RMS (among approximations small RMS differences carry no evidence)
         sm = max(self.sigma0, float(mdl.rms))
+        if sm > EXACT_SIGMAS * self.sigma0:
+            sm = max(sm, 0.5 * self.tol)
         q = (r[keep] / sm) ** 2 + 2.0 * float(np.log(sm / self.sigma0))
         idx = tri[keep]
         order = np.argsort(idx)
@@ -129,22 +147,35 @@ class Problem:
         mdl.n_log = float(np.log(max(self.m, 2)))
         return mdl
 
-    def fit(self, kind: str | None, tris: np.ndarray) -> Model | None:
-        """Best accepted model on ``tris`` (``kind`` None: the simplest type that fits)."""
+    def fit(self, kind: str | None, tris: np.ndarray, init: dict | None = None) -> Model | None:
+        """Best accepted model on ``tris`` (``kind`` None: the simplest type that fits;
+        ``init``: parameters of ``kind`` from an overlapping patch, a warm start)."""
         from reshape.recon import fits as F
 
-        if len(tris) < 2:
+        if len(tris) < 2 or self.fits_done >= FIT_BUDGET:
             return None
+        self.fits_done += 1
         _, P, FN, TC, VN = self.ctx.region_data(tris)
         W = self.ctx.weights(tris)
         types = F.TYPE_ORDER if kind is None else (kind,)
+
         # accepted: vertices within the tolerance and the facets consistent with the surface
         # (a coarse strip's few vertices lie on a sphere its facets do not)
-        f, ok = F.choose(types, lambda k: F.fit_type(k, P, FN, TC, VN, W),
-                         lambda g: g.max_resid <= self.tol
-                         and self.ctx.facet_ok(g.kind, g.params, tris, self.tol).all(),
-                         self.tol)  # fmt: skip
-        if not ok or f is None:
+        def ok(g):
+            return g.max_resid <= self.tol and self.ctx.facet_ok(
+                g.kind, g.params, tris, self.tol).all()  # fmt: skip
+
+        # closed form first: exact on a CAD export for planes, spheres, cylinders and cones
+        # (facet normals are exactly perpendicular to a cylinder's axis); a torus's seed
+        # (averaged vertex normals) is not, so whatever the closed form does not accept is
+        # refined by Levenberg-Marquardt
+        f, acc = F.choose(types, lambda k: F.fit_type(k, P, FN, TC, VN, W, init, refine=False),
+                          ok, self.tol)  # fmt: skip
+        if not acc:
+            self.fits_done += len(types)
+            f, acc = F.choose(types, lambda k: F.fit_type(k, P, FN, TC, VN, W, init), ok,
+                              self.tol)  # fmt: skip
+        if not acc or f is None:
             return None
         return self.evaluate(Model(f.kind, f.params, rms=float(f.rms)))
 
@@ -387,7 +418,10 @@ def grow(prob: Problem, g, seed: int, allowed: np.ndarray, start: int = 6):
     best, patch, size = None, order[:0], min(start, len(order))
     kind = None
     while True:
-        mdl = prob.fit(kind, order[:size])
+        mdl = prob.fit(kind, order[:size], None if best is None else best.params)
+        if mdl is None and best is not None:  # the type is decided at the largest pure
+            # scale: cold, then any type (a 6-facet seed of a torus fits a cylinder too)
+            mdl = prob.fit(kind, order[:size]) or prob.fit(None, order[:size])
         if mdl is None:
             break
         best, patch, kind = mdl, order[:size], mdl.kind
@@ -411,6 +445,43 @@ def _grown(prob: Problem, g, tris: np.ndarray, k: int) -> list[Model]:
         covered[patch] = True
         if mdl is not None:
             out.append(mdl)
+    return out
+
+
+def grow_bspline(prob: Problem, g, seed: int, allowed: np.ndarray) -> Model | None:
+    """The largest breadth-first patch around ``seed`` (inside ``allowed``) that one open
+    B-spline holds, doubling from ``MIN_BSPLINE_TRIS``: freeform proposals at the scale of the
+    face, where a whole region (wrapped around a profile) has no one-to-one parametrisation."""
+    order = breadth_first_order(g, seed, directed=False, return_predecessors=False)
+    order = order[allowed[order]]
+    size, best = MIN_BSPLINE_TRIS, None
+    while size <= len(order):
+        mdl = prob.fit_bspline(order[:size])
+        if mdl is None:
+            break
+        best = mdl
+        if size == len(order):
+            break
+        size = min(2 * size, len(order))
+    return best
+
+
+def _grown_bsplines(prob: Problem, g, tris: np.ndarray, explained: np.ndarray) -> list[Model]:
+    """Grown B-spline proposals from seeds among the triangles no exact analytic proposal
+    holds (an analytic fit within the data scale), farthest first."""
+    rest = tris[~explained[tris]]
+    if len(rest) < MIN_BSPLINE_TRIS:
+        return []
+    allowed = np.zeros(prob.m, bool)
+    allowed[tris] = True
+    out, covered = [], np.zeros(prob.m, bool)
+    for s in _seeds(prob, rest, 4):
+        if covered[s]:
+            continue
+        mdl = grow_bspline(prob, g, s, allowed)
+        if mdl is not None:
+            out.append(mdl)
+            covered[mdl.idx] = True
     return out
 
 
@@ -442,6 +513,12 @@ def propose(prob: Problem, part: Partition, regions: np.ndarray, blocked: np.nda
         for sub in (tris, rest) if len(rest) < len(tris) else (tris,):
             if len(sub) >= MIN_BSPLINE_TRIS:
                 added += part.add(prob.fit_bspline(sub)) is not None
+        exact = np.zeros(prob.m, bool)  # held by an analytic proposal at the data scale
+        for mdl in part.models.values():
+            if mdl.kind != "bspline" and mdl.rms <= prob.sigma0:
+                exact[mdl.idx] = True
+        for mdl in _grown_bsplines(prob, g, tris, exact):
+            added += part.add(mdl) is not None
     return added
 
 
@@ -470,46 +547,85 @@ def propose_bad(prob: Problem, part: Partition, blocked: np.ndarray) -> int:
     return added
 
 
+def _copy(part: Partition) -> Partition:
+    out = Partition(part.p)
+    out.models = dict(part.models)
+    out.next_id = part.next_id
+    return out
+
+
+def _optimise(prob: Problem, part: Partition, blocked: np.ndarray):
+    """Expansions, label removal, refits and re-proposals until the energy settles."""
+    hist = [part.energy()]
+    for _outer in range(MAX_OUTER):
+        for _sweep in range(2):
+            changed = 0
+            for k in list(part.models):
+                changed += part.expand(k)
+            if not changed:
+                break
+        part.drop_labels()
+        part.refit()
+        hist.append(part.energy())
+        if prob.fits_done >= FIT_BUDGET:
+            break
+        added = propose_bad(prob, part, blocked)
+        if added == 0 and len(hist) > 2 and hist[-2] - hist[-1] < 1e-3 * abs(hist[-2]):
+            break
+    return part, hist
+
+
 def partition(
     table,
     tol: float,
     cap: float | None,
     regions: np.ndarray,
     strength: np.ndarray,
-    deadline_s: float = 600.0,
     quantisation_mm: float = 0.0,
 ) -> tuple[Partition, dict]:
-    """Global partition starting from proposal ``regions`` (cut components)."""
+    """Global partition starting from proposal ``regions`` (cut components). No wall-clock
+    deadline: the loops are bounded by structure and the proposals by ``FIT_BUDGET`` fits, so
+    the result depends on the mesh only, never on the machine's load."""
     t0 = time.perf_counter()
     prob = Problem(table, tol, cap, strength, quantisation_mm)
     part = Partition(prob)
     blocked = strength >= 0.5  # sharp and tangent evidence: patches do not cross it
+    final = []
     info = {"proposed": propose(prob, part, regions, blocked)}
+    # analytic surfaces are kept where they fit the data (the product rule): a B-spline may not
+    # explain a triangle an exact analytic proposal explains (exact: at the data's scale, the
+    # coordinate quantisation; no reliable automatic noise scale for scans yet: report 27)
+    prob.exact_cover = np.zeros(prob.m, bool)
+    for mdl in part.models.values():
+        if mdl.kind != "bspline" and mdl.rms <= EXACT_SIGMAS * prob.sigma0:
+            prob.exact_cover[mdl.idx] = True
+    for mdl in part.models.values():
+        if mdl.kind == "bspline":
+            prob.evaluate(mdl, mdl.near)
+    info["sigma0"] = prob.sigma0
     info["propose_s"] = time.perf_counter() - t0
-    # initial labelling: each region's own model where it was accepted
-    for k, mdl in part.models.items():
-        free = part.lab[mdl.idx] < 0
-        part.lab[mdl.idx[free]] = k
-        part.cur[mdl.idx[free]] = mdl.cost[free]
-    hist = [part.energy()]
-    for outer in range(MAX_OUTER):
-        for _sweep in range(2):
-            changed = 0
-            for k in list(part.models):
-                changed += part.expand(k)
-                if time.perf_counter() - t0 > deadline_s:
-                    break
-            if not changed:
-                break
-        info[f"dropped_{outer}"] = part.drop_labels()
-        part.refit()
-        hist.append(part.energy())
-        if time.perf_counter() - t0 > deadline_s:
-            info["timed_out"] = True
-            break
-        added = propose_bad(prob, part, blocked)
-        info[f"added_{outer}"] = added
-        if added == 0 and len(hist) > 2 and hist[-2] - hist[-1] < 1e-3 * abs(hist[-2]):
-            break
-    info.update(energy=hist, models=len(part.models), seconds=time.perf_counter() - t0)
+    # alpha-expansion is a local search: it is run from two starts and the lower energy kept
+    # (the merged regions with their models; every proposal on the triangles it explains,
+    # larger proposals last so that they hold their own region)
+    starts = []
+    a = _copy(part)
+    ids = {id(m): k for k, m in a.models.items()}
+    for tris, mdl in final:
+        k = ids.get(id(mdl)) if mdl is not None else None
+        if k is not None:
+            mine = tris[np.isin(tris, a.models[k].idx)]
+            a.lab[mine] = k
+            a.cur[mine] = a._cost_of(k, mine)
+    starts.append(a)
+    b = _copy(part)
+    for k in sorted(b.models, key=lambda k: len(b.models[k].idx)):
+        mdl = b.models[k]
+        b.lab[mdl.idx] = k
+        b.cur[mdl.idx] = mdl.cost
+    starts.append(b)
+    runs = [_optimise(prob, s, blocked) for s in starts]
+    part, hist = min(runs, key=lambda r: r[0].energy())
+    info["start_energies"] = [round(r[0].energy(), 1) for r in runs]
+    info.update(energy=hist, models=len(part.models), fits=prob.fits_done,
+                seconds=time.perf_counter() - t0)
     return part, info

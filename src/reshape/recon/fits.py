@@ -149,7 +149,10 @@ def _circle_kasa(x, y):
     return sol[0], sol[1], float(np.sqrt(max(r2, 0.0)))
 
 
-def _refine(kind, x0, P, build, tol):
+def _refine(kind, x0, P, build, tol, refine=True):
+    if not refine:  # the closed-form seed as it is (exact on exact data)
+        return _finish(kind, build(np.asarray(x0, float)), P)
+
     def fun(x):
         return residuals(kind, build(x), P)
 
@@ -160,26 +163,31 @@ def _refine(kind, x0, P, build, tol):
     return _finish(kind, build(sol.x), P)
 
 
-def fit_cylinder(P, FN):
-    c0 = P.mean(axis=0)
-    q = P - c0
-    w, v = np.linalg.eigh(FN.T @ FN)
-    a0 = v[:, 0]
-    e1, e2 = _frame(a0)
-    cx, cy, R = _circle_kasa(q @ e1, q @ e2)
-    if R <= 0:
-        return None
-    p0 = c0 + cx * e1 + cy * e2
+def fit_cylinder(P, FN, init=None, refine=True):
+    if init is not None:  # warm start from a fit of an overlapping patch
+        a0, p0, R = np.asarray(init["a"], float), np.asarray(init["p0"], float), init["R"]
+        e1, e2 = _frame(a0)
+    else:
+        c0 = P.mean(axis=0)
+        q = P - c0
+        w, v = np.linalg.eigh(FN.T @ FN)
+        a0 = v[:, 0]
+        e1, e2 = _frame(a0)
+        cx, cy, R = _circle_kasa(q @ e1, q @ e2)
+        if R <= 0:
+            return None
+        p0 = c0 + cx * e1 + cy * e2
 
     def build(x):
         a = _axis(a0, x[0], x[1], (e1, e2))
         return {"p0": p0 + x[2] * e1 + x[3] * e2, "a": a, "R": x[4]}
 
-    return _refine("cylinder", np.array([0, 0, 0, 0, R]), P, build, 1e-10)
+    return _refine("cylinder", np.array([0, 0, 0, 0, R]), P, build, 1e-10, refine)
 
 
-def fit_cone(P, FN, TC):
-    """Seeds: Gauss-map axis (facet normals on a small circle), apex from the facet planes."""
+def fit_cone(P, FN, TC, init=None, refine=True):
+    """Seeds: Gauss-map axis (facet normals on a small circle), apex from the facet planes;
+    ``init``: a fit of an overlapping patch (warm start, the only seed)."""
     c0 = P.mean(axis=0)
     nc = FN - FN.mean(axis=0)
     _, v = np.linalg.eigh(nc.T @ nc)
@@ -196,6 +204,9 @@ def fit_cone(P, FN, TC):
         if (c0 - apex_ls) @ aa > 0:
             seeds.append((apex_ls, aa, beta))
         seeds.append((c0 - 2.0 * ext * aa, aa, beta))
+    if init is not None:
+        seeds = [(np.asarray(init["apex"], float), np.asarray(init["a"], float),
+                  float(init["beta"]))]  # fmt: skip
     best = None
     for apex, aa, be in seeds:
         e1, e2 = _frame(aa)
@@ -207,7 +218,7 @@ def fit_cone(P, FN, TC):
                 "beta": x[5],
             }
 
-        f = _refine("cone", np.array([0, 0, 0, 0, 0, be]), P, build, 1e-10)
+        f = _refine("cone", np.array([0, 0, 0, 0, 0, be]), P, build, 1e-10, refine)
         if f is not None and (best is None or f.max_resid < best.max_resid):
             best = f
         if best is not None and best.max_resid < 1e-8:
@@ -215,7 +226,10 @@ def fit_cone(P, FN, TC):
     return best
 
 
-def fit_torus(P, VN):
+def fit_torus(P, VN, init=None, refine=True):
+    if init is not None:  # warm start from a fit of an overlapping patch
+        return _torus_from(P, np.asarray(init["c"], float), np.asarray(init["a"], float),
+                           float(init["R"]), float(init["r"]), refine)  # fmt: skip
     if VN is None or len(VN) < 8:
         return None
     c0 = P.mean(axis=0)
@@ -235,25 +249,22 @@ def fit_torus(P, VN):
     cx, cy, r = _circle_kasa(rho, z)
     if r <= 0 or cx <= 0:
         return None
-    e1, e2 = _frame(a)
     cen = c0 + cax + cy * a
-    seeds = [(cen, a, float(cx), r)]
-    best = None
-    for cen_, a_, R_, r_ in seeds:
-        f1, f2 = _frame(a_)
+    return _torus_from(P, cen, a, float(cx), r, refine)
 
-        def build(x, cen_=cen_, a_=a_, f1=f1, f2=f2):
-            return {
-                "c": cen_ + x[0] * f1 + x[1] * f2 + x[2] * a_,
-                "a": _axis(a_, x[3], x[4], (f1, f2)),
-                "R": x[5],
-                "r": x[6],
-            }
 
-        f = _refine("torus", np.array([0, 0, 0, 0, 0, R_, r_]), P, build, 1e-10)
-        if f is not None and (best is None or f.max_resid < best.max_resid):
-            best = f
-    return best
+def _torus_from(P, cen_, a_, R_, r_, refine=True):
+    f1, f2 = _frame(a_)
+
+    def build(x):
+        return {
+            "c": cen_ + x[0] * f1 + x[1] * f2 + x[2] * a_,
+            "a": _axis(a_, x[3], x[4], (f1, f2)),
+            "R": x[5],
+            "r": x[6],
+        }
+
+    return _refine("torus", np.array([0, 0, 0, 0, 0, R_, r_]), P, build, 1e-10, refine)
 
 
 MAX_FIT_POINTS = 300
@@ -263,10 +274,13 @@ def _stride(n: int, k: int) -> np.ndarray:
     return np.unique(np.linspace(0, n - 1, k).astype(np.int64))
 
 
-def fit_type(kind, P, FN, TC, VN, W=None):
+def fit_type(kind, P, FN, TC, VN, W=None, init=None, refine=True):
     """Fit one type. Large regions are fitted on a deterministic subsample (at most
     ``MAX_FIT_POINTS`` vertices / triangles) and the residual is then evaluated on all vertices.
-    ``W``: per-vertex areas (a plane is fitted area-weighted)."""
+    ``W``: per-vertex areas (a plane is fitted area-weighted). ``init``: parameters of the same
+    type fitted to an overlapping patch, the start of the refinement (a warm start).
+    ``refine=False``: the closed-form estimate without the Levenberg-Marquardt refinement
+    (exact on exact data, e.g. a CAD export; a caller refines only what it keeps)."""
     if len(P) < {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}[kind]:
         return None
     if kind == "plane":
@@ -280,11 +294,11 @@ def fit_type(kind, P, FN, TC, VN, W=None):
     if kind == "sphere":
         f = fit_sphere(Ps)
     elif kind == "cylinder":
-        f = fit_cylinder(Ps, FNs)
+        f = fit_cylinder(Ps, FNs, init, refine)
     elif kind == "cone":
-        f = fit_cone(Ps, FNs, TCs)
+        f = fit_cone(Ps, FNs, TCs, init, refine)
     else:
-        f = fit_torus(Ps, VNs)
+        f = fit_torus(Ps, VNs, init, refine)
     if f is None or not sub:
         return f
     return _finish(kind, f.params, P)

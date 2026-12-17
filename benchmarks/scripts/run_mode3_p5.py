@@ -43,7 +43,12 @@ from rsbench.mode3_simjeb import run_tree  # noqa: E402
 from run_mode3_bench import _jsonl  # noqa: E402
 from run_mode3_vs5 import git_head, sha_tree  # noqa: E402
 
-OUT = ROOT / "data" / "benchmarks" / "experiments" / "phase5"
+OUT = (
+    Path(os.environ.get("RESHAPE_BENCH_DATA", str(ROOT / "data")))
+    / "benchmarks"
+    / "experiments"
+    / "phase5"
+)
 MANIFESTS = ROOT / "benchmarks" / "manifests"
 SIMJEB_TIMEOUT_S = 600.0
 #: last resort around a whole case process (case files, check-nodes up to 300 s, the product run

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import platform
 import sys
 from datetime import UTC, datetime
@@ -11,7 +12,9 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DATA_ROOT = REPO_ROOT / "data" / "benchmarks"  # Git-ignored generated data
+DATA_ROOT = (
+    Path(os.environ.get("RESHAPE_BENCH_DATA", str(REPO_ROOT / "data"))) / "benchmarks"
+)  # Git-ignored generated data
 DATASETS_ROOT = REPO_ROOT / "references" / "datasets"  # downloaded datasets (read-only)
 MANIFEST_ROOT = REPO_ROOT / "benchmarks" / "manifests"  # small committed manifests
 

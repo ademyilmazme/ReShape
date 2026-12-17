@@ -20,6 +20,7 @@ are the point, and a guard makes sure a *dev/val* part never enters the test lis
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -31,7 +32,14 @@ from .mode3_vs2 import VS2Case
 from .synth import part_id_of
 
 ROOT = Path(__file__).resolve().parents[2]
-P3_TEST = ROOT / "data" / "benchmarks" / "experiments" / "brep_update" / "results" / "p3_test.jsonl"
+P3_TEST = (
+    Path(os.environ.get("RESHAPE_BENCH_DATA", str(ROOT / "data")))
+    / "benchmarks"
+    / "experiments"
+    / "brep_update"
+    / "results"
+    / "p3_test.jsonl"
+)
 
 STAGE_NAMES = {
     "s1_rigid": "1 rigid",

@@ -37,7 +37,12 @@ from .deform import write_nodal_file
 from .manifest import split_of
 
 ROOT = Path(__file__).resolve().parents[2]
-SJ = ROOT / "data" / "benchmarks" / "subsets" / "simjeb"
+SJ = (
+    Path(os.environ.get("RESHAPE_BENCH_DATA", str(ROOT / "data")))
+    / "benchmarks"
+    / "subsets"
+    / "simjeb"
+)
 LOAD_COLUMNS = {"ver": 5, "hor": 10, "dia": 15, "tor": 20}
 TIMEOUT_S = 600.0
 MEMORY_BUDGET_MB = 8000.0

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -29,7 +30,12 @@ sys.path.insert(0, str(ROOT / "benchmarks"))
 from rsbench.manifest import write_manifest  # noqa: E402
 from rsbench.mode3_bench import STRICT, build_cases  # noqa: E402
 
-OUT = ROOT / "data" / "benchmarks" / "experiments" / "phase4"
+OUT = (
+    Path(os.environ.get("RESHAPE_BENCH_DATA", str(ROOT / "data")))
+    / "benchmarks"
+    / "experiments"
+    / "phase4"
+)
 ROWS = OUT / "mode3_vs1.jsonl"
 ROW_KEYS = ("case_id", "split", "stage", "motion", "run_status", "strict_pass",
             "cli_wall_s", "peak_working_set_mb", "status")  # fmt: skip

@@ -1,0 +1,897 @@
+{
+ "tag": "v13",
+ "note": "combustor rows from run v13, vane rows from run v13v (the vanes rerun after the closed-face kernel fix); 1800 s per case; measured with other jobs running",
+ "resolutions": {
+  "fine": [
+   5e-05,
+   0.2
+  ],
+  "medium": [
+   0.0002,
+   0.35
+  ],
+  "coarse": [
+   0.001,
+   0.6
+  ]
+ },
+ "rows": [
+  {
+   "model": "combustor",
+   "resolution": "fine",
+   "status": "timeout",
+   "wall_s": 1800.3396452998277
+  },
+  {
+   "model": "combustor",
+   "resolution": "medium",
+   "tag": "v13",
+   "triangles": 68590,
+   "status": "inconclusive",
+   "wall_s": 322.11208370001987,
+   "level": "faceted",
+   "fallback_reason": "637 freeform region(s) without a surface fit",
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "not_resolvable",
+    "accuracy_high": "not_resolvable",
+    "accuracy_engineering": "not_resolvable",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "BREP.FACETED_FALLBACK"
+   ],
+   "regions": 780,
+   "region_types": {
+    "cylinder": 74,
+    "torus": 33,
+    "cone": 16,
+    "sphere": 3,
+    "plane": 8,
+    "freeform": 637,
+    "bspline": 9
+   },
+   "segmentation_seconds": 121.88429549988359,
+   "segmentation_timed_out": true,
+   "original": {
+    "faces": 441,
+    "edges": 1353,
+    "vertices": 858,
+    "types": {
+     "bspline": 186,
+     "cone": 92,
+     "cylinder": 80,
+     "plane": 62,
+     "revolution": 3,
+     "torus": 18
+    }
+   },
+   "original_continuity": {
+    "n_edges": 1353,
+    "counts": {
+     "C0": 1153,
+     "G1": 90,
+     "G2": 110
+    },
+    "g0_gap_max_mm": 0.010951548092967979,
+    "g1_angle_max_deg_over_tangent_edges": 0.9518252426021989,
+    "skipped": {
+     "seam": 0,
+     "degenerated": 0,
+     "free": 0
+    }
+   },
+   "design_intent_level": "R1",
+   "features": [],
+   "result": {
+    "faces": 66435,
+    "edges": 100704,
+    "vertices": 34203,
+    "types": {
+     "plane": 66435
+    }
+   },
+   "result_valid": true,
+   "true_error_max_mm": 0.14280842626736204,
+   "true_error_rms_mm": 0.02477933497474049,
+   "step": "data/external/nasa_eee/runs/v13/combustor_medium/outputs/result.step",
+   "feature_graph": null,
+   "peak_working_set_mb": 1829.796875,
+   "nx": "not applicable"
+  },
+  {
+   "model": "combustor",
+   "resolution": "coarse",
+   "tag": "v13",
+   "triangles": 16256,
+   "status": "inconclusive",
+   "wall_s": 160.18868100014515,
+   "level": "faceted",
+   "fallback_reason": "1279 freeform region(s) without a surface fit",
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "step_roundtrip": "pass",
+    "accuracy_target": "not_resolvable",
+    "accuracy_ultra": "not_resolvable",
+    "accuracy_high": "not_resolvable",
+    "accuracy_engineering": "not_resolvable",
+    "accuracy_standard": "not_resolvable",
+    "accuracy_coarse": "not_resolvable"
+   },
+   "issue_codes": [
+    "BREP.FACETED_FALLBACK"
+   ],
+   "regions": 1353,
+   "region_types": {
+    "bspline": 31,
+    "plane": 10,
+    "cylinder": 8,
+    "torus": 9,
+    "cone": 9,
+    "sphere": 7,
+    "freeform": 1279
+   },
+   "segmentation_seconds": 120.29323090007529,
+   "segmentation_timed_out": true,
+   "original": {
+    "faces": 441,
+    "edges": 1353,
+    "vertices": 858,
+    "types": {
+     "bspline": 186,
+     "cone": 92,
+     "cylinder": 80,
+     "plane": 62,
+     "revolution": 3,
+     "torus": 18
+    }
+   },
+   "original_continuity": {
+    "n_edges": 1353,
+    "counts": {
+     "C0": 1153,
+     "G1": 90,
+     "G2": 110
+    },
+    "g0_gap_max_mm": 0.010951548092967979,
+    "g1_angle_max_deg_over_tangent_edges": 0.9518252426021989,
+    "skipped": {
+     "seam": 0,
+     "degenerated": 0,
+     "free": 0
+    }
+   },
+   "design_intent_level": "R1",
+   "features": [],
+   "result": {
+    "faces": 14821,
+    "edges": 22925,
+    "vertices": 8038,
+    "types": {
+     "plane": 14821
+    }
+   },
+   "result_valid": true,
+   "true_error_max_mm": 0.4339136938302066,
+   "true_error_rms_mm": 0.1112414274489236,
+   "step": "data/external/nasa_eee/runs/v13/combustor_coarse/outputs/result.step",
+   "feature_graph": null,
+   "peak_working_set_mb": 1239.98046875,
+   "nx": "not applicable"
+  },
+  {
+   "model": "hpt_vane1",
+   "resolution": "fine",
+   "status": "timeout",
+   "wall_s": 1800.191405700054
+  },
+  {
+   "model": "hpt_vane1",
+   "resolution": "medium",
+   "tag": "v13v",
+   "triangles": 25404,
+   "status": "success",
+   "wall_s": 356.72021499997936,
+   "level": "analytic_freeform",
+   "fallback_reason": null,
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "pass",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "not_resolvable",
+    "accuracy_high": "not_resolvable",
+    "accuracy_engineering": "fail",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "RECOGNITION.INTENT_NOT_VERIFIED"
+   ],
+   "regions": 3,
+   "region_types": {
+    "bspline": 1,
+    "plane": 2
+   },
+   "segmentation_seconds": 40.011385600082576,
+   "segmentation_timed_out": false,
+   "original": {
+    "faces": 3,
+    "edges": 3,
+    "vertices": 2,
+    "types": {
+     "bspline": 1,
+     "plane": 2
+    }
+   },
+   "original_continuity": {
+    "n_edges": 2,
+    "counts": {
+     "C0": 2,
+     "G1": 0,
+     "G2": 0
+    },
+    "g0_gap_max_mm": 1.8189894035458565e-12,
+    "g1_angle_max_deg_over_tangent_edges": 0.0,
+    "skipped": {
+     "seam": 1,
+     "degenerated": 0,
+     "free": 0
+    }
+   },
+   "design_intent_level": "R2",
+   "features": [
+    "imported_geometry"
+   ],
+   "result": {
+    "faces": 3,
+    "edges": 4,
+    "vertices": 3,
+    "types": {
+     "bspline": 1,
+     "plane": 2
+    }
+   },
+   "result_valid": true,
+   "result_continuity": {
+    "n_edges": 3,
+    "counts": {
+     "C0": 3,
+     "G1": 0,
+     "G2": 0
+    },
+    "g0_gap_max_mm": 0.00435176464368988,
+    "g1_angle_max_deg_over_tangent_edges": 0.0,
+    "skipped": {
+     "seam": 1,
+     "degenerated": 0,
+     "free": 0
+    }
+   },
+   "true_error_max_mm": 0.03386526983232792,
+   "true_error_rms_mm": 0.0031001476387380886,
+   "step": "data/external/nasa_eee/runs/v13v/hpt_vane1_medium/outputs/result.step",
+   "feature_graph": "data/external/nasa_eee/runs/v13v/hpt_vane1_medium/outputs/feature_graph.json",
+   "peak_working_set_mb": 408.54296875,
+   "nx": "not verified",
+   "nx_seconds": 219.92304480005987,
+   "nx_features": [
+    [
+     "IMPORTED_BODY",
+     true
+    ]
+   ],
+   "nx_faces": 3,
+   "nx_checks": {
+    "features_built": 1,
+    "features_in_history": 1,
+    "errors": [],
+    "n_solid_bodies": 1,
+    "vs_history": {
+     "distance_mm": 0.3552763804465826,
+     "distance_a_to_b_mm": 0.10133149100096261,
+     "distance_b_to_a_mm": 0.3552763804465826,
+     "volume_a_mm3": 9723.00776795024,
+     "volume_b_mm3": 9720.554382455934,
+     "area_a_mm2": 4259.365618369043,
+     "area_b_mm2": 4260.100554017826,
+     "volume_rel_diff": 0.00025239151984310636,
+     "spacing_mm": 1.032000551600849,
+     "n_samples": 8000,
+     "n_solids": 1
+    },
+    "vs_input": {
+     "distance_mm": 0.3552763804465826,
+     "distance_a_to_b_mm": 0.10133149100096261,
+     "distance_b_to_a_mm": 0.3552763804465826,
+     "volume_a_mm3": 9723.00776795024,
+     "volume_b_mm3": 9720.554382455934,
+     "area_a_mm2": 4259.365618369043,
+     "area_b_mm2": 4260.100554017826,
+     "volume_rel_diff": 0.00025239151984310636,
+     "spacing_mm": 1.032000551600849,
+     "n_samples": 8000,
+     "n_solids": 1
+    },
+    "tolerance_mm": 0.05,
+    "volume_rel_limit": 0.0001,
+    "reason": "the NX body does not match the ReShape solid within the limits"
+   }
+  },
+  {
+   "model": "hpt_vane1",
+   "resolution": "coarse",
+   "tag": "v13v",
+   "triangles": 4696,
+   "status": "inconclusive",
+   "wall_s": 101.89789650007151,
+   "level": "faceted",
+   "fallback_reason": "13 freeform region(s) without a surface fit",
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "not_resolvable",
+    "accuracy_high": "not_resolvable",
+    "accuracy_engineering": "not_resolvable",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "BREP.FACETED_FALLBACK"
+   ],
+   "regions": 94,
+   "region_types": {
+    "cylinder": 40,
+    "cone": 13,
+    "torus": 12,
+    "sphere": 4,
+    "plane": 8,
+    "bspline": 4,
+    "freeform": 13
+   },
+   "segmentation_seconds": 90.72297690017149,
+   "segmentation_timed_out": false,
+   "original": {
+    "faces": 3,
+    "edges": 3,
+    "vertices": 2,
+    "types": {
+     "bspline": 1,
+     "plane": 2
+    }
+   },
+   "original_continuity": {
+    "n_edges": 2,
+    "counts": {
+     "C0": 2,
+     "G1": 0,
+     "G2": 0
+    },
+    "g0_gap_max_mm": 1.8189894035458565e-12,
+    "g1_angle_max_deg_over_tangent_edges": 0.0,
+    "skipped": {
+     "seam": 1,
+     "degenerated": 0,
+     "free": 0
+    }
+   },
+   "design_intent_level": "R1",
+   "features": [],
+   "result": {
+    "faces": 4579,
+    "edges": 6927,
+    "vertices": 2350,
+    "types": {
+     "plane": 4579
+    }
+   },
+   "result_valid": true,
+   "true_error_max_mm": 0.09835575222822028,
+   "true_error_rms_mm": 0.01752137862617331,
+   "step": "data/external/nasa_eee/runs/v13v/hpt_vane1_coarse/outputs/result.step",
+   "feature_graph": null,
+   "peak_working_set_mb": 415.109375,
+   "nx": "verified",
+   "nx_seconds": 29.256694299867377,
+   "nx_import": true,
+   "nx_faces": 4579,
+   "nx_checks": {
+    "n_solid_bodies": 1,
+    "faces_nx": 4579,
+    "faces_step": 4579,
+    "volume_rel_diff": 6.155073150009409e-13,
+    "area_rel_diff": 1.2392276548520657e-14,
+    "limits": {
+     "volume": 0.0001,
+     "area": 0.0001
+    }
+   }
+  },
+  {
+   "model": "hpt_vane2",
+   "resolution": "fine",
+   "status": "timeout",
+   "wall_s": 1800.1699236000422
+  },
+  {
+   "model": "hpt_vane2",
+   "resolution": "medium",
+   "tag": "v13v",
+   "triangles": 25576,
+   "status": "inconclusive",
+   "wall_s": 167.90425620018505,
+   "level": "faceted",
+   "fallback_reason": "40 freeform region(s) without a surface fit",
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "not_resolvable",
+    "accuracy_high": "not_resolvable",
+    "accuracy_engineering": "pass",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "BREP.FACETED_FALLBACK"
+   ],
+   "regions": 133,
+   "region_types": {
+    "cylinder": 55,
+    "torus": 5,
+    "cone": 4,
+    "plane": 13,
+    "sphere": 4,
+    "bspline": 12,
+    "freeform": 40
+   },
+   "segmentation_seconds": 103.76171489991248,
+   "segmentation_timed_out": false,
+   "original": {
+    "faces": 3,
+    "edges": 3,
+    "vertices": 2,
+    "types": {
+     "bspline": 1,
+     "plane": 2
+    }
+   },
+   "original_continuity": {
+    "n_edges": 2,
+    "counts": {
+     "C0": 2,
+     "G1": 0,
+     "G2": 0
+    },
+    "g0_gap_max_mm": 1.8189902709073877e-12,
+    "g1_angle_max_deg_over_tangent_edges": 0.0,
+    "skipped": {
+     "seam": 1,
+     "degenerated": 0,
+     "free": 0
+    }
+   },
+   "design_intent_level": "R1",
+   "features": [],
+   "result": {
+    "faces": 25228,
+    "edges": 37997,
+    "vertices": 12771,
+    "types": {
+     "plane": 25228
+    }
+   },
+   "result_valid": true,
+   "true_error_max_mm": 0.0218752353070466,
+   "true_error_rms_mm": 0.004456801520126202,
+   "step": "data/external/nasa_eee/runs/v13v/hpt_vane2_medium/outputs/result.step",
+   "feature_graph": null,
+   "peak_working_set_mb": 736.12890625,
+   "nx": "verified",
+   "nx_seconds": 89.78194209979847,
+   "nx_import": true,
+   "nx_faces": 25228,
+   "nx_checks": {
+    "n_solid_bodies": 1,
+    "faces_nx": 25228,
+    "faces_step": 25228,
+    "volume_rel_diff": 3.6489435662457217e-13,
+    "area_rel_diff": 1.681741213919793e-13,
+    "limits": {
+     "volume": 0.0001,
+     "area": 0.0001
+    }
+   }
+  },
+  {
+   "model": "hpt_vane2",
+   "resolution": "coarse",
+   "tag": "v13v",
+   "triangles": 5208,
+   "status": "inconclusive",
+   "wall_s": 74.60745050013065,
+   "level": "faceted",
+   "fallback_reason": "7 freeform region(s) without a surface fit",
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "not_resolvable",
+    "accuracy_high": "not_resolvable",
+    "accuracy_engineering": "not_resolvable",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "BREP.FACETED_FALLBACK"
+   ],
+   "regions": 72,
+   "region_types": {
+    "cylinder": 33,
+    "sphere": 1,
+    "cone": 4,
+    "torus": 9,
+    "plane": 16,
+    "freeform": 7,
+    "bspline": 2
+   },
+   "segmentation_seconds": 62.35496379993856,
+   "segmentation_timed_out": false,
+   "original": {
+    "faces": 3,
+    "edges": 3,
+    "vertices": 2,
+    "types": {
+     "bspline": 1,
+     "plane": 2
+    }
+   },
+   "original_continuity": {
+    "n_edges": 2,
+    "counts": {
+     "C0": 2,
+     "G1": 0,
+     "G2": 0
+    },
+    "g0_gap_max_mm": 1.8189902709073877e-12,
+    "g1_angle_max_deg_over_tangent_edges": 0.0,
+    "skipped": {
+     "seam": 1,
+     "degenerated": 0,
+     "free": 0
+    }
+   },
+   "design_intent_level": "R1",
+   "features": [],
+   "result": {
+    "faces": 5087,
+    "edges": 7691,
+    "vertices": 2606,
+    "types": {
+     "plane": 5087
+    }
+   },
+   "result_valid": true,
+   "true_error_max_mm": 0.10356305397049911,
+   "true_error_rms_mm": 0.021936313239022075,
+   "step": "data/external/nasa_eee/runs/v13v/hpt_vane2_coarse/outputs/result.step",
+   "feature_graph": null,
+   "peak_working_set_mb": 433.1640625,
+   "nx": "verified",
+   "nx_seconds": 30.66391750006005,
+   "nx_import": true,
+   "nx_faces": 5087,
+   "nx_checks": {
+    "n_solid_bodies": 1,
+    "faces_nx": 5087,
+    "faces_step": 5087,
+    "volume_rel_diff": 1.4373999697343386e-13,
+    "area_rel_diff": 1.0579186453499135e-14,
+    "limits": {
+     "volume": 0.0001,
+     "area": 0.0001
+    }
+   }
+  },
+  {
+   "model": "lpt_vane5",
+   "resolution": "fine",
+   "tag": "v13v",
+   "triangles": 77024,
+   "status": "inconclusive",
+   "wall_s": 337.74309549992904,
+   "level": "faceted",
+   "fallback_reason": "115 freeform region(s) without a surface fit",
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "not_resolvable",
+    "accuracy_high": "not_resolvable",
+    "accuracy_engineering": "not_resolvable",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "BREP.FACETED_FALLBACK"
+   ],
+   "regions": 201,
+   "region_types": {
+    "cylinder": 61,
+    "torus": 8,
+    "plane": 6,
+    "cone": 3,
+    "sphere": 2,
+    "freeform": 115,
+    "bspline": 6
+   },
+   "segmentation_seconds": 120.67005089996383,
+   "segmentation_timed_out": true,
+   "original": {
+    "faces": 3,
+    "edges": 3,
+    "vertices": 2,
+    "types": {
+     "bspline": 2,
+     "plane": 1
+    }
+   },
+   "original_continuity": {
+    "n_edges": 2,
+    "counts": {
+     "C0": 2,
+     "G1": 0,
+     "G2": 0
+    },
+    "g0_gap_max_mm": 0.023799163741390565,
+    "g1_angle_max_deg_over_tangent_edges": 0.0,
+    "skipped": {
+     "seam": 1,
+     "degenerated": 0,
+     "free": 0
+    }
+   },
+   "design_intent_level": "R1",
+   "features": [],
+   "result": {
+    "faces": 76915,
+    "edges": 115383,
+    "vertices": 38470,
+    "types": {
+     "plane": 76915
+    }
+   },
+   "result_valid": true,
+   "true_error_max_mm": 0.05284991050408607,
+   "true_error_rms_mm": 0.010830991457671319,
+   "step": "data/external/nasa_eee/runs/v13v/lpt_vane5_fine/outputs/result.step",
+   "feature_graph": null,
+   "peak_working_set_mb": 1856.87890625,
+   "nx": "verified",
+   "nx_seconds": 323.8358777000103,
+   "nx_import": true,
+   "nx_faces": 76915,
+   "nx_checks": {
+    "n_solid_bodies": 1,
+    "faces_nx": 76915,
+    "faces_step": 76915,
+    "volume_rel_diff": 1.136401648042236e-13,
+    "area_rel_diff": 3.0695465955431284e-14,
+    "limits": {
+     "volume": 0.0001,
+     "area": 0.0001
+    }
+   }
+  },
+  {
+   "model": "lpt_vane5",
+   "resolution": "medium",
+   "tag": "v13v",
+   "triangles": 33642,
+   "status": "inconclusive",
+   "wall_s": 171.8673151000403,
+   "level": "faceted",
+   "fallback_reason": "86 freeform region(s) without a surface fit",
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "step_roundtrip": "pass",
+    "accuracy_target": "pass",
+    "accuracy_ultra": "not_resolvable",
+    "accuracy_high": "not_resolvable",
+    "accuracy_engineering": "not_resolvable",
+    "accuracy_standard": "pass",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "BREP.FACETED_FALLBACK"
+   ],
+   "regions": 174,
+   "region_types": {
+    "cylinder": 60,
+    "torus": 7,
+    "cone": 7,
+    "plane": 6,
+    "freeform": 86,
+    "bspline": 7,
+    "sphere": 1
+   },
+   "segmentation_seconds": 84.78518369980156,
+   "segmentation_timed_out": false,
+   "original": {
+    "faces": 3,
+    "edges": 3,
+    "vertices": 2,
+    "types": {
+     "bspline": 2,
+     "plane": 1
+    }
+   },
+   "original_continuity": {
+    "n_edges": 2,
+    "counts": {
+     "C0": 2,
+     "G1": 0,
+     "G2": 0
+    },
+    "g0_gap_max_mm": 0.023799163741390565,
+    "g1_angle_max_deg_over_tangent_edges": 0.0,
+    "skipped": {
+     "seam": 1,
+     "degenerated": 0,
+     "free": 0
+    }
+   },
+   "design_intent_level": "R1",
+   "features": [],
+   "result": {
+    "faces": 33642,
+    "edges": 50463,
+    "vertices": 16823,
+    "types": {
+     "plane": 33642
+    }
+   },
+   "result_valid": true,
+   "true_error_max_mm": 0.0834555285509126,
+   "true_error_rms_mm": 0.012883093514463786,
+   "step": "data/external/nasa_eee/runs/v13v/lpt_vane5_medium/outputs/result.step",
+   "feature_graph": null,
+   "peak_working_set_mb": 913.37890625,
+   "nx": "verified",
+   "nx_seconds": 124.13497549993917,
+   "nx_import": true,
+   "nx_faces": 33642,
+   "nx_checks": {
+    "n_solid_bodies": 1,
+    "faces_nx": 33642,
+    "faces_step": 33642,
+    "volume_rel_diff": 2.571428138486518e-14,
+    "area_rel_diff": 1.0174755907380628e-14,
+    "limits": {
+     "volume": 0.0001,
+     "area": 0.0001
+    }
+   }
+  },
+  {
+   "model": "lpt_vane5",
+   "resolution": "coarse",
+   "tag": "v13v",
+   "triangles": 7862,
+   "status": "inconclusive",
+   "wall_s": 139.81393169984221,
+   "level": "faceted",
+   "fallback_reason": "23 freeform region(s) without a surface fit",
+   "verdicts": {
+    "S1": "pass",
+    "S2": "pass",
+    "S3": "pass",
+    "S4": "inconclusive",
+    "step_roundtrip": "pass",
+    "accuracy_target": "not_resolvable",
+    "accuracy_ultra": "not_resolvable",
+    "accuracy_high": "not_resolvable",
+    "accuracy_engineering": "not_resolvable",
+    "accuracy_standard": "not_resolvable",
+    "accuracy_coarse": "pass"
+   },
+   "issue_codes": [
+    "BREP.FACETED_FALLBACK"
+   ],
+   "regions": 161,
+   "region_types": {
+    "cylinder": 54,
+    "cone": 24,
+    "torus": 15,
+    "plane": 35,
+    "freeform": 23,
+    "bspline": 3,
+    "sphere": 7
+   },
+   "segmentation_seconds": 120.02810909994878,
+   "segmentation_timed_out": false,
+   "original": {
+    "faces": 3,
+    "edges": 3,
+    "vertices": 2,
+    "types": {
+     "bspline": 2,
+     "plane": 1
+    }
+   },
+   "original_continuity": {
+    "n_edges": 2,
+    "counts": {
+     "C0": 2,
+     "G1": 0,
+     "G2": 0
+    },
+    "g0_gap_max_mm": 0.023799163741390565,
+    "g1_angle_max_deg_over_tangent_edges": 0.0,
+    "skipped": {
+     "seam": 1,
+     "degenerated": 0,
+     "free": 0
+    }
+   },
+   "design_intent_level": "R1",
+   "features": [],
+   "result": {
+    "faces": 7862,
+    "edges": 11793,
+    "vertices": 3933,
+    "types": {
+     "plane": 7862
+    }
+   },
+   "result_valid": true,
+   "true_error_max_mm": 0.24770653597541656,
+   "true_error_rms_mm": 0.061225779067632415,
+   "step": "data/external/nasa_eee/runs/v13v/lpt_vane5_coarse/outputs/result.step",
+   "feature_graph": null,
+   "peak_working_set_mb": 377.9609375,
+   "nx": "verified",
+   "nx_seconds": 38.857642699964345,
+   "nx_import": true,
+   "nx_faces": 7862,
+   "nx_checks": {
+    "n_solid_bodies": 1,
+    "faces_nx": 7862,
+    "faces_step": 7862,
+    "volume_rel_diff": 1.1883140982091317e-12,
+    "area_rel_diff": 4.9175313938638184e-15,
+    "limits": {
+     "volume": 0.0001,
+     "area": 0.0001
+    }
+   }
+  }
+ ]
+}

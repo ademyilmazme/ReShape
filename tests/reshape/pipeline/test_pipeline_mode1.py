@@ -90,15 +90,16 @@ def test_a_freeform_face_becomes_a_bspline_face(tmp_path):
 
 
 @pytest.mark.slow
-def test_without_freeform_fits_a_freeform_face_falls_back_to_the_faceted_solid(tmp_path):
+def test_without_freeform_fits_a_freeform_face_is_never_a_complete_reconstruction(tmp_path):
     stl = read_stl(_stl(_wave_solid(), tmp_path / "wave.stl", 0.02))
     handle, info, model = reconstruct(stl.vertices, stl.triangles, fit_tol_mm=0.05,
                                       sew_tol_mm=0.01, freeform=False)  # fmt: skip
-    assert info["level"] == "faceted"
+    # the wave is no analytic surface: faceted, alone or in a mixed solid, never complete
+    assert info["level"] in ("mixed", "faceted")
+    if info["level"] == "mixed":
+        assert 0.0 < info["fitted_area_share"] < 1.0
     assert model is None
     assert info["freeform_faces"] == 0
-    assert info["fallback_reason"]  # no freeform region fitted: the analytic assembly is
-    # tried on the analytic patches the split leaves (or stopped by a region without a fit)
     assert all(c["status"] == "pass" for c in solid_checks(handle)[:3])
 
 

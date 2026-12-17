@@ -1,5 +1,9 @@
 """Mode 1 As-Is reconstruction (R1 valid B-Rep, R2 analytic recovery) from a closed mesh.
 
+Levels: ``analytic`` / ``analytic_freeform`` (every region on a fitted surface: a complete CAD
+reconstruction), ``mixed`` (fitted faces and faceted regions where no surface was fitted: a
+partial result, never reported as complete) and ``faceted`` (no fitted face).
+
 Sharp edges (tessellation-aware classifier, E2) and region growing with analytic fits (E3) give
 regions with a plane, sphere, cylinder, cone or torus within ``fit_tol_mm``; regions without
 an analytic surface are fitted as B-spline surfaces (``recon.freeform``, same acceptance). The
@@ -62,14 +66,25 @@ def reconstruct(
         "freeform_surfaces": [{"region": r, **g["surface"].to_dict()}
                               for r, (k, g) in sorted(fits.items()) if k == BSPLINE],
     }  # fmt: skip
-    if not free:
-        try:
-            handle, binfo = analytic_solid(V, T, labels, fits, sew_tolerance_mm=sew_tol_mm,
-                                           origin="mode1")  # fmt: skip
-        except (ValueError, RuntimeError, IndexError, ReShapeError) as exc:  # faceted
-            msg = exc.issue.message if isinstance(exc, ReShapeError) else str(exc)
-            handle, binfo = None, {"failed": f"{type(exc).__name__}: {msg}"}
+    if fits:  # regions without a fit stay faceted: a mixed solid
+        fits = dict(fits)
+        demoted: list[int] = []
+        while True:  # a region whose face cannot be built is demoted to facets, then retried
+            try:
+                handle, binfo = analytic_solid(V, T, labels, fits, sew_tolerance_mm=sew_tol_mm,
+                                               origin="mode1")  # fmt: skip
+            except (ValueError, RuntimeError, IndexError, ReShapeError) as exc:  # faceted
+                msg = exc.issue.message if isinstance(exc, ReShapeError) else str(exc)
+                handle, binfo = None, {"failed": f"{type(exc).__name__}: {msg}"}
+            r = binfo.get("failed_region")
+            if handle is not None or r is None or len(demoted) >= MAX_DEMOTED or len(fits) < 2:
+                break
+            demoted.append(int(r))
+            del fits[r]
+            free = [*free, r]
+        binfo["demoted_regions"] = demoted
         info["analytic_build"] = binfo
+        info["freeform_regions"] = len(free)
         if handle is not None and not analyzer_report(handle).valid:
             handle = None
         if handle is not None:  # S3: one closed solid, a far point outside it (not inside out
@@ -79,7 +94,10 @@ def reconstruct(
                 binfo["failed"] = "the analytic solid is not one closed solid with its outside out"
                 handle = None
         if handle is not None:
-            bound = DEVIATION_TOLS * fit_tol_mm + (facet_cap_mm or 0.0)
+            # a mixed solid has no facet allowance: its faceted part is the mesh itself, and a
+            # fitted face that needs the allowance makes it less accurate than the faceted
+            # solid it replaces (measured: ABC parts 0.13-0.38 mm from the true part)
+            bound = DEVIATION_TOLS * fit_tol_mm + (0.0 if free else (facet_cap_mm or 0.0))
             dev = mesh_distance(handle, V, T, DEVIATION_SHARE * bound)
             binfo["mesh_distance_mm"] = dev
             if dev > bound:  # a face extends beyond what its region's points hold
@@ -95,6 +113,13 @@ def reconstruct(
                 binfo["failed"] = (f"the analytic solid's volume differs from the mesh's by "
                                    f"{dv:.4g} mm^3 (at most {allow:.4g})")  # fmt: skip
                 handle = None
+        if handle is not None and free:  # partial: not a complete CAD reconstruction
+            t = V[T]
+            area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+            info.update(level="mixed", seconds=time.perf_counter() - t0,
+                        fitted_area_share=float(area[np.isin(labels, list(fits))].sum()
+                                                / area.sum()))  # fmt: skip
+            return handle, info, None
         if handle is not None:
             level = "analytic_freeform" if info["freeform_faces"] else "analytic"
             info.update(level=level, seconds=time.perf_counter() - t0)
@@ -105,14 +130,17 @@ def reconstruct(
             return handle, info, model
     info["level"] = "faceted"
     failed = info.get("analytic_build", {}).get("failed", "analytic solid invalid")
-    info["fallback_reason"] = (
-        f"{len(free)} freeform region(s) without a surface fit" if free else failed
-    )
+    if not fits:
+        failed = f"{len(free)} region(s), none with a surface fit"
+    elif free:
+        failed = f"{len(free)} region(s) without a surface fit; the mixed solid: {failed}"
+    info["fallback_reason"] = failed
     handle = faceted_solid(V, T, origin="mode1")
     info["seconds"] = time.perf_counter() - t0
     return handle, info, None
 
 
+MAX_DEMOTED = 8  # regions a mixed solid may leave faceted because their face failed
 DEVIATION_TOLS = 4.0  # the analytic solid within this many fit tolerances (+ the facet cap)
 DEVIATION_SAMPLES = 20_000
 DEVIATION_SHARE = 0.1  # the sample tessellation's deflection, share of the bound

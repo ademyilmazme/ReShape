@@ -24,6 +24,12 @@ _register(
     "curved regions stay faceted.",
 )
 _register(
+    "BREP.PARTIAL_RECONSTRUCTION",
+    "some regions have no fitted surface and stay faceted: a partial reconstruction",
+    "The solid is valid and follows the mesh; the fitted faces are exact surfaces, the faceted "
+    "regions are not. It is not a complete CAD model: check the faceted share in the report.",
+)
+_register(
     "REFERENCE.REGISTRATION_ILL_CONDITIONED",
     "the rigid registration leaves a motion poorly constrained",
     "Typical for turned parts (rotation about the axis). The shape claim is unaffected; any "

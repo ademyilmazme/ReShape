@@ -116,8 +116,9 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             ctx.report("design_intent", 0.5, "relations, features, replay")
             with recorder.stage("design_intent"):
                 if model is None:
-                    sections["design_intent"] = {"level": "R1", "note": "faceted solid: no "
-                                                 "analytic faces to constrain"}  # fmt: skip
+                    sections["design_intent"] = {"level": "R1", "note": "faceted or partial "
+                                                 "solid: design intent needs every face "
+                                                 "fitted"}  # fmt: skip
                 else:
                     solid, graph, dinfo = design_intent(
                         model, result, fit_tol_mm=tc.surface_budget_mm, target_mm=tc.target_mm,
@@ -138,6 +139,15 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
                 "BREP.FACETED_FALLBACK", Severity.WARNING, "reconstruct",
                 f"no analytic solid: {info.get('fallback_reason')}; the result is the faceted "
                 "solid (coplanar facets merged)"))  # fmt: skip
+        elif info["level"] == "mixed":
+            ctx.diagnostics.add(Issue(
+                "BREP.PARTIAL_RECONSTRUCTION", Severity.WARNING, "reconstruct",
+                f"{info['freeform_regions']} region(s) without a surface fit stay faceted "
+                f"({100 * (1 - info['fitted_area_share']):.1f}% of the area): a partial "
+                "reconstruction, not a complete CAD model"))  # fmt: skip
+        verdicts["cad_reconstruction"] = {"faceted": "none", "mixed": "partial"}.get(
+            info["level"], "complete"
+        )
         cancel.check("validate")
         ctx.report("validate", 0.6, "solid checks S1-S4")
         with recorder.stage("validate"):

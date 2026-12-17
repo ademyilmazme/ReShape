@@ -1,8 +1,6 @@
 """B-Rep construction from a segmented triangle mesh (Mode 1 As-Is, R1/R2).
 
-``faceted_solid``: every triangle becomes a planar face on shared vertices and edges, the shell
-becomes a solid, and coplanar faces are merged (``ShapeUpgrade_UnifySameDomain``). Valid for a
-closed, consistently oriented 2-manifold mesh; exact where the part is planar, faceted elsewhere.
+``faceted_solid`` (``kernel.facets``): every triangle a planar face, coplanar faces merged.
 
 ``analytic_solid``: one face per region on its fitted analytic surface. Region boundaries are
 followed on the mesh; a corner (where the neighbouring region changes along a boundary loop) is
@@ -17,6 +15,11 @@ and corners lie where the B-spline surface meets its neighbours. A wrapped freef
 two regions on one fitted surface (each on its own segment of it): the edge between them along
 the split line is the iso-parameter curve of the surface (exact on both), and its corners are
 where that curve meets the other surfaces.
+
+A region without a fit is faceted (a mixed solid): its triangles become planar faces; where it
+borders a fitted region, the boundary vertices are moved onto the fitted surface and the edge
+there is the polyline through them, shared by the fitted face and the facets (its distance
+from the fitted surface is the mesh's chordal error there: ``info["facet_edge_max_mm"]``).
 """
 
 from __future__ import annotations
@@ -28,7 +31,6 @@ import numpy as np
 from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
-    BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakeSolid,
     BRepBuilderAPI_MakeVertex,
     BRepBuilderAPI_MakeWire,
@@ -57,7 +59,6 @@ from OCC.Core.GeomLProp import GeomLProp_SLProps
 from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
 from OCC.Core.ShapeFix import ShapeFix_Shape
-from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCC.Core.TColgp import TColgp_Array2OfPnt, TColgp_HArray1OfPnt
 from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
 from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHELL
@@ -65,6 +66,7 @@ from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import TopoDS_Shell, topods
 
 from .buildface import AREA_REL, _closed_bspline, face_area, pick_face, triangle_area
+from .facets import Facets, faceted_solid
 from .guard import occ_guard
 from .seam import open_seam, seam_direction, surface_axis
 from .shapes import ShapeHandle
@@ -105,43 +107,6 @@ def _solid_from_shell_shape(sewn) -> Any:
         if BRepCheck_Analyzer(out).IsValid():
             break
     return out
-
-
-def faceted_solid(V: np.ndarray, T: np.ndarray, origin: str = "faceted") -> ShapeHandle:
-    """A solid of planar triangle faces on shared vertices/edges, coplanar faces merged."""
-    with occ_guard("faceted_solid"):
-        verts = [BRepBuilderAPI_MakeVertex(_pnt(p)).Vertex() for p in V]
-        edges: dict[tuple[int, int], Any] = {}
-
-        def edge(a: int, b: int):
-            k = (min(a, b), max(a, b))
-            if k not in edges:
-                edges[k] = BRepBuilderAPI_MakeEdge(verts[k[0]], verts[k[1]]).Edge()
-            e = edges[k]
-            return e if a < b else e.Reversed()
-
-        shell = TopoDS_Shell()
-        bld = BRep_Builder()
-        bld.MakeShell(shell)
-        for a, b, c in T:
-            p = V[[a, b, c]]
-            if np.linalg.norm(np.cross(p[1] - p[0], p[2] - p[0])) < 1e-12 or len({a, b, c}) < 3:
-                continue  # degenerate triangle: no face
-            mw = BRepBuilderAPI_MakeWire()
-            for x, y in ((a, b), (b, c), (c, a)):
-                mw.Add(topods.Edge(edge(int(x), int(y))))
-            if not mw.IsDone():
-                continue
-            mf = BRepBuilderAPI_MakeFace(mw.Wire(), True)
-            if mf.IsDone():
-                bld.Add(shell, mf.Face())
-        mk = BRepBuilderAPI_MakeSolid(shell)
-        solid = mk.Solid()
-        uni = ShapeUpgrade_UnifySameDomain(solid, True, True, False)
-        uni.Build()
-        fix = ShapeFix_Shape(uni.Shape())
-        fix.Perform()
-        return ShapeHandle.from_shape(fix.Shape(), origin)
 
 
 # -- analytic surfaces ---------------------------------------------------------------------------
@@ -463,7 +428,7 @@ def analytic_solid(
     origin: str = "analytic",
 ) -> tuple[ShapeHandle | None, dict[str, Any]]:
     """Analytic B-Rep from a segmented mesh (see the module notes); ``(None, info)`` when a
-    face or the solid cannot be built."""
+    face or the solid cannot be built. Regions of ``labels`` not in ``fits`` are faceted."""
     info: dict[str, Any] = {"n_regions": len(fits)}
     with occ_guard("analytic_solid"):
         surf = {r: make_surface(k, g, V[np.unique(T[labels == r])]) for r, (k, g) in fits.items()}
@@ -477,6 +442,7 @@ def analytic_solid(
         iso_chains, iso_corner = _split_chains(V, loops, fits)
         vtx: dict[int, Any] = {}
         vpos: dict[int, np.ndarray] = {}
+        facets = Facets(V)
         for v, regs in corner_regions.items():
             if -1 in regs:
                 return None, {**info, "failed": "open mesh boundary"}
@@ -485,9 +451,11 @@ def analytic_solid(
                 others = [surf[r] for r in sorted(regs - set(pair))]
                 p = _iso_corner(fs, u_s, others, V[v])
             else:
-                p = on_surfaces([surf[r] for r in sorted(regs)], V[v])
+                fitted = [surf[r] for r in sorted(regs) if r in surf]
+                p = on_surfaces(fitted, V[v]) if fitted else V[v]
             vpos[v] = p
             vtx[v] = BRepBuilderAPI_MakeVertex(_pnt(p)).Vertex()
+            facets.vertex(v, p, vtx[v])
         # the seam of a periodic face away from its corners: ShapeFix splits a boundary edge
         # where the face crosses the seam, and next to a corner the piece is shorter than the
         # sewing tolerance; sewing then makes it a degenerated edge, which a STEP file cannot
@@ -541,14 +509,29 @@ def analytic_solid(
             return e if fwd == key else e.Reversed()
 
         faces = []
+
+        def region_wire(r, loop):
+            mw = BRepBuilderAPI_MakeWire()
+            for chain, nb in _segments(loop):
+                if nb in fits:
+                    mw.Add(topods.Edge(edge(chain, r, nb)))
+                    continue
+                for v in chain[1:-1]:  # on the fitted surface, then shared with the facets
+                    facets.vertex(int(v), on_surfaces([surf[r]], V[v]))
+                for e in facets.polyline(chain):
+                    mw.Add(topods.Edge(e))
+            return mw
+
         for r in sorted(fits):
             wires = []
             for loop in loops[r]:
-                mw = BRepBuilderAPI_MakeWire()
-                for chain, nb in _segments(loop):
-                    mw.Add(topods.Edge(edge(chain, r, nb)))
+                try:  # a failure here is this region's (its caller may leave it faceted)
+                    mw = region_wire(r, loop)
+                except (ValueError, RuntimeError) as exc:
+                    return None, {**info, "failed": f"edges of region {r}: {exc}",
+                                  "failed_region": r}  # fmt: skip
                 if not mw.IsDone():
-                    return None, {**info, "failed": f"wire of region {r}"}
+                    return None, {**info, "failed": f"wire of region {r}", "failed_region": r}
                 wires.append(mw.Wire())
             # the wires follow the mesh (material on the left of the outward normal); on a
             # concave region the surface's own normal points inward, so the wires are reversed
@@ -563,8 +546,14 @@ def analytic_solid(
             mesh_area = triangle_area(V, T[tri])
             face = pick_face(surf[r], wires, inward, mesh_area, inside=t.mean(axis=0))
             if face is None:
-                return None, {**info, "failed": f"face of region {r}: area is not the region's"}
+                return None, {**info, "failed": f"face of region {r}: area is not the region's",
+                              "failed_region": r}  # fmt: skip
             faces.append(face)
+        n_fitted = len(faces)
+        for a, b, c in T[~np.isin(labels, list(fits))]:
+            f = facets.face(int(a), int(b), int(c))
+            if f is not None:  # a degenerate triangle has no face
+                faces.append(f)
         sew = BRepBuilderAPI_Sewing(sew_tolerance_mm)
         for f in faces:
             sew.Add(f)
@@ -582,7 +571,8 @@ def analytic_solid(
         got = sum(face_area(built.index.face(e)) for e in built.index.faces)
         if abs(got - want) > AREA_REL * want:
             return None, {**info, "failed": f"solid area {got:.6g} is not its faces' {want:.6g}"}
-        info.update(n_faces=len(faces), n_edges=len(edges), n_vertices=len(vtx))
+        info.update(n_faces=len(faces), n_edges=len(edges), n_vertices=len(vtx),
+                    facet_faces=len(faces) - n_fitted)  # fmt: skip
         return built, info
 
 

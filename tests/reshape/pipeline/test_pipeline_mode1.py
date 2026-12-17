@@ -112,8 +112,7 @@ def test_cli_mode1(tmp_path, capsys):
     assert "best tier passed:" in out
 
 
-def test_a_mixed_solid_that_fails_its_accuracy_is_replaced_by_the_faceted_solid(tmp_path,
-                                                                             monkeypatch):  # fmt: skip
+def test_a_mixed_solid_failing_its_accuracy_is_replaced_by_facets(tmp_path, monkeypatch):
     import reshape.pipeline.mode1 as m1
     from reshape.core.tolerance import Measurement, Verdict
     from reshape.reference.estimate import ShapeDeviation

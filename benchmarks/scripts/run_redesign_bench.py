@@ -1,0 +1,230 @@
+"""Redesign benchmark: segmentation and Mode 1 on the cases of redesign_cases.json.
+
+Each case runs in its own process with a timeout (the whole process tree is killed). Rows go
+to ``benchmarks/manifests/redesign/<tag>_<job>.jsonl``; ``--summary`` writes
+``redesign_<tag>_<job>.json``. The baseline is ``--tag v130`` on the v1.3.0 tree.
+
+    python benchmarks/scripts/run_redesign_bench.py --job seg --tag v130 [--filter synth]
+    python benchmarks/scripts/run_redesign_bench.py --job mode1 --tag v130
+    python benchmarks/scripts/run_redesign_bench.py --job seg --tag v130 --summary
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / "benchmarks" / "manifests" / "redesign"
+WORK = ROOT / "data" / "benchmarks" / "redesign"
+TIMEOUT_S = {"seg": 600, "mode1": 900}
+# the ReShape sources under test (a clean export of a tagged release for a baseline)
+SRC = Path(os.environ.get("RESHAPE_BENCH_SRC", str(ROOT / "src")))
+METHODS = ("v13", "partition")
+
+
+def _labels(method: str, c, tc):
+    """Per-triangle labels and a kind per label from the named segmentation method."""
+    if method == "v13":
+        sys.path.insert(0, str(ROOT / "benchmarks" / "scripts"))
+        from run_segmentation_bench import _regions
+
+        labels, kinds, info = _regions(c.V, c.T, tc.surface_budget_mm,
+                                       2.0 * c.sagitta_mm + 1e-4)  # fmt: skip
+        return labels, kinds, {k: info.get(k) for k in ("n_groups", "timed_out")}
+    from rsbench.redesign.experiment import segment_case
+
+    return segment_case(method, c, tc)
+
+
+def one_ring_boundary(V, T, gt, pr) -> dict:
+    """Boundary precision / recall by length, exact and within one vertex ring."""
+    import numpy as np
+    from rsbench.metrics.segmentation import boundary_edges
+
+    eg, ep = boundary_edges(T, gt), boundary_edges(T, pr)
+    e = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+    nbr = [set() for _ in range(len(V))]
+    for a, b in np.unique(e, axis=0):
+        nbr[a].add(b)
+        nbr[b].add(a)
+
+    def near(edges, other):
+        ring = set(other.ravel().tolist())
+        ring |= {n for v in list(ring) for n in nbr[v]}
+        ok = np.array([a in ring and b in ring for a, b in edges], bool)
+        length = np.linalg.norm(V[edges[:, 0]] - V[edges[:, 1]], axis=1) if len(edges) else []
+        return float(np.sum(length * ok) / max(np.sum(length), 1e-300)) if len(edges) else 1.0
+
+    return {"boundary_precision_1ring": near(ep, eg) if len(eg) else 0.0,
+            "boundary_recall_1ring": near(eg, ep) if len(ep) else 0.0}  # fmt: skip
+
+
+def run_seg(case_id: str, method: str) -> dict:
+    from rsbench.metrics.segmentation import segmentation_metrics
+    from rsbench.redesign.cases import build, tolerance_context
+
+    c = build(case_id, WORK / "meshes")
+    tc = tolerance_context(c)
+    t0 = time.perf_counter()
+    labels, kinds, info = _labels(method, c, tc)
+    secs = time.perf_counter() - t0
+    row = {"case": case_id, "method": method, "triangles": int(len(c.T)), "seconds": secs,
+           "fit_tol_mm": tc.surface_budget_mm, **c.meta, **info}  # fmt: skip
+    if c.gt is not None:
+        pred = {k: ("freeform" if v in ("bspline", "freeform") else v) for k, v in kinds.items()}
+        rep = segmentation_metrics(c.gt, labels, mesh=(c.V, c.T), gt_types=c.gt_types,
+                                   pred_types=pred)  # fmt: skip
+        row.update(accuracy=rep.accuracy, mean_iou=rep.mean_iou, n_gt_faces=rep.n_gt_faces,
+                   n_regions=rep.n_pred_segments, extra_segments=rep.extra_segments,
+                   merged_faces=rep.merged_faces, type_accuracy=rep.type_accuracy,
+                   type_accuracy_area=rep.type_accuracy_area,
+                   boundary_precision=(rep.boundary or {}).get("length_precision"),
+                   boundary_recall=(rep.boundary or {}).get("length_recall"),
+                   **one_ring_boundary(c.V, c.T, c.gt, labels))  # fmt: skip
+    counts: dict[str, int] = {}
+    for v in kinds.values():
+        counts[v] = counts.get(v, 0) + 1
+    row["region_types"] = counts
+    return row
+
+
+def _topo(h) -> dict:
+    return {"faces": len(h.index.faces), "edges": len(h.index.edges),
+            "vertices": len(h.index.vertices), "types": h.index.surface_type_counts()}  # fmt: skip
+
+
+def run_mode1(case_id: str, method: str) -> dict:
+    import numpy as np
+    from rsbench.metrics.continuity import edge_continuity
+    from rsbench.redesign.cases import build
+
+    from reshape.api import reconstruct_mesh, step_properties
+    from reshape.kernel import BRepDistance, ShapeHandle, read_step
+    from reshape.kernel.checks import analyzer_report
+    from reshape.kernel.sampling import area_samples
+
+    c = build(case_id, WORK / "meshes")
+    work = WORK / "mode1" / case_id.replace(":", "_")
+    t0 = time.perf_counter()
+    r = reconstruct_mesh(c.stl_path, tolerance="standard", output_dir=work)
+    wall = time.perf_counter() - t0
+    rec = r.report.sections.get("reconstruction") or {}
+    seg = rec.get("segmentation") or {}
+    row = {"case": case_id, "method": method, "triangles": int(len(c.T)), "wall_s": wall,
+           "status": r.status.value, "level": rec.get("level"),
+           "fallback_reason": rec.get("fallback_reason"), "regions": seg.get("n_regions"),
+           "region_types": rec.get("region_types"), "verdicts": dict(r.report.verdicts),
+           "issue_codes": sorted({i.code for i in r.issues}), **c.meta}  # fmt: skip
+    ref = ShapeHandle.from_shape(c.shape, "gt") if c.shape is not None else None
+    if ref is not None:
+        row["original"] = _topo(ref)
+    step = r.outputs.get("step") or r.outputs.get("partial_step")
+    if step is not None:
+        out = read_step(step).handle  # the STEP round trip: what a CAD system reads
+        row["result"] = _topo(out)
+        row["result_valid"] = analyzer_report(ShapeHandle.from_shape(out.shape, "r")).valid
+        row["step_volume_mm3"] = step_properties(step, eps=1e-6)["volume_mm3"]
+        t = c.V[c.T]
+        row["mesh_volume_mm3"] = float(
+            np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() / 6.0
+        )
+        if len(out.index.faces) <= 3000:
+            row["result_continuity"] = edge_continuity(out.shape, g1_tol_deg=1.0).summary()
+        if ref is not None:
+            rng = np.random.default_rng(0)
+
+            def sub(P):
+                return P[rng.choice(len(P), 30000, replace=False)] if len(P) > 30000 else P
+
+            d1 = BRepDistance(out).distance(sub(area_samples(ref, 0.5)[0])).distance
+            d2 = BRepDistance(ref).distance(sub(area_samples(out, 0.5)[0])).distance
+            d = np.concatenate([d1, d2])
+            row.update(true_error_max_mm=float(d.max()),
+                       true_error_rms_mm=float(np.sqrt(np.mean(d * d))))  # fmt: skip
+    return row
+
+
+def _one(case_id: str, job: str, method: str) -> None:
+    sys.path[:0] = [str(ROOT / "benchmarks"), str(SRC)]
+    sys.path.insert(0, str(ROOT / "benchmarks" / "scripts"))
+    from run_segmentation_bench import _peak_mb
+
+    try:
+        row = (run_seg if job == "seg" else run_mode1)(case_id, method)
+        row["status_run"] = "ok"
+    except Exception as exc:  # noqa: BLE001 - recorded per case
+        row = {"case": case_id, "method": method, "status_run": "error",
+               "error": f"{type(exc).__name__}: {exc}"[:400]}  # fmt: skip
+    row["peak_working_set_mb"] = _peak_mb()
+    print("ROW:" + json.dumps(row, default=str), flush=True)
+
+
+def _worker(case_id: str, job: str, method: str) -> dict:
+    sys.path.insert(0, str(ROOT / "benchmarks"))
+    from rsbench.mode3_simjeb import run_tree
+
+    cmd = [sys.executable, __file__, "--one", case_id, job, method]
+    env = {**os.environ, "PYTHONPATH": f"{ROOT / 'benchmarks'};{SRC}"}
+    t0 = time.perf_counter()
+    try:
+        p = run_tree(cmd, TIMEOUT_S[job], env)
+    except subprocess.TimeoutExpired:
+        return {"case": case_id, "method": method, "status_run": "timeout",
+                "seconds": time.perf_counter() - t0}  # fmt: skip
+    line = next((x for x in p.stdout.splitlines() if x.startswith("ROW:")), None)
+    if line:
+        return json.loads(line[4:])
+    return {"case": case_id, "method": method, "status_run": "error",
+            "error": (p.stderr or p.stdout)[-600:]}  # fmt: skip
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--one":
+        _one(*sys.argv[2:5])
+        return 0
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--job", choices=("seg", "mode1"), required=True)
+    ap.add_argument("--tag", required=True)
+    ap.add_argument("--method", choices=METHODS, default="v13")
+    ap.add_argument("--filter", default="", help="comma-separated substrings of case ids")
+    ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--summary", action="store_true")
+    a = ap.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    rows_path = OUT / f"{a.tag}_{a.job}.jsonl"
+    if a.summary:
+        sys.path.insert(0, str(ROOT / "benchmarks"))
+        from rsbench.redesign.summary import summarise
+
+        rows = [json.loads(x) for x in rows_path.read_text().splitlines() if x.strip()]
+        out = OUT.parent / f"redesign_{a.tag}_{a.job}.json"
+        out.write_text(json.dumps(summarise(rows, a.job), indent=1) + "\n")
+        print(out.read_text()[:3000])
+        return 0
+    cases = json.loads((ROOT / "benchmarks" / "manifests" / "redesign_cases.json").read_text())
+    pats = [p for p in a.filter.split(",") if p]
+    todo = [c for c in cases["cases"] if not pats or any(p in c for p in pats)]
+    done = set()
+    if rows_path.is_file():  # resume: a case already recorded is not run again
+        done = {json.loads(x)["case"] for x in rows_path.read_text().splitlines() if x.strip()}
+    todo = [c for c in todo if c not in done]
+    print(f"{len(todo)} cases, {a.workers} workers", flush=True)
+    with ThreadPoolExecutor(a.workers) as ex, open(rows_path, "a") as fh:
+        for row in ex.map(lambda c: _worker(c, a.job, a.method), todo):
+            fh.write(json.dumps(row, default=str) + "\n")
+            fh.flush()
+            keys = ("accuracy", "extra_segments", "seconds", "status", "level", "wall_s")
+            print(row["case"], row.get("status_run"),
+                  {k: row[k] for k in keys if k in row}, flush=True)  # fmt: skip
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,291 @@
+{
+ "rule": "ABC and Fusion 360: dev-split parts, in manifest (stable-hash) order, whose STEP holds one\nvalid solid with 6..120 faces; ABC only from the strata below 50k STL triangles. SimJEB: the\ndev parts of the Mode 3 subset (FE surface meshes). Synthetic: every family, 1 part each, at\nfine / coarse / noisy. NASA EEE: the four published geometries at coarse and medium.",
+ "abc": [
+  {
+   "id": "00000302_39b08d62a677414f86fdae52_000",
+   "faces": 32,
+   "stratum": "t2_10k_50k"
+  },
+  {
+   "id": "00000920_cdcebf32644443b9812097ba_004",
+   "faces": 31,
+   "stratum": "t1_2k_10k"
+  },
+  {
+   "id": "00001256_bfca8a635db049ab8d7cb30c_000",
+   "faces": 6,
+   "stratum": "t0_lt2k"
+  },
+  {
+   "id": "00001349_27327ddba7f64417ae1e69a3_000",
+   "faces": 22,
+   "stratum": "t1_2k_10k"
+  },
+  {
+   "id": "00001496_eb4e2b01aaca4131bfc64adb_000",
+   "faces": 25,
+   "stratum": "t1_2k_10k"
+  },
+  {
+   "id": "00001664_2a82acbc007f4faebe261cb8_000",
+   "faces": 6,
+   "stratum": "t0_lt2k"
+  },
+  {
+   "id": "00001724_a96ecf85f7a34e2a8763aafc_000",
+   "faces": 18,
+   "stratum": "t1_2k_10k"
+  },
+  {
+   "id": "00001905_84deecba8b6449b5988f2e56_001",
+   "faces": 6,
+   "stratum": "t0_lt2k"
+  },
+  {
+   "id": "00001913_9912faaee57b4176b1deb5d4_001",
+   "faces": 10,
+   "stratum": "t2_10k_50k"
+  },
+  {
+   "id": "00002062_e795566e008b41f9a9f59127_000",
+   "faces": 22,
+   "stratum": "t0_lt2k"
+  },
+  {
+   "id": "00002238_9ce8f1afca4445c29d30e426_000",
+   "faces": 39,
+   "stratum": "t2_10k_50k"
+  },
+  {
+   "id": "00002286_72d1dd9f30ff49aeb51e1cd1_000",
+   "faces": 70,
+   "stratum": "t2_10k_50k"
+  },
+  {
+   "id": "00002316_96a1886a20204327b8f8d136_000",
+   "faces": 22,
+   "stratum": "t0_lt2k"
+  },
+  {
+   "id": "00002532_6f7f8f03941c4d5d8882c21a_000",
+   "faces": 14,
+   "stratum": "t0_lt2k"
+  },
+  {
+   "id": "00002556_af419bccc6384ca195802b00_005",
+   "faces": 36,
+   "stratum": "t2_10k_50k"
+  },
+  {
+   "id": "00002562_fd4ab4d709a149d5a0158eb5_001",
+   "faces": 81,
+   "stratum": "t2_10k_50k"
+  }
+ ],
+ "fusion": [
+  {
+   "id": "105913_93f730c4_8",
+   "faces": 8,
+   "stratum": "medium"
+  },
+  {
+   "id": "108412_8de2f9c3_8",
+   "faces": 6,
+   "stratum": "small"
+  },
+  {
+   "id": "109857_1d24326e_45",
+   "faces": 10,
+   "stratum": "medium"
+  },
+  {
+   "id": "113094_72eb4069_0",
+   "faces": 13,
+   "stratum": "medium"
+  },
+  {
+   "id": "116576_30739502_0",
+   "faces": 42,
+   "stratum": "large"
+  },
+  {
+   "id": "116577_bf7ff75d_0",
+   "faces": 12,
+   "stratum": "medium"
+  },
+  {
+   "id": "117695_0901cb06_0",
+   "faces": 19,
+   "stratum": "large"
+  },
+  {
+   "id": "124815_b75fa9f5_0",
+   "faces": 18,
+   "stratum": "medium"
+  },
+  {
+   "id": "128996_bc7c82e0_0",
+   "faces": 8,
+   "stratum": "medium"
+  },
+  {
+   "id": "130200_2c2fc41d_1",
+   "faces": 6,
+   "stratum": "small"
+  },
+  {
+   "id": "131468_117edf36_3",
+   "faces": 6,
+   "stratum": "small"
+  },
+  {
+   "id": "132527_404df1cf_0",
+   "faces": 75,
+   "stratum": "large"
+  },
+  {
+   "id": "133389_0938a905_10",
+   "faces": 24,
+   "stratum": "large"
+  },
+  {
+   "id": "133712_f733e991_1",
+   "faces": 18,
+   "stratum": "large"
+  },
+  {
+   "id": "135021_52b9c2b3_7",
+   "faces": 10,
+   "stratum": "medium"
+  },
+  {
+   "id": "136734_55f7f7a7_5",
+   "faces": 6,
+   "stratum": "small"
+  }
+ ],
+ "simjeb_fe": [
+  "148",
+  "166",
+  "169",
+  "192",
+  "205",
+  "21"
+ ],
+ "cases": [
+  "synth:aerofoil:0:fine",
+  "synth:aerofoil:0:coarse",
+  "synth:aerofoil:0:noisy",
+  "synth:block_features:0:fine",
+  "synth:block_features:0:coarse",
+  "synth:block_features:0:noisy",
+  "synth:block_fillets:0:fine",
+  "synth:block_fillets:0:coarse",
+  "synth:block_fillets:0:noisy",
+  "synth:bracket:0:fine",
+  "synth:bracket:0:coarse",
+  "synth:bracket:0:noisy",
+  "synth:bspline_solid:0:fine",
+  "synth:bspline_solid:0:coarse",
+  "synth:bspline_solid:0:noisy",
+  "synth:cover_plate:0:fine",
+  "synth:cover_plate:0:coarse",
+  "synth:cover_plate:0:noisy",
+  "synth:disk:0:fine",
+  "synth:disk:0:coarse",
+  "synth:disk:0:noisy",
+  "synth:flange:0:fine",
+  "synth:flange:0:coarse",
+  "synth:flange:0:noisy",
+  "synth:prim_box:0:fine",
+  "synth:prim_box:0:coarse",
+  "synth:prim_box:0:noisy",
+  "synth:prim_cyl_cone:0:fine",
+  "synth:prim_cyl_cone:0:coarse",
+  "synth:prim_cyl_cone:0:noisy",
+  "synth:prim_sph_torus:0:fine",
+  "synth:prim_sph_torus:0:coarse",
+  "synth:prim_sph_torus:0:noisy",
+  "synth:shaft:0:fine",
+  "synth:shaft:0:coarse",
+  "synth:shaft:0:noisy",
+  "step:abc:00000302_39b08d62a677414f86fdae52_000:fine",
+  "step:abc:00000302_39b08d62a677414f86fdae52_000:coarse",
+  "step:abc:00000920_cdcebf32644443b9812097ba_004:fine",
+  "step:abc:00000920_cdcebf32644443b9812097ba_004:coarse",
+  "step:abc:00001256_bfca8a635db049ab8d7cb30c_000:fine",
+  "step:abc:00001256_bfca8a635db049ab8d7cb30c_000:coarse",
+  "step:abc:00001349_27327ddba7f64417ae1e69a3_000:fine",
+  "step:abc:00001349_27327ddba7f64417ae1e69a3_000:coarse",
+  "step:abc:00001496_eb4e2b01aaca4131bfc64adb_000:fine",
+  "step:abc:00001496_eb4e2b01aaca4131bfc64adb_000:coarse",
+  "step:abc:00001664_2a82acbc007f4faebe261cb8_000:fine",
+  "step:abc:00001664_2a82acbc007f4faebe261cb8_000:coarse",
+  "step:abc:00001724_a96ecf85f7a34e2a8763aafc_000:fine",
+  "step:abc:00001724_a96ecf85f7a34e2a8763aafc_000:coarse",
+  "step:abc:00001905_84deecba8b6449b5988f2e56_001:fine",
+  "step:abc:00001905_84deecba8b6449b5988f2e56_001:coarse",
+  "step:abc:00001913_9912faaee57b4176b1deb5d4_001:fine",
+  "step:abc:00001913_9912faaee57b4176b1deb5d4_001:coarse",
+  "step:abc:00002062_e795566e008b41f9a9f59127_000:fine",
+  "step:abc:00002062_e795566e008b41f9a9f59127_000:coarse",
+  "step:abc:00002238_9ce8f1afca4445c29d30e426_000:fine",
+  "step:abc:00002238_9ce8f1afca4445c29d30e426_000:coarse",
+  "step:abc:00002286_72d1dd9f30ff49aeb51e1cd1_000:fine",
+  "step:abc:00002286_72d1dd9f30ff49aeb51e1cd1_000:coarse",
+  "step:abc:00002316_96a1886a20204327b8f8d136_000:fine",
+  "step:abc:00002316_96a1886a20204327b8f8d136_000:coarse",
+  "step:abc:00002532_6f7f8f03941c4d5d8882c21a_000:fine",
+  "step:abc:00002532_6f7f8f03941c4d5d8882c21a_000:coarse",
+  "step:abc:00002556_af419bccc6384ca195802b00_005:fine",
+  "step:abc:00002556_af419bccc6384ca195802b00_005:coarse",
+  "step:abc:00002562_fd4ab4d709a149d5a0158eb5_001:fine",
+  "step:abc:00002562_fd4ab4d709a149d5a0158eb5_001:coarse",
+  "step:fusion:105913_93f730c4_8:fine",
+  "step:fusion:105913_93f730c4_8:coarse",
+  "step:fusion:108412_8de2f9c3_8:fine",
+  "step:fusion:108412_8de2f9c3_8:coarse",
+  "step:fusion:109857_1d24326e_45:fine",
+  "step:fusion:109857_1d24326e_45:coarse",
+  "step:fusion:113094_72eb4069_0:fine",
+  "step:fusion:113094_72eb4069_0:coarse",
+  "step:fusion:116576_30739502_0:fine",
+  "step:fusion:116576_30739502_0:coarse",
+  "step:fusion:116577_bf7ff75d_0:fine",
+  "step:fusion:116577_bf7ff75d_0:coarse",
+  "step:fusion:117695_0901cb06_0:fine",
+  "step:fusion:117695_0901cb06_0:coarse",
+  "step:fusion:124815_b75fa9f5_0:fine",
+  "step:fusion:124815_b75fa9f5_0:coarse",
+  "step:fusion:128996_bc7c82e0_0:fine",
+  "step:fusion:128996_bc7c82e0_0:coarse",
+  "step:fusion:130200_2c2fc41d_1:fine",
+  "step:fusion:130200_2c2fc41d_1:coarse",
+  "step:fusion:131468_117edf36_3:fine",
+  "step:fusion:131468_117edf36_3:coarse",
+  "step:fusion:132527_404df1cf_0:fine",
+  "step:fusion:132527_404df1cf_0:coarse",
+  "step:fusion:133389_0938a905_10:fine",
+  "step:fusion:133389_0938a905_10:coarse",
+  "step:fusion:133712_f733e991_1:fine",
+  "step:fusion:133712_f733e991_1:coarse",
+  "step:fusion:135021_52b9c2b3_7:fine",
+  "step:fusion:135021_52b9c2b3_7:coarse",
+  "step:fusion:136734_55f7f7a7_5:fine",
+  "step:fusion:136734_55f7f7a7_5:coarse",
+  "fe:simjeb:148",
+  "fe:simjeb:166",
+  "fe:simjeb:169",
+  "fe:simjeb:192",
+  "fe:simjeb:205",
+  "fe:simjeb:21",
+  "nasa:combustor:coarse",
+  "nasa:combustor:medium",
+  "nasa:hpt_vane1:coarse",
+  "nasa:hpt_vane1:medium",
+  "nasa:hpt_vane2:coarse",
+  "nasa:hpt_vane2:medium",
+  "nasa:lpt_vane5:coarse",
+  "nasa:lpt_vane5:medium"
+ ]
+}

@@ -9,6 +9,7 @@ to ``benchmarks/manifests/redesign/<tag>_<job>.jsonl``; ``--summary`` writes
     python benchmarks/scripts/run_redesign_bench.py --job seg --tag v130 --summary
 
 RESHAPE_BENCH_INTENT=1: Mode 1 with design intent (rows carry the NX feature history).
+RESHAPE_BENCH_TIER=coarse: run at another target tier (default standard, as the 1.3 baseline).
 """
 
 from __future__ import annotations
@@ -105,7 +106,7 @@ def _topo(h) -> dict:
 def run_mode1(case_id: str, method: str) -> dict:
     import numpy as np
     from rsbench.metrics.continuity import edge_continuity
-    from rsbench.redesign.cases import build
+    from rsbench.redesign.cases import TIER, build
 
     from reshape.api import reconstruct_mesh, step_properties
     from reshape.kernel import BRepDistance, ShapeHandle, read_step
@@ -113,10 +114,10 @@ def run_mode1(case_id: str, method: str) -> dict:
     from reshape.kernel.sampling import area_samples
 
     c = build(case_id, WORK / "meshes")
-    work = WORK / "mode1" / case_id.replace(":", "_")
+    work = WORK / f"mode1_{TIER}" / case_id.replace(":", "_")
     t0 = time.perf_counter()
     intent = os.environ.get("RESHAPE_BENCH_INTENT") == "1"  # design intent + NX feature history
-    r = reconstruct_mesh(c.stl_path, tolerance="standard", output_dir=work, design_intent=intent)
+    r = reconstruct_mesh(c.stl_path, tolerance=TIER, output_dir=work, design_intent=intent)
     wall = time.perf_counter() - t0
     rec = r.report.sections.get("reconstruction") or {}
     seg = rec.get("segmentation") or {}

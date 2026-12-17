@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[3]
 DATA = Path(os.environ.get("RESHAPE_BENCH_DATA", str(ROOT / "data")))  # data/ of another tree
 SUBSETS = DATA / "benchmarks" / "subsets"
 ANALYTIC = ("plane", "cylinder", "cone", "sphere", "torus")
+# the target tier of a benchmark run (the 1.3 baseline rows are at "standard", 0.05 mm)
+TIER = os.environ.get("RESHAPE_BENCH_TIER", "standard")
 # synthetic parts: absolute settings of the 1.2/1.3 segmentation benchmark (mm, rad, sigma mm)
 SYNTH_SETTINGS = {"fine": (0.05, 0.5, 0.0), "coarse": (0.5, 0.5, 0.0), "noisy": (0.05, 0.5, 0.005)}
 # STEP parts: the same deflections relative to the 150 mm typical synthetic diagonal
@@ -222,4 +224,4 @@ def tolerance_context(c: Case):
         coordinate_epsilon=EPS64,
         input_uncertainty_mm=math.hypot(c.quantisation_mm, c.sagitta_mm),
     )
-    return ToleranceContext.from_spec(ToleranceSpec.tier("standard"), ch)
+    return ToleranceContext.from_spec(ToleranceSpec.tier(TIER), ch)

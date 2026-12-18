@@ -19,10 +19,10 @@ from typing import Any
 
 import numpy as np
 
-from ..geometry.primitives import AnalyticFace
+from ..geometry.primitives import AnalyticFace, primitive_project
 from ..kernel import ShapeHandle
 from ..kernel.convert import NurbsModel
-from ..kernel.projection import FaceProjector, surface_points
+from ..kernel.projection import FaceProjector, inside_faces, surface_points
 from .affine import split_holdout
 
 TIE_MM = 1e-6  # nodes within d_min + max(TIE_MM, d_min) of several faces belong to all of them
@@ -99,8 +99,9 @@ class NodeTargets:
     ``X_k + U_k``; they differ from ``eq21`` by the node's offset from the CAD (the input
     mesh does not lie on the reference), which the morph cannot remove. ``bound_*`` are upper
     bounds of the distance to the result B-Rep: the distance to the result face's point at the
-    node's fixed (u, v), which lies in the face's domain (``inf`` where no morphed face holds
-    the node). ``fixed_residual`` is Gaun's fitting residual ``|S'(u_k, v_k) - d_k|`` on the
+    node's fixed (u, v), which lies in the face's domain; on a kept analytic face, the
+    distance to the node's foot on the refit when that foot lies inside the trimmed face
+    (``inf`` where neither applies: the node is projected exactly). ``fixed_residual`` is Gaun's fitting residual ``|S'(u_k, v_k) - d_k|`` on the
     morphed faces: it contains the tangential sliding of the material parameter, which is not
     a geometric error (Gaun Sec. 2, p. 5), so it is reported, never judged."""
 
@@ -146,8 +147,42 @@ def node_targets(
         np.minimum.at(b21, nodes, np.linalg.norm(p - eq21[nodes], axis=1))
         np.minimum.at(bfe, nodes, np.linalg.norm(p - fe[nodes], axis=1))
         np.maximum.at(fres, nodes, d_res)
+    for k, af in (analytic or {}).items():  # kept faces: foot on the refit, if inside the face
+        r = np.flatnonzero(assoc.face == k)
+        if len(r):
+            nodes = assoc.node[r]
+            for tgt, bound in ((eq21, b21), (fe, bfe)):
+                pts = tgt[nodes]
+                ok = np.all(np.isfinite(pts), axis=1)
+                if not ok.any():
+                    continue
+                foot = primitive_project(af.kind, af.refit, pts[ok])
+                inside = _inside_refit(result, k, af, foot)
+                d = np.where(inside, np.linalg.norm(foot - pts[ok], axis=1), np.inf)
+                np.minimum.at(bound, nodes[ok], d)
     fres[np.isneginf(fres)] = np.nan
     return NodeTargets(eq21, fe, b21, bfe, fres, np.linalg.norm(X - feet, axis=1))
+
+
+_PERIODIC = {"cylinder": (True, False), "cone": (True, False), "sphere": (True, False),
+             "torus": (True, True), "plane": (False, False)}  # fmt: skip
+
+
+def _inside_refit(result: ShapeHandle, k: int, af: AnalyticFace, foot: np.ndarray) -> np.ndarray:
+    """Do points on the refit of a kept face lie inside its trimmed result face? Periodic
+    parameters are tried at their whole-period shifts (the face's pcurves may use any)."""
+    uv = af.uv_of(foot)
+    pu, pv = _PERIODIC.get(af.kind, (False, False))
+    shifts = [(du, dv) for du in ((0.0, 2 * np.pi, -2 * np.pi) if pu else (0.0,))
+              for dv in ((0.0, 2 * np.pi, -2 * np.pi) if pv else (0.0,))]  # fmt: skip
+    inside = np.zeros(len(foot), bool)
+    face = np.full(len(foot), k)
+    for du, dv in shifts:
+        todo = ~inside
+        if not todo.any():
+            break
+        inside[todo] = inside_faces(result, face[todo], uv[todo] + [du, dv])
+    return inside
 
 
 def analytic_slip(

@@ -276,8 +276,8 @@ def lexlsq(levels, R: np.ndarray, QB: np.ndarray, *, disc: float | None = None,
 
     ``disc`` (mm) sets the truncation of level 1 by the discrepancy principle on the *final*
     solution: the smallest number of its singular directions (strongest first) such that every
-    point of level 1 is within ``disc`` after the data stage (bisection; at most the numerical
-    rank). On a trimmed face the boundary equations reach poles whose basis barely touches the
+    point of level 1 is within ``disc`` after the data stage (at most the numerical rank;
+    searched from the rank the boundary needs on its own). On a trimmed face the boundary equations reach poles whose basis barely touches the
     trimming curve: spending those near-singular directions on residuals already below the
     tolerance drives such poles to large values (a flange face with bolt holes: 1.4 mm), while
     leaving strong directions to the data lets the nodes pull the boundary off the shared edge.
@@ -309,18 +309,20 @@ def lexlsq(levels, R: np.ndarray, QB: np.ndarray, *, disc: float | None = None,
     if disc is None:
         x, info, _ = solve(r_max)
         return x, info
-    lo, hi = 0, r_max
-    best = solve(hi)
-    if best[2] > disc:  # not reachable: the full numerical rank is the closest
-        best[1]["discrepancy_mm"] = best[2]
-        return best[0], best[1]
-    while lo < hi:  # smallest r whose final boundary residual is within disc
-        mid = (lo + hi) // 2
-        cand = solve(mid)
-        if cand[2] <= disc:
-            hi, best = mid, cand
-        else:
-            lo = mid + 1
+    # start at the rank the boundary needs on its own (cheap), then step towards the full rank
+    # only while the data pull the boundary out of ``disc``: the data agree with the boundary
+    # almost everywhere (the edges are fitted to the same nodes), so one or two solves suffice
+    res0 = d1.copy()
+    r = 0
+    if np.linalg.norm(res0, axis=1).max(initial=0.0) > disc:
+        for r in range(1, r_max + 1):
+            res0 -= np.outer(u[:, r - 1], coef[r - 1])
+            if np.linalg.norm(res0, axis=1).max(initial=0.0) <= disc:
+                break
+    best = solve(r)
+    while best[2] > disc and r < r_max:
+        r = min(r_max, r + max(1, (r_max - r + 1) // 2))
+        best = solve(r)
     best[1]["discrepancy_mm"] = best[2]
     return best[0], best[1]
 

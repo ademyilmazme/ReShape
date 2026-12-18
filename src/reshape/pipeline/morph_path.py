@@ -136,13 +136,15 @@ def run_morph_path(
     n_kept0 = len(kept(plans))
 
     rounds: list[dict[str, Any]] = []
+    tr = None
     while True:
         cancel.check("morph")
         ctx.report("morph", 0.62, "morphing vertices, edge curves and faces (Gaun 2014)")
         before = {p.face for p in plans if p.kind == "keep_analytic"}
         with recorder.stage("morph"):
             tr = run_transfer(model, assoc, field_.U, opts, target_mm=tc.target_mm, plans=plans,
-                              cancel_check=lambda: cancel.check("morph"))  # fmt: skip
+                              cancel_check=lambda: cancel.check("morph"),
+                              previous=tr)  # fmt: skip
         plans = tr.plans
         edge_reverted = before - set(kept(plans))
         if edge_reverted:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
@@ -209,6 +210,20 @@ def surface_points(handle: ShapeHandle, face: np.ndarray, uv: np.ndarray) -> np.
     return out
 
 
+def inside_faces(handle: ShapeHandle, face: np.ndarray, uv: np.ndarray) -> np.ndarray:
+    """Per point: does ``(u, v)`` lie inside (or on) the trimmed face ``face[i]`` of a result
+    shape (``BRepTopAdaptor_FClass2d`` on the exact face)? Used to make a point of a face's
+    surface an upper bound of a distance to the B-Rep (``morph.associate.node_targets``)."""
+    out = np.zeros(len(face), bool)
+    with occ_guard("inside_faces"):
+        cls: dict[int, Any] = {}
+        for i, (k, (u, v)) in enumerate(zip(face.tolist(), uv.tolist(), strict=True)):
+            if k not in cls:
+                f = handle.index.face(handle.index.faces[k])
+                cls[k] = BRepTopAdaptor_FClass2d(topods.Face(f.Oriented(TopAbs_FORWARD)), 1e-9)
+            out[i] = cls[k].Perform(gp_Pnt2d(float(u), float(v)), True) in (TopAbs_IN, TopAbs_ON)
+    return out
+
 def edge_curve_deviation(handle: ShapeHandle, n_ctrl=(23, 47, 101, 257)) -> dict[int, float]:
     """Per non-degenerate edge: max over adjacent faces of the distance between the edge's 3D
     curve and its pcurve on the face (``ShapeAnalysis_Edge.CheckSameParameter``), i.e. the
@@ -270,5 +285,5 @@ def normal_jump(handle: ShapeHandle, edges: list[int], n: int = 25) -> dict[int,
     return out
 
 
-__all__ = ["FaceProjector", "Projection", "edge_curve_deviation", "normal_jump",
-           "surface_points"]  # fmt: skip
+__all__ = ["FaceProjector", "Projection", "edge_curve_deviation", "inside_faces",
+           "normal_jump", "surface_points"]  # fmt: skip

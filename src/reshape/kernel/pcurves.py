@@ -22,6 +22,7 @@ from OCC.Core.ShapeAnalysis import ShapeAnalysis_Edge, ShapeAnalysis_Surface
 from OCC.Core.TColgp import TColgp_HArray1OfPnt2d
 from OCC.Core.TColStd import TColStd_HArray1OfReal
 from OCC.Core.TopAbs import TopAbs_FORWARD
+from OCC.Core.TopExp import topexp
 from OCC.Core.TopoDS import topods
 
 from ..geometry.bspline import Patch
@@ -85,7 +86,21 @@ def _deviation(
     )
 
 
-def _repair_one(sae, bld, fwd, edge, face, patch: Patch, ref_tol: float):
+def _into_box(uv: np.ndarray, box, periods) -> np.ndarray:
+    """(u, v) samples along one edge brought into the parameter box: a periodic direction is
+    unwrapped along the edge (a non-seam edge does not cross the seam, so its pcurve lies in one
+    period) and shifted by whole periods; a non-periodic one is clipped."""
+    out = uv.copy()
+    for c, (lo, hi), per in ((0, box[:2], periods[0]), (1, box[2:], periods[1])):
+        if per:
+            out[:, c] = np.unwrap(out[:, c], period=per)
+            mid = 0.5 * (out[:, c].min() + out[:, c].max())
+            out[:, c] -= np.floor((mid - lo) / per) * per
+        out[:, c] = np.clip(out[:, c], lo, hi)
+    return out
+
+
+def _repair_one(sae, bld, fwd, edge, face, patch: Patch, ref_tol: float, periods=(None, None)):
     """Re-project one pcurve if it contradicts its edge; ``None`` if it stays."""
     old, a, b = BRep_Tool.CurveOnSurface(fwd, face)
     box = (*patch.u_range, *patch.v_range)
@@ -113,8 +128,7 @@ def _repair_one(sae, bld, fwd, edge, face, patch: Patch, ref_tol: float):
             )
             uv[i] = sas.NextValueOfUV(seed, curve.Value(float(x)), 1e-9, 1.0).Coord()
             gap = max(gap, float(sas.Gap()))
-        uv[:, 0] = np.clip(uv[:, 0], box[0], box[1])
-        uv[:, 1] = np.clip(uv[:, 1], box[2], box[3])
+        uv = _into_box(uv, box, periods)
         # an end stays where the stored pcurve has it if that end is right (within the reference
         # tolerance): there it meets the neighbouring pcurves of the wire in the parameter plane
         # (P5.2, SimJEB 275: near a nearly degenerate boundary the projected end slid 0.085 in v
@@ -284,7 +298,10 @@ def repair_pcurves(conv: ShapeHandle, reference: ShapeHandle) -> dict[str, dict[
     The morph keeps the stored pcurves of its faces (fixed material points), so such a pcurve
     becomes the morphed face boundary and the measured result tolerance inherits the defect.
 
-    For a non-seam, non-degenerate edge on a non-periodic face whose stored pcurve deviates
+    Periodic faces are repaired as well (report 29: SimJEB 9's ``E133`` lies on a converted
+    periodic cylinder, which was skipped): there the projected samples are unwrapped along the
+    edge and shifted by whole periods into the box. For a non-seam, non-degenerate edge whose
+    stored pcurve deviates
     from the 3D curve by more than the reference tolerance of the edge (``CheckSameParameter``,
     ``N_REPAIR`` points, and the clipped evaluation), or leaves the box: the 3D curve is projected
     onto the surface at ``N_REPAIR`` edge parameters (seeded with the old pcurve, clipped to the
@@ -296,6 +313,7 @@ def repair_pcurves(conv: ShapeHandle, reference: ShapeHandle) -> dict[str, dict[
     bld = BRep_Builder()
     out: dict[str, dict[str, float]] = {}
     patches: dict[int, tuple[Patch, tuple]] = {}
+    touched: set[int] = set()
     with occ_guard("repair_pcurves"):
         for e, faces in enumerate(idx.edge_faces):
             if len(faces) != 2 or any(idx.flags[(e, f)].degenerate or idx.flags[(e, f)].seam
@@ -310,9 +328,7 @@ def repair_pcurves(conv: ShapeHandle, reference: ShapeHandle) -> dict[str, dict[
                 if f not in patches:
                     patches[f] = geom_to_patch(bspline_of_face(face))
                 patch, per = patches[f]
-                if per != (None, None):
-                    continue
-                info = _repair_one(sae, bld, fwd, edge, face, patch, ref_tol)
+                info = _repair_one(sae, bld, fwd, edge, face, patch, ref_tol, per)
                 if info is not None:
                     out.setdefault(idx.edges[e], {})[f"F{f + 1}"] = info
                     changed = True
@@ -320,7 +336,42 @@ def repair_pcurves(conv: ShapeHandle, reference: ShapeHandle) -> dict[str, dict[
                 dev = max(float(sae.CheckSameParameter(fwd, idx.face(idx.faces[f]),
                                                        N_CHECK)[1]) for f in faces)  # fmt: skip
                 set_tolerance(edge, max(1e-7, dev * 1.02 + 1e-8))
+                touched.update(_ends(idx, fwd))
+        # NurbsConvert raised the vertices of a bad pcurve as well (SimJEB 9: V43 and V123 to
+        # 28.96 mm): a repaired edge's vertices take their measured need
+        for v in sorted(touched):
+            vert = idx.vertex(idx.vertices[v])
+            set_tolerance(vert, max(1e-7, _vertex_need(idx, v, vert) * 1.02 + 1e-8))
     return out
+
+
+def _ends(idx, fwd) -> tuple[int, int]:
+    vmap = idx._maps["V"]
+    return (vmap.FindIndex(topexp.FirstVertex(fwd)) - 1, vmap.FindIndex(topexp.LastVertex(fwd)) - 1)
+
+
+def _vertex_need(idx, v: int, vert) -> float:
+    """Measured tolerance a vertex needs: the largest distance from its point to the ends of
+    its edges' 3D curves and of their pcurves on every face (what ``BRepCheck`` checks)."""
+    p = BRep_Tool.Pnt(vert)
+    need = 0.0
+    for e in range(len(idx.edges)):
+        fwd = topods.Edge(idx.edge(idx.edges[e]).Oriented(TopAbs_FORWARD))
+        v0, v1 = _ends(idx, fwd)
+        if v not in (v0, v1) or BRep_Tool.Degenerated(fwd):
+            continue
+        a, b = BRep_Tool.Range(fwd)
+        curve = BRepAdaptor_Curve(fwd)
+        for x, w in ((a, v0), (b, v1)):
+            if w != v:
+                continue
+            need = max(need, p.Distance(curve.Value(float(x))))
+            for f in idx.edge_faces[e]:
+                face = idx.face(idx.faces[f])
+                pc = BRep_Tool.CurveOnSurface(fwd, face)[0]
+                uv = pc.Value(float(x))
+                need = max(need, p.Distance(BRep_Tool.Surface(face).Value(uv.X(), uv.Y())))
+    return need
 
 
 __all__ = ["repair_pcurves", "restore_bspline_pcurves"]

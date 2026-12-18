@@ -63,6 +63,7 @@ class TransferResult:
     morphed: tuple[Patch, ...]  # nominal poles + displacement (kept faces: nominal)
     edges: tuple[EdgeMorph, ...]
     info: dict[str, Any] = field(default_factory=dict)
+    raw: dict[int, FaceMorph] = field(default_factory=dict)  # face solves before the G1 step
 
     def to_dict(self) -> dict[str, Any]:
         return dict(self.info)
@@ -123,8 +124,11 @@ def run_transfer(
     target_mm: float,
     plans: tuple[FacePlan, ...] | None = None,
     cancel_check: Callable[[], None] | None = None,
+    previous: TransferResult | None = None,
 ) -> TransferResult:
-    """Morph the faces of ``model`` from the training rows of ``assoc`` (module docstring)."""
+    """Morph the faces of ``model`` from the training rows of ``assoc`` (module docstring).
+    ``previous`` (the same morph before some kept faces reverted): a face whose plan and whose
+    neighbours' plans are unchanged reuses its solve (its boundary equations are the same)."""
     U = np.asarray(U, float)
     n_faces = len(model.patches)
     if plans is None:
@@ -152,18 +156,27 @@ def run_transfer(
     keep = kept(plans)
     bounds = _Boundaries(model, curves, edges, d_v, keep)
     faces: dict[int, FaceMorph] = {}
+    reuse: set[int] = set()
+    if previous is not None:
+        changed = {p.face for p, q in zip(plans, previous.plans, strict=True) if p.kind != q.kind}
+        near = {g for fs in idx.edge_faces if changed & set(fs) for g in fs} | changed
+        reuse = set(previous.raw) - near
     for plan in plans:
         if plan.kind == KEEP:
             continue
         if cancel_check is not None:
             cancel_check()
         k = plan.face
+        if k in reuse:
+            faces[k] = previous.raw[k]
+            continue
         rows = assoc.rows_of(k, training=True)
         faces[k] = solve_face(k, model.patches[k], assoc.uv[rows], U[assoc.node[rows]],
                               lambda patch, k=k: bounds(k, patch), ambient, fit_lim, bnd_lim,
                               rounds)  # fmt: skip
     if cancel_check is not None:
         cancel_check()
+    raw = dict(faces)
     faces, g1 = g1_correct(faces,
                            lambda f, P: primitive_normal(keep[f].kind, keep[f].refit, P),
                            bounds.uv_on)  # fmt: skip
@@ -193,9 +206,10 @@ def run_transfer(
         "artificial_samples_note": "centres of knot cells without data, interpolated from the "
                                    "data; they are not data and carry no accuracy claim",
         "g1": g1,
+        "faces_reused": len(reuse),
         "faces": finfo,
     }  # fmt: skip
-    return TransferResult(plans, nominal, morphed, tuple(edges.values()), info)
+    return TransferResult(plans, nominal, morphed, tuple(edges.values()), info, raw)
 
 
 __all__ = ["TransferResult", "run_transfer", "training_field"]

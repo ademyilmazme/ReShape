@@ -55,6 +55,7 @@ from .project import (
     ProjectError,
 )
 from .properties import PropertyPanel, file_rows
+from .repair import RepairSession
 from .runs import RUNNING, RunRecord
 from .summary import status_value
 from .theme import (
@@ -127,6 +128,7 @@ class MainWindow(QMainWindow):
         self.properties = PropertyPanel()
         self.viewer = ViewerPanel()
         self.bottom = BottomPanel()
+        self.repair = RepairSession(self)  # the CAD repair workspace (report 31)
         self._build_layout()
         self._create_actions()
         self._create_menus()
@@ -156,6 +158,7 @@ class MainWindow(QMainWindow):
         self.navigator.setObjectName("navigatorSplitter")
         self.navigator.addWidget(self.tree)
         self.navigator.addWidget(self.properties)
+        self.navigator.addWidget(self.repair.panel)  # in the property panel's place while open
         self.navigator.setChildrenCollapsible(False)
         self.navigator_panel = QFrame()
         self.navigator_panel.setObjectName("navigatorPanel")
@@ -274,6 +277,10 @@ class MainWindow(QMainWindow):
             "Inspect &segmentation", self.start_segmentation, "segmentation", "F6",
             "segment the mesh as Mode 1 does (regions in colours, surface type, area, triangles "
             "and fitting error of each) before running the reconstruction")  # fmt: skip
+        self.repair_action = self._act(
+            "Repair && &Edit CAD...", self.start_repair, "repair", "Ctrl+R",
+            "edit the result before exporting it: merge faces, remove extra edges and small faces, "
+            "delete faces, stitch gaps, split faces, check the geometry")  # fmt: skip
         self.export_step_action = self._act("Export &STEP...", lambda: self.export_result("step"), "export_step",
                                             "Ctrl+E", "write the result (or the selected bodies) to a STEP file")  # fmt: skip
         self.export_brep_action = self._act("Export &BREP...", lambda: self.export_result("brep"), "export_brep",
@@ -329,6 +336,7 @@ class MainWindow(QMainWindow):
         for a in (self.run_action, self.cancel_action):
             run_menu.addAction(a)
         run_menu.addAction(self.segment_action)
+        run_menu.addAction(self.repair_action)
         run_menu.addSeparator()
         run_menu.addAction(self.report_action)
         run_menu.addAction(self.folder_action)
@@ -393,6 +401,10 @@ class MainWindow(QMainWindow):
             "Export the result or the selected bodies: STEP, BREP or a Siemens NX part"
         )
         bar.addWidget(self.export_button)
+        bar.addAction(self.repair_action)
+        button = bar.widgetForAction(self.repair_action)
+        if isinstance(button, QToolButton):
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         bar.addWidget(spacer)
@@ -481,6 +493,7 @@ class MainWindow(QMainWindow):
             a.setToolTip(f"Export to NX ({what}): " + (a.statusTip() if self.nx_path is not None
                                                      else f"disabled. {NX_MISSING_TIP}"))  # fmt: skip
         self.export_button.setEnabled(has_step)
+        self.repair_action.setEnabled(has_step and not running and not self.repair.busy)
         self.report_action.setEnabled(rec is not None and rec.report_md is not None)
         self.folder_action.setEnabled(
             rec is not None and rec.folder is not None and rec.folder.is_dir()
@@ -578,6 +591,10 @@ class MainWindow(QMainWindow):
             v.set_visible(self._objects_of(nodes, activate=True), True)
         elif name == "show_only":
             v.show_only(self._objects_of(nodes, activate=True))
+        elif name == "repair":
+            record = next((self._record(n) for n in nodes if self._record(n) is not None), None)
+            if record is not None:
+                self.start_repair(record)
         elif name.startswith("export_"):
             fmt = name[len("export_") :]
             if fmt in ("step", "brep"):
@@ -1013,6 +1030,31 @@ class MainWindow(QMainWindow):
             self.export_step()
 
     # ----- running --------------------------------------------------------------------------
+    # ----- repair workspace (report 31) -----------------------------------------------------
+    def start_repair(self, record: RunRecord | None = None) -> bool:
+        """Open the repair workspace on ``record`` (default: the active run's result)."""
+        record = record or self.active_record()
+        if record is None or self.running:
+            return False
+        self._active = record.index
+        return self.repair.start(record)
+
+    def show_repair_panel(self, on: bool) -> None:
+        """The repair panel in the property panel's place, with most of the height while open."""
+        if on and not self.repair.panel.isVisible():
+            self._navigator_sizes = self.navigator.sizes()
+            total = sum(self._navigator_sizes)
+            self.properties.setVisible(False)
+            self.repair.panel.setVisible(True)
+            self.navigator.setSizes([int(0.3 * total), 0, int(0.7 * total)])
+        elif not on:
+            self.repair.panel.setVisible(False)
+            self.properties.setVisible(True)
+            sizes = getattr(self, "_navigator_sizes", None)
+            if sizes:
+                self.navigator.setSizes(sizes)
+        self.update_state()
+
     def build_request(self) -> JobRequest:
         p = self.project
         common: dict[str, Any] = {"tier": p.tier, "output_dir": p.output_dir or None}
@@ -1033,6 +1075,7 @@ class MainWindow(QMainWindow):
         if self.running or not self.project.ready():
             return
         self._cancel_field()
+        self.repair.close()  # a new run: the workspace leaves the previous result
         request = self.build_request()
         record = RunRecord.of(len(self.runs) + 1, request, self.project)
         self.runs.append(record)
@@ -1126,6 +1169,8 @@ class MainWindow(QMainWindow):
         self.update_state()
 
     def _show_result_in_viewer(self, record: RunRecord, *, defaults: bool) -> None:
+        if self.repair.active and self.repair.record is record:
+            return  # the repair workspace shows its version
         self._active = record.index
         step = record.step
         v = self.viewer
@@ -1250,7 +1295,7 @@ class MainWindow(QMainWindow):
             path, _ = QFileDialog.getSaveFileName(self, f"Export {fmt.upper()}", default, filt)
         if not path:
             return False
-        brep = record.result.outputs.get("brep") if record.result is not None else None
+        brep = record.brep
         try:
             if numbers is None and fmt == "step":
                 shutil.copyfile(record.step, path)
@@ -1278,6 +1323,10 @@ class MainWindow(QMainWindow):
         Cancel action stops it."""
         record, numbers = self._export_target(nodes)
         if record is None or self.nx_path is None or self.nx_busy:
+            return False
+        if features and record.edited:
+            self.set_state_text("The feature history describes the original result; it is "
+                                "outdated by the edits. Export the imported solid.", "cancelled")
             return False
         if out is None:
             tail = "" if numbers is None else "_body" + "_".join(map(str, numbers))
@@ -1370,7 +1419,7 @@ class MainWindow(QMainWindow):
         if self._thread is not None and self._thread.isRunning():
             self._thread.cancel()
             self._thread.wait(15000)
-        for thread in (self._field_thread, self._nx_thread, self._seg_thread):
+        for thread in (self._field_thread, self._nx_thread, self._seg_thread, self.repair.thread):
             if thread is not None and thread.isRunning():
                 thread.cancel()
                 thread.wait(10000)

@@ -111,6 +111,53 @@ reshape-adapters nx --step job1/outputs/result.step --out part.prt --features --
 
 ![Context menu of the project tree; the hidden reference in italics](images/gui/tree_context_menu.png)
 
+## Repair and edit CAD
+
+After a run, the result can be improved by hand before it is exported: **Repair & Edit CAD**
+(toolbar, Run menu, Ctrl+R, or the result's context menu in the tree). The panel takes the
+property panel's place under the tree; the layout is otherwise unchanged. It works on Mode 1, 2
+and 3 results, inconclusive ones included. Design notes: [report 31](architecture/31_cad_repair_workspace.md).
+
+- **What you see is the topology.** The viewer draws no iso-lines: every line is a B-Rep edge.
+  A fragmented-looking airfoil is made of real faces (a faceted solid has one planar face per
+  mesh triangle), and the workspace can merge them.
+- **Selecting.** Faces or edges (the radio buttons). Click selects one, Ctrl+click adds or
+  removes, Shift+drag selects every one inside the box. **Tangent** adds the faces reached across
+  smooth edges (normals turning by at most the smooth angle, default 30 degrees) and the small
+  islands they enclose; **Small faces** selects faces narrower than the tolerance; **Extra
+  edges** selects the edges Remove Extra Edges would consider. **Hide** and **Show all** hide
+  selected faces to reach those behind them.
+- **Tolerance.** The repair tolerance (default 0.10 mm) bounds every operation: a refit must fit
+  within it, and an edit that would move the geometry farther (measured both ways between the
+  faces before and after) is refused.
+- **Tools.** *Merge Faces* (Auto: the exact merge of faces on one surface, then the largest
+  face's own surface, then the simplest analytic surface, then one B-spline, closed round a tube
+  such as an airfoil; or one of them by choice). *Remove Extra Edges* (edges between faces on one
+  surface, and runs of edges along one boundary joined into one curve; a sharp boundary stays
+  sharp). *Remove Small Faces*, *Delete Face & Heal* (the neighbours are extended), *Stitch /
+  Repair Gaps* (sewing within the tolerance), *Split Face* (by a plane through the face's centre),
+  *Check Geometry*.
+- **Preview, Apply, Cancel.** Every operation runs in a separate process and comes back as a
+  preview: the new and changed faces in green, the face and edge counts before and after, the
+  change of the geometry, the largest edge tolerance and whether the result is a valid closed
+  solid. Apply makes it the next version; Cancel drops it. **Undo** and **Redo** (Ctrl+Z,
+  Ctrl+Y) move between versions; every version is a BREP and STEP file in the run's `edits`
+  folder.
+- **Checked again.** Applying an edit runs Check Geometry on the new version: validity, closure,
+  solids, small faces, short edges, entity tolerances, self-intersection (S4) and, in Modes 1
+  and 2, the deviation from the target mesh. Failing faces are selected.
+- **What an edit makes outdated.** The deviation contour is cleared (compute it again for the
+  edited version); the feature history of the run describes the original result, so the NX
+  feature-tree export is refused for an edited version (export the imported solid). The run's
+  report describes its own result; Check Geometry describes the current version.
+- **Export.** STEP, BREP and NX in the panel (and the usual Export menu) take the current
+  version. Closing the workspace keeps the current version as the run's result; the tree marks
+  it `Result solid (edited, version N)`.
+
+![Merge Faces on a faceted NASA HPT vane: 4 579 planar faces refitted as one closed B-spline; the faces the preview changes in blue](images/gui/repair_merge_preview.png)
+
+![The repair panel: version, selection, tolerance, tools; the preview with Apply and Cancel stays in view](images/gui/repair_panel.png)
+
 ## Results
 
 | Status | Exit code | Meaning |

@@ -35,6 +35,9 @@ EXPORT_ACTIONS = (
     ("export_nx_features", "Export to NX (feature tree)...", "export_nx",
      "the feature history as native NX features, verified"),
 )  # fmt: skip
+REPAIR_ACTION = ("repair", "Repair && Edit CAD...", "repair",
+                 "edit the result in the repair workspace: merge faces, remove extra edges and small "
+                 "faces, delete, stitch, split, check")  # fmt: skip
 VISIBILITY_ACTIONS = (
     ("hide", "Hide", "hide", "hide the selected objects in the 3D view"),
     ("show", "Show", "show", "show the selected objects in the 3D view"),
@@ -168,8 +171,11 @@ class ProjectTree(QTreeView):
                 if record.status == RUNNING:
                     continue
                 if record.step is not None:
-                    node = self._add(run, f"run:{record.index}:solid", "Result solid", "t_solid",
-                                     tip="the reconstructed solid (right-click: show, hide, export)")  # fmt: skip
+                    title = (f"Result solid (edited, version {record.edit_pos})"
+                             if getattr(record, "edited", False) else "Result solid")  # fmt: skip
+                    node = self._add(run, f"run:{record.index}:solid", title, "t_solid",
+                                     tip="the reconstructed solid (right-click: show, hide, export, "
+                                         "repair)")  # fmt: skip
                     self._add_bodies(node, f"run:{record.index}:solid", bodies, "t_solid")
                 if record.report_md is not None or record.report_json is not None:
                     self._add(
@@ -283,6 +289,7 @@ class ProjectTree(QTreeView):
         if any(n.startswith("run:") and n.split("#")[0].endswith(":solid") for n in geo):
             out += [(name, text, self.nx_available or not name.startswith("export_nx"))
                     for name, text, _icon, _tip in EXPORT_ACTIONS]  # fmt: skip
+            out.append((REPAIR_ACTION[0], REPAIR_ACTION[1], True))
         return out
 
     def _context_menu(self, position: QPoint) -> None:
@@ -295,9 +302,10 @@ class ProjectTree(QTreeView):
             self.select(node)
             nodes = [node]
         menu = QMenu(self)
-        tips = {name: (icon, tip) for name, _t, icon, tip in (*VISIBILITY_ACTIONS, *EXPORT_ACTIONS)}
+        tips = {name: (icon, tip) for name, _t, icon, tip in (*VISIBILITY_ACTIONS, *EXPORT_ACTIONS,
+                                                                REPAIR_ACTION)}  # fmt: skip
         for k, (name, text, enabled) in enumerate(self.menu_actions(nodes)):
-            if k == 3 or name == "export_step":
+            if k == 3 or name in ("export_step", "repair"):
                 menu.addSeparator()
             icon, tip = tips[name]
             if name.startswith("export_nx") and not enabled:

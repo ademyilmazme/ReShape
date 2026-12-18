@@ -17,7 +17,8 @@ from typing import Any
 # -- deviation field ------------------------------------------------------------------------------
 
 
-API_FUNCTIONS = ("deviation_field", "mesh_segmentation")  # what a worker process may run
+API_FUNCTIONS = ("deviation_field", "mesh_segmentation", "cad_topology", "edit_cad",
+                 "check_cad")  # what a worker process may run
 
 
 def api_main(conn: Any, name: str, params: dict[str, Any]) -> None:

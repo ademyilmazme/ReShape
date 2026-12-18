@@ -16,8 +16,10 @@ GUI = Path(__file__).resolve().parents[2] / "src" / "reshape_gui"
 FILES = sorted(GUI.rglob("*.py"))
 STDLIB = set(sys.stdlib_module_names)
 OCC_ALLOWED = (
-    # the viewer and reading the STEP file it shows
+    # the viewer and reading the STEP file it shows (and the BREP versions of the repair
+    # workspace, report 31: the file the edit operations number their faces by)
     "OCC.Display", "OCC.Core.STEPControl", "OCC.Core.IFSelect", "OCC.Core.Quantity",
+    "OCC.Core.BRepTools",
     "OCC.Core.AIS", "OCC.Core.V3d", "OCC.Core.Graphic3d", "OCC.Core.TopoDS",
     "OCC.Core.Aspect", "OCC.Core.Prs3d",
     # the contour legend (AIS_ColorScale): its title and labels

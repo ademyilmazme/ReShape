@@ -19,9 +19,7 @@ internal budgets that steer fitting or refinement:
 from __future__ import annotations
 
 from ..core.issues import Issue, Severity
-from ..core.tolerance import Verdict
-
-LOCAL_FRACTION = 0.05  # the share D1 allows for unjudged nodes as well (validation.nodefloor)
+from ..core.tolerance import LOCAL_FRACTION, Verdict
 
 
 def accuracy_outcome(verdict: Verdict, over_fraction: float | None) -> str:

@@ -676,6 +676,123 @@ def hidden(name: str) -> QIcon:
     return result
 
 
+
+# ------------------------------------------------------------------------- repair workspace (31)
+@_register("repair")
+def _repair(p: QPainter) -> None:  # a wrench over a face
+    p.setPen(_pen(ACCENT, 1.2))
+    p.setBrush(_fill("#DCE7F2"))
+    p.drawPolygon(_poly((2.5, 15), (6.5, 9), (16, 9), (12, 15)))
+    p.setPen(_pen(INK, 2.2))
+    p.drawLine(QPointF(6, 13), QPointF(13.5, 5.5))
+    p.setPen(_pen(INK, 1.3))
+    p.drawArc(QRectF(12, 2, 6, 6), 200 * 16, 250 * 16)
+
+
+@_register("merge_faces")
+def _merge_faces(p: QPainter) -> None:  # three patches become one
+    p.setPen(_pen(ACCENT, 1.2))
+    p.setBrush(_fill("#2E9E6B", 0.35))
+    p.drawPolygon(_poly((2.5, 15.5), (6, 4.5), (17.5, 4.5), (14, 15.5)))
+    p.setPen(_pen(INK, 1.0, dashed=True))
+    p.drawLine(QPointF(9.8, 4.5), QPointF(7.2, 15.5))
+    p.drawLine(QPointF(4.3, 10), QPointF(15.8, 10))
+
+
+@_register("remove_edges")
+def _remove_edges(p: QPainter) -> None:  # a polyline smoothed into one curve
+    p.setPen(_pen(INK, 1.0, dashed=True))
+    p.drawPolyline(_poly((2.5, 14), (6, 8), (10, 6), (14, 8), (17.5, 14)))
+    p.setPen(_pen(ACCENT, 1.8))
+    path = QPainterPath(QPointF(2.5, 15.5))
+    path.quadTo(QPointF(10, 1.5), QPointF(17.5, 15.5))
+    p.drawPath(path)
+
+
+@_register("small_faces")
+def _small_faces(p: QPainter) -> None:  # a sliver between two faces
+    p.setPen(_pen(ACCENT, 1.2))
+    p.setBrush(_fill("#DCE7F2"))
+    p.drawRect(QRectF(2.5, 4, 6.5, 12))
+    p.drawRect(QRectF(11, 4, 6.5, 12))
+    p.setPen(_pen(RED, 1.2))
+    p.setBrush(_fill(RED, 0.6))
+    p.drawRect(QRectF(9, 4, 2, 12))
+
+
+@_register("delete_face")
+def _delete_face(p: QPainter) -> None:
+    p.setPen(_pen(ACCENT, 1.2))
+    p.setBrush(_fill("#DCE7F2"))
+    p.drawPolygon(_poly((2.5, 15), (6.5, 6), (16, 6), (12, 15)))
+    p.setPen(_pen(RED, 1.8))
+    p.drawLine(QPointF(6.5, 8), QPointF(12.5, 14))
+    p.drawLine(QPointF(12.5, 8), QPointF(6.5, 14))
+
+
+@_register("stitch")
+def _stitch(p: QPainter) -> None:  # two faces sewn along a seam
+    p.setPen(_pen(ACCENT, 1.2))
+    p.setBrush(_fill("#DCE7F2"))
+    p.drawRect(QRectF(2.5, 4, 7, 12))
+    p.drawRect(QRectF(10.5, 4, 7, 12))
+    p.setPen(_pen(INK, 1.2))
+    for y in (6, 10, 14):
+        p.drawLine(QPointF(8, y - 1.2), QPointF(12, y + 1.2))
+
+
+@_register("split_face")
+def _split_face(p: QPainter) -> None:
+    p.setPen(_pen(ACCENT, 1.2))
+    p.setBrush(_fill("#DCE7F2"))
+    p.drawPolygon(_poly((2.5, 15), (6.5, 5), (17.5, 5), (13.5, 15)))
+    p.setPen(_pen(RED, 1.6))
+    p.drawLine(QPointF(11.5, 2.5), QPointF(8.5, 17.5))
+
+
+@_register("check")
+def _check(p: QPainter) -> None:
+    p.setPen(_pen(GREEN, 2.0))
+    p.drawPolyline(_poly((3.5, 10.5), (8, 15), (16.5, 4.5)))
+
+
+@_register("undo")
+def _undo(p: QPainter) -> None:
+    p.setPen(_pen(INK, 1.5))
+    path = QPainterPath(QPointF(5, 8))
+    path.quadTo(QPointF(16, 4), QPointF(15, 15))
+    p.drawPath(path)
+    p.drawPolyline(_poly((8, 4), (4.5, 8), (8.5, 11)))
+
+
+@_register("redo")
+def _redo(p: QPainter) -> None:
+    p.setPen(_pen(INK, 1.5))
+    path = QPainterPath(QPointF(15, 8))
+    path.quadTo(QPointF(4, 4), QPointF(5, 15))
+    p.drawPath(path)
+    p.drawPolyline(_poly((12, 4), (15.5, 8), (11.5, 11)))
+
+
+@_register("tangent")
+def _tangent(p: QPainter) -> None:  # a face spreading to its smooth neighbours
+    p.setPen(_pen(ACCENT, 1.2))
+    p.setBrush(_fill(ACCENT, 0.25))
+    path = QPainterPath(QPointF(2.5, 15))
+    path.quadTo(QPointF(10, 2), QPointF(17.5, 15))
+    p.drawPath(path)
+    p.setBrush(_fill("#D9531E", 0.7))
+    p.drawEllipse(QPointF(10, 10.5), 2.2, 2.2)
+
+
+@_register("box_select")
+def _box_select(p: QPainter) -> None:
+    p.setPen(_pen(INK, 1.1, dashed=True))
+    p.drawRect(QRectF(2.5, 3.5, 15, 12))
+    p.setPen(_pen(ACCENT, 1.2))
+    p.setBrush(_fill(ACCENT, 0.3))
+    p.drawRect(QRectF(6, 7, 5, 5))
+
 def application_icon() -> QIcon:
     """The window icon: the cube over a contour ramp."""
 

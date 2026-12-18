@@ -6,7 +6,9 @@ Runs, each with its own time limit, the checks an installation must pass and wri
 1. version and imports (OpenCascade, NumPy, SciPy, Qt);
 2. one job of each mode on the bundled samples (``samples/``), in the spawned worker process
    of the frozen executable (``Execution(mode="worker")``), with a wall-time budget;
-3. the main window built offscreen for a few seconds.
+3. the repair workspace's operations on the Mode 1 result (face graph, selection, Remove Extra
+   Edges, Check Geometry: OpenCascade's repair operators in the frozen build);
+4. the main window built offscreen for a few seconds.
 """
 
 from __future__ import annotations
@@ -59,6 +61,24 @@ def _job(kind: str, out: Path) -> None:
         raise RuntimeError(f"{kind}: no result.step")
 
 
+def _repair(out: Path) -> None:
+    from reshape import api
+
+    src = out.parent / "mode1" / "outputs" / "result.brep"
+    if not src.is_file():
+        raise RuntimeError("no Mode 1 result to edit")
+    out.mkdir(parents=True, exist_ok=True)
+    graph = api.cad_topology(src, out=out / "v000.brep")
+    if not graph["area"] or not api.select_tangent_faces(graph, [0], 30.0):
+        raise RuntimeError("empty face graph or selection")
+    d = api.edit_cad("remove_extra_edges", out / "v000.brep", out / "v001.brep")
+    if d["ok"] and not (d["valid"] and Path(d["out"]).is_file()):
+        raise RuntimeError(f"edited solid not valid: {d['message']}")
+    check = api.check_cad(d["out"] or out / "v000.brep", self_intersection=False)
+    if any(f["status"] == "fail" for f in check["findings"]):
+        raise RuntimeError(f"check failed: {check['findings']}")
+
+
 def _gui() -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtCore import QTimer
@@ -79,6 +99,7 @@ def run(folder: str | os.PathLike[str]) -> int:
     out.mkdir(parents=True, exist_ok=True)
     checks = [("imports", _check_imports)]
     checks += [(k, lambda k=k: _job(k, out / k)) for k in ("mode3", "mode2", "mode1")]
+    checks.append(("repair", lambda: _repair(out / "repair")))
     checks.append(("gui", _gui))
     results = []
     for name, fn in checks:

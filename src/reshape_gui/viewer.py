@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import icons, scene
+from .editview import EditView
 from .legend import ContourScale, LegendOverlay
 from .theme import TOOLBAR_ICON_SIZE, VIEWPORT
 
@@ -110,6 +111,7 @@ def _canvas_class() -> Any:
 
     class OccCanvas(qtViewer3d):
         clicked = Signal(int, int)
+        boxed = Signal(int, int, int, int)  # Shift+drag: the box (x0, y0, x1, y1)
         resized = Signal()
 
         def __init__(self, parent: Any = None) -> None:
@@ -137,7 +139,13 @@ def _canvas_class() -> Any:
 
         def mouseReleaseEvent(self, event: Any) -> None:  # noqa: N802
             pos = event.pos()
-            if event.button() == Qt.MouseButton.LeftButton and not self._moved:
+            if event.button() == Qt.MouseButton.LeftButton and getattr(self, "_select_area", False) \
+                    and self._drawbox:  # fmt: skip
+                x, y, dx, dy = self._drawbox
+                self.boxed.emit(min(x, x + dx), min(y, y + dy), max(x, x + dx), max(y, y + dy))
+                self._select_area = False
+                self.update()
+            elif event.button() == Qt.MouseButton.LeftButton and not self._moved:
                 self.clicked.emit(pos.x(), pos.y())
             self._press_at = None
             self._drawbox = False
@@ -156,6 +164,7 @@ class ViewerPanel(QFrame):
     objectPicked = Signal(str, list)
     visibilityChanged = Signal()
     stateChanged = Signal()
+    editSelectionChanged = Signal(str, list)  # repair workspace: kind, 0-based indices
 
     def __init__(self, parent: Any = None) -> None:
         super().__init__(parent)
@@ -179,6 +188,7 @@ class ViewerPanel(QFrame):
         self.banner.setObjectName("staleBanner")
         self.banner.setVisible(False)
         self.actions: dict[str, QAction] = {}
+        self.edit = EditView(self)
         self.toolbar = self._create_toolbar()
 
         self.canvas = self._make_canvas()
@@ -193,6 +203,7 @@ class ViewerPanel(QFrame):
         else:
             self.canvas.setMinimumSize(200, 150)
             self.canvas.clicked.connect(self._on_click)
+            self.canvas.boxed.connect(self._on_box)
             self.canvas.resized.connect(self._relayout_legend)
             body.addWidget(self.canvas, 1)
         layout = QVBoxLayout(self)
@@ -326,6 +337,14 @@ class ViewerPanel(QFrame):
     @property
     def _display(self) -> Any:
         return self.canvas.display
+
+    @property
+    def ready(self) -> bool:
+        return self._ready
+
+    @property
+    def context(self) -> Any:
+        return self._display.Context
 
     def showEvent(self, event: Any) -> None:  # noqa: N802
         super().showEvent(event)
@@ -501,7 +520,9 @@ class ViewerPanel(QFrame):
         layer = self._layers[role]
         ctx = self._display.Context
         layer.ais = []
-        if layer.kind == "shape":
+        if layer.kind == "shape" and role == "result" and self.edit.active:
+            layer.ais.append(self.edit.make_ais(layer.shape, (DEVIATION_COEFFICIENT, DEVIATION_ANGLE)))
+        elif layer.kind == "shape":
             from OCC.Core.AIS import AIS_Shape
 
             for body in layer.bodies:
@@ -509,6 +530,10 @@ class ViewerPanel(QFrame):
                 ais.SetColor(scene.colour(ROLE_COLOURS[role]))
                 ais.Attributes().SetDeviationCoefficient(DEVIATION_COEFFICIENT)
                 ais.Attributes().SetDeviationAngle(DEVIATION_ANGLE)
+                # no iso-lines: every line drawn is a B-Rep edge (report 31: what looks like
+                # fragmentation is then always real faces)
+                ais.Attributes().UIsoAspect().SetNumber(0)
+                ais.Attributes().VIsoAspect().SetNumber(0)
                 layer.ais.append(ais)
         elif layer.kind == "mesh":
             from OCC.Core.AIS import AIS_Shape
@@ -540,7 +565,9 @@ class ViewerPanel(QFrame):
             layer.ais.append(ais)
         for ais in layer.ais:
             ctx.Display(ais, False)
-            if layer.kind in ("shape", "regions"):
+            if layer.kind == "shape" and role == "result" and self.edit.active:
+                ctx.Activate(ais, 4 if self.edit.kind == "face" else 2, False)
+            elif layer.kind in ("shape", "regions"):
                 ctx.Activate(ais, 4, False)  # face selection (a region is one face)
             else:
                 ctx.Deactivate(ais)
@@ -744,7 +771,8 @@ class ViewerPanel(QFrame):
             if layer.kind == "shape":
                 ctx.SetDisplayMode(ais, 0 if self._display_mode == "wireframe" else 1, False)
                 ghost = role == "reference" and overlay
-                self._set_edges(ais, self._display_mode != "shaded" or ghost, ctx)
+                editing = role == "result" and self.edit.active  # every edge shown while editing
+                self._set_edges(ais, self._display_mode != "shaded" or ghost or editing, ctx)
             elif layer.kind == "mesh":
                 self._set_mesh_edges(ais, self._mesh_edges or self._display_mode != "shaded", ctx)
             elif layer.kind in ("bands", "regions"):
@@ -921,8 +949,46 @@ class ViewerPanel(QFrame):
             self.save_screenshot(Path(path).with_suffix(".png"))
 
     # ------------------------------------------------------------------------------------ picking
+    # -- repair workspace -------------------------------------------------------------------
+    def start_edit(self, shape: Any) -> None:
+        """Show ``shape`` as the result for editing (repair workspace, ``editview``)."""
+        self.edit.start(shape)
+        self.set_shape("result", shape, fit=False)
+        self.set_visible(["result"], True)
+
+    def stop_edit(self) -> None:
+        if not self.edit.active:
+            return
+        self.edit.stop()
+        if "result" in self._layers:
+            self.clear_selection()
+            self._after_change("result", fit=False)
+
+    def _pick_mode(self) -> str:
+        from PySide6.QtWidgets import QApplication
+
+        mods = QApplication.keyboardModifiers()
+        return "toggle" if mods & Qt.KeyboardModifier.ControlModifier else "replace"
+
+    def _on_box(self, x0: int, y0: int, x1: int, y1: int) -> None:
+        if not (self.edit.active and self._ready):
+            return
+        self._display.SelectArea(x0, y0, x1, y1)
+        mode = "add" if self._pick_mode() == "toggle" else "replace"
+        self.edit.take(list(self._display.selected_shapes), mode)
+        self._display.Context.ClearSelected(True)
+        self.editSelectionChanged.emit(*self.edit.selection())
+
     def _on_click(self, x: int, y: int) -> None:
         d = self._display
+        if self.edit.active:
+            d.Context.ClearSelected(False)
+            d.MoveTo(x, y)
+            d.Select(x, y)
+            self.edit.take(list(d.selected_shapes), self._pick_mode())
+            d.Context.ClearSelected(True)
+            self.editSelectionChanged.emit(*self.edit.selection())
+            return
         d.Context.ClearSelected(False)
         d.MoveTo(x, y)
         d.Select(x, y)

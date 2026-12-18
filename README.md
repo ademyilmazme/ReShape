@@ -30,6 +30,11 @@ face) or failed (timeouts, invalid shapes, accuracy).
 their shared boundaries as constraints; accuracy by Gaun's Eq. 21), the default target is
 0.10 mm in all modes, and valid results with local deviations are delivered with warnings
 ([report 29](docs/architecture/29_mode3_gaun_s4_r3.md), [report 28](docs/architecture/28_redesign_round2.md)).
+The desktop GUI has a **CAD repair workspace** (Repair & Edit CAD): merge faces (exactly, onto
+an analytic surface or one B-spline, a faceted airfoil included), remove extra edges and small
+faces, delete, stitch and split faces, check the geometry; every edit is previewed, measured
+against the tolerance, undoable and checked again before export
+([report 31](docs/architecture/31_cad_repair_workspace.md)).
 
 Results and limits: [1.1 report](docs/architecture/24_v1_1_report.md),
 [Phase 5 report](docs/architecture/21_phase5_report.md),

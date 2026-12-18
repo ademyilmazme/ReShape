@@ -489,3 +489,18 @@ def export_bodies(
 
 
 __all__ += ["export_bodies"]
+
+
+# -- CAD repair workspace (report 31): implemented in ``reshape.edit.facade`` ------------------
+from .edit.facade import (  # noqa: E402
+    EDIT_OPERATIONS,
+    cad_topology,
+    check_cad,
+    edit_cad,
+    select_extra_edges,
+    select_small_faces,
+    select_tangent_faces,
+)
+
+__all__ += ["EDIT_OPERATIONS", "cad_topology", "check_cad", "edit_cad", "select_extra_edges",
+            "select_small_faces", "select_tangent_faces"]  # fmt: skip

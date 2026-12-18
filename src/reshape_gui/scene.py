@@ -17,6 +17,7 @@ from OCC.Core.BRep import BRep_Builder
 from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
 from OCC.Core.BRepBndLib import brepbndlib
 from OCC.Core.BRepGProp import brepgprop
+from OCC.Core.BRepTools import breptools
 from OCC.Core.GeomAbs import (
     GeomAbs_BezierSurface,
     GeomAbs_BSplineSurface,
@@ -35,7 +36,7 @@ from OCC.Core.IFSelect import IFSelect_RetDone
 from OCC.Core.Poly import Poly_Triangle, Poly_Triangulation
 from OCC.Core.Quantity import Quantity_Color, Quantity_TOC_sRGB
 from OCC.Core.STEPControl import STEPControl_Reader
-from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
+from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Face, TopoDS_Shape, topods
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
@@ -93,10 +94,42 @@ def ramp_colour(t: float) -> Quantity_Color:
     return Quantity_Color(r, g, b, Quantity_TOC_sRGB)
 
 
+def read_brep(path: str | os.PathLike[str]) -> TopoDS_Shape:
+    """Read an OpenCascade BREP file (a version of the repair workspace); ``ValueError`` if it
+    cannot be read."""
+    shape = TopoDS_Shape()
+    if not breptools.Read(shape, str(path), BRep_Builder()) or shape.IsNull():
+        raise ValueError(f"cannot read BREP file {path}")
+    return shape
+
+
+def read_shape(path: str | os.PathLike[str]) -> TopoDS_Shape:
+    """A STEP or BREP file (by its suffix)."""
+    return read_brep(path) if str(path).lower().endswith((".brep", ".brp")) else read_step(path)
+
+
+FACE, EDGE = TopAbs_FACE, TopAbs_EDGE
+
+
 def face_map(shape: TopoDS_Shape) -> TopTools_IndexedMapOfShape:
     fmap = TopTools_IndexedMapOfShape()
     topexp.MapShapes(shape, TopAbs_FACE, fmap)
     return fmap
+
+
+def edge_map(shape: TopoDS_Shape) -> TopTools_IndexedMapOfShape:
+    emap = TopTools_IndexedMapOfShape()
+    topexp.MapShapes(shape, TopAbs_EDGE, emap)
+    return emap
+
+
+def compound(shapes: Any) -> TopoDS_Compound:
+    """One compound of ``shapes`` (an overlay of edges)."""
+    comp, bld = TopoDS_Compound(), BRep_Builder()
+    bld.MakeCompound(comp)
+    for s in shapes:
+        bld.Add(comp, s)
+    return comp
 
 
 def shape_bounds(

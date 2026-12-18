@@ -42,6 +42,9 @@ _TIER_ALIASES = {"ultra_precision": "ultra", "high_precision": "high"}
 #: the run's target (fitting 0.5x, edges and vertices 0.25x, ``ErrorBudget``), so this is the
 #: only place the default lives. Any tier or an absolute / relative target can be chosen.
 DEFAULT_TIER = "coarse"
+# acceptance policy (report 29): deviations above the target at no more than this share of the
+# judged points are local; valid geometry is then delivered with a warning, not rejected
+LOCAL_FRACTION = 0.05
 
 
 def _positive_finite(name: str, value: float) -> None:

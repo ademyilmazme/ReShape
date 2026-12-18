@@ -35,7 +35,8 @@ DIRECT_EDGES: dict[str, set[str]] = {
     "reference": {"fitting", "kernel", "morph"},
     "morph": {"fitting", "kernel", "validation"},
     "pipeline": {"recon", "features", "reference", "morph"},
-    "api": {"pipeline"},
+    "edit": {"recon", "reference"},  # the CAD repair workspace (report 31)
+    "api": {"pipeline", "edit"},
     "cli": {"pipeline", "api"},
     "root": {"cli"},  # reshape/__init__.py and __main__.py
 }
@@ -56,6 +57,7 @@ THIRD_PARTY: dict[str, set[str]] = {
     "reference": {"numpy", "scipy", "rtree"},
     "morph": {"numpy", "scipy", "rtree"},
     "pipeline": set(),
+    "edit": {"numpy"},
     "api": set(),
     "cli": set(),
     "root": set(),

@@ -107,7 +107,25 @@ workspace opens) describes the current version.
 
 ## 4. NASA NGV results
 
-RESULTS_TABLE
+The six NASA EEE vanes as the 1.4 Mode 1 benchmark left them (all faceted), edited through
+`reshape.api` exactly as the GUI does (Merge Faces, Auto, 0.10 mm, on the blade selected by
+Tangent at 30 degrees, or all but the end caps where Tangent stops short; then Remove Extra Edges
+on everything; then Check Geometry with self-intersection and the deviation from the vane's STL):
+
+| vane | faces | Merge Faces | Remove Extra Edges | deviation from the STL | check |
+|---|---|---|---|---|---|
+| HPT vane 1 coarse | 4 579 -> 3 | closed B-spline (33 x 14 poles); change 0.105 mm at 0.02 % of the points (local); 20 s | 125 -> 3 edges; 18 s | 0.143 mm at 0.04 % of the points (local) | valid, closed, no self-intersection |
+| HPT vane 1 medium | 25 053 -> 3 | closed B-spline (36 x 13); change 0.043 mm; 124 s | 343 -> 177 edges; 47 s | 0.048 mm | valid, closed, no self-intersection |
+| HPT vane 2 coarse | refused | the tube face: unorientable (periodic), clamped form not valid through STEP nor consistent in memory | - | - | input unchanged |
+| HPT vane 2 medium | refused | the construction moved the geometry by up to 67.9 mm at 99.6 % of the points: caught by the change measure | - | - | input unchanged |
+| LPT vane 5 coarse | refused | no single B-spline within 0.1 mm (sharply faceted thin blade, 90th-percentile facet angle 34 degrees) | - | - | input unchanged |
+| LPT vane 5 medium | refused | the rebuilt face is not valid | - | - | input unchanged |
+
+Two of six blades become one smooth face within the tolerance (HPT vane 1 in both meshes, the
+case 1.3 reconstructed only from the medium mesh); four are refused with their reason, and no
+invalid or inconsistent solid was accepted. HPT vane 2 is the vane whose 43-55 degree trailing
+edge crease defeated Mode 1 in 1.3 as well (report 26). The open work is the explicit seam of
+section 6 and a merge in parts for blades no single surface holds.
 
 ## 5. Tests
 

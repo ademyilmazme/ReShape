@@ -115,7 +115,7 @@ def _solid_from_shell_shape(sewn) -> Any:
 def bspline_surface(fs, u_range: tuple[float, float] | None = None) -> Geom_BSplineSurface:
     """OCC surface of a fitted freeform surface (``recon.bsurface.FreeformSurface``),
     restricted to ``u_range`` (a segment of it: the same geometry on a smaller domain). A
-    periodic one is periodic in u (its distinct poles and the knots of one period)."""
+    periodic one is periodic in u; so is a c0 one, its seam knot of full multiplicity."""
     periodic = getattr(fs, "closure", "") == "periodic"
     pp, uknots = fs.periodic_data() if periodic else (fs.poles, fs.uknots)
     nu, nv = pp.shape[0], pp.shape[1]
@@ -135,6 +135,8 @@ def bspline_surface(fs, u_range: tuple[float, float] | None = None) -> Geom_BSpl
     uk, um = arrays(uknots)
     vk, vm = arrays(fs.vknots)
     surf = Geom_BSplineSurface(poles, uk, vk, um, vm, fs.p, fs.q, periodic, False)
+    if getattr(fs, "closure", "") == "c0" and u_range is None and surf.IsUClosed():
+        surf.SetUPeriodic()
     if u_range is not None and (u_range[0] > 0.0 or u_range[1] < 1.0):
         surf.Segment(float(u_range[0]), float(u_range[1]), 0.0, 1.0)
     return surf
@@ -402,6 +404,14 @@ def _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos):
     return pts[keep]
 
 
+def _densified(X: np.ndarray) -> np.ndarray:
+    """Segments longer than the median cut (an edge through long and short ones overshoots)."""
+    seg = np.linalg.norm(np.diff(X, axis=0), axis=1)
+    k = np.maximum(np.ceil(seg / max(float(np.median(seg)), 1e-12)), 1).astype(np.int64)
+    out = [X[i] + (X[i + 1] - X[i]) * (np.arange(n) / n)[:, None] for i, n in enumerate(k)]
+    return np.concatenate([*out, X[-1:]])
+
+
 def _as_step(handle: ShapeHandle, origin: str) -> ShapeHandle:
     """The solid as a STEP file holds it (written and read back). A face that ``ShapeFix_Face``
     closed with a seam round a closed B-spline (``recon.tube``) is unreliable in memory: the
@@ -479,32 +489,43 @@ def analytic_solid(
             if key not in edges and key in iso_chains:
                 edges[key] = _iso_edge(iso_chains[key], vpos[key[0]], vpos[key[-1]],
                                        vtx[key[0]], vtx[key[-1]])  # fmt: skip
-            if key not in edges:
-                pts = np.array([on_surfaces([surf[a], surf[b]], V[i]) for i in key])
+            raws, free = [V[list(key)]], "bspline" in (fits[a][0], fits[b][0])
+            if free and not {key[0], key[-1]} & iso_corner.keys():
+                raws.insert(0, _densified(raws[0]))  # and the vertices alone if that fails
+            while key not in edges:
+                pts = np.array([on_surfaces([surf[a], surf[b]], p) for p in raws.pop(0)])
                 pts = _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos)
                 v0, v1 = vtx[key[0]], vtx[key[-1]]
                 closed = key[0] == key[-1]
-                if not closed:  # the ends are the corners (on all surfaces meeting there)
-                    pts[0] = vpos[key[0]]
-                    pts[-1] = vpos[key[-1]]
-                else:
-                    pts[0] = pts[-1] = vpos[key[0]]
+                pts[0], pts[-1] = vpos[key[0]], vpos[key[-1]]  # corners (on all surfaces there)
                 pts = ordered_points(pts, closed)
                 if len(pts) < 2:
                     raise ValueError("edge without points")
                 if fits[a][0] == fits[b][0] == "plane" and not closed:
                     seg = GC_MakeSegment(_pnt(pts[0]), _pnt(pts[-1])).Value()
                     edges[key] = BRepBuilderAPI_MakeEdge(seg, v0, v1).Edge()
-                else:
-                    q = pts[:-1] if closed else pts
-                    arr = TColgp_HArray1OfPnt(1, len(q))
-                    for i, p in enumerate(q):
-                        arr.SetValue(i + 1, _pnt(p))
-                    itp = GeomAPI_Interpolate(arr, closed, 1e-9)
+                    continue
+                q = pts[:-1] if closed else pts
+                if closed and free and len(q) > 3:  # from its sharpest turn, C0 there (periodic,
+                    t = np.roll(q, -1, axis=0) - q  # it loops at a thin trailing edge)
+                    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-300)
+                    q = np.roll(q, -int(np.argmin((t * np.roll(t, 1, axis=0)).sum(axis=1))), axis=0)
+                    q, v0 = np.r_[q, q[:1]], BRepBuilderAPI_MakeVertex(_pnt(q[0])).Vertex()
+                    v1 = v0
+                arr = TColgp_HArray1OfPnt(1, len(q))
+                for i, p in enumerate(q):
+                    arr.SetValue(i + 1, _pnt(p))
+                itp = GeomAPI_Interpolate(arr, closed and not free, 1e-9)
+                try:  # (the parameters given below: a closed curve's two ends are one vertex)
                     itp.Perform()
-                    if not itp.IsDone():
-                        raise ValueError("edge interpolation failed")
-                    edges[key] = BRepBuilderAPI_MakeEdge(itp.Curve(), v0, v1).Edge()
+                    c = itp.Curve() if itp.IsDone() else None
+                except RuntimeError:
+                    c = None
+                mk = c and BRepBuilderAPI_MakeEdge(c, v0, v1, c.FirstParameter(), c.LastParameter())
+                if mk and mk.IsDone():
+                    edges[key] = mk.Edge()
+                elif not raws:
+                    raise ValueError("edge interpolation failed")
             e = edges[key]
             return e if fwd == key else e.Reversed()
 

@@ -338,20 +338,59 @@ def _solve(uv, X, ku, kv, ext, smooth: float, facets=None, closure: str = "",
         Bc = _design(facets[0], ku, kv, nv, closure)
         M = M + facets[2] ** 2 * (Bc.T @ Bc)
         rhs = rhs + facets[2] ** 2 * (Bc.T @ facets[1])
-    M = M.tocsc()
-    try:
-        lu = spla.splu(M)
-    except RuntimeError:
+    solve = _factor(M.tocsc(), ns, nv, closure)
+    if solve is None:
         return None
-    sol = np.stack([lu.solve(np.ascontiguousarray(rhs[:, k])) for k in range(3)], 1)
+    sol = np.stack([solve(np.ascontiguousarray(rhs[:, k])) for k in range(3)], 1)
     if not np.all(np.isfinite(sol)):
         return None
     poles = sol.reshape(ns, nv, 3)[cmap]
     return FreeformSurface(poles, ku, kv, X, uv, "", closure=closure,
-                           edf=_edf(lu, (BW.T @ B).tocsr()))  # fmt: skip
+                           edf=_edf(solve, (BW.T @ B).tocsr()))  # fmt: skip
 
 
-def _edf(lu, G, probes: int = 8) -> float:
+def _factor(M: sp.csc_matrix, ns: int, nv: int, closure: str):
+    """``solve(rhs)`` with the normal matrix ``M`` (unknowns ``iu * nv + iv``), or ``None``.
+
+    Open surfaces: sparse LU. Closed in u: the matrix is symmetric positive definite and
+    banded in the better of two orders, u varying fastest (the seam then couples columns
+    within one v row: bandwidth about ``4 ns``) or v fastest with the u columns folded (0,
+    ns - 1, 1, ns - 2, ...: the seam's neighbours are then near, about ``8 nv``); it is
+    factored in that order without pivoting, the fill confined to the band. The fill-reducing
+    order with partial pivoting took from one second to a minute at 4000 poles on the wrapped
+    grid. A factorisation that fails (or a singular one, without pivots) falls back to it."""
+    if closure:
+        grid = np.arange(ns * nv).reshape(ns, nv)  # old index of (iu, iv)
+        fold = np.empty(ns, np.int64)  # the u columns in the order 0, ns - 1, 1, ns - 2, ...
+        fold[0::2] = np.arange(ns)[: (ns + 1) // 2]
+        fold[1::2] = np.arange(ns)[::-1][: ns // 2]
+        best = None
+        for order in (grid.T.ravel(), grid[fold].ravel()):  # new index -> old
+            C = M[order][:, order].tocsc()
+            r, c = C.nonzero()
+            if best is None or np.abs(c - r).max() < best[0]:
+                best = (int(np.abs(c - r).max()), order, C)
+        _b, order, C = best
+        try:
+            lu = spla.splu(C, permc_spec="NATURAL", diag_pivot_thresh=0.0,
+                           options={"SymmetricMode": True})  # fmt: skip
+        except RuntimeError:
+            lu = None
+        if lu is not None and np.all(np.isfinite(lu.solve(np.ones(ns * nv)))):
+
+            def banded(rhs: np.ndarray) -> np.ndarray:
+                out = np.empty_like(rhs)
+                out[order] = lu.solve(np.ascontiguousarray(rhs[order]))
+                return out
+
+            return banded
+    try:
+        return spla.splu(M).solve
+    except RuntimeError:
+        return None
+
+
+def _edf(solve, G, probes: int = 8) -> float:
     """Effective degrees of freedom of a penalised least-squares fit, tr((G + P)^-1 G) with
     G the data's normal matrix (Hutchinson's estimate with +-1 probes, seeded): what a
     smoothing spline really spends of its poles, for a description length."""
@@ -360,7 +399,7 @@ def _edf(lu, G, probes: int = 8) -> float:
     tr = 0.0
     for _ in range(probes):
         z = rng.choice((-1.0, 1.0), n)
-        tr += float(z @ lu.solve(np.ascontiguousarray(G @ z)))
+        tr += float(z @ solve(np.ascontiguousarray(G @ z)))
     return max(tr / probes, 1.0)
 
 

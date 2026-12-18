@@ -50,16 +50,26 @@ def freeform_fit(ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarr
 
 def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
              deadline: float | None = None) -> tuple[F.Fit, Any] | None:  # fmt: skip
-    """B-spline closed in u of a group that is a tube (``recon.tube``: two ends, holes filled
-    for the parameters only), accepted like any fit (vertices within tau, facet-consistent):
-    periodic first, then with its facets as data, then c0 at the cut (the tightest ridge
-    between the ends: an airfoil's trailing edge). The cut does not seek the classifier's
-    sharp edges: on a tessellated airfoil many are facet angles, and a cut through them zigzags
-    across the trailing edge, which then folds in the parameters. ``None`` when the group
-    is no tube or no closed surface holds it."""
-    from .bsurface import C0, PERIODIC
-    from .freeform import FACET_WEIGHT, cut_open
-    from .tube import cut_path, fit_tube, parametrise_tube, tube_topology
+    """B-spline closed in u of a group that is a tube (two ends, holes filled for the
+    parameters only), accepted like any fit (vertices within tau, facet-consistent), by two
+    routes:
+
+    * **map** (``recon.tube``): the region cut open and mapped onto a square; periodic first,
+      then with its facets as data, then c0 at the cut (the tightest ridge between the ends:
+      an airfoil's trailing edge). The cut does not seek the classifier's sharp edges: on a
+      tessellated airfoil many are facet angles, and a cut through them zigzags across the
+      trailing edge, which then folds in the parameters;
+    * **sections** (``recon.sections``): planar sections across the span, anchored at their
+      sharpest end (a corner of the section where there is one), lofted, refitted on the
+      vertices and the sections; c0 along the anchors when most sections have a corner there
+      (then periodic), else periodic. Its parameters come from the sections, so it does not
+      fold where the map does (a thin trailing edge beside a crooked cut).
+
+    Of the two routes' accepted fits the one with the smaller largest vertex distance is kept
+    (the map's on a tie). ``None`` when the group is no tube or no closed surface holds it."""
+    from .freeform import cut_open
+    from .sections import fit_sections
+    from .tube import tube_topology
 
     vi, inv = np.unique(ctx.T[tris], return_inverse=True)
     # a vertex where two boundary loops touch (an island at a corner of another) is split, one
@@ -69,6 +79,31 @@ def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
     topo = tube_topology(P, lt)
     if topo is None:
         return None
+
+    def accepted(res) -> bool:
+        if res is None or res.max_resid > params.tau_mm:
+            return False
+        g = {"surface": res.surface}
+        return not params.facet_check or bool(ctx.facet_ok(BSPLINE, g, tris, params.tau_mm).all())
+
+    best = _map_tube(ctx, table, tris, params, deadline, vi, un, P, lt, topo, accepted)
+    if deadline is None or workclock.now() <= deadline:
+        sec = fit_sections(P, lt, *topo, params.tau_mm, deadline=deadline,
+                           accept=lambda r: (best is None or r.max_resid < best.max_resid)
+                           and accepted(r))  # fmt: skip
+        if sec is not None:
+            best = sec
+    if best is None:
+        return None
+    return F.Fit(BSPLINE, {"surface": best.surface}, best.max_resid, best.rms), best
+
+
+def _map_tube(ctx, table, tris, params, deadline, vi, un, P, lt, topo, accepted):
+    """The map route of ``tube_fit``: its first accepted fit, or ``None``."""
+    from .bsurface import C0, PERIODIC
+    from .freeform import FACET_WEIGHT
+    from .tube import cut_path, fit_tube, parametrise_tube
+
     ing = np.zeros(ctx.m, bool)
     ing[tris] = True
     e = np.flatnonzero(ing[table.tri[:, 0]] & ing[table.tri[:, 1]])
@@ -91,12 +126,8 @@ def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
         if deadline is not None and workclock.now() > deadline:
             return None
         res = fit_tube(P, par, params.tau_mm, closure, facet_weight=w, deadline=deadline)
-        if res is None or res.max_resid > params.tau_mm:
-            continue
-        g = {"surface": res.surface}
-        if params.facet_check and not ctx.facet_ok(BSPLINE, g, tris, params.tau_mm).all():
-            continue
-        return F.Fit(BSPLINE, g, res.max_resid, res.rms), res
+        if accepted(res):
+            return res
     return None
 
 

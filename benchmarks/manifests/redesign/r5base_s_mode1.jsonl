@@ -1,0 +1,6 @@
+{"case": "nasa:hpt_vane1:coarse", "method": "v13", "status_run": "timeout", "seconds": 900.4702646001242}
+{"case": "nasa:hpt_vane1:medium", "method": "v13", "status_run": "timeout", "seconds": 900.5077082999051}
+{"case": "nasa:hpt_vane2:coarse", "method": "v13", "status_run": "timeout", "seconds": 900.6006296998821}
+{"case": "nasa:hpt_vane2:medium", "method": "v13", "status_run": "timeout", "seconds": 900.8644389000256}
+{"case": "nasa:lpt_vane5:coarse", "method": "v13", "status_run": "timeout", "seconds": 900.6792731999885}
+{"case": "nasa:lpt_vane5:medium", "method": "v13", "status_run": "timeout", "seconds": 900.5896596999373}

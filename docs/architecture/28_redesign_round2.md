@@ -1,0 +1,88 @@
+# 28. Redesign, second round: R1-R7, the 0.10 mm default and determinism
+
+Status (2026-12-18): in production on Development: the hybrid arrangement assembly (R4), the
+section-based fit of closed freeform regions (R5), mixed solids with a validated faceted
+fallback, deterministic budgets and accuracy measurement, and the 0.10 mm default target. Not
+merged: the fit-driven labelling segmentation (R1/R3, branch `r3-labelling`) and the Mode 3
+fixes (R7, branch `r7-mode3`, a volume-integration crash to resolve). Rows of every number below
+are in `benchmarks/manifests/redesign/` (Mode 1, segmentation) and
+`data/benchmarks/experiments/phase5/` (Mode 3). Runtimes were measured on a machine shared by up
+to four job groups: compare them only within one table.
+
+## 1. Default target 0.10 mm
+
+`core.tolerance.DEFAULT_TIER = "coarse"` (0.100 mm) is the one place the default lives; the API,
+the CLI (a target is now optional), the NX adapter and the GUI use it; any tier or an absolute /
+relative target can be given. Audit: fitting, segmentation, surface merging and assembly derive
+every threshold from the run's target (fitting budget 0.5 tau, edges and vertices 0.25 tau,
+assembly tolerance = fitting budget, sewing 0.1 tau); the remaining constants in mm are numerical
+(convergence, grids) or the self-interference bands of S4, which were not touched. No validity,
+topology or self-intersection check depends on the target.
+
+Same code (5c5e069), both targets (`m05_mode1`, `m10_mode1`, 108 cases; `t05_seg`, `t10_seg`):
+
+| Mode 1 | 0.05 mm | 0.10 mm |
+|---|---|---|
+| success | 42 | 51 |
+| complete CAD (every face fitted) | 63 | 66 |
+| complete and within the target of the true part | 56 | 61 |
+| valid solid | 97 | 97 |
+| failed | 7 | 7 |
+| median faces per true face (complete) | 1.00 | 1.00 |
+
+Segmentation: cases with unfitted regions 13 -> 9; ABC fine accuracy 0.910 -> 0.941; ABC coarse
+extra segments 41 -> 14; other groups unchanged. The NASA medium and FE meshes time out at both
+targets on the loaded machine (not conclusive).
+
+## 2. Determinism
+
+* The accuracy verdict of one solid changed between runs: the result-to-mesh maximum over area
+  samples moved with 1e-15 changes of the solid (0.0464 vs 0.0531 mm across 0.05). The largest
+  samples are now climbed to their local maxima (`kernel.sampling.local_maxima`): both measure
+  0.05766 mm (the more truthful value). Not CPU load.
+* The 1.3 segmentation's wall-clock deadline left regions unfitted under load. Its budgets now
+  count fitting work (`recon/workclock.py`); a test shows a faster wall clock changes nothing.
+
+## 3. Mode 1 in production
+
+* **R4, arrangement assembly** (`kernel/arrangement*.py`, label assembly as fallback): on the 83
+  ground-truth assemblies correct 61 -> 69, exact face/vertex counts 36 -> 54, no case lost.
+  In Mode 1 (100 cases, 0.05 mm): complete within 0.05 mm 54 -> 57, exact F/V 28 -> 46, success
+  42 -> 44, median wall 33 -> 21 s.
+* **Mixed solids** fail over to the faceted solid when a check or the accuracy fails.
+* **R5, sections** (`recon/sections.py`): a closed freeform region is sliced across its span, a
+  trailing-edge corner found per section in 2D, a loft refined to the tolerance; `tube_fit` keeps
+  it when accepted and closer than the map-based fit. Band solve of closed B-splines (5-65 s ->
+  0.1-0.3 s). NASA HPT vane 2 at 0.10 mm: medium complete (0.028 mm from the CAD), coarse complete
+  (0.079 mm; the verdict against the coarse mesh says 0.101 mm: the mesh itself lies 0.1 mm off
+  the CAD at the edges). Regression (100 cases, 0.05 mm): success 42 -> 44, valid 97 -> 100,
+  timeouts 3 -> 0, no case lost.
+
+## 4. R1/R3: fit-driven labelling (not merged)
+
+Energy: residuals at each surface's own scale with two regimes (exact surfaces at the data
+scale, approximations at the tolerance scale), boundary cost from P(face boundary | edge
+evidence) calibrated on 243k ground-truth edges, BIC label costs with the effective degrees of
+freedom of B-splines; alpha-expansion from two starts; no wall clock. Last full run (`r3f_seg`,
+114 cases) against 1.3: ABC fine 0.910 -> 0.963, Fusion 0.914/0.944 -> 0.971/0.976, SimJEB FE
+0.617 -> 0.910, synthetic fine/noisy at 1.3 level, median time 2.8 -> 0.6 s; but synthetic
+coarse 0.989 -> 0.968, NASA vanes and their regression test, ABC 2562 (a freeform face no
+B-spline holds) and the largest FE mesh (about 980 s) miss the bar. Next: R5's section route in
+the labelling (merge prepared, not yet measured).
+
+## 5. R7: Mode 3 on SimJEB (not merged)
+
+Fixes on `r7-mode3`: the exact S4 stages on each face's true trimmed domain (open trimming
+polygons, a trimming test switched off by a tiny overshoot, sphere poles), work budgets instead
+of wall-clock budgets, and a pcurve repair that measures the curve-to-surface distance densely
+(473). SimJEB dev + val (32): 1.2: 5 success / 7 inconclusive / 20 failed (0.05 mm); R7: 6 / 4 /
+22 at 0.05 mm, 10 / 6 / 16 at 0.10 mm. The extra failures are a regression: `solid_report`
+raises `Standard_OutOfRange` in `BRepGProp::VolumeProperties` on 6 cases at 0.05 mm and 4 at
+0.10 mm (none in 1.2), so these runs have no verdict. Under investigation (which of the two
+commits causes it); not merged until resolved.
+
+## 6. Next
+
+R7 crash, then its 32 runs again; R3 with the section route to the bar, then the replacement of
+the 1.3 segmentation; Mode 2 at both targets; NX feature recovery measured with design intent
+(R6); rebuild of the Windows executable.

@@ -40,17 +40,27 @@ def test_lexlsq_meets_feasible_boundary_equations_and_fits_the_data_in_their_nul
     assert np.abs(N @ y).max() < 1e-8 and info["levels"][0]["rank"] == 5
 
 
-def test_the_discrepancy_rule_leaves_a_barely_touching_pole_to_the_data():
-    """A pole whose basis barely touches the boundary (1e-5) is not driven to a large value to
-    remove a boundary residual already within the budget; the data decide it."""
+def test_a_pole_the_boundary_barely_sees_is_left_to_the_data():
+    """Gaun solves the edge control points from the edges and the rest from the data (Eq. 38).
+    A pole whose basis barely touches the boundary (1e-5) is not an edge control point: the
+    boundary does not drive it to a large value to remove a 1e-6 mm inconsistency."""
     C = np.array([[1.0, 0.0, 0.0], [1.0, 0.0, 1e-5], [0.0, 1.0, 0.0]])
-    d = np.array([[0.1, 0, 0], [0.1 + 1e-6, 0, 0], [0.2, 0, 0]])  # a 1e-6 mm inconsistency
+    d = np.array([[0.1, 0, 0], [0.1 + 1e-6, 0, 0], [0.2, 0, 0]])
     R = np.eye(3)
     QB = np.array([[0.1, 0, 0], [0.2, 0, 0], [0.05, 0, 0]])
-    x_free, _ = lexlsq([(C, d)], R, QB, rcond=1e-12)  # full rank: the weak pole is used
-    x_disc, info = lexlsq([(C, d)], R, QB, disc=1e-4, rcond=1e-12)
-    assert abs(x_free[2, 0] - 0.05) > 1e-3  # pushed away from its data
-    assert abs(x_disc[2, 0] - 0.05) < 1e-9 and info["discrepancy_mm"] <= 1e-4
+    x_all, _ = lexlsq([(C, d)], R, QB, rcond=1e-12)  # every pole a boundary pole
+    x_b, info = lexlsq([(C, d)], R, QB, rcond=1e-12, cols1=np.array([True, True, False]))
+    assert abs(x_all[2, 0] - 0.05) > 1e-3  # pushed away from its data
+    assert abs(x_b[2, 0] - 0.05) < 1e-12 and info["levels"][0]["boundary_poles"] == 2
+
+
+def test_a_prior_fills_the_directions_nothing_determines():
+    C = np.array([[1.0, 0.0]])
+    d = np.array([[0.3, 0.0, 0.0]])
+    R = np.zeros((0, 2))
+    x0, _ = lexlsq([(C, d)], R, np.zeros((0, 3)))
+    x1, _ = lexlsq([(C, d)], R, np.zeros((0, 3)), prior=np.array([[0.2, 0, 0], [0.25, 0, 0]]))
+    assert x0[1, 0] == 0.0 and x1[1, 0] == pytest.approx(0.25) and x1[0, 0] == pytest.approx(0.3)
 
 
 def test_gaun_truncation_rule():

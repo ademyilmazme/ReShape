@@ -138,14 +138,16 @@ def _artificial(c: Curve, a: float, b: float, t_data: np.ndarray,
 
 
 def _solve_curve(c: Curve, a: float, b: float, ends: np.ndarray, t: np.ndarray,
-                 Ut: np.ndarray, ambient) -> tuple[np.ndarray, dict[str, Any]]:
+                 Ut: np.ndarray, ambient, fit_lim: float) -> tuple[np.ndarray, dict[str, Any]]:
     ta, Ua = _artificial(c, a, b, t, ambient)
     tt = np.r_[t, ta]
     A = sp.csr_array(c.design(tt)) if len(tt) else sp.csr_array((0, c.n))
     B = np.vstack([Ut.reshape(-1, 3), Ua.reshape(-1, 3)])
     R, QB = r_factor(A, B)
     C = c.design(np.array([a, b]))
-    x, info = lexlsq([(C, ends)], R, QB, n_rows=len(tt))
+    prior = (ambient(c.evaluate(np.clip(greville(c.knots, c.p), a, b))) if ambient is not None
+             else None)  # fmt: skip
+    x, info = lexlsq([(C, ends)], R, QB, n_rows=len(tt), data_disc=0.5 * fit_lim, prior=prior)
     info["n_artificial"] = int(len(ta))
     return x, info
 
@@ -165,7 +167,7 @@ def morph_edge(
     history: list[dict[str, Any]] = []
     rounds = 0
     while True:
-        x, info = _solve_curve(c, a, b, ends, t, Ut, ambient)
+        x, info = _solve_curve(c, a, b, ends, t, Ut, ambient, fit_lim_mm)
         if len(t):
             moved = c.with_poles(c.poles + x)
             _, dist = moved.project(c.evaluate(t) + Ut, t)

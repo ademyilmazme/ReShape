@@ -56,10 +56,20 @@ from ..geometry.bspline import (
     Patch,
     clamp_and_elevate,
     distinct_spans,
+    greville,
     insert_knots,
     project_points,
 )
-from .solve import artificial_samples, design, lexlsq, pole_ties, r_factor, tie_matrix
+from .solve import (
+    artificial_samples,
+    boundary_poles,
+    design,
+    lexlsq,
+    pole_prior,
+    pole_ties,
+    r_factor,
+    tie_matrix,
+)
 
 MIN_DEGREE = 3
 MAX_SPANS = 64  # refinement bound per parameter direction
@@ -196,7 +206,12 @@ def _solve(patch: Patch, uv, U, boundaries, ambient, fit_lim, bnd_lim) -> _Solve
         d = np.vstack([b.target[b.colloc] for b in bnds])
     else:
         C, d = np.zeros((0, T.shape[1])), np.zeros((0, 3))
-    x, sinfo = lexlsq([(C, d)], R, QB, disc=DISC * bnd_lim, n_rows=len(uv_all))
+    gu = np.clip(greville(patch.uknots, patch.p), *patch.u_range)
+    gv = np.clip(greville(patch.vknots, patch.q), *patch.v_range)
+    g = np.array(np.meshgrid(gu, gv, indexing="ij")).reshape(2, -1).T
+    prior = pole_prior(patch.evaluate(g[:, 0], g[:, 1]), red, ambient)
+    x, sinfo = lexlsq([(C, d)], R, QB, cols1=boundary_poles(patch, red, C), n_rows=len(uv_all),
+                      data_disc=DISC * fit_lim, prior=prior)  # fmt: skip
     disp = (T @ x).reshape(patch.poles.shape)
     flat = disp.reshape(-1, 3)
     bres: dict[int, float] = {}

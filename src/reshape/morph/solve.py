@@ -143,6 +143,21 @@ def artificial_samples(
     return cen, np.asarray(vals, float).reshape(-1, 3)
 
 
+def boundary_poles(patch: Patch, red: np.ndarray, C_red: np.ndarray) -> np.ndarray:
+    """The edge control points of a trimmed face (Gaun Eq. 32 generalised): the reduced
+    unknowns that some boundary collocation point sees with at least ``COVERAGE`` of the
+    basis function's peak (the basis value at the pole's Greville point)."""
+    if not len(C_red):
+        return np.zeros(int(red.max()) + 1, bool)
+    gu = np.clip(greville(patch.uknots, patch.p), *patch.u_range)
+    gv = np.clip(greville(patch.vknots, patch.q), *patch.v_range)
+    g = np.array(np.meshgrid(gu, gv, indexing="ij")).reshape(2, -1).T
+    n = patch.n_poles
+    peak = design(patch, g).toarray()[np.arange(n), np.arange(n)]
+    peak_red = np.zeros(int(red.max()) + 1)
+    np.maximum.at(peak_red, red, peak)
+    return np.abs(C_red).max(axis=0) >= COVERAGE * peak_red
+
 def local_affine_field(P: np.ndarray, V: np.ndarray, k: int = 16) -> Callable:
     """``f(Q)``: per query point, the value at ``Q`` of the least-squares affine fit of ``V``
     over the ``k`` nearest points ``P``, centred at their centroid (truncated solve: directions
@@ -241,7 +256,38 @@ def null_split(C: np.ndarray, rcond: float = RCOND_C) -> tuple[np.ndarray, np.nd
     return u[:, :r], s[:r], vt[:r].T, vt[r:].T, r
 
 
-def _levels_and_data(x, N, levels, R, QB, rcond_c, rcond, info):
+def _data_stage(A: np.ndarray, B: np.ndarray, rcond: float, n_rows: int | None,
+                data_disc: float | None) -> tuple[np.ndarray, dict[str, Any]]:
+    """Truncated SVD of the data stage. With ``data_disc`` the rank is the smallest whose RMS
+    residual over the ``n_rows`` data rows is within ``data_disc`` (Morozov's discrepancy
+    principle), never above the truncation rule's rank: directions the data barely determine
+    are spent only if the fit needs them (SimJEB 121, an edge with 2 nodes and 4 artificial
+    samples on 5 free poles, condition 7e5: Gaun's (s - 1) FLT_EPSILON with s = 6 cuts nothing
+    and the poles moved by 1.2 m)."""
+    m, n = A.shape
+    if n == 0:
+        return np.zeros((0, B.shape[1])), {"rank": 0, "n": 0, "cond": 1.0}
+    if data_disc is None or not n_rows:
+        return lstsq_tsvd(A, B, rcond)
+    if m > 2 * n:
+        Q, A = sla.qr(A, mode="economic")
+        B = Q.T @ B
+    us, sv, vt = sla.svd(A, full_matrices=False)
+    r_max = int((sv > rcond * sv[0]).sum()) if sv[0] > 0 else 0
+    coef = us[:, :r_max].T @ B
+    left = float((B**2).sum())
+    budget = n_rows * data_disc**2
+    r = 0
+    while r < r_max and left > budget:
+        left -= float((coef[r] ** 2).sum())
+        r += 1
+    x = vt[:r].T @ (coef[:r] / sv[:r, None])
+    cond = float(sv[0] / sv[r - 1]) if r else 1.0
+    return x, {"solver": "tsvd_discrepancy", "rank": r, "numerical_rank": r_max, "n": n,
+               "cond": cond, "rcond": rcond}  # fmt: skip
+
+
+def _levels_and_data(x, N, levels, R, QB, rcond_c, rcond, info, n_rows=None, data_disc=None):
     """Levels after the first, then the data, in the null space ``N`` (``lexlsq``)."""
     for C, d in levels:
         if not len(C) or not N.shape[1]:
@@ -256,76 +302,83 @@ def _levels_and_data(x, N, levels, R, QB, rcond_c, rcond, info):
         info["levels"].append({"rows": int(len(C)), "rank": r, "numerical_rank": r})
     info["free"] = int(N.shape[1])
     if N.shape[1] and R.shape[0]:
-        y, di = lstsq_tsvd(R @ N, QB - R @ x, rcond)
+        y, di = _data_stage(R @ N, QB - R @ x, rcond, n_rows, data_disc)
         x = x + N @ y
         info["data_rank"] = di["rank"]
         info["data_cond"] = di["cond"]
     return x
 
 
-def lexlsq(levels, R: np.ndarray, QB: np.ndarray, *, disc: float | None = None,
-           n_rows: int | None = None, rcond_c: float = RCOND_C,
-           rcond: float | None = None) -> tuple[np.ndarray, dict[str, Any]]:
+def lexlsq(levels, R: np.ndarray, QB: np.ndarray, *, cols1: np.ndarray | None = None,
+           n_rows: int | None = None, rcond_c: float = RCOND_C, rcond: float | None = None,
+           data_disc: float | None = None,
+           prior: np.ndarray | None = None) -> tuple[np.ndarray, dict[str, Any]]:
     """Edge-first least squares over priority levels ``[(C_1, d_1), (C_2, d_2), ...]``: level 1
     is solved in the least-squares sense by truncated SVD, each next level in the null space
     left by the previous ones, and the data ``min |R x - Q^T B|`` last, in the remaining null
     space (Gaun's inner problem, Eq. 38). ``d_i`` and ``QB`` have one column per coordinate
     (decoupled, Gaun Eq. 17).
 
-    ``disc`` (mm) sets the truncation of level 1 by the discrepancy principle on the *final*
-    solution: the smallest number of its singular directions (strongest first) such that every
-    point of level 1 is within ``disc`` after the data stage (at most the numerical rank;
-    searched from the rank the boundary needs on its own). On a trimmed face the boundary equations reach poles whose basis barely touches the
-    trimming curve: spending those near-singular directions on residuals already below the
-    tolerance drives such poles to large values (a flange face with bolt holes: 1.4 mm), while
-    leaving strong directions to the data lets the nodes pull the boundary off the shared edge.
-    Without ``disc`` the cut is ``rcond_c``. The data stage is truncated by Gaun's rule for
-    ``n_rows`` data rows (``gaun_rcond``) unless ``rcond`` is given."""
+    ``cols1`` (bool per unknown) restricts level 1 to the unknowns it determines: Gaun solves
+    the edge control points from the edges and moves them to the right-hand side of the inner
+    problem (Eqs. 32-38). On a trimmed face "the edge control points" are the poles the
+    boundary sees (``boundary_poles``); a pole that barely touches the boundary is left to the
+    data, so the boundary never drives it to a large value through a near-singular direction
+    (SimJEB 9 face 215: interior poles moved by 1 m). The data stage is truncated by Gaun's
+    rule for ``n_rows`` data rows (``gaun_rcond``) unless ``rcond`` is given, and with
+    ``data_disc`` by the discrepancy principle within that rank (``_data_stage``).
+
+    ``prior`` (n x ncol): the solution is ``prior + correction``; a direction neither the
+    boundary nor the data determine keeps the prior instead of the truncated SVD's zero (Gaun
+    Sec. 4's interpolated displacements, taken at the poles: ``pole_prior``). A pole with zero
+    displacement next to a boundary that moves drags the boundary back."""
     if rcond is None:
         rcond = gaun_rcond(n_rows) if n_rows else RCOND
     n = R.shape[1]
     ncol = QB.shape[1]
-    info: dict[str, Any] = {"n": n}
-    if not levels or not len(levels[0][0]):
-        info["levels"] = [{"rows": 0, "rank": 0}]
-        x = _levels_and_data(np.zeros((n, ncol)), np.eye(n), levels[1:], R, QB, rcond_c, rcond,
-                             info)  # fmt: skip
-        return x, info
-    C1, d1 = levels[0]
-    u, sv, vt = sla.svd(C1, full_matrices=C1.shape[0] < C1.shape[1])
-    r_max = int((sv > rcond_c * sv[0]).sum()) if len(sv) and sv[0] > 0 else 0
-    coef = u[:, :r_max].T @ d1
+    info: dict[str, Any] = {"n": n, "levels": []}
+    x0 = np.zeros((n, ncol)) if prior is None else np.asarray(prior, float)
+    if prior is not None:
+        levels = [(lv[0], lv[1] - lv[0] @ x0, *lv[2:]) for lv in levels]
+        QB = QB - R @ x0
+    x = np.zeros((n, ncol))
+    N = np.eye(n)
+    if levels and len(levels[0][0]) and cols1 is not None and not np.all(cols1):
+        C1, d1 = levels[0]
+        b, i = np.flatnonzero(cols1), np.flatnonzero(~cols1)
+        if len(b):
+            u, sv, vt = sla.svd(C1[:, b], full_matrices=len(C1) < len(b))
+            r = int((sv > rcond_c * sv[0]).sum()) if len(sv) and sv[0] > 0 else 0
+            x[b] = vt[:r].T @ ((u[:, :r].T @ d1) / sv[:r, None])
+            Nb = np.zeros((n, len(b) - r))
+            Nb[b] = vt[r:].T
+        else:
+            r, Nb = 0, np.zeros((n, 0))
+        Ni = np.zeros((n, len(i)))
+        Ni[i, np.arange(len(i))] = 1.0
+        N = np.hstack([Nb, Ni])
+        info["levels"].append({"rows": int(len(C1)), "rank": r, "boundary_poles": int(len(b))})
+        levels = levels[1:]
+    x = _levels_and_data(x, N, levels, R, QB, rcond_c, rcond, info, n_rows, data_disc)
+    return x0 + x, info
 
-    def solve(r: int) -> tuple[np.ndarray, dict[str, Any], float]:
-        inf: dict[str, Any] = {"n": n, "levels": [{"rows": int(len(C1)), "rank": r,
-                                                    "numerical_rank": r_max}]}  # fmt: skip
-        x0 = vt[:r].T @ (coef[:r] / sv[:r, None]) if r else np.zeros((n, ncol))
-        x1 = _levels_and_data(x0, vt[r:].T, levels[1:], R, QB, rcond_c, rcond, inf)
-        worst = float(np.linalg.norm(C1 @ x1 - d1, axis=1).max())
-        return x1, inf, worst
 
-    if disc is None:
-        x, info, _ = solve(r_max)
-        return x, info
-    # start at the rank the boundary needs on its own (cheap), then step towards the full rank
-    # only while the data pull the boundary out of ``disc``: the data agree with the boundary
-    # almost everywhere (the edges are fitted to the same nodes), so one or two solves suffice
-    res0 = d1.copy()
-    r = 0
-    if np.linalg.norm(res0, axis=1).max(initial=0.0) > disc:
-        for r in range(1, r_max + 1):
-            res0 -= np.outer(u[:, r - 1], coef[r - 1])
-            if np.linalg.norm(res0, axis=1).max(initial=0.0) <= disc:
-                break
-    best = solve(r)
-    while best[2] > disc and r < r_max:
-        r = min(r_max, r + max(1, (r_max - r + 1) // 2))
-        best = solve(r)
-    best[1]["discrepancy_mm"] = best[2]
-    return best[0], best[1]
+def pole_prior(points: np.ndarray, red: np.ndarray, ambient) -> np.ndarray | None:
+    """Prior pole displacements: the local affine field of the training nodes at the poles'
+    Greville points (``points``, nominal 3D), averaged over tied poles. Exact for an affine
+    field (a linear map of the poles maps the surface exactly); otherwise the interpolated
+    displacement a pole takes where no data or boundary determines it."""
+    if ambient is None:
+        return None
+    vals = ambient(points)
+    out = np.zeros((int(red.max()) + 1, 3))
+    cnt = np.bincount(red, minlength=len(out)).astype(float)
+    np.add.at(out, red, vals)
+    return out / np.maximum(cnt, 1.0)[:, None]
 
 __all__ = [
     "artificial_samples",
+    "boundary_poles",
     "design",
     "lengths",
     "lexlsq",
@@ -333,6 +386,7 @@ __all__ = [
     "local_affine_field",
     "lstsq_tsvd",
     "null_split",
+    "pole_prior",
     "pole_ties",
     "r_factor",
     "tie_matrix",

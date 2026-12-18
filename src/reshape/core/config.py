@@ -125,11 +125,8 @@ class Mode3Options:
     semantics: FieldSemantics = FieldSemantics.UNKNOWN
     direction: str = "unspecified"  # recorded label; vectors are never reversed (PD-6)
     holdout_fraction: float = 0.2  # nodes kept out of the fit to measure transfer error
-    smoothing: float = 0.1  # control-net smoothing weight of the morph solve (E8 tuned)
-    refinement_max_rounds: int = 6  # knot refinement rounds per face (unused in VS2, see 18)
-    nodes_per_pole: float = 4.0  # stop refining at this node density (E8)
-    coupling_weight_g0: float = 10.0  # joint edge coupling, position (E8 ``lam0``)
-    coupling_weight_g1: float = 1.0  # joint edge coupling, tangent (E8 ``lam1``)
+    refinement_max_rounds: int = 6  # refinement rounds per face / edge curve, only where the
+    #                                  measured error (Gaun Eq. 21, boundary residual) needs it
     keep_analytic: bool = True  # keep analytic faces where the target allows
     preserve_parametrisation: bool = False  # True forces B-spline everywhere (fixed (u, v) kept)
     require_certified_accuracy: bool = False  # INCONCLUSIVE counts as not successful
@@ -143,10 +140,6 @@ class Mode3Options:
         object.__setattr__(self, "semantics", FieldSemantics.parse(self.semantics))
         object.__setattr__(self, "direction", parse_direction(self.direction))
         _number("holdout_fraction", self.holdout_fraction, lo=0, hi=0.5, hi_open=True)
-        _number("smoothing", self.smoothing, lo=0)
-        _number("nodes_per_pole", self.nodes_per_pole, lo=0, lo_open=True)
-        _number("coupling_weight_g0", self.coupling_weight_g0, lo=0)
-        _number("coupling_weight_g1", self.coupling_weight_g1, lo=0)
         _number("input_uncertainty_mm", self.input_uncertainty_mm, lo=0)
         if self.unit_factor is not None:
             _number("unit_factor", self.unit_factor, lo=0, lo_open=True)

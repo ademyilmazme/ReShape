@@ -1,4 +1,12 @@
-"""Shared tail of the Mode 3 paths: strict predicate, export + round trip, deviation, status.
+"""Shared tail of the Mode 3 paths: accuracy, strict predicate, export + round trip, status.
+
+Order (report 29): the accuracy against the nodes first (it does not depend on validity), then
+the geometry is written as ``outputs/unverified_result.brep`` and a provisional report is
+checkpointed (``PathOutcome.checkpoint``), then the strict predicate S1-S6, then the STEP
+export and its round trip. A run whose validation budget ends before this is complete keeps
+its measured accuracy and its unverified geometry and is ``INCONCLUSIVE``
+(``RESOURCE.VALIDATION_BUDGET``, ``pipeline.worker``): never a success. A completed
+validation removes the unverified file.
 
 Used by the affine exact path (VS1) and the non-affine morph (VS2). Statuses:
 
@@ -22,7 +30,6 @@ from pathlib import Path
 from typing import Any
 
 from ..core.context import RunContext
-from ..core.errors import ReShapeError
 from ..core.issues import Issue, Severity
 from ..core.tolerance import ToleranceContext, Verdict
 from ..kernel import ShapeHandle, mass_memo, write_brep
@@ -45,6 +52,7 @@ class PathOutcome:
         self.outputs: dict[str, Path] = {}
         self.validation: ValidationSummary = ValidationSummary()
         self.non_affine: bool = False
+        self.checkpoint: Callable[[], None] | None = None  # provisional report (run_pipeline)
 
 
 def write_partial(layout: JobLayout | None, handle: ShapeHandle, out: PathOutcome) -> None:
@@ -88,32 +96,55 @@ def conclude(
     extra: Callable[[ShapeHandle], dict[str, Any]] | None = None,
     s4_relative: RelativeS4 | None = None,
 ) -> PathOutcome:
-    """Validate ``result``, export it, measure it against the nodes and set ``out.status``."""
+    """Measure ``result`` against the nodes, validate it, export it and set ``out.status``."""
     cancel = ctx.cancel
-    cancel.check("strict_validation")
-    ctx.report("strict_validation", 0.7, "strict solid predicate S1-S6")
-    with recorder.stage("strict_validation"):
-        strict = evaluate_strict(
-            result,
-            reference,
-            tc,
-            cancel_check=lambda: cancel.check("strict_validation"),
-            s4_relative=s4_relative,
-        )
-    ctx.diagnostics.extend(strict.issues)
-    out.sections["strict_validation"] = strict.to_dict()
-    out.verdicts["strict_predicate"] = strict.outcome
-    out.verdicts.update({c.id: c.status for c in strict.criteria})
-    if strict.failed():
-        write_partial(layout, result, out)
-        out.status = Status.FAILED
-        out.validation = ValidationSummary(dict(out.verdicts), {"strict": strict.to_dict()})
-        return out
-
-    # the result's volume and area enter the round trip and the deviation: integrated once
+    unverified = None
+    if layout is not None:  # the geometry survives a validation stop (``pipeline.worker``)
+        layout.ensure()
+        unverified = layout.outputs / "unverified_result.brep"
+        write_brep(result, unverified)
+        out.outputs["unverified_brep"] = unverified
+    if out.checkpoint is not None:
+        out.checkpoint()
     with mass_memo():
+        cancel.check("deviation")
+        ctx.report("deviation", 0.7, "accuracy against the nodal field")
+        with recorder.stage("deviation"):
+            dev = measure(result)
+            extra_sections = extra(result) if extra is not None else {}
+        out.sections["deviation"] = {**dev.to_dict(), **extra_sections}
+        out.verdicts["accuracy_target"] = dev.verdict.value
+        out.verdicts.update({f"accuracy_{k}": v.value for k, v in dev.tier_verdicts.items()})
+        _accuracy_issue(ctx, dev, tc)
+        if out.checkpoint is not None:
+            out.checkpoint()
+
+        cancel.check("strict_validation")
+        ctx.report("strict_validation", 0.8, "strict solid predicate S1-S6")
+        with recorder.stage("strict_validation"):
+            strict = evaluate_strict(
+                result,
+                reference,
+                tc,
+                cancel_check=lambda: cancel.check("strict_validation"),
+                s4_relative=s4_relative,
+            )
+        ctx.diagnostics.extend(strict.issues)
+        out.sections["strict_validation"] = strict.to_dict()
+        out.verdicts["strict_predicate"] = strict.outcome
+        out.verdicts.update({c.id: c.status for c in strict.criteria})
+        if out.checkpoint is not None:
+            out.checkpoint()
+        if strict.failed():
+            _drop(out, unverified)
+            write_partial(layout, result, out)
+            out.status = Status.FAILED
+            out.validation = ValidationSummary(dict(out.verdicts), {"strict": strict.to_dict()})
+            return out
+
+        # the result's volume and area enter the round trip and the deviation: integrated once
         cancel.check("export")
-        ctx.report("export", 0.8, "writing result.step and result.brep")
+        ctx.report("export", 0.9, "writing result.step and result.brep")
         with recorder.stage("export"):
             scratch = None
             if layout is not None:
@@ -129,21 +160,11 @@ def conclude(
                                           cancel_check=lambda: cancel.check("export"),
                                           s4_relative=s4_relative)  # fmt: skip
                 write_brep(result, brep_path)
-            except ReShapeError:
+            finally:
                 if scratch is not None:
                     scratch.cleanup()
-                raise
-        cancel.check("deviation")
-        ctx.report("deviation", 0.9, "deviation against the nodal field")
-        try:
-            with recorder.stage("deviation"):
-                dev = measure(result)
-                extra_sections = extra(result) if extra is not None else {}
-        finally:
-            if scratch is not None:
-                scratch.cleanup()
+    _drop(out, unverified)
     out.sections["roundtrip"] = rt.to_dict()
-    out.sections["deviation"] = {**dev.to_dict(), **extra_sections}
     ctx.diagnostics.extend(rt.issues)
     if rt.inconclusive:
         ctx.diagnostics.add(
@@ -156,11 +177,8 @@ def conclude(
         )
     out.verdicts["step_roundtrip"] = ("pass" if rt.passed and not rt.inconclusive
                                       else ("inconclusive" if rt.passed else "fail"))  # fmt: skip
-    out.verdicts["accuracy_target"] = dev.verdict.value
-    out.verdicts.update({f"accuracy_{k}": v.value for k, v in dev.tier_verdicts.items()})
     if layout is not None:
         out.outputs.update({"step": step_path, "brep": brep_path})
-    _accuracy_issue(ctx, dev, tc)
 
     verdict = dev.verdict
     if not rt.passed or verdict is Verdict.FAIL:
@@ -183,6 +201,13 @@ def conclude(
          "roundtrip": rt.to_dict()},
     )  # fmt: skip
     return out
+
+
+def _drop(out: PathOutcome, unverified: Path | None) -> None:
+    """A completed validation supersedes the unverified copy of the geometry."""
+    if unverified is not None:
+        unverified.unlink(missing_ok=True)
+        out.outputs.pop("unverified_brep", None)
 
 
 __all__ = ["PathOutcome", "conclude", "write_partial"]

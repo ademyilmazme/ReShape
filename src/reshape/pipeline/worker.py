@@ -40,7 +40,7 @@ from ._jobobject import KillOnCloseJob
 from .job import Job, JobLayout
 from .mode1 import run_mode1
 from .mode2 import run_mode2
-from .mode3 import run_mode3
+from .mode3 import PROVISIONAL, VALIDATION_STAGES, run_mode3
 from .report import RunReport, environment_record
 from .resources import process_memory
 from .result import RunResult, Status
@@ -99,10 +99,15 @@ Event = Started | StageStarted | Progress | IssueRaised | Log | Heartbeat | Fini
 class Execution:
     """Where a library call runs: ``in_process`` (default) or in a ``worker`` process with
     budgets. ``timeout_s`` is the wall-time budget, ``memory_budget_mb`` the working-set budget
-    of the worker, ``grace_s`` the time a cancelled worker gets before it is terminated."""
+    of the worker, ``grace_s`` the time a cancelled worker gets before it is terminated.
+    ``validation_timeout_s`` (report 29) separates validation from reconstruction: then
+    ``timeout_s`` covers the stages up to the first validation stage and
+    ``validation_timeout_s`` the validation stages (accuracy, S1-S6, STEP round trip). A run
+    stopped by it keeps its geometry and measured accuracy and is ``INCONCLUSIVE``."""
 
     mode: str = "in_process"
     timeout_s: float | None = None
+    validation_timeout_s: float | None = None
     memory_budget_mb: float | None = None
     grace_s: float = 5.0
     blas_threads: int | None = None
@@ -110,13 +115,14 @@ class Execution:
     def __post_init__(self) -> None:
         if self.mode not in ("in_process", "worker"):
             raise ValueError("Execution.mode must be 'in_process' or 'worker'")
-        for name in ("timeout_s", "memory_budget_mb"):
+        for name in ("timeout_s", "memory_budget_mb", "validation_timeout_s"):
             v = getattr(self, name)
             if v is not None and not (v > 0):
                 raise ValueError(f"{name} must be positive")
         if not self.grace_s >= 0:
             raise ValueError("grace_s must be non-negative")
-        if self.mode == "in_process" and (self.timeout_s or self.memory_budget_mb):
+        if self.mode == "in_process" and (self.timeout_s or self.memory_budget_mb
+                                          or self.validation_timeout_s):
             raise ValueError("budgets need Execution(mode='worker')")
         if self.blas_threads is not None and self.blas_threads < 1:
             raise ValueError("blas_threads must be >= 1")
@@ -356,6 +362,7 @@ class JobSupervisor:
         st: dict[str, Any] = {
             "stage": "", "entity": "", "finished": None, "finished_t": None, "eof": False,
             "peak": 0, "cancel_t": None, "cause": None, "exit_t": None, "terminate_s": None,
+            "val_t0": None,
         }  # fmt: skip
         with layout.log.open("a", encoding="utf-8") as log:
             try:
@@ -397,7 +404,10 @@ class JobSupervisor:
                 if isinstance(event, Started):
                     if event.pid != self._proc_pid and self._job_obj is not None:
                         self._job_obj.assign(event.pid)  # interpreter behind a launcher stub
-                elif isinstance(event, Heartbeat):
+                if (isinstance(event, (Heartbeat, StageStarted, Progress))
+                        and event.stage in VALIDATION_STAGES and st["val_t0"] is None):
+                    st["val_t0"] = time.monotonic()  # reconstruction ends, validation begins
+                if isinstance(event, Heartbeat):
                     st["stage"], st["entity"] = event.stage, event.entity
                 elif isinstance(event, Progress) and self._progress is not None:
                     try:
@@ -430,7 +440,17 @@ class JobSupervisor:
             )  # fmt: skip
             self._terminate(proc, st)
             return
-        if ex.timeout_s is not None and now - t0 > ex.timeout_s:
+        if ex.validation_timeout_s is not None and st["val_t0"] is not None:
+            if now - st["val_t0"] > ex.validation_timeout_s:
+                st["cause"] = Issue(
+                    "RESOURCE.VALIDATION_BUDGET", Severity.ERROR, st["stage"],
+                    f"validation exceeds its budget of {ex.validation_timeout_s:g} s (stage "
+                    f"{st['stage']!r}); the result is kept unverified",
+                    measured=now - st["val_t0"], limit=float(ex.validation_timeout_s), unit="s",
+                )  # fmt: skip
+                self._terminate(proc, st)
+                return
+        elif ex.timeout_s is not None and now - t0 > ex.timeout_s:
             st["cause"] = Issue(
                 "RESOURCE.TIME_BUDGET", Severity.FATAL, st["stage"],
                 f"wall time exceeds the budget of {ex.timeout_s:g} s "
@@ -464,6 +484,10 @@ class JobSupervisor:
         cause: Issue | None = st["cause"]
         if cause is None and st["finished"] is not None and layout.worker_result.exists():
             return self._from_files(layout)
+        if cause is not None and cause.code == "RESOURCE.VALIDATION_BUDGET":
+            stopped = self._unverified(layout, cause, st)
+            if stopped is not None:
+                return stopped
         if cause is None:
             cause = Issue(
                 "KERNEL.CRASH", Severity.FATAL, st["stage"],
@@ -483,6 +507,33 @@ class JobSupervisor:
         outputs: dict[str, Path] = {p.name: p for p in sorted(layout.outputs.glob("*"))}
         outputs.update({"report": layout.report_json, "report_md": layout.report_md})
         return RunResult(status, outputs, ValidationSummary(), (cause,), report)
+
+    def _unverified(self, layout: JobLayout, cause: Issue, st: dict[str, Any]) -> RunResult | None:
+        """The result of a run stopped by the validation budget: the provisional report (the
+        accuracy and whatever checks completed), the remaining checks ``not_evaluated``, status
+        ``INCONCLUSIVE``; the geometry stays as ``unverified_result.brep``."""
+        prov = layout.root / PROVISIONAL
+        if not prov.exists():
+            return None
+        report = RunReport.from_dict(json.loads(prov.read_text(encoding="utf-8")))
+        verdicts = dict(report.verdicts)
+        for key in ("strict_predicate", "S1", "S2", "S3", "S4", "S5", "S6", "step_roundtrip"):
+            verdicts.setdefault(key, "not_evaluated")
+        sections = {**report.sections,
+                    "verification": {"completed": False, "stopped_in_stage": st["stage"],
+                                     "validation_budget_s": self.execution.validation_timeout_s},
+                    "worker": {"terminated_by_supervisor": True,
+                               "elapsed_s": self.stats.get("elapsed_s")}}  # fmt: skip
+        report = replace(report, status=Status.INCONCLUSIVE.value, verdicts=verdicts,
+                         issues=(*report.issues, cause), sections=sections,
+                         peak_working_set_bytes=max(report.peak_working_set_bytes, st["peak"]))
+        prov.unlink(missing_ok=True)
+        layout.report_json.write_text(report.to_json(), encoding="utf-8")
+        layout.report_md.write_text(report.to_markdown(), encoding="utf-8")
+        outputs: dict[str, Path] = {p.name: p for p in sorted(layout.outputs.glob("*"))}
+        outputs.update({"report": layout.report_json, "report_md": layout.report_md})
+        return RunResult(Status.INCONCLUSIVE, outputs, ValidationSummary(verdicts, {}),
+                         (cause,), report)  # fmt: skip
 
     @staticmethod
     def _from_files(layout: JobLayout) -> RunResult:

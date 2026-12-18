@@ -65,7 +65,7 @@ def _run(ref: ShapeHandle, X: np.ndarray, field):
     assoc = associate(model, X, holdout_fraction=0.2, seed=0, max_mm=0.5)
     U = field(X)
     plans = plan_faces(model, ref, assoc, X, U, Mode3Options(), TAU)
-    tr = run_transfer(model, assoc, U, Mode3Options(), plans=plans)
+    tr = run_transfer(model, assoc, U, Mode3Options(), target_mm=TAU, plans=plans)
     up = update_geometry(model, tr.morphed, fit_tol_mm=1e-3 * TAU, analytic=kept(plans),
                          snap_tol_mm=0.5 * TAU, slip_mm={k: 0.1 for k in kept(plans)})  # fmt: skip
     return model, plans, tr, up

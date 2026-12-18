@@ -44,6 +44,11 @@ class Projection:
     distance: np.ndarray  # (m,) exact distance node -> face (interior foot or boundary)
     on_boundary: np.ndarray  # (m,) bool: the foot lies on an edge or vertex
     nearest: np.ndarray  # (n,) exact distance node -> nearest face or edge (inf if none)
+    # edge feet (Gaun Eq. 4): every edge within the association limit of a node, whether or not
+    # its faces also took the node as an interior (trim-ON) foot
+    e_node: np.ndarray  # (r,) int64 node
+    e_edge: np.ndarray  # (r,) int64 0-based edge
+    e_t: np.ndarray  # (r,) foot parameter on the edge
 
 
 class FaceProjector:
@@ -126,6 +131,7 @@ class FaceProjector:
         Points farther than ``max_mm`` from every face stay unassociated."""
         pts = np.asarray(points, float).reshape(-1, 3)
         rows: list[tuple[int, int, float, float, float, bool]] = []
+        efeet: list[tuple[int, int, float]] = []
         nearest = np.full(len(pts), np.inf)
         with occ_guard("node_projection"):
             for i, x in enumerate(pts):
@@ -163,6 +169,7 @@ class FaceProjector:
                     if d > lim:
                         continue
                     e, faces = self._edges[j][0], self._edges[j][4]
+                    efeet.append((i, e, t))
                     for k in faces:
                         if k in taken:
                             continue
@@ -172,7 +179,8 @@ class FaceProjector:
         if not rows:
             z = np.zeros(0)
             return Projection(z.astype(np.int64), z.astype(np.int64), np.zeros((0, 2)), z,
-                              z.astype(bool), nearest)  # fmt: skip
+                              z.astype(bool), nearest, z.astype(np.int64), z.astype(np.int64),
+                              z)  # fmt: skip
         a = np.array([r[:5] for r in rows], float)
         face = a[:, 1].astype(np.int64)
         uv = a[:, 2:4].copy()
@@ -180,7 +188,10 @@ class FaceProjector:
             sel = face == k
             uv[sel] = self._box_uv(int(k), uv[sel])
         return Projection(a[:, 0].astype(np.int64), face, uv, a[:, 4],
-                          np.array([r[5] for r in rows], bool), nearest)  # fmt: skip
+                          np.array([r[5] for r in rows], bool), nearest,
+                          np.array([f[0] for f in efeet], np.int64),
+                          np.array([f[1] for f in efeet], np.int64),
+                          np.array([f[2] for f in efeet], float))  # fmt: skip
 
 
 # -- evaluations on a result shape ---------------------------------------------------------

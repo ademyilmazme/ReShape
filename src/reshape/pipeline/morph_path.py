@@ -1,15 +1,14 @@
-"""The non-affine Mode 3 path (VS2): convert, associate, solve, update, then the shared tail.
+"""The non-affine Mode 3 path: convert, associate, plan, morph, update, then the shared tail.
 
 Stages: ``convert`` (``NurbsConvert`` of a reference copy, order verified), ``associate``
-(exact projection, fixed (u, v), seeded held-out split), ``plan`` (keep or morph per face),
-``morph`` (joint B-spline least
-squares), ``update`` (topology-preserving geometry replacement on a copy), then
-``pipeline.conclude``: strict predicate S1-S6 (S4 independent), STEP export and round trip,
-deviation (nodal misfit at fixed (u, v) on the result faces, exact node-to-result distance,
-edge consistency, G1 normal jumps, volume and area). The displacements are applied as given:
-no code path negates or reverses them. Per-face plans (VS3, ``morph.plan``) keep analytic faces
-where the free refit meets the target; a kept face whose adjacent edge or vertex measures above
-0.25 tau reverts to a B-spline and the solve and update repeat (bounded, recorded).
+(exact projection, fixed (u, v), edge feet, seeded held-out split), ``plan`` (keep or morph per
+face, VS3), ``morph`` (Gaun et al. 2014: vertices, edge curves, faces with shared boundaries
+first, symmetric G1 correction; ``morph.transfer``), ``update`` (topology-preserving geometry
+replacement on a copy), then ``pipeline.conclude``: accuracy (Gaun Eq. 21 on the B-Rep),
+strict predicate S1-S6 (S4 independent), STEP export and round trip. The displacements are
+applied as given: no code path negates or reverses them. A kept analytic face whose morphed
+edges leave its refit reverts inside the morph (once); one whose adjacent edge or vertex
+still measures above 0.25 tau after the update reverts and the morph repeats (bounded).
 """
 
 from __future__ import annotations
@@ -24,60 +23,19 @@ from ..kernel import ShapeHandle, shape_to_bytes
 from ..kernel.analytic import AnalyticFaceError
 from ..kernel.convert import nurbs_convert
 from ..kernel.update import invalid_faces, update_geometry
-from ..morph.associate import analytic_slip, associate, misfit_bounds_distance, nodal_misfit
+from ..morph.associate import analytic_slip, associate, node_targets
 from ..morph.nodal_io import NodalField
-from ..morph.plan import (
-    EDGE_SHARE,
-    KEEP_FRACTION,
-    MORPH,
-    FacePlan,
-    kept,
-    neighbour_violators,
-    plan_faces,
-    revert,
-    training_misfit_by_face,
-)
+from ..morph.plan import EDGE_SHARE, KEEP_FRACTION, kept, plan_faces, revert
 from ..morph.transfer import run_transfer
-from ..validation import measure_deviation, morph_consistency
+from ..validation import morph_consistency
+from ..validation.morph_accuracy import measure_morph_accuracy
 from ..validation.motion import morph_motion
 from ..validation.selfint_rel import RelativeS4
 from .conclude import PathOutcome, conclude
 from .job import JobLayout
 from .resources import StageRecorder
 
-MISFIT_METHOD = (
-    "nodal misfit |S_f(u_i, v_i) - (X_i + U_i)| on the result faces at fixed (u, v); "
-    "on kept analytic faces the distance of the target to the refitted surface"
-)
-MAX_REVERT_ROUNDS = 4  # bound of the revert-and-update loop (VS3)
-MAX_NEIGHBOUR_ROUNDS = 3  # bound of the neighbour-misfit reverts (VS4), counted separately
-
-
-def _neighbour_round(model, assoc, field_, tr, plans, tc, ids, rounds, baseline, opts, cancel):
-    """VS4 rule on training data only: revert a kept face that raises the training misfit of an
-    adjacent B-spline face above 0.5 tau while the B-spline-only plan stays within 0.5 tau. The
-    B-spline-only solve is run once, and only if a neighbour is above the limit."""
-    limit, target = KEEP_FRACTION * tc.target_mm, field_.X + field_.U
-    with_kept = training_misfit_by_face(plans, tr.morphed, assoc, target)
-    keep = set(kept(plans))
-    idx = model.handle.index
-    edge_faces = [tuple(fs) for fs in idx.edge_faces]
-    near = {f for fs in edge_faces if keep & set(fs) for f in fs if f in with_kept}
-    suspects = {f: m for f, m in with_kept.items() if f in near and m > limit}
-    if not suspects:
-        return {}, baseline
-    if baseline is None:  # same solve with every face morphed
-        all_morph = tuple(FacePlan(k, MORPH) for k in range(len(plans)))
-        base_tr = run_transfer(model, assoc, field_.U, opts, plans=all_morph,
-                               cancel_check=lambda: cancel.check("morph"))  # fmt: skip
-        baseline = training_misfit_by_face(all_morph, base_tr.morphed, assoc, target)
-    why, evidence = neighbour_violators(edge_faces, plans, suspects, baseline, tc.target_mm)
-    if why:
-        rounds.append({"round": len(rounds) + 1, "source": "neighbour training misfit",
-                       "kept_faces": sorted(k + 1 for k in keep),
-                       "evidence_by_neighbour_face": {ids[int(f)]: e
-                                                      for f, e in evidence.items()}})  # fmt: skip
-    return why, baseline
+MAX_REVERT_ROUNDS = 4  # bound of the revert-and-morph loop after the update (VS3)
 
 
 def _sha(handle: ShapeHandle) -> str:
@@ -101,21 +59,6 @@ def _violators(model, up, plans, tau: float) -> tuple[set[int], dict[int, str]]:
                 bad.add(k)
                 why.setdefault(k, f"vertex {idx.vertices[v]} tolerance {tol:.3g} mm > "
                                   f"{share:.3g} mm")  # fmt: skip
-    return bad, why
-
-
-def _data_violators(tr, plans, tau: float, ids, rounds) -> tuple[set[int], dict[int, str]]:
-    """Kept faces whose morphed neighbours' own boundary (the data-driven solve without the ties)
-    lies farther than the edge share from the refit: the nodes next to the edge contradict the
-    kept surface, so tying the neighbour to it would fight the data."""
-    share = EDGE_SHARE * tau
-    shifts = tr.info.get("solver", {}).get("anchor_shift_by_face", {})
-    bad = {k for k, v in shifts.items() if v > share and k in kept(plans)}
-    why = {k: f"neighbouring boundary data lie {shifts[k]:.3g} mm from the refit (> {share:.3g} mm)"
-           for k in bad}  # fmt: skip
-    if bad:
-        rounds.append({"round": len(rounds) + 1, "kept_faces": sorted(k + 1 for k in kept(plans)),
-                       "source": "boundary data vs refit"})  # fmt: skip
     return bad, why
 
 
@@ -181,7 +124,8 @@ def run_morph_path(
     if summary["faces_without_training_nodes"]:
         ctx.diagnostics.add(Issue("MORPH.FACES_WITHOUT_NODES", Severity.WARNING, "associate",
                                   f"{len(summary['faces_without_training_nodes'])} face(s) without "
-                                  "training nodes follow from smoothing and coupling only",
+                                  "training nodes follow from their boundaries and interpolated "
+                                  "samples only",
                                   tuple(ids[k - 1] for k in
                                         summary["faces_without_training_nodes"][:20])))  # fmt: skip
 
@@ -192,31 +136,27 @@ def run_morph_path(
     n_kept0 = len(kept(plans))
 
     rounds: list[dict[str, Any]] = []
-    baseline: dict[int, float] | None = None  # B-spline-only training misfit per face (lazy)
-    n_neighbour = 0
     while True:
         cancel.check("morph")
-        ctx.report("morph", 0.62, "solving the joint B-spline least squares")
+        ctx.report("morph", 0.62, "morphing vertices, edge curves and faces (Gaun 2014)")
+        before = {p.face for p in plans if p.kind == "keep_analytic"}
         with recorder.stage("morph"):
-            tr = run_transfer(model, assoc, field_.U, opts, plans=plans,
+            tr = run_transfer(model, assoc, field_.U, opts, target_mm=tc.target_mm, plans=plans,
                               cancel_check=lambda: cancel.check("morph"))  # fmt: skip
+        plans = tr.plans
+        edge_reverted = before - set(kept(plans))
+        if edge_reverted:
+            rounds.append({"round": len(rounds) + 1, "source": "morphed edges vs refit",
+                           "kept_faces": sorted(k + 1 for k in before),
+                           "reverted_faces": [ids[k] for k in sorted(edge_reverted)],
+                           "reasons": {ids[k]: plans[k].reason for k in sorted(edge_reverted)}})
         cancel.check("update")
         ctx.report("update", 0.66, "topology-preserving geometry update on a copy")
-        bad, why = _data_violators(tr, plans, tc.target_mm, ids, rounds)
-        if not bad and kept(plans) and n_neighbour < MAX_NEIGHBOUR_ROUNDS:
-            with recorder.stage("neighbour_check"):
-                why, baseline = _neighbour_round(model, assoc, field_, tr, plans, tc, ids,
-                                                 rounds, baseline, opts, cancel)  # fmt: skip
-            bad = set(why)
-            n_neighbour += bool(bad)
         with recorder.stage("update"):
-            up = None
-            if not bad:
-                up, bad, why = _update_round(model, tr, plans, tc, rounds)
+            up, bad, why = _update_round(model, tr, plans, tc, rounds)
         if not bad:
             break
-        # bound reached: every remaining kept face reverts
-        if len(rounds) - n_neighbour > MAX_REVERT_ROUNDS:
+        if sum(r.get("source") == "edge/vertex tolerance" for r in rounds) > MAX_REVERT_ROUNDS:
             bad = set(kept(plans))
             why = {k: "revert bound reached" for k in bad}
         plans = revert(plans, bad, why)
@@ -263,15 +203,13 @@ def run_morph_path(
                                for t in reference.index.surface_types),
                            "planned_before_update": n_kept0},  # fmt: skip
         "analytic_revert_rounds": rounds,
-        "neighbour_rule": {"rounds": n_neighbour, "limit_mm": KEEP_FRACTION * tc.target_mm,
-                           "bspline_only_solve_run": baseline is not None,
-                           "basis": "training nodes only; held-out nodes never decide"},
         "analytic_slip": analytic_slip(result, assoc, target, analytic),
         "surface_types_reference": reference.index.surface_type_counts(),
         "surface_types_result": result.index.surface_type_counts(),
         "analytic_preservation": "per face plan: kept where the free refit meets 0.5 tau at the "
-                                 "training nodes and every adjacent edge/vertex stays within "
-                                 "0.25 tau; the other faces are B-splines",
+                                 "training nodes, its morphed edges lie on the refit within "
+                                 "0.25 tau and every adjacent edge/vertex stays within 0.25 tau "
+                                 "after the update; the other faces are B-splines",
         "displacements": "applied as given; never negated or reversed",
         "reference_bintools_sha256_before": sha_before,
         "reference_bintools_sha256_after": sha_after,
@@ -283,13 +221,9 @@ def run_morph_path(
         return out
 
     def measure(res: ShapeHandle):
-        mis = nodal_misfit(res, assoc, target, analytic)
-        return measure_deviation(
-            res, reference, field_.X, field_.U, None, assoc.holdout, tc,
-            max_distance_nodes=th.max_check_nodes, seed=opts.seed, misfit=mis,
-            misfit_method=MISFIT_METHOD, cancel_check=lambda: cancel.check("deviation"),
-            bounded=misfit_bounds_distance(assoc, mis, analytic),
-        )  # fmt: skip
+        targets = node_targets(tr.nominal, res, assoc, field_.X, field_.U, analytic)
+        return measure_morph_accuracy(res, reference, targets, assoc.holdout, tc,
+                                      cancel_check=lambda: cancel.check("deviation"))  # fmt: skip
 
     def extra(res: ShapeHandle) -> dict[str, Any]:
         cons = morph_consistency(res, sorted(model.g1_edges), tc)

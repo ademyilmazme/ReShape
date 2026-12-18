@@ -56,7 +56,7 @@ def updated(request):
     model = nurbs_convert(ref)
     X = _nodes(model)
     a = associate(model, X, holdout_fraction=0.2, seed=0, max_mm=0.5)
-    tr = run_transfer(model, a, _bend(X), Mode3Options())
+    tr = run_transfer(model, a, _bend(X), Mode3Options(), target_mm=0.01)  # engineering tier
     up = update_geometry(model, tr.morphed, fit_tol_mm=1e-5)
     box = bounding_box(ref)
     tc = ToleranceContext.from_spec(

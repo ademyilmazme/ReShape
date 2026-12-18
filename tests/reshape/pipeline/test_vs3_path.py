@@ -66,7 +66,7 @@ def test_the_report_lists_a_plan_per_face_with_evidence_and_reason(run):
             assert p["evidence"]["fit_max_mm"] <= 0.5 * 0.01
             assert "heldout_fit_max_mm" in p["evidence"]
     dev = run["r"].report.sections["deviation"]
-    assert dev["nodal_misfit_training"]["basis"] == "exact"
+    assert dev["eq21_training"]["basis"] == "exact"
     assert m["analytic_slip"]  # the tangential part a refit cannot follow is reported
 
 

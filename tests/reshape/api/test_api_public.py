@@ -62,11 +62,11 @@ def test_tolerance_may_be_a_tier_name_and_options_a_mapping(part_step, part_bent
         part_bent.csv_path,
         tolerance="coarse",
         semantics="converged_inverse",
-        options={"smoothing": 0.5, "thresholds": {"exact_sample": 5}},
+        options={"refinement_max_rounds": 3, "thresholds": {"exact_sample": 5}},
         **_stop_at_convert(),
     )
     cfg = result.report.configuration["values"]
-    assert result.report.tolerance["target_mm"] == 0.1 and cfg["smoothing"] == 0.5
+    assert result.report.tolerance["target_mm"] == 0.1 and cfg["refinement_max_rounds"] == 3
     assert cfg["semantics"] == "converged_inverse" and cfg["direction"] == "unspecified"
     assert cfg["thresholds"]["exact_sample"] == 5
     assert result.report.configuration["hash"] == Mode3Options.from_mapping(cfg).fingerprint()

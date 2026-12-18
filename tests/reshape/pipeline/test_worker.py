@@ -256,6 +256,32 @@ def test_the_wall_time_budget_ends_a_worker_that_is_silent_and_holds_the_gil(
     assert sup.stats["terminated"] == issue.code and sup.stats["terminate_s"] < 5.0
 
 
+@pytest.mark.slow
+def test_the_validation_budget_keeps_geometry_and_accuracy_and_ends_inconclusive(
+    part_step, part_bent, tmp_path
+):
+    """Report 29: with a separate validation budget, a run stopped in validation keeps its
+    measured accuracy and its unverified geometry and is INCONCLUSIVE, never a success; the
+    checks it did not reach are ``not_evaluated``."""
+    fault = {"stage": "strict_validation", "action": "sleep", "seconds": 600}
+    out = tmp_path / "job"
+    sup, r = _supervise(_job(part_step, part_bent.csv_path, out), fault=fault, timeout_s=600.0,
+                        validation_timeout_s=30.0)  # fmt: skip
+    assert r.status is Status.INCONCLUSIVE
+    assert [i.code for i in r.issues] == ["RESOURCE.VALIDATION_BUDGET"]
+    assert sup.stats["terminated"] == "RESOURCE.VALIDATION_BUDGET"
+    assert (out / "outputs" / "unverified_result.brep").is_file()
+    assert not (out / "outputs" / "result.step").exists()
+    v = r.report.verdicts
+    assert v["accuracy_target"] == "pass" and v["S4"] == "not_evaluated"
+    assert v["strict_predicate"] == "not_evaluated" and v["step_roundtrip"] == "not_evaluated"
+    sec = r.report.sections
+    assert sec["verification"]["completed"] is False and "combined_max_error" in sec["deviation"]
+    assert sec["runtime"]["reconstruction_s"] > 0
+    doc = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert doc["status"] == "inconclusive" and not (out / "provisional_report.json").exists()
+
+
 _SUPERVISOR_SCRIPT = """
 import sys
 from pathlib import Path

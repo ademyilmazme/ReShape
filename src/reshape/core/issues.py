@@ -300,7 +300,7 @@ _register(
 _register(
     "MORPH.FACES_WITHOUT_NODES",
     "some faces have no training nodes",
-    "Their shape follows from smoothing and edge coupling only; no data supports it.",
+    "Their shape follows from their boundaries and interpolated samples only; no data supports it.",
 )
 _register(
     "MORPH.ARTIFICIAL_SAMPLES",
@@ -463,6 +463,12 @@ _register(
     "RESOURCE.TIME_BUDGET",
     "the wall-time budget of the job was exceeded",
     "The worker was terminated; raise the budget or reduce the model.",
+)
+_register(
+    "RESOURCE.VALIDATION_BUDGET",
+    "the validation budget ended before the result was fully verified",
+    "The geometry and its measured accuracy are kept as unverified; the run is inconclusive. "
+    "Raise the validation budget to complete the checks.",
 )
 _register(
     "RESOURCE.MEMORY_BUDGET",

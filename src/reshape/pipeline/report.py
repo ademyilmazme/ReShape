@@ -172,8 +172,10 @@ def _deviation_markdown(dev: dict[str, Any] | None) -> list[str]:
     lines = ["", "## Deviation against the nodal field", "", str(dev.get("statement", "")), "",
              "| measure | lower mm | upper mm | basis | samples | method |",
              "|---|---|---|---|---|---|"]  # fmt: skip
-    for key in ("nodal_misfit_training", "nodal_misfit_heldout",
-                "node_to_result_surface_distance", "combined_max_error"):  # fmt: skip
+    for key in ("eq21_training", "eq21_heldout", "combined_max_error",
+                "fe_node_to_result_distance",  # morph path (Gaun Eq. 21; report 29)
+                "nodal_misfit_training", "nodal_misfit_heldout",
+                "node_to_result_surface_distance"):  # affine path  # fmt: skip
         m = dev.get(key)
         if m:
             lines.append(f"| {key} | {m['lower_mm']:.4g} | {m['upper_mm']} | {m['basis']} | "

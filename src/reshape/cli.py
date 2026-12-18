@@ -89,6 +89,11 @@ def build_parser() -> argparse.ArgumentParser:
     )  # fmt: skip
     morph.add_argument("--timeout-s", type=_positive, help="wall-time budget (needs --worker)")
     morph.add_argument(
+        "--validation-timeout-s", type=_positive,
+        help="separate budget of the validation stages; --timeout-s then covers the "
+             "reconstruction only (needs --worker)",
+    )  # fmt: skip
+    morph.add_argument(
         "--memory-budget-mb", type=_positive, help="working-set budget (needs --worker)"
     )
     morph.add_argument(
@@ -298,13 +303,15 @@ def _run_morph(args: argparse.Namespace) -> int:
     if args.preserve_parametrisation:
         options["preserve_parametrisation"] = True
     options = options or None
-    if not args.worker and (args.timeout_s or args.memory_budget_mb):
-        raise ConfigError("--timeout-s and --memory-budget-mb need --worker")
+    if not args.worker and (args.timeout_s or args.memory_budget_mb
+                            or args.validation_timeout_s):
+        raise ConfigError("--timeout-s, --validation-timeout-s and --memory-budget-mb need "
+                          "--worker")
     extra: dict = {}
     if args.worker:
         extra["execution"] = Execution(
             mode="worker", timeout_s=args.timeout_s, memory_budget_mb=args.memory_budget_mb,
-            grace_s=args.grace_s,
+            grace_s=args.grace_s, validation_timeout_s=args.validation_timeout_s,
         )  # fmt: skip
         extra["progress"] = _StderrProgress()
     result = morph_cad(

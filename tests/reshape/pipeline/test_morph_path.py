@@ -1,5 +1,5 @@
 # ruff: noqa: PT018, PT011
-"""The non-affine Mode 3 path end to end on a small bending case (VS2)."""
+"""The non-affine Mode 3 path end to end on a small bending case (VS2; Gaun morph, report 29)."""
 
 from __future__ import annotations
 
@@ -34,9 +34,10 @@ def test_bending_case_succeeds_with_a_valid_mixed_solid(bent_run):
     assert v["strict_predicate"] == "pass" and v["step_roundtrip"] == "pass"
     assert v["accuracy_target"] == "pass" and all(v[f"S{i}"] == "pass" for i in range(1, 7))
     names = [s["name"] for s in r.report.stages]
-    # VS4: "neighbour_check" runs between the solve and the update when faces are kept analytic
-    assert names[4:] == ["affine_test", "convert", "associate", "plan", "morph", "neighbour_check",
-                         "update", "strict_validation", "export", "deviation"]  # fmt: skip
+    # report 29: the accuracy is measured first (it does not depend on validity), then S1-S6,
+    # then the STEP export and round trip; the VS4 neighbour solve is superseded
+    assert names[4:] == ["affine_test", "convert", "associate", "plan", "morph", "update",
+                         "deviation", "strict_validation", "export"]  # fmt: skip
     assert {"step", "brep"} <= set(r.outputs) and all(p.is_file() for p in r.outputs.values())
     res = read_brep(r.outputs["brep"])
     res = getattr(res, "handle", res)
@@ -51,14 +52,16 @@ def test_report_sections_of_the_morph(bent_run):
     assert {p["kind"] for p in m["face_plans"]} <= {"keep_analytic", "morph_bspline"}
     assert m["analytic_faces"]["kept"] >= 1  # the long planes and the hole follow the field
     assert m["association"]["n_unassociated"] == 0 and m["association"]["n_holdout"] > 0
-    assert m["transfer"]["parameters"]["smoothing"] == 0.1
+    assert m["transfer"]["parameters"]["fit_budget_mm"] == 0.5 * 0.01
+    assert m["transfer"]["method"].startswith("Gaun et al. 2014")
     assert m["update"]["face_tolerance_mm"] == 1e-7
     s4 = next(c for c in sec["strict_validation"]["criteria"] if c["id"] == "S4")
     assert s4["details"]["verdict"] == "clear" and "kernel" in s4["details"]
     dev = sec["deviation"]
-    assert dev["nodal_misfit_training"]["basis"] == "exact"
-    assert dev["nodal_misfit_heldout"]["n_samples"] > 0
-    assert dev["node_to_result_surface_distance"]["upper_mm"] < 1e-4  # kept hole: refit residual
+    assert dev["eq21_training"]["basis"] == "exact" and dev["eq21_heldout"]["n_samples"] > 0
+    assert dev["combined_max_error"]["upper_mm"] <= 0.01  # Gaun Eq. 21, judged at the target
+    assert dev["fe_node_to_result_distance"]["basis"] == "exact"  # reported, not judged
+    assert dev["fixed_parameter_residual_mm"]["training"] is not None
     cons = dev["consistency"]
     assert cons["edge_curve_to_face_distance"]["max_mm"] <= 0.25 * 0.01
     assert cons["g1_normal_jump"]["per_edge_deg"]  # the hole's seam is nominally G1
@@ -79,7 +82,7 @@ def test_reference_is_not_mutated_and_displacements_are_not_reversed(bent_run, p
 
 def test_markdown_report_has_the_deviation_section(bent_run):
     md = (bent_run["out"] / "report.md").read_text(encoding="utf-8")
-    assert "## Deviation against the nodal field" in md and "nodal_misfit_heldout" in md
+    assert "## Deviation against the nodal field" in md and "eq21_heldout" in md
     assert "normal jump across nominally G1 edges" in md
     doc = json.loads((bent_run["out"] / "report.json").read_text(encoding="utf-8"))
     assert doc["status"] == "success"

@@ -30,7 +30,7 @@ from OCC.Core.BRep import BRep_TEdge, BRep_Tool, BRep_TVertex
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_NurbsConvert
 from OCC.Core.BRepLib import breplib
-from OCC.Core.Geom import Geom_BSplineSurface
+from OCC.Core.Geom import Geom_BSplineCurve, Geom_BSplineSurface
 from OCC.Core.GeomConvert import geomconvert
 from OCC.Core.gp import gp_Pnt, gp_Vec
 from OCC.Core.TColgp import TColgp_Array2OfPnt
@@ -40,9 +40,11 @@ from OCC.Core.TColStd import (
     TColStd_Array2OfReal,
 )
 from OCC.Core.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED
+from OCC.Core.TopExp import topexp
 from OCC.Core.TopoDS import topods
 
 from ..core.errors import KernelError
+from ..geometry.bcurve import Curve
 from ..geometry.bspline import Patch
 from .checks import vertex_positions
 from .guard import check_done, occ_guard
@@ -331,11 +333,62 @@ def edge_samples(
     return out
 
 
+
+@dataclass(frozen=True, slots=True, eq=False)
+class EdgeCurve:
+    """The 3D curve of one non-degenerate edge (forward orientation) as a B-spline (Gaun's
+    edge curve, Sec. 2) with its parameter range and end vertices."""
+
+    edge: int  # 0-based edge index
+    curve: Curve | None  # non-periodic copy (parameter = edge and pcurve parameter); None for a
+    #                      degenerate edge (a pole or apex: its 3D image is the vertex)
+    a: float
+    b: float
+    v0: int  # 0-based first / last vertex (forward orientation)
+    v1: int
+
+
+def edge_curves(model: NurbsModel) -> dict[int, EdgeCurve]:
+    """Every edge's 3D curve of the converted copy (``NurbsConvert`` makes them B-splines;
+    another curve type is converted), read as a private non-periodic copy; degenerate edges
+    carry ``curve=None`` and their range and vertex. Free edges (no face) are left out."""
+    idx = model.handle.index
+    vmap = idx._maps["V"]
+    out: dict[int, EdgeCurve] = {}
+    with occ_guard("edge_curves"):
+        for e, faces in enumerate(idx.edge_faces):
+            if not faces:
+                continue
+            ef = topods.Edge(idx.edge(idx.edges[e]).Oriented(TopAbs_FORWARD))
+            v0 = vmap.FindIndex(topexp.FirstVertex(ef)) - 1
+            v1 = vmap.FindIndex(topexp.LastVertex(ef)) - 1
+            if any(idx.flags[(e, f)].degenerate for f in faces):
+                a, b = BRep_Tool.Range(ef)
+                out[e] = EdgeCurve(e, None, float(a), float(b), int(v0), int(v1))
+                continue
+            c, a, b = BRep_Tool.Curve(ef)
+            bc = Geom_BSplineCurve.DownCast(c)
+            if bc is None:
+                bc = geomconvert.CurveToBSplineCurve(c)
+            bc = Geom_BSplineCurve.DownCast(bc.Copy())
+            if bc.IsPeriodic():
+                bc.SetNotPeriodic()
+            n = bc.NbPoles()
+            poles = np.array([bc.Pole(i).Coord() for i in range(1, n + 1)])
+            w = np.array([bc.Weight(i) for i in range(1, n + 1)]) if bc.IsRational() \
+                else np.ones(n)
+            knots = np.repeat(np.array(list(bc.Knots()), float), list(bc.Multiplicities()))
+            out[e] = EdgeCurve(e, Curve(poles, w, knots, bc.Degree()), float(a), float(b),
+                               int(v0), int(v1))  # fmt: skip
+    return out
+
 __all__ = [
+    "EdgeCurve",
     "EdgeSamples",
     "NurbsModel",
     "bspline_of_face",
     "box_shift",
+    "edge_curves",
     "edge_samples",
     "geom_to_patch",
     "nurbs_convert",

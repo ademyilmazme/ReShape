@@ -242,6 +242,7 @@ def _build_report(
     sections.update(state.extra_sections)
     if state.affine is not None:
         sections.update(state.affine.sections)
+    sections["runtime"] = runtime_split([r.to_dict() for r in recorder.records])
     return RunReport(
         status=status.value,
         mode=mode,
@@ -255,6 +256,31 @@ def _build_report(
         verdicts=dict(state.affine.verdicts) if state.affine is not None else {},
         sections=sections,
     )
+
+
+PROVISIONAL = "provisional_report.json"  # read by the worker supervisor after a validation stop
+RECONSTRUCTION_STAGES = ("import", "characterise", "read_nodes", "validate_nodes", "node_floor",
+                         "affine_test", "convert", "associate", "plan", "morph", "update")
+VALIDATION_STAGES = ("deviation", "strict_validation", "export")
+
+
+def runtime_split(stages) -> dict[str, float]:
+    """Seconds of reconstruction (input to geometry) and of validation (accuracy, S1-S6, STEP
+    round trip), summed over the recorded stages."""
+    rec = sum(s["seconds"] for s in stages if s["name"] in RECONSTRUCTION_STAGES)
+    val = sum(s["seconds"] for s in stages if s["name"] in VALIDATION_STAGES)
+    return {"reconstruction_s": rec, "validation_s": val}
+
+
+def _provisional(job: Job, ctx: RunContext, state: _State, recorder: StageRecorder,
+                 mode: str) -> None:
+    """Checkpoint of the report while validation runs (the status is provisional)."""
+    layout = job.layout()
+    if layout is None:
+        return
+    rep = _build_report(Status.INCONCLUSIVE, ctx, state, recorder, mode)
+    layout.ensure()
+    (layout.root / PROVISIONAL).write_text(rep.to_json(), encoding="utf-8")
 
 
 def run_mode3(job: Job, ctx: RunContext) -> RunResult:
@@ -312,6 +338,7 @@ def run_pipeline(job: Job, ctx: RunContext, front: Any, mode: str) -> RunResult:
                 measure=state.measure,
             )  # fmt: skip
             if state.affine.non_affine:
+                state.affine.checkpoint = lambda: _provisional(job, ctx, state, recorder, mode)
                 state.affine = run_morph_path(
                     state.reference, state.field, state.tolerance, ctx, recorder, job.layout(),
                     state.affine, measure_override=state.measure,
@@ -340,6 +367,7 @@ def run_pipeline(job: Job, ctx: RunContext, front: Any, mode: str) -> RunResult:
     layout = job.layout()
     if layout is not None:
         layout.ensure()
+        (layout.root / PROVISIONAL).unlink(missing_ok=True)
         layout.report_json.write_text(report.to_json(), encoding="utf-8")
         layout.report_md.write_text(report.to_markdown(), encoding="utf-8")
         outputs.update({"report": layout.report_json, "report_md": layout.report_md})

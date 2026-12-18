@@ -122,7 +122,7 @@ def test_options_reject_unknown_keys_at_every_level():
     with pytest.raises(ConfigError, match="unknown ErrorBudget key"):
         Mode3Options.from_mapping({"budget": {"surface": 0.5}})
     with pytest.raises(ConfigError):
-        Mode3Options.from_mapping([("smoothing", 1.0)])  # type: ignore[arg-type]
+        Mode3Options.from_mapping([("holdout_fraction", 0.1)])  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -130,13 +130,13 @@ def test_options_reject_unknown_keys_at_every_level():
     [
         {"holdout_fraction": 0.5},
         {"holdout_fraction": -0.1},
-        {"smoothing": -1.0},
+        {"input_uncertainty_mm": -1.0},
         {"unit_factor": 0.0},
         {"unit_factor": float("inf")},
         {"direction": "sideways"},
         {"refinement_max_rounds": -1},
         {"keep_analytic": 1},
-        {"nodes_per_pole": 0.0},
+        {"refinement_max_rounds": 1.5},
     ],
 )
 def test_options_validation(kwargs):

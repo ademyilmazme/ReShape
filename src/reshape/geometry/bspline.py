@@ -196,6 +196,30 @@ class Patch:
         return n / np.where(nn > 1e-300, nn, 1.0)
 
 
+
+def project_points(patch: Patch, points: np.ndarray, uv0: np.ndarray, iters: int = 8,
+                   poles: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Foot parameters and distances of ``points`` on the (untrimmed) patch: Newton steps on
+    ``|S(u, v) - x|^2`` from ``uv0`` (Gaun Eq. 21: for a small displacement the material
+    parameter is an excellent start), clipped to the parameter box. Returns ``(uv, dist)``."""
+    x = np.asarray(points, float).reshape(-1, 3)
+    uv = np.c_[patch.clip_uv(uv0[:, 0], uv0[:, 1])]
+    for _ in range(iters):
+        s, su, sv = patch.derivatives(uv[:, 0], uv[:, 1], poles)
+        r = s - x
+        # Gauss-Newton on the tangent plane (the residual is normal at the foot)
+        g11, g12, g22 = (su * su).sum(1), (su * sv).sum(1), (sv * sv).sum(1)
+        b1, b2 = -(r * su).sum(1), -(r * sv).sum(1)
+        det = g11 * g22 - g12**2
+        ok = det > 1e-14 * np.maximum(g11 * g22, 1e-300)
+        safe = np.where(ok, det, 1.0)
+        du = np.where(ok, (g22 * b1 - g12 * b2) / safe, 0.0)
+        dv = np.where(ok, (g11 * b2 - g12 * b1) / safe, 0.0)
+        uv = np.c_[patch.clip_uv(uv[:, 0] + du, uv[:, 1] + dv)]
+    d = np.linalg.norm(patch.evaluate(uv[:, 0], uv[:, 1], poles) - x, axis=1)
+    return uv, d
+
+
 # -- exact refinement ------------------------------------------------------------------------
 
 
@@ -293,11 +317,13 @@ def is_clamped(knots: np.ndarray, p: int) -> bool:
     return bool(np.ptp(knots[: p + 1]) < 1e-14 and np.ptp(knots[-p - 1 :]) < 1e-14)
 
 
-def clamp_and_elevate(patch: Patch, min_degree: int = 0) -> Patch:
-    """Clamped representation on the same domain with degree ``max(degree, min_degree)`` in
-    each direction. Directions that are already clamped and of sufficient degree are kept."""
+def clamp_and_elevate(patch: Patch, min_degree: int = 0, min_degree_v: int | None = None) -> Patch:
+    """Clamped representation on the same domain with degree ``max(degree, min_degree)`` in u
+    and ``max(degree, min_degree_v)`` in v (``min_degree`` when not given). Directions that are
+    already clamped and of sufficient degree are kept."""
     pw, uk, vk, p, q = _homogeneous(patch), patch.uknots, patch.vknots, patch.p, patch.q
-    pn, qn = max(p, min_degree), max(q, min_degree)
+    pn = max(p, min_degree)
+    qn = max(q, min_degree if min_degree_v is None else min_degree_v)
     if pn != p or not is_clamped(uk, p):
         pw, uk = _reparam_axis0(pw, uk, p, pn)
     if qn != q or not is_clamped(vk, q):
@@ -314,5 +340,6 @@ __all__ = [
     "greville",
     "insert_knots",
     "is_clamped",
+    "project_points",
     "refine_to_spans",
 ]

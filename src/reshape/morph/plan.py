@@ -14,12 +14,13 @@ keep analytic if and only if, on the **training** nodes of the face,
 4. the converted patch lies on the nominal analytic surface and the material map (invert the
    local coordinates, evaluate on the refit) is well defined there (checked).
 
-Held-out nodes are reported (residual, fixed-(u, v) slip) and never enter the decision. After
-the geometry update the pipeline reverts a kept face whose adjacent edge or vertex measures above
-``0.25 tau``; ``revert`` records each such change in the plan (``history``). A second rule
-(VS4) reverts a kept face that raises the *training* misfit of an adjacent B-spline face
-above ``0.5 tau`` while the B-spline-only plan keeps that neighbourhood within ``0.5 tau``
-(``neighbour_violators``). Options:
+Held-out nodes are reported (residual, fixed-(u, v) slip) and never enter the decision. The
+morph (``morph.transfer``) reverts a kept face whose morphed edges lie farther than
+``0.25 tau`` from its refit, once, before any face is solved; after the geometry update the
+pipeline reverts a kept face whose adjacent edge or vertex still measures above ``0.25 tau``.
+``revert`` records each change in the plan (``history``). (The VS4 rule, which compared the
+training misfit of the neighbours with a second, B-spline-only solve, is superseded by the
+edge test: the neighbours follow the shared morphed edge, report 29.) Options:
 ``Mode3Options.preserve_parametrisation`` forces B-spline everywhere (a refit does not preserve
 the fixed (u, v) of the nodes: its tangential slip is reported per face), ``keep_analytic=False``
 disables the plan.
@@ -245,57 +246,6 @@ def revert(
     return tuple(out)
 
 
-def training_misfit_by_face(
-    plans: tuple[FacePlan, ...], patches, assoc: Association, target: np.ndarray
-) -> dict[int, float]:
-    """Largest training misfit ``|S_k(u, v) - (X + U)|`` at the fixed (u, v) of each B-spline
-    face of a solve (``patches``: the morphed patches); kept analytic faces are not listed."""
-    out: dict[int, float] = {}
-    for p in plans:
-        rows = assoc.rows_of(p.face, training=True)
-        if p.kind == MORPH and len(rows):
-            pts = patches[p.face].evaluate(assoc.uv[rows, 0], assoc.uv[rows, 1])
-            out[p.face] = float(np.linalg.norm(pts - target[assoc.node[rows]], axis=1).max())
-    return out
-
-
-def neighbour_violators(
-    edge_faces,
-    plans: tuple[FacePlan, ...],
-    with_kept: dict[int, float],
-    bspline_only: dict[int, float],
-    tau_mm: float,
-) -> tuple[dict[int, str], dict[str, dict[str, float]]]:
-    """Kept faces that make a neighbouring B-spline face worse (VS4, training data only).
-
-    A B-spline face ``f`` next to a kept face is *hurt* if its training misfit in the solve with
-    the kept faces (``with_kept``) is above ``0.5 tau`` while the B-spline-only plan
-    (``bspline_only``: the same solve with every face morphed) keeps ``f`` and its kept
-    neighbours within ``0.5 tau``. Every kept neighbour of a hurt face is returned with the
-    reason, plus the evidence ``{face index: {with_kept, bspline_only}}``. Held-out nodes never
-    enter: both dictionaries come from training rows."""
-    limit, keep = KEEP_FRACTION * tau_mm, set(kept(plans))
-    why: dict[int, str] = {}
-    evidence: dict[str, dict[str, float]] = {}
-    for f, m in with_kept.items():
-        if m <= limit:
-            continue
-        nb = {g for fs in edge_faces if f in fs for g in fs if g in keep}
-        if not nb:
-            continue
-        hood = max(bspline_only.get(g, 0.0) for g in (f, *nb))
-        if hood > limit:
-            continue  # the data do not allow 0.5 tau there either: the kept face is not the cause
-        evidence[str(f)] = {"with_kept_mm": m, "bspline_only_neighbourhood_mm": hood}
-        for g in nb:
-            why.setdefault(
-                g,
-                f"neighbouring B-spline face {f + 1} has training misfit {m:.3g} mm > "
-                f"{limit:.3g} mm; the B-spline-only plan gives {hood:.3g} mm",
-            )
-    return why, evidence
-
-
 def kept(plans: tuple[FacePlan, ...]) -> dict[int, AnalyticFace]:
     return {p.face: p.analytic for p in plans if p.kind == KEEP and p.analytic is not None}
 
@@ -307,8 +257,6 @@ __all__ = [
     "MORPH",
     "FacePlan",
     "kept",
-    "neighbour_violators",
     "plan_faces",
     "revert",
-    "training_misfit_by_face",
 ]

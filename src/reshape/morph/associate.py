@@ -38,6 +38,10 @@ class Association:
     holdout: np.ndarray  # (n,) bool per node
     nearest: np.ndarray  # (n,) distance to the nearest face or edge
     n_nodes: int
+    # edge feet (Gaun Eq. 4): node, edge and foot parameter of every edge a node lies on
+    e_node: np.ndarray | None = None
+    e_edge: np.ndarray | None = None
+    e_t: np.ndarray | None = None
 
     def rows_of(self, k: int, *, training: bool = True) -> np.ndarray:
         """Association rows of face ``k`` (training nodes only, or all)."""
@@ -83,46 +87,67 @@ def associate(
                                         cancel_check=cancel_check)  # fmt: skip
     hold = split_holdout(len(X), holdout_fraction, seed)
     return Association(proj.node, proj.face, proj.uv, proj.distance, proj.on_boundary, hold,
-                       proj.nearest, len(X))  # fmt: skip
+                       proj.nearest, len(X), proj.e_node, proj.e_edge, proj.e_t)  # fmt: skip
 
 
-def nodal_misfit(
+@dataclass(frozen=True, slots=True, eq=False)
+class NodeTargets:
+    """Per node: the points the morph is measured against (``validation.morph_accuracy``).
+
+    ``eq21`` are Gaun's displaced foot points ``S(u_k, v_k) + U_k`` (Eqs. 28, 21): the CAD
+    point a node stands for, moved by its displacement. ``fe`` are the displaced FE nodes
+    ``X_k + U_k``; they differ from ``eq21`` by the node's offset from the CAD (the input
+    mesh does not lie on the reference), which the morph cannot remove. ``bound_*`` are upper
+    bounds of the distance to the result B-Rep: the distance to the result face's point at the
+    node's fixed (u, v), which lies in the face's domain (``inf`` where no morphed face holds
+    the node). ``fixed_residual`` is Gaun's fitting residual ``|S'(u_k, v_k) - d_k|`` on the
+    morphed faces: it contains the tangential sliding of the material parameter, which is not
+    a geometric error (Gaun Sec. 2, p. 5), so it is reported, never judged."""
+
+    eq21: np.ndarray  # (n, 3), NaN for an unassociated node
+    fe: np.ndarray  # (n, 3)
+    bound_eq21: np.ndarray  # (n,)
+    bound_fe: np.ndarray  # (n,)
+    fixed_residual: np.ndarray  # (n,), NaN where no morphed face holds the node
+    offset: np.ndarray  # (n,) |X - foot|, NaN for an unassociated node
+
+
+def node_targets(
+    nominal_patches,
     result: ShapeHandle,
     assoc: Association,
-    target: np.ndarray,
+    X: np.ndarray,
+    U: np.ndarray,
     analytic: Mapping[int, AnalyticFace] | None = None,
-) -> np.ndarray:
-    """Per node: max over its associated faces of ``|S_f(u, v) - (X + U)|`` on the result
-    faces at the fixed (u, v) (exact evaluation; NaN for an unassociated node).
-
-    Faces kept analytic (``analytic``, VS3) do not preserve the fixed (u, v) of the nodes (a
-    refit cannot follow a tangential displacement, e.g. torsion about a cylinder axis): for
-    them the misfit is the distance of the target to the refitted surface, and the fixed-(u, v)
-    slip is reported separately (``analytic_slip``)."""
-    out = np.full(assoc.n_nodes, -np.inf)
-    if len(assoc.node):
-        p = surface_points(result, assoc.face, assoc.uv)
-        d = np.linalg.norm(p - target[assoc.node], axis=1)
-        for k, af in (analytic or {}).items():
-            sel = assoc.face == k
-            if sel.any():
-                d[sel] = np.abs(af.distance(target[assoc.node[sel]]))
-        np.maximum.at(out, assoc.node, d)
-    out[np.isneginf(out)] = np.nan
-    return out
-
-
-def misfit_bounds_distance(
-    assoc: Association, misfit: np.ndarray, analytic: Mapping[int, AnalyticFace] | None = None
-) -> np.ndarray:
-    """Per node (1.1): is its ``nodal_misfit`` an upper bound of its distance to the result
-    B-Rep? Yes on morphed faces (the misfit is the distance to the result face's point at the
-    node's fixed (u, v), which lies in the face's domain); no for unassociated nodes and for
-    nodes on a kept analytic face (distance to the untrimmed refitted surface)."""
-    out = np.isfinite(np.asarray(misfit, float))
-    for k in analytic or {}:
-        out[assoc.node[assoc.face == k]] = False
-    return out
+) -> NodeTargets:
+    """``NodeTargets`` of every node (``nominal_patches``: the reference geometry per face as
+    the morph used it, so ``S(u, v)`` is the foot point)."""
+    n = assoc.n_nodes
+    X, U = np.asarray(X, float), np.asarray(U, float)
+    feet = np.full((n, 3), np.nan)
+    _, first = np.unique(assoc.node, return_index=True)
+    for k in np.unique(assoc.face[first]):
+        r = first[assoc.face[first] == k]
+        feet[assoc.node[r]] = nominal_patches[int(k)].evaluate(assoc.uv[r, 0], assoc.uv[r, 1])
+    eq21, fe = feet + U, X + U
+    b21, bfe = np.full(n, np.inf), np.full(n, np.inf)
+    fres = np.full(n, -np.inf)
+    keep = set(analytic or {})
+    rows = np.flatnonzero(~np.isin(assoc.face, list(keep)))
+    if len(rows):
+        p = surface_points(result, assoc.face[rows], assoc.uv[rows])
+        nodes = assoc.node[rows]
+        foot_r = np.empty((len(rows), 3))
+        for k in np.unique(assoc.face[rows]):
+            sel = assoc.face[rows] == k
+            r = rows[sel]
+            foot_r[sel] = nominal_patches[int(k)].evaluate(assoc.uv[r, 0], assoc.uv[r, 1])
+        d_res = np.linalg.norm(p - (foot_r + U[nodes]), axis=1)
+        np.minimum.at(b21, nodes, np.linalg.norm(p - eq21[nodes], axis=1))
+        np.minimum.at(bfe, nodes, np.linalg.norm(p - fe[nodes], axis=1))
+        np.maximum.at(fres, nodes, d_res)
+    fres[np.isneginf(fres)] = np.nan
+    return NodeTargets(eq21, fe, b21, bfe, fres, np.linalg.norm(X - feet, axis=1))
 
 
 def analytic_slip(
@@ -149,8 +174,8 @@ def analytic_slip(
 __all__ = [
     "TIE_MM",
     "Association",
+    "NodeTargets",
     "analytic_slip",
     "associate",
-    "misfit_bounds_distance",
-    "nodal_misfit",
+    "node_targets",
 ]

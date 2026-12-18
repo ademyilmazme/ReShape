@@ -246,7 +246,7 @@ def test_unexpected_exception_becomes_an_internal_issue(part_step, part_bent, mo
 
 def test_context_and_job_options_must_agree(part_step, part_bent):
     job = Job(part_step, part_bent.csv_path, TIER, Mode3Options())
-    ctx = RunContext(config=replace(Mode3Options(), smoothing=0.5))
+    ctx = RunContext(config=replace(Mode3Options(), refinement_max_rounds=3))
     with pytest.raises(ValueError, match="must equal job.options"):
         run_mode3(job, ctx)
 

@@ -1,0 +1,139 @@
+# ruff: noqa: PT018, PT011
+"""Gaun et al. (2014) morph on a B-Rep: lexicographic edge-first solve, Gaun's truncation, the
+edge-curve morph with refinement on measured error, shared boundaries, Eq. (21) accuracy."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+from reshape.core.config import Mode3Options
+from reshape.core.tolerance import InputCharacteristics, ToleranceContext, ToleranceSpec
+from reshape.geometry.bcurve import Curve
+from reshape.kernel import ShapeHandle
+from reshape.kernel.convert import EdgeCurve, edge_samples, nurbs_convert
+from reshape.morph.associate import NodeTargets, associate
+from reshape.morph.edges import morph_edge
+from reshape.morph.solve import FLT_EPSILON, gaun_rcond, lexlsq
+from reshape.morph.transfer import run_transfer
+from reshape.validation.morph_accuracy import measure_morph_accuracy
+
+RNG = np.random.default_rng(7)
+
+
+def test_lexlsq_meets_feasible_boundary_equations_and_fits_the_data_in_their_null_space():
+    n = 12
+    C = RNG.normal(size=(5, n))
+    x_true = RNG.normal(size=(n, 3))
+    d = C @ x_true
+    A = RNG.normal(size=(40, n))
+    B = A @ x_true + 0.01 * RNG.normal(size=(40, 3))
+    x, info = lexlsq([(C, d)], A, B)
+    assert np.abs(C @ x - d).max() < 1e-10  # the boundary equations come first, exactly
+    # among all x with C x = d it is the data's least-squares solution (Gaun Eq. 38)
+    _, _, vt = np.linalg.svd(C)
+    N = vt[5:].T
+    y = np.linalg.lstsq(A @ N, B - A @ x, rcond=None)[0]
+    assert np.abs(N @ y).max() < 1e-8 and info["levels"][0]["rank"] == 5
+
+
+def test_the_discrepancy_rule_leaves_a_barely_touching_pole_to_the_data():
+    """A pole whose basis barely touches the boundary (1e-5) is not driven to a large value to
+    remove a boundary residual already within the budget; the data decide it."""
+    C = np.array([[1.0, 0.0, 0.0], [1.0, 0.0, 1e-5], [0.0, 1.0, 0.0]])
+    d = np.array([[0.1, 0, 0], [0.1 + 1e-6, 0, 0], [0.2, 0, 0]])  # a 1e-6 mm inconsistency
+    R = np.eye(3)
+    QB = np.array([[0.1, 0, 0], [0.2, 0, 0], [0.05, 0, 0]])
+    x_free, _ = lexlsq([(C, d)], R, QB, rcond=1e-12)  # full rank: the weak pole is used
+    x_disc, info = lexlsq([(C, d)], R, QB, disc=1e-4, rcond=1e-12)
+    assert abs(x_free[2, 0] - 0.05) > 1e-3  # pushed away from its data
+    assert abs(x_disc[2, 0] - 0.05) < 1e-9 and info["discrepancy_mm"] <= 1e-4
+
+
+def test_gaun_truncation_rule():
+    assert gaun_rcond(1001) == pytest.approx(1000 * 2.0**-23) and FLT_EPSILON == 2.0**-23
+    assert gaun_rcond(1) == 1e-8  # the floor
+
+
+def _line_edge(n_nodes: int, field) -> tuple[EdgeCurve, np.ndarray, np.ndarray, np.ndarray]:
+    c = Curve(np.array([[0.0, 0, 0], [10.0, 0, 0]]), np.ones(2), np.array([0, 0, 10, 10.0]), 1)
+    ec = EdgeCurve(0, c, 0.0, 10.0, 0, 1)
+    t = np.linspace(0.0, 10.0, n_nodes + 2)[1:-1]
+    U = field(c.evaluate(t))
+    d_v = field(c.evaluate(np.array([0.0, 10.0])))
+    return ec, t, U, d_v
+
+
+def test_a_line_keeps_its_two_poles_under_a_linear_field():
+    ec, t, U, d_v = _line_edge(9, lambda P: 1e-3 * P + [0.01, 0.02, 0.0])
+    em = morph_edge(ec, t, U, d_v, None, 0.005, 6)
+    assert em.info["rounds"] == 0 and em.nominal.n == 2 and em.info["eq21_max_mm"] < 1e-12
+
+
+def test_a_line_bends_only_after_the_measured_error_asks_for_it():
+    """Gaun keeps the degree and knots; a converted line cannot follow a bending field, so the
+    edge is raised to degree 3 (and split) until Eq. (21) is within the fitting budget; the
+    vertex displacements stay exact at the ends (Eq. 10)."""
+    def bend(P):
+        return np.c_[np.zeros(len(P)), np.zeros(len(P)), 0.002 * (P[:, 0] - 5.0) ** 2]
+
+    ec, t, U, d_v = _line_edge(21, bend)
+    em = morph_edge(ec, t, U, d_v, None, 0.005, 6)
+    assert em.info["rounds"] >= 1 and em.nominal.p == 3
+    assert em.info["eq21_max_mm"] <= 0.005
+    assert np.abs(em.at(np.array([0.0, 10.0])) - d_v).max() < 1e-12
+
+
+@pytest.fixture(scope="module")
+def bent_part():
+    box = BRepPrimAPI_MakeBox(gp_Pnt(-20, -15, -10), 40.0, 30.0, 20.0).Shape()
+    hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -12), gp_Dir(0, 0, 1)), 6.0, 24.0).Shape()
+    model = nurbs_convert(ShapeHandle.from_shape(BRepAlgoAPI_Cut(box, hole).Shape(), "p"))
+    rows = []
+    for k, p in enumerate(model.patches):  # dense samples of every face as nodes
+        uu, vv = np.meshgrid(np.linspace(*p.u_range, 9), np.linspace(*p.v_range, 9))
+        rows.append(p.evaluate(uu.ravel(), vv.ravel()))
+    X = np.unique(np.round(np.vstack(rows), 9), axis=0)
+    on = associate(model, X, holdout_fraction=0.0, seed=0, max_mm=0.5).nearest < 1e-6
+    X = X[on]  # grid points inside the hole are not on the part
+    U = np.c_[np.zeros(len(X)), np.zeros(len(X)), 1e-4 * X[:, 0] ** 2]  # bending, not affine
+    a = associate(model, X, holdout_fraction=0.2, seed=0, max_mm=0.5)
+    tr = run_transfer(model, a, U, Mode3Options(), target_mm=0.05)
+    return model, a, X, U, tr
+
+
+def test_faces_meet_on_their_shared_edges_after_a_non_affine_morph(bent_part):
+    """Shared boundaries first: both faces of every edge follow the one morphed edge curve, so
+    their gap stays within the boundary budget (the reference gap is zero)."""
+    model, _, _, _, tr = bent_part
+    worst = 0.0
+    for es in edge_samples(model, 41):
+        p0 = tr.morphed[es.f0].evaluate(es.uv0[:, 0], es.uv0[:, 1])
+        p1 = tr.morphed[es.f1].evaluate(es.uv1[:, 0], es.uv1[:, 1])
+        worst = max(worst, float(np.linalg.norm(p0 - p1, axis=1).max()))
+    assert worst <= 0.25 * 0.05 and tr.info["boundary_residual_max_mm"] <= 0.25 * 0.05
+
+
+def test_eq21_is_within_the_fitting_budget_at_training_nodes(bent_part):
+    _, _, _, _, tr = bent_part
+    assert tr.info["eq21_training_max_mm"] <= 0.5 * 0.05
+    assert tr.info["edges"]["eq21_max_mm"] <= 0.5 * 0.05
+
+
+def test_eq21_does_not_count_tangential_sliding():
+    """Points slid along the result surface are at distance 0 from it (Eq. 21), while the
+    fixed-parameter residual sees the slide; only the first is judged."""
+    cyl = ShapeHandle.from_shape(BRepPrimAPI_MakeCylinder(5.0, 10.0).Shape(), "c")
+    ang = np.linspace(0.1, 6.0, 30)
+    on = np.c_[5.0 * np.cos(ang), 5.0 * np.sin(ang), np.full(30, 5.0)]
+    slid = np.c_[5.0 * np.cos(ang + 0.01), 5.0 * np.sin(ang + 0.01), np.full(30, 5.0)]
+    slide = np.linalg.norm(slid - on, axis=1)
+    t = NodeTargets(slid, slid, slide, slide, slide, np.zeros(30))
+    tc = ToleranceContext.from_spec(ToleranceSpec.tier("standard"),
+                                    InputCharacteristics(10.0, 20.0))  # fmt: skip
+    acc = measure_morph_accuracy(cyl, cyl, t, np.zeros(30, bool), tc)
+    assert acc.combined.upper_mm < 1e-9 and acc.verdict.value == "pass"
+    assert acc.fixed_residual["training"] == pytest.approx(slide.max())

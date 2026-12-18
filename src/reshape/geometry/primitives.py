@@ -157,6 +157,13 @@ def _grad(kind: str, prm: dict, Y: np.ndarray) -> np.ndarray:
     return g
 
 
+
+def primitive_normal(kind: str, prm: dict, Y: np.ndarray) -> np.ndarray:
+    """Unit normal of the primitive at points on (or near) it: the normalised gradient of the
+    distance function (sign: outward of the implicit form; callers align it)."""
+    g = _grad(kind, prm, np.asarray(Y, float).reshape(-1, 3))
+    return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-300)
+
 def snap_to_primitives(
     Y: np.ndarray, surfaces: list[tuple[str, dict]], iters: int = 60, tol: float = 1e-12
 ) -> np.ndarray:
@@ -469,6 +476,7 @@ __all__ = [
     "normalize_cone",
     "pole_point",
     "primitive_distance",
+    "primitive_normal",
     "primitive_project",
     "primitive_uv",
     "residual",

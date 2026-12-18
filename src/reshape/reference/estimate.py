@@ -35,6 +35,7 @@ class ShapeDeviation:
     combined: Measurement
     verdict: Verdict
     tier_verdicts: dict[str, Verdict]
+    over_fraction: float | None = None  # share of samples above the target (larger direction)
 
     def to_dict(self) -> dict[str, Any]:
         def m(x: Measurement) -> dict[str, Any]:
@@ -50,6 +51,7 @@ class ShapeDeviation:
             "combined_max_error": m(self.combined),
             "verdict_at_target": self.verdict.value,
             "tier_verdicts": {k: v.value for k, v in self.tier_verdicts.items()},
+            "share_of_samples_above_target": self.over_fraction,
         }
 
 
@@ -101,7 +103,9 @@ def shape_measure(
                            m1.n_samples + m2.n_samples)  # fmt: skip
         verdict = judge(comb, tc.target_mm, tc.floor_mm)
         tiers = {k: judge(comb, mm, tc.floor_for(mm)) for k, mm in TIERS_MM.items()}
-        return ShapeDeviation(m1, m2, comb, verdict, tiers)
+        over = max(float((d1 > tc.target_mm).mean()) if len(d1) else 0.0,
+                   float((d2 > tc.target_mm).mean()) if len(d2) else 0.0)  # fmt: skip
+        return ShapeDeviation(m1, m2, comb, verdict, tiers, over)
 
     return measure
 

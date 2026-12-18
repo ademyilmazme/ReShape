@@ -1,7 +1,8 @@
 """The strict solid predicate S1-S6, each criterion reported separately (architecture 06 s1).
 
 S7 (accuracy) is decided in ``validation.deviation``. Nothing here changes the shape; limits
-come from the ``ToleranceContext`` (S6: ``edge_budget_mm`` = 0.25 tau) and a failed check is
+come from the ``ToleranceContext`` (S6: the target, warning above ``edge_budget_mm`` =
+0.25 tau; report 29) and a failed check is
 never repaired or relaxed.
 
 S4 (VS2) is the independent three-valued check of ``validation.selfint``: ``clear`` passes,
@@ -282,7 +283,10 @@ def _s6(h: ShapeHandle, tc: ToleranceContext, ref: ShapeHandle | None = None) ->
     are reported as well. Without a reference the absolute maximum is compared (as in VS1).
     """
     t = tolerance_report(h)
-    limit = tc.edge_budget_mm
+    # policy of report 29: an entity tolerance is judged against the target itself (the final
+    # accuracy); above its share of the budget (``edge_budget_mm``) it is a warning only
+    limit = tc.target_mm
+    share = tc.edge_budget_mm
     worst = {"vertex": t.vertex_arg, "edge": t.edge_arg, "face": t.face_arg}
     details: dict[str, Any] = {"vertex_max_mm": t.vertex_max, "edge_max_mm": t.edge_max,
                                "face_max_mm": t.face_max, "limit_mm": limit,
@@ -310,9 +314,19 @@ def _s6(h: ShapeHandle, tc: ToleranceContext, ref: ShapeHandle | None = None) ->
             f"entity tolerance increase over the reference {measured:.3g} mm exceeds "
             f"{limit:.3g} mm (absolute maximum {t.max_mm:.3g} mm)"
         )
-    return _res("S6", "entity tolerances within the edge/vertex budget share", ok, details,
-                "VALIDATION.ENTITY_TOLERANCE_EXCEEDED", message, culprit, measured, limit,
-                unit="mm")  # fmt: skip
+    details["edge_share_mm"] = share
+    res = _res("S6", "entity tolerances within the target", ok, details,
+               "VALIDATION.ENTITY_TOLERANCE_EXCEEDED", message, culprit, measured, limit,
+               unit="mm")  # fmt: skip
+    if ok and measured > share:
+        warn = Issue("VALIDATION.ENTITY_TOLERANCE_ABOVE_SHARE", Severity.WARNING, _STAGE,
+                     f"S6: entity tolerance increase {measured:.3g} mm is above its share "
+                     f"{share:.3g} mm of the target (within the target {limit:.3g} mm)",
+                     tuple(culprit or [details.get("excess_worst_entity", "")])[:1], measured,
+                     share, "mm")  # fmt: skip
+        res = CriterionResult(res.id, res.name, res.passed, res.status, res.details,
+                              (*res.issues, warn))  # fmt: skip
+    return res
 
 
 def evaluate_strict(

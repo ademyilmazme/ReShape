@@ -11,7 +11,10 @@ validation removes the unverified file.
 Used by the affine exact path (VS1) and the non-affine morph (VS2). Statuses:
 
 - ``FAILED``: a strict criterion fails (S1-S6, outputs renamed ``partial_*``), the STEP round
-  trip fails, or the accuracy verdict at the target is ``FAIL``;
+  trip fails, or the accuracy is above the target at more than a local share of the points
+  (``pipeline.acceptance``);
+- ``SUCCESS_WITH_WARNINGS``: valid and verified, above the target only locally: delivered with
+  ``VALIDATION.LOCAL_DEVIATION``;
 - ``INCONCLUSIVE``: nothing fails but S4 (in memory or after the round trip) is inconclusive.
   The independent check could neither verify an intersection nor state a margin; the result is
   kept and the verdict is never upgraded (VS2 deviation from 03 section 9);
@@ -37,6 +40,7 @@ from ..validation import check_step_roundtrip, evaluate_strict
 from ..validation.deviation import DeviationReport
 from ..validation.selfint_rel import RelativeS4
 from ..validation.summary import ValidationSummary
+from .acceptance import accuracy_outcome, local_issue, result_class
 from .job import JobLayout
 from .resources import StageRecorder
 from .result import Status
@@ -67,6 +71,10 @@ def write_partial(layout: JobLayout | None, handle: ShapeHandle, out: PathOutcom
 
 def _accuracy_issue(ctx: RunContext, dev: DeviationReport, tc: ToleranceContext) -> None:
     v = dev.verdict
+    share = getattr(dev, "over_fraction", None)
+    if accuracy_outcome(v, share) == "local":
+        ctx.diagnostics.add(local_issue("deviation", dev.combined.lower_mm, tc.target_mm, share))
+        return
     if v is Verdict.FAIL:
         ctx.diagnostics.add(Issue("VALIDATION.ACCURACY_ABOVE_TARGET", Severity.ERROR, "deviation",
                                   f"measured error >= {dev.combined.lower_mm:.3g} mm exceeds the "
@@ -133,6 +141,8 @@ def conclude(
         out.sections["strict_validation"] = strict.to_dict()
         out.verdicts["strict_predicate"] = strict.outcome
         out.verdicts.update({c.id: c.status for c in strict.criteria})
+        acc = accuracy_outcome(dev.verdict, getattr(dev, "over_fraction", None))
+        out.verdicts["result_class"] = result_class(out.verdicts, acc)
         if out.checkpoint is not None:
             out.checkpoint()
         if strict.failed():
@@ -181,14 +191,17 @@ def conclude(
         out.outputs.update({"step": step_path, "brep": brep_path})
 
     verdict = dev.verdict
-    if not rt.passed or verdict is Verdict.FAIL:
+    if not rt.passed or acc == "fail":
         out.status = Status.FAILED
     elif strict.inconclusive() or rt.inconclusive:
-        out.status = Status.INCONCLUSIVE
+        out.status = Status.INCONCLUSIVE  # unverified: never a success
+    elif acc == "local":
+        out.status = Status.SUCCESS_WITH_WARNINGS  # valid, verified, local deviation
     elif verdict is Verdict.PASS:
         out.status = Status.SUCCESS
     else:
         out.status = Status.NOT_RESOLVABLE
+    out.verdicts["result_class"] = result_class(out.verdicts, acc)
     if out.status is Status.FAILED and layout is not None:
         for key, p in (("step", step_path), ("brep", brep_path)):
             q = p.with_name("partial_" + p.name)

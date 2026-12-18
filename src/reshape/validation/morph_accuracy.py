@@ -71,6 +71,23 @@ def exact_max(
     return best, done
 
 
+def _over_share(dist, targets, nodes, target_mm, cancel_check, local: float = 0.05):
+    """Exact share of ``nodes`` whose Eq. (21) distance exceeds the target; ``None`` once it is
+    known to exceed ``local`` (the deviation is then not local). Only nodes whose bound exceeds
+    the target can (an exact count)."""
+    if not len(nodes):
+        return 0.0
+    cand = nodes[targets.bound_eq21[nodes] > target_mm]
+    cap = local * len(nodes)
+    over = 0
+    for i in range(0, len(cand), BATCH):
+        d = dist.distance(targets.eq21[cand[i : i + BATCH]], cancel_check=cancel_check).distance
+        over += int((d > target_mm).sum())
+        if over > cap:
+            return None
+    return over / len(nodes)
+
+
 @dataclass(frozen=True, slots=True)
 class MorphAccuracy:
     eq21_train: Measurement
@@ -85,6 +102,7 @@ class MorphAccuracy:
     n_nodes: int
     n_projected: int
     n_unresolvable_nodes: int
+    over_fraction: float | None = None  # share of judged nodes above the target (None: > 5 %)
 
     def to_dict(self) -> dict[str, Any]:
         def m(x: Measurement | None) -> dict[str, Any] | None:
@@ -108,6 +126,7 @@ class MorphAccuracy:
             "n_nodes": self.n_nodes,
             "n_exact_projections": self.n_projected,
             "n_unresolvable_nodes_excluded": self.n_unresolvable_nodes,
+            "share_of_nodes_above_target": self.over_fraction,
         }
 
 
@@ -156,6 +175,7 @@ def measure_morph_accuracy(
         v = fr[sel & np.isfinite(fr)]
         return float(v.max()) if len(v) else None
 
+    over = _over_share(dist, targets, np.flatnonzero(have), tc.target_mm, cancel_check)
     verdict = judge(combined, tc.target_mm, tc.floor_mm)
     tiers = {k: judge(combined, mm, tc.floor_for(mm)) for k, mm in TIERS_MM.items()}
     off = targets.offset[have & np.isfinite(targets.offset)]
@@ -163,7 +183,7 @@ def measure_morph_accuracy(
         e_tr, e_ho, combined, fe,
         {"training": fmax(have & ~holdout), "heldout": fmax(have & holdout)},
         float(off.max()) if len(off) else 0.0, verdict, tiers,
-        mass_report(reference, result, None), n, p1 + p2 + p3, int((~keep).sum()),
+        mass_report(reference, result, None), n, p1 + p2 + p3, int((~keep).sum()), over,
     )  # fmt: skip
 
 

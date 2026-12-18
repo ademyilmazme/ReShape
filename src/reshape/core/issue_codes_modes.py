@@ -1,4 +1,5 @@
-"""Issue codes of Modes 1 and 2 (registered with ``core.issues``; split off for module size)."""
+"""Issue codes of Modes 1 and 2 and of the acceptance policy shared by all modes (registered
+with ``core.issues``; split off for module size)."""
 
 from __future__ import annotations
 
@@ -45,4 +46,16 @@ _register(
     "reference faces without a counterpart in the mesh",
     "Removed material, contact or a different part: Mode 2 keeps the reference topology and "
     "cannot follow a topology change.",
+)
+
+# acceptance policy (pipeline.acceptance): delivered with a warning, never a failure
+_register(
+    "VALIDATION.LOCAL_DEVIATION",
+    "a valid result deviates from its target at a local share of the points",
+    "The geometry is delivered; inspect the listed region before use or tighten the input.",
+)
+_register(
+    "VALIDATION.ENTITY_TOLERANCE_ABOVE_SHARE",
+    "an edge or vertex needs a tolerance above its share of the target (still within it)",
+    "The solid is valid and within the target; the gap is reported.",
 )

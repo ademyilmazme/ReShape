@@ -14,6 +14,9 @@ from .report import RunReport
 
 class Status(Enum):
     SUCCESS = "success"  # valid closed solid within the target
+    # valid, verified solid whose deviation exceeds the target only locally (at most
+    # ``acceptance.LOCAL_FRACTION`` of the judged points): delivered with explicit warnings
+    SUCCESS_WITH_WARNINGS = "success_with_warnings"
     NOT_RESOLVABLE = "not_resolvable"  # valid solid, but target below the floor or INCONCLUSIVE
     INCONCLUSIVE = (
         "inconclusive"  # valid run, nothing fails, the strict predicate is undecided (S4)

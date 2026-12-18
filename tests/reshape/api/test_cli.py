@@ -210,8 +210,8 @@ def test_summary_names_the_deciding_criterion_best_tier_and_action():
     lines = "\n".join(cli._summary_lines(_fake("FAILED", {**_PASS, **acc}, s6_excess=0.011)))
     assert "deciding criterion: accuracy" in lines
     assert "best tier passed: coarse (0.1 mm)" in lines and "--tier coarse" in lines
-    # S6 excess above 0.25 x 0.1 mm: no tier passes
-    lines = "\n".join(cli._summary_lines(_fake("FAILED", {**_PASS, **acc}, s6_excess=0.03)))
+    # S6 excess above the coarsest target (0.1 mm): no tier passes
+    lines = "\n".join(cli._summary_lines(_fake("FAILED", {**_PASS, **acc}, s6_excess=0.11)))
     assert "best tier passed: none" in lines
     s4 = {**_PASS, "S4": "inconclusive", "accuracy_target": "pass"}
     lines = "\n".join(cli._summary_lines(_fake("INCONCLUSIVE", s4)))

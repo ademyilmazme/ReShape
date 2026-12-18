@@ -1092,7 +1092,8 @@ class MainWindow(QMainWindow):
         record.status = status_value(result)
         self.bottom.set_issues(record.issues)
         self.bottom.set_idle(
-            f"Run {record.index}: {record.status}", 1.0 if record.status == "success" else 0.0
+            f"Run {record.index}: {record.status}",
+            1.0 if record.status in ("success", "success_with_warnings") else 0.0,
         )
         self.bottom.set_stage_colour(record.status)
         self.set_state_text(f"Run {record.index}: {record.status}", record.status)

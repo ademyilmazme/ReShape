@@ -38,6 +38,7 @@ from ..recon.reconstruct import design_intent, reconstruct, solid_checks
 from ..reference.estimate import ShapeDeviation, sample_spacing, shape_measure
 from ..validation.roundtrip import check_step_roundtrip
 from ..validation.summary import ValidationSummary
+from .acceptance import accuracy_outcome, local_issue, result_class
 from .job import Job
 from .report import RunReport, environment_record
 from .resources import StageRecorder
@@ -183,7 +184,8 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
 
         checks, rt, dev, step, brep = check(result)
         failed = any(c["status"] == "fail" for c in checks) or not rt.passed
-        if info["level"] == "mixed" and (failed or dev.verdict is Verdict.FAIL):
+        acc = accuracy_outcome(dev.verdict, dev.over_fraction)
+        if info["level"] == "mixed" and (failed or acc == "fail"):
             # a partial solid that fails a check or the accuracy is not delivered: the faceted
             # solid (the mesh itself) is, validated in its turn
             why = "accuracy" if not failed else "solid checks / round trip"
@@ -192,6 +194,7 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             result, model = faceted_solid(stl.vertices, stl.triangles, origin="mode1"), None
             checks, rt, dev, step, brep = check(result)
             failed = any(c["status"] == "fail" for c in checks) or not rt.passed
+            acc = accuracy_outcome(dev.verdict, dev.over_fraction)
         if info["level"] == "faceted":
             ctx.diagnostics.add(Issue(
                 "BREP.FACETED_FALLBACK", Severity.WARNING, "reconstruct",
@@ -206,14 +209,19 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
         verdicts["cad_reconstruction"] = {"faceted": "none", "mixed": "partial"}.get(
             info["level"], "complete"
         )
-        if failed or dev.verdict is Verdict.FAIL:
+        if failed or acc == "fail":
             status = Status.FAILED
         elif any(c["status"] == "inconclusive" for c in checks):
-            status = Status.INCONCLUSIVE
+            status = Status.INCONCLUSIVE  # unverified: never a success
+        elif acc == "local":
+            status = Status.SUCCESS_WITH_WARNINGS
+            ctx.diagnostics.add(local_issue("deviation", dev.combined.lower_mm, tc.target_mm,
+                                            dev.over_fraction))  # fmt: skip
         elif dev.verdict is Verdict.PASS:
             status = Status.SUCCESS
         else:
             status = Status.NOT_RESOLVABLE
+        verdicts["result_class"] = result_class(verdicts, acc)
         if layout is not None and graph is not None:
             fg = layout.outputs / "feature_graph.json"
             fg.write_text(graph.to_json(), encoding="utf-8")

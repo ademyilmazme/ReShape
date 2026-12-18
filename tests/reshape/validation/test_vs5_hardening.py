@@ -77,9 +77,9 @@ def test_s6_fails_on_what_the_morph_adds_to_the_reference_tolerance():
 
 def test_s6_increase_is_judged_per_entity_not_against_the_global_maximum():
     ref = _with_edge_tolerance(0.15, which=0)  # coarse entity 0, fine entity 1
-    res = _with_edge_tolerance(0.01, which=1)  # grows entity 1 by 0.01 (reference 1e-7)
+    res = _with_edge_tolerance(0.02, which=1)  # grows entity 1 by 0.02 > tau (reference 1e-7)
     s6 = evaluate_strict(res, ref, TC, criteria=("S6",)).criterion("S6")
-    assert not s6.passed and s6.details["excess_max_mm"] == pytest.approx(0.01, abs=1e-6)
+    assert not s6.passed and s6.details["excess_max_mm"] == pytest.approx(0.02, abs=1e-6)
 
 
 def test_entity_tolerances_are_keyed_by_entity_id():

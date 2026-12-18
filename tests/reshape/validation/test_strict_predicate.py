@@ -94,13 +94,24 @@ def test_reversed_solid_has_negative_volume_and_fails(ref):
 def test_inflated_edge_tolerance_fails_s6_only_and_is_never_a_remedy(ref):
     shape = _box()
     ex = TopExp_Explorer(shape, TopAbs_EDGE)
-    BRep_Builder().UpdateEdge(topods.Edge(ex.Current()), 0.05)  # above 0.25 tau = 0.0025 mm
+    BRep_Builder().UpdateEdge(topods.Edge(ex.Current()), 0.05)  # above the target tau = 0.01 mm
     rep = evaluate_strict(ShapeHandle.from_shape(shape, "t"), ref, TC)
     s6 = rep.criterion("S6")
     assert not s6.passed and rep.failed() == ("S6",)
-    assert s6.details["edge_max_mm"] == pytest.approx(0.05) and s6.details["limit_mm"] == 0.0025
+    assert s6.details["edge_max_mm"] == pytest.approx(0.05) and s6.details["limit_mm"] == 0.01
     assert s6.issues[0].code == "VALIDATION.ENTITY_TOLERANCE_EXCEEDED"
     assert s6.details["worst_entities"]["edge"].startswith("ref:E")
+
+
+def test_edge_tolerance_above_its_share_but_within_the_target_is_a_warning(ref):
+    """Acceptance policy: an entity gap within the target never rejects a valid solid; above
+    the edge share (0.25 tau) it is reported."""
+    shape = _box()
+    BRep_Builder().UpdateEdge(topods.Edge(TopExp_Explorer(shape, TopAbs_EDGE).Current()), 0.005)
+    s6 = evaluate_strict(ShapeHandle.from_shape(shape, "t"), ref, TC).criterion("S6")
+    assert s6.passed and s6.details["edge_share_mm"] == 0.0025
+    assert [i.code for i in s6.issues] == ["VALIDATION.ENTITY_TOLERANCE_ABOVE_SHARE"]
+    assert s6.issues[0].severity.value == "warning"
 
 
 def test_self_intersecting_solid_is_flagged_by_s4(ref):

@@ -549,7 +549,8 @@ def _status_badge(colour: str) -> Draw:
 
 
 for _status, _colour in (("success", GREEN), ("failed", RED), ("cancelled", AMBER), ("running", ACCENT),
-                         ("inconclusive", AMBER), ("idle", "#8D97A3")):  # fmt: skip
+                         ("inconclusive", AMBER), ("idle", "#8D97A3"),
+                         ("success_with_warnings", AMBER)):  # fmt: skip
     _DRAWERS[f"t_run_{_status}"] = _status_badge(_colour)
 
 

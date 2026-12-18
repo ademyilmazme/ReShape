@@ -28,8 +28,10 @@ from .core.tolerance import DEFAULT_TIER, TIERS_MM, ToleranceSpec
 from .pipeline import RunResult, Status
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_NOT_RESOLVABLE, EXIT_CANCELLED = 0, 1, 2, 3, 130
+EXIT_WARNINGS = 4  # success with warnings: valid geometry, local deviations above the target
 _EXIT = {
     Status.SUCCESS: EXIT_OK,
+    Status.SUCCESS_WITH_WARNINGS: EXIT_WARNINGS,
     Status.FAILED: EXIT_FAILED,
     Status.NOT_RESOLVABLE: EXIT_NOT_RESOLVABLE,
     Status.INCONCLUSIVE: EXIT_NOT_RESOLVABLE,
@@ -206,6 +208,8 @@ def _deciding(result: RunResult) -> str | None:
     floor, S1-S6, STEP round trip, accuracy); ``None`` for a successful run."""
     if result.status is Status.SUCCESS:
         return None
+    if result.status is Status.SUCCESS_WITH_WARNINGS:
+        return "local deviation above the target (warning)"
     codes = {i.code for i in result.issues}
     v = dict(getattr(getattr(result, "report", None), "verdicts", None) or {})
     if "RESOURCE.TIME_BUDGET" in codes:
@@ -231,7 +235,7 @@ def _deciding(result: RunResult) -> str | None:
 
 def _best_tier(result: RunResult) -> str | None:
     """Finest named tier whose accuracy verdict passes while S1-S5 and the STEP round trip pass
-    and the S6 tolerance increase stays within 0.25 of that tier; ``None`` if there is none."""
+    and the S6 tolerance increase stays within that tier; ``None`` if there is none."""
     v = dict(getattr(getattr(result, "report", None), "verdicts", None) or {})
     if any(v.get(c, "pass") != "pass" for c in _CRITERIA[:5]) or v.get("step_roundtrip") != "pass":
         return None
@@ -241,8 +245,8 @@ def _best_tier(result: RunResult) -> str | None:
     excess = (s6.get("details") or {}).get("excess_max_mm")
     for name, mm in sorted(TIERS_MM.items(), key=lambda kv: kv[1]):
         # S6 is absent where there is no reference (Mode 1)
-        s6_ok = (
-            excess <= 0.25 * mm
+        s6_ok = (  # report 29: an entity tolerance is judged against the target itself
+            excess <= mm
             if isinstance(excess, int | float)
             else v.get("S6", "pass") == "pass"
         )

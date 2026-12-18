@@ -121,6 +121,7 @@ STATUS_COLOURS = {
     "failed": "#C62828",
     "cancelled": "#B26A00",
     "inconclusive": "#B26A00",
+    "success_with_warnings": "#B26A00",
     "running": "#2C5A85",
     "idle": "#7A8594",
 }

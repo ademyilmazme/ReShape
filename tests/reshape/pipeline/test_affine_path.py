@@ -180,7 +180,7 @@ def test_target_below_the_floor_is_not_resolvable_and_s6_judges_only_the_increas
 ):
     """VS5 deviation: S6 compares with the reference's own entity tolerances, so a target below
     the floor (here the kernel tolerance 1e-7 mm) is NOT_RESOLVABLE, not a S6 failure; nothing
-    is relaxed (the target stays 1e-9 mm, the S6 limit 0.25e-9 mm applies to the increase)."""
+    is relaxed (the target stays 1e-9 mm, the S6 limit 1e-9 mm applies to the increase)."""
     r = _run(
         affine_case("box", "rigid"), tmp_path / "job", tolerance=ToleranceSpec(absolute_mm=1e-9)
     )
@@ -189,6 +189,6 @@ def test_target_below_the_floor_is_not_resolvable_and_s6_judges_only_the_increas
         "not_resolvable"
     )
     s6 = r.report.sections["strict_validation"]["criteria"][5]["details"]
-    assert s6["excess_max_mm"] <= s6["limit_mm"] == pytest.approx(0.25e-9)
+    assert s6["excess_max_mm"] <= s6["limit_mm"] == pytest.approx(1e-9)
     assert "TOLERANCE.BELOW_FLOOR" in [i.code for i in r.issues]
     assert (tmp_path / "job" / "outputs" / "result.step").is_file()

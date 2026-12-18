@@ -6,6 +6,6 @@ the ``reshape`` logger. Public entry points: ``reshape.api`` and the ``reshape``
 
 import logging
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 logging.getLogger("reshape").addHandler(logging.NullHandler())

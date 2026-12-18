@@ -63,12 +63,27 @@ targets on the loaded machine (not conclusive).
 Energy: residuals at each surface's own scale with two regimes (exact surfaces at the data
 scale, approximations at the tolerance scale), boundary cost from P(face boundary | edge
 evidence) calibrated on 243k ground-truth edges, BIC label costs with the effective degrees of
-freedom of B-splines; alpha-expansion from two starts; no wall clock. Last full run (`r3f_seg`,
-114 cases) against 1.3: ABC fine 0.910 -> 0.963, Fusion 0.914/0.944 -> 0.971/0.976, SimJEB FE
-0.617 -> 0.910, synthetic fine/noisy at 1.3 level, median time 2.8 -> 0.6 s; but synthetic
-coarse 0.989 -> 0.968, NASA vanes and their regression test, ABC 2562 (a freeform face no
-B-spline holds) and the largest FE mesh (about 980 s) miss the bar. Next: R5's section route in
-the labelling (merge prepared, not yet measured).
+freedom of B-splines; alpha-expansion from two starts; no wall clock. With Development merged in
+(R5's section loft proposed for every region; `r3g_seg`, 114 cases, 0.05 mm) against 1.3:
+
+| group | accuracy 1.3 -> R3 | extra segments 1.3 -> R3 | merged faces 1.3 -> R3 |
+|---|---|---|---|
+| ABC coarse / fine | 0.960 / 0.910 -> 0.961 / 0.959 | 41 / 70 -> 231 / 221 | 74 / 118 -> 42 / 39 |
+| Fusion coarse / fine | 0.914 / 0.944 -> 0.971 / 0.977 | 2 / 12 -> 39 / 91 | 68 / 48 -> 12 / 7 |
+| synthetic coarse / fine / noisy | 0.989 / 0.992 / 0.986 -> 0.968 / 0.992 / 0.991 | 13 / 0 / 0 -> 32 / 1 / 0 | 6 / 6 / 16 -> 6 / 6 / 6 |
+| SimJEB FE (completed cases) | 0.617 -> 0.907 | 4599 -> 1168 | 835 -> 98 |
+| NASA coarse / medium | 0.943 / 0.858 -> 0.523 / 0.386 | 1404 / 488 -> 1815 / 950 | 122 / 119 -> 139 / 0 |
+
+Median time per group falls 3-10 fold. It misses the bar on synthetic coarse, NASA, the NASA
+vane regression test, total extra+merged faces and two cases over 600 s (FE 148, combustor
+medium). HPT vane 1 medium is now one section loft plus 7 cylinder tiles (0.15 -> 0.999). Two
+causes remain. (a) A loft needs about 1600-2000 effective degrees of freedom on a vane, while
+cylinder tiles fit closer at 5 each: nothing in the energy says that tiles of one smooth surface
+meet with continuous curvature, which real CAD boundaries between different surfaces do not.
+(b) Cylinders and tori through 3 generator lines or rings are exact by construction (coarse
+extrusions, ABC 2562). Next round: a curvature-continuity cue calibrated like the edge prior,
+and an identifiability test for exact fits (does the fit without one support cluster predict
+it?).
 
 ## 5. R7: Mode 3 on SimJEB (not merged)
 
@@ -81,8 +96,40 @@ raises `Standard_OutOfRange` in `BRepGProp::VolumeProperties` on 6 cases at 0.05
 0.10 mm (none in 1.2), so these runs have no verdict. Under investigation (which of the two
 commits causes it); not merged until resolved.
 
-## 6. Next
+## 6. Mode 2 at both targets
 
-R7 crash, then its 32 runs again; R3 with the section route to the bar, then the replacement of
-the 1.3 segmentation; Mode 2 at both targets; NX feature recovery measured with design intent
-(R6); rebuild of the Windows executable.
+Same code (Development with the R7 S4 fix), 53 synthetic dev+val cases (`p6_mode2_devval_*_v14`):
+
+| Mode 2 | 0.05 mm | 0.10 mm |
+|---|---|---|
+| success | 46 | 49 |
+| success within the target of the true part | 40 | 48 |
+| inconclusive | 4 | 3 |
+| failed | 3 | 1 |
+| median wall | 40 s | 47 s |
+
+The 1.0 record had 50 successes at 0.05 mm. The 4 inconclusive cases (self-interference or STEP
+round-trip undecided, true errors 0.005-0.084 mm) are inconclusive with the same errors in
+release 1.3.0 and on Development before R7: not a redesign regression, the stricter checks of
+1.1-1.2.
+
+## 7. R6: feature history (design intent)
+
+Mode 1 with design intent on the 24 synthetic dev+val parts (`v14_intent_devval_*`); a feature
+history is written only from a constrained model whose replay is verified (level R3):
+
+| | 1.0 (0.05 mm) | 0.05 mm | 0.10 mm |
+|---|---|---|---|
+| success | 12 | 21 | 20 |
+| replay-verified model | 12 | 21 | 19 |
+| valid solid | 24 | 24 | 23 |
+| median wall | 48 s | 77 s | 68 s |
+
+These are ReShape's own replay checks; NX itself was not run on them in this round. One case
+timed out at 0.10 mm.
+
+## 8. Next
+
+R3 to the bar (curvature-continuity cue, identifiability of exact fits, FE runtime), then the
+replacement of the 1.3 segmentation; the R7 pcurve repair without its crash; rebuild of the
+Windows executable.

@@ -1,0 +1,840 @@
+{
+ "created_utc": "2026-12-18T13:56:59Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "increment": "P6 Mode 2",
+ "split": "devval",
+ "tier": "coarse",
+ "code": {
+  "git_head": {
+   "ref": null,
+   "commit": null,
+   "error": "FileNotFoundError"
+  },
+  "src_tree_sha256": "76a474b99c3cf42c67bd5f256cbd1f816364792ca3affbf88bd5e0946c031185"
+ },
+ "n_cases": 53,
+ "status_counts": {
+  "success": 49,
+  "inconclusive": 3,
+  "failed": 1
+ },
+ "success": 49,
+ "success_rate": 0.9245283018867925,
+ "success_with_true_error_within_target": 48,
+ "true_shape_error_max_mm_over_successes": 0.10003993980904816,
+ "wall_s_median": 46.512518299976364,
+ "wall_s_max": 446.7262337000575,
+ "rows_file": "data/benchmarks/experiments/phase6/mode2_devval_coarse.jsonl",
+ "cases": [
+  {
+   "case_id": "shaft_001_s1526791694__rigid_0.1",
+   "split": "dev",
+   "field": "rigid",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 27.65975350001827,
+   "true_shape_error_max_mm": 0.0003365872215799166,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "shaft_001_s1526791694__expansion_0.1",
+   "split": "dev",
+   "field": "expansion",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 28.095799599774182,
+   "true_shape_error_max_mm": 0.0029941034080297455,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "shaft_001_s1526791694__torsion_0.1",
+   "split": "dev",
+   "field": "torsion",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 26.072583300061524,
+   "true_shape_error_max_mm": 0.00017120291031072672,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "shaft_001_s1526791694__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 48.51228699996136,
+   "true_shape_error_max_mm": 0.010506363435637949,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "shaft_001_s1526791694__local_bump_0.1",
+   "split": "dev",
+   "field": "local_bump",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 21.81306179985404,
+   "true_shape_error_max_mm": 0.00974083522346125,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "shaft_001_s1526791694__combined_0.1",
+   "split": "dev",
+   "field": "combined",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 24.77888279990293,
+   "true_shape_error_max_mm": 0.03392250332457814,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "shaft_001_s1526791694__axial_elongation_0.1",
+   "split": "dev",
+   "field": "axial_elongation",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 28.549874500138685,
+   "true_shape_error_max_mm": 0.04160855102807016,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "shaft_007_s1548859782__combined_0.1",
+   "split": "val",
+   "field": "combined",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 22.18243269994855,
+   "true_shape_error_max_mm": 0.034223719119306814,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "shaft_007_s1548859782__bending_0.1",
+   "split": "val",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 46.512518299976364,
+   "true_shape_error_max_mm": 0.010469921719430833,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "flange_000_s721875753__expansion_0.1",
+   "split": "dev",
+   "field": "expansion",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 20.091495800064877,
+   "true_shape_error_max_mm": 0.003950189187889815,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "flange_000_s721875753__rigid_0.1",
+   "split": "dev",
+   "field": "rigid",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 41.092834800016135,
+   "true_shape_error_max_mm": 0.006162014910287749,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "flange_000_s721875753__torsion_0.1",
+   "split": "dev",
+   "field": "torsion",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 22.1219552999828,
+   "true_shape_error_max_mm": 0.05078996377900499,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "flange_000_s721875753__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 43.95658619981259,
+   "true_shape_error_max_mm": 0.028862196437357927,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "flange_000_s721875753__local_bump_0.1",
+   "split": "dev",
+   "field": "local_bump",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 22.526386399986222,
+   "true_shape_error_max_mm": 0.00640226874961721,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "flange_000_s721875753__combined_0.1",
+   "split": "dev",
+   "field": "combined",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 18.866800300078467,
+   "true_shape_error_max_mm": 0.052070427703006336,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "flange_011_s1391365947__bending_0.1",
+   "split": "val",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 34.157508899923414,
+   "true_shape_error_max_mm": 0.02914194101371503,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "flange_000_s721875753__axial_elongation_0.1",
+   "split": "dev",
+   "field": "axial_elongation",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 46.47374549997039,
+   "true_shape_error_max_mm": 0.029694758976563825,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "flange_011_s1391365947__combined_0.1",
+   "split": "val",
+   "field": "combined",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 15.786111199995503,
+   "true_shape_error_max_mm": 0.05209299013565439,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_000_s1202409645__expansion_0.1",
+   "split": "dev",
+   "field": "expansion",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 71.9045094999019,
+   "true_shape_error_max_mm": 0.004705040358297979,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_000_s1202409645__rigid_0.1",
+   "split": "dev",
+   "field": "rigid",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 126.53167849988677,
+   "true_shape_error_max_mm": 0.053741105751537344,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_000_s1202409645__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 89.39300829987042,
+   "true_shape_error_max_mm": 0.02833912805434194,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_000_s1202409645__torsion_0.1",
+   "split": "dev",
+   "field": "torsion",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 41.2206421000883,
+   "true_shape_error_max_mm": 0.05063868106091923,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_000_s1202409645__local_bump_0.1",
+   "split": "dev",
+   "field": "local_bump",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 279.57741619995795,
+   "true_shape_error_max_mm": 0.019681522887079275,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_000_s1202409645__combined_0.1",
+   "split": "dev",
+   "field": "combined",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 291.36808789987117,
+   "true_shape_error_max_mm": 0.027434307174070877,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_002_s178727751__bending_0.1",
+   "split": "val",
+   "field": "bending",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 337.8526520000305,
+   "true_shape_error_max_mm": 0.04539866898555976,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_002_s178727751__combined_0.1",
+   "split": "val",
+   "field": "combined",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 77.63854449987411,
+   "true_shape_error_max_mm": 0.023760474109920538,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_000_s1202409645__axial_elongation_0.1",
+   "split": "dev",
+   "field": "axial_elongation",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 446.7262337000575,
+   "true_shape_error_max_mm": 0.033562684151418345,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "cover_plate_000_s1210806410__expansion_0.1",
+   "split": "dev",
+   "field": "expansion",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 27.642600600142032,
+   "true_shape_error_max_mm": 0.0009668355025193148,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "cover_plate_000_s1210806410__rigid_0.1",
+   "split": "dev",
+   "field": "rigid",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 62.98098100000061,
+   "true_shape_error_max_mm": 0.0015007824786139618,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "cover_plate_000_s1210806410__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 53.219874900067225,
+   "true_shape_error_max_mm": 0.08014154154581236,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "cover_plate_000_s1210806410__local_bump_0.1",
+   "split": "dev",
+   "field": "local_bump",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 27.490251400042325,
+   "true_shape_error_max_mm": 0.08756248769944637,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "NODAL.DISPLACEMENT_OUTLIERS",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "cover_plate_000_s1210806410__torsion_0.1",
+   "split": "dev",
+   "field": "torsion",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 73.42836749996059,
+   "true_shape_error_max_mm": 0.04136722672251147,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "cover_plate_000_s1210806410__combined_0.1",
+   "split": "dev",
+   "field": "combined",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 54.3420917999465,
+   "true_shape_error_max_mm": 0.04261867005027158,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "cover_plate_000_s1210806410__axial_elongation_0.1",
+   "split": "dev",
+   "field": "axial_elongation",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 58.90975820017047,
+   "true_shape_error_max_mm": 0.0044781838002779795,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "cover_plate_009_s771637887__bending_0.1",
+   "split": "val",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 73.92015799996443,
+   "true_shape_error_max_mm": 0.08342646488675368,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "cover_plate_009_s771637887__combined_0.1",
+   "split": "val",
+   "field": "combined",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 88.39406910003163,
+   "true_shape_error_max_mm": 0.04178376184169198,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__combined_0.1",
+   "split": "dev",
+   "field": "combined",
+   "status": "inconclusive",
+   "path": "affine",
+   "wall_s": 63.56931080017239,
+   "true_shape_error_max_mm": 0.03929954693198683,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ]
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 209.59685930004343,
+   "true_shape_error_max_mm": 0.028796327955162276,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__local_bump_0.1",
+   "split": "val",
+   "field": "local_bump",
+   "status": "inconclusive",
+   "path": "affine",
+   "wall_s": 76.38371500000358,
+   "true_shape_error_max_mm": 0.005367837187245225,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ]
+  },
+  {
+   "case_id": "bspline_solid_000_s683876943__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 17.365707400022075,
+   "true_shape_error_max_mm": 0.098777408277858,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__bending_0.1",
+   "split": "val",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 253.43734650011174,
+   "true_shape_error_max_mm": 0.038890601623843314,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "bspline_solid_002_s638029417__combined_0.1",
+   "split": "val",
+   "field": "combined",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 34.7465953999199,
+   "true_shape_error_max_mm": 0.04980744511821477,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "disk_001_s2080721508__combined_0.1_diag",
+   "split": "dev",
+   "field": "combined",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 52.55165149993263,
+   "true_shape_error_max_mm": 0.026492134326175455,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "bracket_000_s1665945485__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 55.59098880016245,
+   "true_shape_error_max_mm": 0.07810472593291215,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED",
+    "VALIDATION.REFERENCE_SELF_CONTACT"
+   ]
+  },
+  {
+   "case_id": "bracket_000_s1665945485__torsion_0.1",
+   "split": "dev",
+   "field": "torsion",
+   "status": "failed",
+   "path": "morph",
+   "wall_s": 50.907690400024876,
+   "true_shape_error_max_mm": null,
+   "issue_codes": [
+    "KERNEL.TESSELLATION_FAILED",
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "bracket_000_s1665945485__local_bump_0.1",
+   "split": "dev",
+   "field": "local_bump",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 27.88148369989358,
+   "true_shape_error_max_mm": 0.004584362097907887,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "NODAL.DISPLACEMENT_OUTLIERS",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "bracket_000_s1665945485__combined_0.1",
+   "split": "dev",
+   "field": "combined",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 44.088622600072995,
+   "true_shape_error_max_mm": 0.038951746025280225,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED",
+    "VALIDATION.REFERENCE_SELF_CONTACT"
+   ]
+  },
+  {
+   "case_id": "bracket_001_s882844033__bending_0.1",
+   "split": "val",
+   "field": "bending",
+   "status": "inconclusive",
+   "path": "morph",
+   "wall_s": 64.210029900074,
+   "true_shape_error_max_mm": 0.08365606548583511,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ]
+  },
+  {
+   "case_id": "bracket_001_s882844033__local_bump_0.1",
+   "split": "val",
+   "field": "local_bump",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 45.69430289999582,
+   "true_shape_error_max_mm": 0.004744034880494452,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "NODAL.DISPLACEMENT_OUTLIERS",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "bracket_001_s882844033__torsion_0.1",
+   "split": "val",
+   "field": "torsion",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 87.22855799994431,
+   "true_shape_error_max_mm": 0.02665584618823013,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "block_fillets_000_s735243550__combined_0.1",
+   "split": "dev",
+   "field": "combined",
+   "status": "success",
+   "path": "affine",
+   "wall_s": 11.509736099978909,
+   "true_shape_error_max_mm": 0.031015059513081325,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "TOLERANCE.NEAR_FLOOR",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "block_features_000_s1673683666__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 24.497956699924543,
+   "true_shape_error_max_mm": 0.10003993980904816,
+   "issue_codes": [
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  },
+  {
+   "case_id": "bracket_001_s882844033__combined_0.1",
+   "split": "val",
+   "field": "combined",
+   "status": "success",
+   "path": "morph",
+   "wall_s": 88.88568560010754,
+   "true_shape_error_max_mm": 0.04171518427863121,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED"
+   ]
+  }
+ ]
+}

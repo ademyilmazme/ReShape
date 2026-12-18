@@ -15,7 +15,7 @@ package declares no pip dependencies. From the repository root, in the activated
 pip install --no-deps .
 ```
 
-This installs the `reshape`, `reshape-gui` and `reshape-adapters` commands (version 1.3.0; check
+This installs the `reshape`, `reshape-gui` and `reshape-adapters` commands (version 1.4.0; check
 with `reshape --version`). Without installing, use the launchers `python scripts/reshape.py` and
 `python scripts/reshape_gui.py`, or `python -m reshape` with `src` on `PYTHONPATH`. On Windows,
 `run.bat` in the repository root activates the environment and starts the GUI (no arguments) or
@@ -116,10 +116,21 @@ reshape-adapters nx --step job1/outputs/result.step --out part.prt --features --
 | Status | Exit code | Meaning |
 |---|---|---|
 | `success` | 0 | valid solid and every check passes at the target |
-| `failed` | 1 | a check failed (the issue says which); outputs carry a `partial_` prefix |
-| `inconclusive` | 3 | the solid is exported, but a check could not be decided, usually self-interference (S4) |
+| `success_with_warnings` | 4 | valid, verified solid; deviations above the target are local (at most 5 % of the judged points); delivered as `result.step` with a `VALIDATION.LOCAL_DEVIATION` warning |
+| `failed` | 1 | an invalid solid (S1-S3, S5), a confirmed self-intersection (S4 witness), a failed STEP round trip, an edge gap beyond the target, or a deviation above the target that is not local; outputs carry a `partial_` prefix |
+| `inconclusive` | 3 | unverified: the solid is exported, but a check could not be decided (usually self-interference, S4) or the validation budget (`--validation-timeout-s`) ended; never a success |
 | `not_resolvable` | 3 | the target is below what the inputs can resolve (the floor); try a coarser tier |
 | `cancelled` | 130 | cancelled by the user |
+
+Acceptance (1.4): the default target is 0.10 mm in all three modes. A run is judged on the
+final geometric accuracy and the validity of the solid, never on the internal fitting or edge
+sub-budgets: an edge or vertex tolerance within the target is a warning
+(`VALIDATION.ENTITY_TOLERANCE_ABOVE_SHARE`), not a failure. Each report names the deciding case in
+`verdicts.result_class` (`within_target`, `local_deviation`, `unverified`, `invalid_solid`,
+`self_intersection`, `entity_tolerance_above_target`, `step_roundtrip_failed`,
+`accuracy_above_target`). Mode 3 measures accuracy as Gaun et al. (2014) Eq. (21): the distance
+of each displaced foot point to the result, at training and held-out nodes; the distance of the
+displaced FE nodes and the fixed-parameter residual are reported, not judged.
 
 `reshape-adapters` exits 0 only when NX's part matches the STEP (one solid, equal face
 count, volume and area within 1e-4; with `--features`, see below). A CATIA part is never

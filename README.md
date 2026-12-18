@@ -4,7 +4,7 @@ Standalone engineering software for mesh-to-B-Rep reconstruction, design-intent 
 deformed-geometry reconstruction, with Siemens NX and CATIA V5 adapters. The geometry kernel is
 OpenCascade, used through `pythonocc-core`.
 
-**Status: v1.3.0.** Three modes, each a command, a `reshape.api` function and a task in the
+**Status: v1.4.0.** Three modes, each a command, a `reshape.api` function and a task in the
 desktop GUI (`ReShape.exe` on Windows, `run.bat` or `reshape-gui` from source):
 
 - **Mode 3, CAD morphing** (`reshape morph`, `morph_cad`). A reference STEP plus an externally
@@ -25,6 +25,11 @@ of facets), and 32 of them pass every check (1.0: 17). Real FE fields still most
 Mode 3 acceptance targets. On SimJEB parts, 7 of 32 dev/val runs succeed at 0.05 mm (1.0: 3) and
 at least 10 of 32 at 0.10 mm (1.0: 6). The rest end `inconclusive` (mostly S4 checks within one
 face) or failed (timeouts, invalid shapes, accuracy).
+
+1.4: Mode 3 follows Gaun et al. (2014) B-spline morphing (edge curves first, then faces with
+their shared boundaries as constraints; accuracy by Gaun's Eq. 21), the default target is
+0.10 mm in all modes, and valid results with local deviations are delivered with warnings
+([report 29](docs/architecture/29_mode3_gaun_s4_r3.md), [report 28](docs/architecture/28_redesign_round2.md)).
 
 Results and limits: [1.1 report](docs/architecture/24_v1_1_report.md),
 [Phase 5 report](docs/architecture/21_phase5_report.md),
@@ -231,9 +236,10 @@ print(result.status, [i.code for i in result.issues])
 | exit code | `morph` | `check-nodes` |
 |---|---|---|
 | 0 | `success`: S1-S6, STEP round trip and accuracy at the target pass | file passed all checks |
-| 1 | `failed` (partial outputs carry a `partial_` prefix) | a check failed |
+| 1 | `failed`: invalid solid, confirmed self-intersection, failed round trip or non-local deviation (partial outputs carry a `partial_` prefix) | a check failed |
 | 2 | usage error | usage error |
 | 3 | `not_resolvable` (target below the achievability floor) or `inconclusive` (S4 undecided); results are kept, never reported as success | - |
+| 4 | `success_with_warnings`: valid and verified, deviation above the target only locally (at most 5 % of the judged points) | - |
 | 130 | cancelled | - |
 
 Reference: [docs/api/mode3.md](docs/api/mode3.md) (API, job directory, report schema, issue

@@ -44,7 +44,8 @@ SJ = (
     / "simjeb"
 )
 LOAD_COLUMNS = {"ver": 5, "hor": 10, "dia": 15, "tor": 20}
-TIMEOUT_S = 600.0
+TIMEOUT_S = 600.0  # reconstruction budget of the product (import to geometry)
+VALIDATION_TIMEOUT_S = float(os.environ.get("RESHAPE_BENCH_VALIDATION_S", "600"))  # report 29
 MEMORY_BUDGET_MB = 8000.0
 BACKSTOP_MARGIN_S = 60.0  # backstop = product budget + measured preparation + margin
 #: model, load cases: the five val models of the subset (all valid in OpenCascade), one or two
@@ -171,10 +172,11 @@ def independent_distance(work: Path, c: SJCase, max_nodes: int = 3000) -> dict[s
     from .metrics.exact import BRepDistance
 
     out = work / "job" / "outputs"
-    pre = "" if (out / "result.brep").is_file() else "partial_"
-    path = out / f"{pre}result.brep"
-    if not path.is_file():
+    pre = next((x for x in ("", "partial_", "unverified_") if (out / f"{x}result.brep").is_file()),
+               None)  # fmt: skip
+    if pre is None:
         return None
+    path = out / f"{pre}result.brep"
     res = TopoDS_Shape()
     breptools.Read(res, str(path), BRep_Builder())
     _, X, U = load_nodes(c.model, c.load_case)
@@ -208,8 +210,10 @@ def run_case(c: SJCase, root: Path, tier: str = "engineering", timeout_s: float 
                       str(work / "nodes.csv"), "--tier", tier, "--semantics", "forward",
                       "--direction", "unspecified", "--out", str(work / "job"), "--worker",
                       *(["--preserve-parametrisation"] if c.preserve else []),
-                      "--timeout-s", str(timeout_s), "--memory-budget-mb", str(MEMORY_BUDGET_MB)],
-                     timeout_s + row["prepare_s"] + BACKSTOP_MARGIN_S)  # fmt: skip
+                      "--timeout-s", str(timeout_s), "--memory-budget-mb", str(MEMORY_BUDGET_MB),
+                      "--validation-timeout-s", str(VALIDATION_TIMEOUT_S)],
+                     timeout_s + VALIDATION_TIMEOUT_S + row["prepare_s"]
+                     + BACKSTOP_MARGIN_S)  # fmt: skip
             row["cli_exit_code"] = p.returncode
         except subprocess.TimeoutExpired:
             row.update(status="timeout", cli_wall_s=time.perf_counter() - t1)
@@ -237,8 +241,14 @@ def run_case(c: SJCase, root: Path, tier: str = "engineering", timeout_s: float 
         row["peak_working_set_mb"] = rep["peak_working_set_bytes"] / 2**20
         row["stage_seconds"] = {s["name"]: s["seconds"] for s in rep["stages"]}
         dev = sec.get("deviation", {})
-        ho = dev.get("nodal_misfit_heldout") or {}
-        tr = dev.get("nodal_misfit_training") or {}
+        ho = dev.get("eq21_heldout") or dev.get("nodal_misfit_heldout") or {}
+        tr = dev.get("eq21_training") or dev.get("nodal_misfit_training") or {}
+        row["accuracy_metric"] = "gaun_eq21" if "eq21_training" in dev else "nodal_misfit"
+        row["fe_node_distance_mm"] = (dev.get("fe_node_to_result_distance") or {}).get("upper_mm")
+        row["fixed_parameter_residual_mm"] = dev.get("fixed_parameter_residual_mm")
+        row["node_to_cad_offset_max_mm"] = dev.get("node_to_cad_offset_max_mm")
+        row["runtime"] = sec.get("runtime")
+        row["verification"] = sec.get("verification", {"completed": True})
         row["heldout_misfit_mm"] = ho.get("upper_mm")
         row["heldout_n"] = ho.get("n_samples")
         row["train_misfit_mm"] = tr.get("upper_mm")
@@ -253,7 +263,10 @@ def run_case(c: SJCase, root: Path, tier: str = "engineering", timeout_s: float 
         mo = sec.get("morph", {})
         row["analytic_plan"] = mo.get("analytic_faces")
         row["analytic_revert_rounds"] = mo.get("analytic_revert_rounds")
-        row["neighbour_rule"] = mo.get("neighbour_rule")
+        tri = mo.get("transfer", {})
+        row["transfer"] = {k: tri.get(k) for k in ("faces_refined", "eq21_training_max_mm",
+                                                   "boundary_residual_max_mm", "vertices",
+                                                   "edges", "g1", "n_artificial_samples")}
         row["surface_types_result"] = mo.get("surface_types_result")
         row["nodal_validation"] = {k["name"]: k["status"] for k in
                                    sec.get("nodal_validation", {}).get("checks", [])}  # fmt: skip

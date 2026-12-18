@@ -214,6 +214,8 @@ def deciding(row: dict, tier: str) -> tuple[str, list[str]]:
         return "timeout", ["timeout"]
     if "RESOURCE.MEMORY_BUDGET" in codes:
         return "memory", ["memory"]
+    if "RESOURCE.VALIDATION_BUDGET" in codes:  # report 29: geometry kept, checks unfinished
+        return "validation_budget", ["validation_budget"]
     if row.get("status") == "error" or any(
         c.startswith(("KERNEL.CRASH", "INTERNAL.")) for c in codes
     ):

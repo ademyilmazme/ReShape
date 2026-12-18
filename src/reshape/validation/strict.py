@@ -236,18 +236,32 @@ def _s4(
     return CriterionResult("S4", name, False, "inconclusive", details, (issue,))
 
 
+def degenerate_edges(sig) -> int:
+    """Edges that are degenerate on every face they bound (a surface's pole: no geometry)."""
+    return sum(1 for fl in sig.edge_flags if fl and all(deg for _, _, deg in fl))
+
+
 def _canonical(sig, types) -> dict[str, Any]:
-    """Order-independent topology invariants (used after an exchange format reordered ids)."""
+    """Order-independent topology invariants (used after an exchange format reordered ids).
+
+    Degenerate edges are left out: an exchange format may add one where a surface collapses to
+    a pole (the STEP reader closes a B-spline face's parameter gap there, SimJEB 166: 9 of them);
+    it carries no geometry, so the solid is the same. Every edge with geometry, every face and
+    wire and every vertex is compared as before."""
+    keep = [k for k, fl in enumerate(sig.edge_flags) if not (fl and all(d for _, _, d in fl))]
     valence: dict[int, int] = {}
-    for vs in sig.edge_vertices:
-        for v in vs:
+    for k in keep:
+        for v in sig.edge_vertices[k]:
             valence[v] = valence.get(v, 0) + 1
+    counts = dict(sig.counts)
+    counts["edges"] = counts.get("edges", 0) - degenerate_edges(sig)
     return {
-        "counts": sig.counts,
+        "counts": counts,
         "face_types_wires": sorted(zip(types, sig.face_wires, strict=True)),
         "edge_incidence": sorted(
-            (tuple(sorted((seam, deg) for _, seam, deg in fl)), len(fl)) for fl in sig.edge_flags
-        ),
+            (tuple(sorted((seam, deg) for _, seam, deg in sig.edge_flags[k])),
+             len(sig.edge_flags[k])) for k in keep
+        ),  # fmt: skip
         "vertex_valence": sorted(valence.values()),
     }
 
@@ -269,6 +283,7 @@ def _s5(h: ShapeHandle, ref: ShapeHandle, ordered: bool) -> CriterionResult:
             name for name in ("edge_faces", "edge_vertices") if getattr(a, name) != getattr(b, name)
         ]
         details["differs_in"] = diffs
+        details["degenerate_edges"] = [degenerate_edges(a), degenerate_edges(b)]
     return _res("S5", "topology equal to the reference", not diffs, details,
                 "VALIDATION.TOPOLOGY_CHANGED", f"topology differs in {diffs}; counts "
                 f"{a.counts} vs {b.counts}")  # fmt: skip

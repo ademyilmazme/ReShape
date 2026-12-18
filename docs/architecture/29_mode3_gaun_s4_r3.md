@@ -77,6 +77,15 @@ its morphed edges; a later revert re-solves only its neighbours). Options `smoot
   through each other were judged clear. Declined: counting a region whose injectivity is merely
   unproven in the reference as a reference contact (absence of a proof is not evidence of a
   reference defect). On six replayed cases S4 time fell up to 50 % and no verdict changed.
+- STEP round trip (found in the first final run, 0.10 mm, dev split): 9 of 23 runs failed only
+  on the round trip's topology comparison, most with Eq. (21) within the target. The STEP reader
+  adds degenerate edges where a morphed B-spline face collapses to a pole (it closes the
+  parameter gap there: SimJEB 166 gains 9, 479 gains 4, 417 one); they carry no geometry, the
+  solid is the same. The order-independent comparison after an exchange format (S5 on the
+  re-imported shape, the round trip's counts) now leaves degenerate edges out and records how
+  many each side has; every edge with geometry, face, wire and vertex is compared as before, and
+  S1-S4, the vertex, volume and area checks of the re-imported shape are unchanged. SimJEB 446
+  still fails it (a face's wires differ after the import): a real difference stays a failure.
 
 ## 5. Results
 

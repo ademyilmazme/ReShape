@@ -156,3 +156,30 @@ def test_vertex_match_falls_back_to_nearest_neighbour_when_ids_are_renumbered():
     assert how == "nearest_neighbour" and d == 0.0
     d2, how2 = _vertex_deviation(a, a)
     assert how2 == "mapshapes_order" and d2 == 0.0
+
+
+def test_exchange_comparison_ignores_degenerate_edges_but_not_real_ones():
+    """A STEP reader may close a B-spline face's parameter gap at a pole with a degenerate edge
+    (no geometry: the same solid); an extra edge with geometry is still a topology change."""
+    from types import SimpleNamespace
+
+    from reshape.validation.strict import _canonical, degenerate_edges
+
+    base = SimpleNamespace(counts={"faces": 2, "edges": 3, "vertices": 2},
+                           edge_flags=((0, False, False), (1, False, False)),
+                           edge_vertices=((0, 1), (0, 1)), face_wires=(1, 1))  # fmt: skip
+    base.edge_flags = tuple((fl,) for fl in base.edge_flags) + (((0, False, False),
+                                                                 (1, False, False)),)  # fmt: skip
+    base.edge_vertices = base.edge_vertices + ((0, 1),)
+    pole = SimpleNamespace(counts={"faces": 2, "edges": 4, "vertices": 2},
+                           edge_flags=base.edge_flags + (((1, False, True),),),
+                           edge_vertices=base.edge_vertices + ((1,),),
+                           face_wires=(1, 1))  # fmt: skip
+    real = SimpleNamespace(counts={"faces": 2, "edges": 4, "vertices": 2},
+                           edge_flags=base.edge_flags + (((1, False, False),),),
+                           edge_vertices=base.edge_vertices + ((1,),),
+                           face_wires=(1, 1))  # fmt: skip
+    types = ("bspline", "plane")
+    assert degenerate_edges(pole) == 1 and degenerate_edges(base) == 0
+    assert _canonical(pole, types) == _canonical(base, types)
+    assert _canonical(real, types) != _canonical(base, types)

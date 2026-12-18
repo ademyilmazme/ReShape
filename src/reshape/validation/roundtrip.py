@@ -55,7 +55,7 @@ from ..kernel import (
 from ..kernel.facegeom import surface_deviation
 from .motion import ESTIMATED
 from .selfint_rel import RelativeS4, rebased
-from .strict import StrictReport, evaluate_strict
+from .strict import StrictReport, degenerate_edges, evaluate_strict
 
 LIMIT_MM = 1e-6
 MASS_REL_LIMIT = 1e-6
@@ -181,7 +181,14 @@ def check_step_roundtrip(
         back, result, criteria=criteria, ordered_topology=False,
         cancel_check=cancel_check, s4_relative=rel,
     )  # fmt: skip
-    equal = back.index.counts == result.index.counts
+    # degenerate edges (a surface's pole, no geometry) may be added by the STEP reader: the counts
+    # compared are those of the entities with geometry (``strict._canonical``)
+    def _counts(h: ShapeHandle) -> dict[str, int]:
+        c = dict(h.index.counts)
+        c["edges"] -= degenerate_edges(topology_signature(h))
+        return c
+
+    equal = _counts(back) == _counts(result)
     v0, v1 = volume_precision(result).value, volume_precision(back).value
     a0, a1 = area_precision(result).value, area_precision(back).value
     dv, da = abs(v1 - v0) / abs(v0), abs(a1 - a0) / abs(a0)

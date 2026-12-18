@@ -384,7 +384,7 @@ def lexlsq(levels, R: np.ndarray, QB: np.ndarray, *, cols1: np.ndarray | None = 
 
 
 def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows: int,
-         lam_max: float = 1e12) -> tuple[np.ndarray, dict[str, Any]]:
+         lam_max: float = 1e12, S=None) -> tuple[np.ndarray, dict[str, Any]]:
     """Least squares with an inequality constraint (Golub and Van Loan, LSQI) for a trimmed
     face: the data ``A x ~ B`` (and the tangent rows ``G x ~ dg``, residuals as angles) fitted
     subject to every boundary collocation point ``|C x - d|_j <= bnd_disc``. Solved through the
@@ -394,9 +394,17 @@ def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows:
     determines is met exactly in that limit (Gaun Eq. 38); on a trimming curve the boundary
     fixes only the surface's trace along it, which no choice of "edge control points" captures
     (SimJEB 9 face 215, 279). Directions nothing determines keep ``prior`` (corrections are
-    solved). Truncation: Gaun's rule for the stacked rows."""
+    solved). ``S`` (second differences of the poles): the corrections are asked to be smooth
+    with the same sigma as the data, so a second difference of the correction as large as the
+    fitting budget costs as much as a data residual of that size. Gaun has no such term: his
+    faces carry 3-10 nodes per control point; SimJEB faces may carry 7 nodes in all, and their
+    surfaces oscillated between them (22 face 673: 0.005 mm at the nodes, 0.69 mm at held-out
+    ones). Dense data override it. Truncation: Gaun's rule for the stacked rows."""
     n = C.shape[1] if len(C) else A.shape[1]
     x0 = np.zeros((n, 3)) if prior is None else np.asarray(prior, float)
+    if S is not None and S.shape[0]:  # smooth corrections to the prior (sparse data)
+        A = sp.vstack([sp.csr_array(A), sp.csr_array(S)], format="csr")
+        B = np.vstack([B, S @ x0])
     Ad = sp.csr_array(A) / fit_sigma
     Bd = (B - A @ x0) / fit_sigma
     Gd, gd = sp.csr_array(G), dg - (G @ x0 if len(G) else np.zeros((0, 3)))
@@ -418,6 +426,22 @@ def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows:
     Rdata, _ = r_factor(Ad, Bd) if A.shape[0] else (np.zeros((0, n)), None)
     return x0 + dx, {"n": n, "multiplier": lam, "rounds": tried, "boundary_max_mm": worst,
                      "rank": di["rank"], "cond": di["cond"], "R": Rdata * fit_sigma}  # fmt: skip
+
+def second_differences(nu: int, nv: int) -> sp.csr_array:
+    """Second differences of a (nu, nv) pole grid along both index directions (rows of +1, -2,
+    +1); for a curve pass ``nv = 1``."""
+    idx = np.arange(nu * nv).reshape(nu, nv)
+    trip = []
+    if nu > 2:
+        trip.append((idx[:-2].ravel(), idx[1:-1].ravel(), idx[2:].ravel()))
+    if nv > 2:
+        trip.append((idx[:, :-2].ravel(), idx[:, 1:-1].ravel(), idx[:, 2:].ravel()))
+    if not trip:
+        return sp.csr_array((0, nu * nv))
+    a, b, c = (np.concatenate([t[i] for t in trip]) for i in range(3))
+    r = np.arange(len(a))
+    return sp.csr_array((np.r_[np.ones(len(a)), -2.0 * np.ones(len(a)), np.ones(len(a))],
+                         (np.r_[r, r, r], np.r_[a, b, c])), shape=(len(a), nu * nv))  # fmt: skip
 
 def pole_prior(points: np.ndarray, red: np.ndarray, ambient) -> np.ndarray | None:
     """Prior pole displacements: the local affine field of the training nodes at the poles'
@@ -446,5 +470,6 @@ __all__ = [
     "pole_prior",
     "pole_ties",
     "r_factor",
+    "second_differences",
     "tie_matrix",
 ]

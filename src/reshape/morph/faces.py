@@ -69,6 +69,7 @@ from .solve import (
     pole_prior,
     pole_ties,
     r_factor,
+    second_differences,
     tie_matrix,
 )
 
@@ -234,7 +235,8 @@ def _solve(patch: Patch, uv, U, boundaries, ambient, fit_lim, bnd_lim) -> _Solve
             tgt.append(b.dtarget[b.colloc] * scale[:, None])
         G, dg = sp.vstack(rows).toarray(), np.vstack(tgt)
     x, sinfo = lsqi(A, Bv, C, d, G, dg, prior=prior, fit_sigma=DISC * fit_lim,
-                    bnd_disc=bnd_lim, n_rows=len(uv_all))  # fmt: skip
+                    bnd_disc=bnd_lim, n_rows=len(uv_all),
+                    S=second_differences(patch.nu, patch.nv) @ T)  # fmt: skip
     R = sinfo.pop("R")
     disp = (T @ x).reshape(patch.poles.shape)
     flat = disp.reshape(-1, 3)
@@ -280,12 +282,15 @@ def solve_face(
     while cur.score(fit_lim_mm, bnd_lim_mm) > 1.0 and rounds < max_rounds:
         cands = [c for c in (_refine(cur.patch, cur.bad_uv, ax) for ax in ("u", "v"))
                  if c is not None]  # fmt: skip
-        trials = [_solve(c, *args) for c in cands]
+        fit_cap = max(fit_lim_mm, cur.eq21)  # a refinement never trades the fit out of budget
+        trials = [t for t in (_solve(c, *args) for c in cands) if t.eq21 <= fit_cap]
         best = min(trials, key=lambda t: (t.score(fit_lim_mm, bnd_lim_mm), t.patch.n_poles),
                    default=None)  # fmt: skip
         if best is None or best.score(fit_lim_mm, bnd_lim_mm) >= cur.score(fit_lim_mm, bnd_lim_mm):
             both = _refine(cur.patch, cur.bad_uv, "uv")
             best = _solve(both, *args) if both is not None else None
+            if best is not None and best.eq21 > fit_cap:
+                best = None
             if best is None or best.score(fit_lim_mm, bnd_lim_mm) >= cur.score(fit_lim_mm,
                                                                             bnd_lim_mm):
                 break  # refinement no longer lowers the measured error

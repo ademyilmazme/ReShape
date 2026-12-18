@@ -41,7 +41,7 @@ from ..geometry.bspline import greville
 from ..geometry.primitives import AnalyticFace, primitive_project
 from ..kernel.convert import EdgeCurve
 from .associate import TIE_MM, Association
-from .solve import lexlsq, r_factor
+from .solve import lexlsq, r_factor, second_differences
 
 MIN_DEGREE = 3  # degree a curve is raised to when its own degree cannot follow the nodes
 MAX_SPANS = 256  # bound of the refinement per edge curve
@@ -143,10 +143,13 @@ def _solve_curve(c: Curve, a: float, b: float, ends: np.ndarray, t: np.ndarray,
     tt = np.r_[t, ta]
     A = sp.csr_array(c.design(tt)) if len(tt) else sp.csr_array((0, c.n))
     B = np.vstack([Ut.reshape(-1, 3), Ua.reshape(-1, 3)])
+    prior = (ambient(c.evaluate(np.clip(greville(c.knots, c.p), a, b))) if ambient is not None
+             else np.zeros((c.n, 3)))  # fmt: skip
+    S = second_differences(c.n, 1)  # smooth corrections to the prior, as for faces
+    A = sp.vstack([A, S], format="csr")
+    B = np.vstack([B, S @ prior])
     R, QB = r_factor(A, B)
     C = c.design(np.array([a, b]))
-    prior = (ambient(c.evaluate(np.clip(greville(c.knots, c.p), a, b))) if ambient is not None
-             else None)  # fmt: skip
     x, info = lexlsq([(C, ends)], R, QB, n_rows=len(tt), data_disc=0.5 * fit_lim, prior=prior)
     info["n_artificial"] = int(len(ta))
     return x, info

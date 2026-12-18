@@ -26,13 +26,13 @@ from typing import Any
 import numpy as np
 
 from ..core.config import Mode3Options
-from ..geometry.bspline import Patch
+from ..geometry.bspline import Patch, extend_domain
 from ..geometry.primitives import primitive_normal, primitive_project
 from ..kernel import vertex_positions
 from ..kernel.convert import NurbsModel, edge_curves, pcurve_uv
 from .associate import Association
 from .edges import EdgeMorph, kept_face_shifts, morph_edges, vertex_displacements
-from .faces import Boundary, FaceMorph, g1_correct, n_samples, solve_face
+from .faces import Boundary, FaceMorph, clamped, g1_correct, n_samples, solve_face
 from .plan import EDGE_SHARE, KEEP, MORPH, FacePlan, kept, revert
 from .solve import local_affine_field
 
@@ -83,6 +83,15 @@ class _Boundaries:
             self._uv[key] = pcurve_uv(self.model, e, k, t)
         return self._uv[key]
 
+    def extent(self, k: int) -> np.ndarray:
+        """(u_lo, u_hi, v_lo, v_hi) of every pcurve of face ``k`` (probe samples)."""
+        uv = [x for e, faces in enumerate(self.idx.edge_faces) if k in faces and e in self.curves
+              for x in self.uv(e, k, np.linspace(self.curves[e].a, self.curves[e].b, N_PROBE))]
+        if not uv:
+            return np.array([np.inf, -np.inf, np.inf, -np.inf])
+        a = np.vstack(uv)
+        return np.array([a[:, 0].min(), a[:, 0].max(), a[:, 1].min(), a[:, 1].max()])
+
     def uv_on(self, k: int, e: int, t: np.ndarray) -> np.ndarray | None:
         out = pcurve_uv(self.model, e, k, np.asarray(t, float))
         return out[0] if out else None
@@ -113,6 +122,24 @@ class _Boundaries:
                 g1 = e in self.model.g1_edges and other is not None
                 out.append(Boundary(e, t, uv, target, g1, other, kept_other))
         return out
+
+
+def _covering(model: NurbsModel, k: int, bounds: _Boundaries) -> Patch:
+    """Face ``k``'s patch on a box that contains its trimming curves (exact extension, non-
+    periodic directions): a pcurve outside the box is evaluated by extrapolation, where the
+    displacement of a refined boundary span grows without bound (SimJEB 248: 2.3e5 mm)."""
+    patch = model.patches[k]
+    lo_u, hi_u, lo_v, hi_v = bounds.extent(k)
+    (u0, u1), (v0, v1) = patch.u_range, patch.v_range
+    per_u, per_v = model.periods[k]
+    eps = 1e-9 * max(u1 - u0, v1 - v0, 1.0)
+    need_u = not per_u and (lo_u < u0 - eps or hi_u > u1 + eps)
+    need_v = not per_v and (lo_v < v0 - eps or hi_v > v1 + eps)
+    if not (need_u or need_v):
+        return patch
+    base = clamped(patch)
+    return extend_domain(base, lo_u if need_u else u0, hi_u if need_u else u1,
+                         lo_v if need_v else v0, hi_v if need_v else v1)  # fmt: skip
 
 
 def run_transfer(
@@ -171,7 +198,7 @@ def run_transfer(
             faces[k] = previous.raw[k]
             continue
         rows = assoc.rows_of(k, training=True)
-        faces[k] = solve_face(k, model.patches[k], assoc.uv[rows], U[assoc.node[rows]],
+        faces[k] = solve_face(k, _covering(model, k, bounds), assoc.uv[rows], U[assoc.node[rows]],
                               lambda patch, k=k: bounds(k, patch), ambient, fit_lim, bnd_lim,
                               rounds)  # fmt: skip
     if cancel_check is not None:
@@ -179,7 +206,7 @@ def run_transfer(
     raw = dict(faces)
     faces, g1 = g1_correct(faces,
                            lambda f, P: primitive_normal(keep[f].kind, keep[f].refit, P),
-                           bounds.uv_on)  # fmt: skip
+                           bounds.uv_on, fit_lim)  # fmt: skip
     nominal = tuple(faces[k].nominal if k in faces else model.patches[k] for k in range(n_faces))
     morphed = tuple(faces[k].morphed if k in faces else model.patches[k] for k in range(n_faces))
     finfo = [faces[k].info for k in sorted(faces)]

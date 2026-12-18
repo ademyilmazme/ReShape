@@ -332,11 +332,45 @@ def clamp_and_elevate(patch: Patch, min_degree: int = 0, min_degree_v: int | Non
     return _from_homogeneous(pw, uk, vk, pn, qn)
 
 
+
+def _extend_axis0(pw: np.ndarray, knots: np.ndarray, p: int, lo: float, hi: float):
+    """The same B-spline on the larger domain [lo, hi] along axis 0: the first and last spans'
+    polynomials continue (the clamped end knots move out), solved by collocation at the new
+    Greville abscissae (exact up to rounding: the extended surface is in the new space)."""
+    k = np.asarray(knots, float).copy()
+    n = len(k) - p - 1
+    if lo < k[p]:
+        k[: p + 1] = lo
+    if hi > k[n]:
+        k[n:] = hi
+    g = greville(k, p)
+    b_old = _collocation_matrix(np.asarray(knots, float), p, g)  # extrapolates outside
+    b_new = _collocation_matrix(k, p, g)
+    flat = pw.reshape(pw.shape[0], -1)
+    sol = np.linalg.solve(b_new, b_old @ flat)
+    return sol.reshape(pw.shape), k
+
+
+def extend_domain(patch: Patch, u_lo: float, u_hi: float, v_lo: float, v_hi: float) -> Patch:
+    """The same surface on a parameter box that also contains ``[u_lo, u_hi] x [v_lo, v_hi]``
+    (only directions that need it change; the patch must be clamped there). A face whose
+    trimming curves leave its surface's box is evaluated there by extrapolation; extending the
+    box makes those parameters part of the spline (report 29, SimJEB 248, 121)."""
+    pw, uk, vk = _homogeneous(patch), patch.uknots, patch.vknots
+    (u0, u1), (v0, v1) = patch.u_range, patch.v_range
+    if u_lo < u0 or u_hi > u1:
+        pw, uk = _extend_axis0(pw, uk, patch.p, min(u_lo, u0), max(u_hi, u1))
+    if v_lo < v0 or v_hi > v1:
+        t, vk = _extend_axis0(np.swapaxes(pw, 0, 1), vk, patch.q, min(v_lo, v0), max(v_hi, v1))
+        pw = np.swapaxes(t, 0, 1)
+    return _from_homogeneous(pw, uk, vk, patch.p, patch.q)
+
 __all__ = [
     "Patch",
     "basis_ders",
     "clamp_and_elevate",
     "distinct_spans",
+    "extend_domain",
     "greville",
     "insert_knots",
     "is_clamped",

@@ -137,3 +137,39 @@ def test_eq21_does_not_count_tangential_sliding():
     acc = measure_morph_accuracy(cyl, cyl, t, np.zeros(30, bool), tc)
     assert acc.combined.upper_mm < 1e-9 and acc.verdict.value == "pass"
     assert acc.fixed_residual["training"] == pytest.approx(slide.max())
+
+
+def test_a_single_node_near_the_end_of_a_quadratic_edge_does_not_blow_it_up():
+    """SimJEB 248: a 0.74 mm degree-2 edge with one node near its end set its middle pole by a
+    basis value near zero (27.75 mm). The pole the node does not see gets an artificial sample
+    from the local field, so the edge stays at the size of the data."""
+    c = Curve(np.array([[0.0, 0, 0], [0.37, 0.05, 0], [0.74, 0, 0]]), np.ones(3),
+              np.array([0, 0, 0, 0.74, 0.74, 0.74]), 2)  # fmt: skip
+    ec = EdgeCurve(0, c, 0.0, 0.74, 0, 1)
+    d_v = np.array([[0.1, 0, 0], [0.12, 0, 0]])
+    t = np.array([0.003])
+    U = np.array([[0.1001, 0.0003, 0.0]])
+
+    def field(P):
+        return np.c_[0.1 + 0.02 * P[:, 0] / 0.74, np.zeros(len(P)), np.zeros(len(P))]
+
+    em = morph_edge(ec, t, U, d_v, field, 0.025, 6)
+    assert np.linalg.norm(em.at(np.linspace(0, 0.74, 41)), axis=1).max() < 0.2
+
+
+def test_extending_a_patch_domain_keeps_the_surface():
+    from reshape.geometry.bspline import Patch, _collocation_matrix, _homogeneous, extend_domain
+
+    rng = np.random.default_rng(0)
+    p = Patch(rng.normal(size=(5, 4, 3)), rng.uniform(0.5, 2, size=(5, 4)),
+              np.array([0, 0, 0, 0, 0.4, 1, 1, 1, 1.0]), np.array([0, 0, 0, 0.5, 1, 1, 1.0]), 3, 2)
+    e = extend_domain(p, -0.03, 1.0, 0.0, 1.04)
+    assert e.u_range == (-0.03, 1.0) and e.v_range == (0.0, 1.04)
+    u, v = np.linspace(-0.03, 1, 30), np.linspace(0, 1.04, 30)
+
+    def ev(pt):  # extrapolating evaluation (no clipping)
+        h = np.einsum("ai,bj,ijc->abc", _collocation_matrix(pt.uknots, pt.p, u),
+                      _collocation_matrix(pt.vknots, pt.q, v), _homogeneous(pt))
+        return h[..., :3] / h[..., 3:]
+
+    assert np.abs(ev(p) - ev(e)).max() < 1e-12

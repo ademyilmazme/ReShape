@@ -36,6 +36,7 @@ RCOND_C = 1e-6  # TSVD cut of the shared-boundary stage: a pole whose influence 
 #               driven to a large value to meet the boundary
 CLAMP_FLOOR_MM = 1e-3  # least widening of the local affine field's clamp (``local_affine_field``)
 QR_CHUNK = 4096  # rows per block of the chunked QR (``r_factor``)
+COVERAGE = 0.5  # a pole is determined by the data if one point sees half its basis peak
 
 
 def pole_ties(patch: Patch, tol: float = 1e-9) -> np.ndarray:
@@ -97,34 +98,31 @@ def artificial_samples(
     U: np.ndarray,
     ambient: Callable[[np.ndarray], np.ndarray] | None = None,
 ):
-    """Artificial displacement samples where the face has no data (Gaun Sec. 4, Eqs. 39-55):
-    at the Greville points of the poles whose knot cell holds no training node (Gaun puts one
-    node at the centre of an empty patch; a patch can hold several free poles at degree >= 2
-    or with multiple knots, and the Greville points make each of them determined:
-    Schoenberg-Whitney). Values: linear interpolation over the Delaunay triangulation of the
-    face's own data in length-scaled (u, v) (Gaun's barycentric interpolation); outside its hull
-    the local affine field of the nearest training nodes in 3D (``ambient``, Gaun's
-    extrapolation; P5.2, SimJEB 576: copies of the nearest node missed a held-out node by 0.065
-    mm), else the nearest sample. A face without any node takes every Greville point from
-    ``ambient``. Flagged in the report: they are not data."""
+    """Artificial displacement samples for the poles the face's data do not determine (Gaun
+    Sec. 4, Eqs. 39-55): at the Greville point of every pole that no data point sees with at
+    least half of its basis function's peak (``COVERAGE``). Gaun puts one node at the centre of
+    an empty knot patch; a pole whose patches hold data only at their far edge is just as
+    undetermined (a 1-row system is never truncated, its basis value near zero amplifies the
+    data), and an empty patch is the extreme case. Values: linear interpolation over the
+    Delaunay triangulation of the face's own data in length-scaled (u, v) (Gaun's barycentric
+    interpolation); outside its hull the local affine field of the nearest training nodes in
+    3D (``ambient``, Gaun's extrapolation; P5.2, SimJEB 576), else the nearest sample. A face
+    without any node takes every Greville point from ``ambient``. Flagged in the report: they
+    are not data."""
     u0, u1 = patch.u_range
     v0, v1 = patch.v_range
-    ku, kv = distinct_spans(patch.uknots, u0, u1), distinct_spans(patch.vknots, v0, v1)
     gu = np.clip(greville(patch.uknots, patch.p), u0, u1)
     gv = np.clip(greville(patch.vknots, patch.q), v0, v1)
-    g = np.array(np.meshgrid(gu, gv, indexing="ij")).reshape(2, -1).T
-    gcu = np.clip(np.searchsorted(ku, g[:, 0], side="right") - 1, 0, len(ku) - 2)
-    gcv = np.clip(np.searchsorted(kv, g[:, 1], side="right") - 1, 0, len(kv) - 2)
+    g = np.array(np.meshgrid(gu, gv, indexing="ij")).reshape(2, -1).T  # pole order i * nv + j
     if len(uv) == 0:
         if ambient is None:
             return np.zeros((0, 2)), np.zeros((0, 3))
         cen = np.unique(g, axis=0)
         return cen, ambient(patch.evaluate(cen[:, 0], cen[:, 1]))
-    cu = np.clip(np.searchsorted(ku, uv[:, 0], side="right") - 1, 0, len(ku) - 2)
-    cv = np.clip(np.searchsorted(kv, uv[:, 1], side="right") - 1, 0, len(kv) - 2)
-    occupied = np.zeros((len(ku) - 1, len(kv) - 1), bool)
-    occupied[cu, cv] = True
-    cen = np.unique(g[~occupied[gcu, gcv]], axis=0)
+    n = patch.n_poles
+    peak = design(patch, g).toarray()[np.arange(n), np.arange(n)]
+    cover = design(patch, uv).max(axis=0).toarray().ravel()
+    cen = np.unique(g[cover < COVERAGE * peak], axis=0)
     if len(cen) == 0:
         return np.zeros((0, 2)), np.zeros((0, 3))
     lu, lv = lengths(patch)

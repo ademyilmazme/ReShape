@@ -16,7 +16,8 @@ Extensions, each justified by the input:
   conditions are equations ``delta(a) = d_v0``, ``delta(b) = d_v1`` solved first
   (``solve.lexlsq``), not fixed end poles; on a clamped curve ending at the vertices this is
   Eq. (10) exactly.
-- **Knot spans without nodes** get one artificial sample each at the span centre from the
+- **Poles the nodes do not determine** (no node sees half of the pole's basis peak; an empty
+  knot span is the extreme case) get an artificial sample at their Greville abscissa from the
   local affine field (Gaun Sec. 4: artificial displacement nodes interpolated from the nearest
   nodes), reported as interpolated.
 - **Refinement only on measured error.** Gaun keeps the hot knots because the hot net is fine
@@ -45,6 +46,7 @@ from .solve import lexlsq, r_factor
 MIN_DEGREE = 3  # degree a curve is raised to when its own degree cannot follow the nodes
 MAX_SPANS = 256  # bound of the refinement per edge curve
 N_CHECK = 33  # samples per edge for the kept-face test
+COVERAGE = 0.5  # a pole is determined by the nodes if one sees half its basis peak
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -121,18 +123,17 @@ def vertex_displacements(
 
 def _artificial(c: Curve, a: float, b: float, t_data: np.ndarray,
                 ambient: Callable[[np.ndarray], np.ndarray] | None):
-    """Artificial samples in the knot spans of [a, b] holding no node (Gaun Sec. 4 on a
-    curve): at the Greville abscissae of the poles in those spans rather than one at the span
-    centre, so a span with several free poles (degree >= 2, a double knot of a converted
-    circle) is determined (Schoenberg-Whitney); values from the local affine field."""
-    ks = c.spans
-    ks = np.unique(np.r_[a, ks[(ks > a) & (ks < b)], b])
-    if ambient is None or len(ks) < 2:
+    """Artificial samples for the poles the edge nodes do not determine (Gaun Sec. 4 on a
+    curve): at the Greville abscissa of every pole that no node sees with at least half of its
+    basis function's peak (``COVERAGE``). Gaun fills empty knot patches; a span with one node
+    near its end is not empty, but its middle pole is then fixed by a basis value near zero
+    (SimJEB 248, a 0.74 mm edge: 27.75 mm). Values from the local affine field."""
+    if ambient is None:
         return np.zeros(0), np.zeros((0, 3))
-    g = np.unique(np.clip(greville(c.knots, c.p), a, b))
-    cell_d = np.clip(np.searchsorted(ks, t_data, side="right") - 1, 0, len(ks) - 2)
-    cell_g = np.clip(np.searchsorted(ks, g, side="right") - 1, 0, len(ks) - 2)
-    tc = g[~np.isin(cell_g, cell_d)]
+    g = np.clip(greville(c.knots, c.p), a, b)
+    peak = c.design(g)[np.arange(c.n), np.arange(c.n)]
+    cover = c.design(t_data).max(axis=0) if len(t_data) else np.zeros(c.n)
+    tc = np.unique(g[cover < COVERAGE * peak])
     return tc, (ambient(c.evaluate(tc)) if len(tc) else np.zeros((0, 3)))
 
 

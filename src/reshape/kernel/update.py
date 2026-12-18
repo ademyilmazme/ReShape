@@ -180,14 +180,11 @@ def update_geometry(
     if len(morphed) != len(idx.faces):
         raise _fail("one morphed patch per face is required")
     for k, (p0, p1) in enumerate(zip(model.patches, morphed, strict=True)):
-        if (
-            max(
-                abs(a - b)
-                for a, b in zip((*p0.u_range, *p0.v_range), (*p1.u_range, *p1.v_range), strict=True)
-            )
-            > 1e-9
-        ):
-            raise _fail(f"face {k + 1}: morphed patch box differs from the converted face")
+        # the morph may extend a face's box to cover its trimming curves (same surface inside)
+        (a0, a1), (b0, b1) = p0.u_range, p0.v_range
+        (c0, c1), (d0, d1) = p1.u_range, p1.v_range
+        if c0 > a0 + 1e-9 or c1 < a1 - 1e-9 or d0 > b0 + 1e-9 or d1 < b1 - 1e-9:
+            raise _fail(f"face {k + 1}: morphed patch box does not contain the converted face's")
     vmap_index = idx._maps["V"]
     nv = len(idx.vertices)
     records = []

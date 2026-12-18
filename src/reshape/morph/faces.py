@@ -303,9 +303,18 @@ def g1_correct(
     faces: Mapping[int, FaceMorph],
     kept_normal: Callable[[int, np.ndarray], np.ndarray],
     uv_on: Callable[[int, int, np.ndarray], np.ndarray | None],
+    move_lim_mm: float = np.inf,
 ) -> tuple[dict[int, FaceMorph], dict[str, Any]]:
     """Symmetric Gaun Sec. 5 correction on every G1 boundary (module docstring). Returns the
-    corrected faces and the max normal jump per edge before and after (deg)."""
+    corrected faces and the max normal jump per edge before and after (deg).
+
+    A correction is kept only if it moves the face by at most ``move_lim_mm`` anywhere: the
+    largest pole move bounds the surface move (the basis is a non-negative partition of unity,
+    so this is exact). Gaun corrects the second control row next to an isoparametric edge; on
+    a trimmed face the tangent equations may be nearly inconsistent with the null space of the
+    fixed boundaries, and a near-singular direction then moves the face far from its data
+    (SimJEB 248 face 33: 1.3e10 mm). A rejected correction leaves the face as the edge-first
+    solve made it; the normal jump stays reported."""
     targets: dict[int, list[tuple[Boundary, np.ndarray, np.ndarray]]] = {}
     before: dict[int, float] = {}
     for k, fm in faces.items():
@@ -324,6 +333,7 @@ def g1_correct(
             delta = -np.einsum("ij,ij->i", Tw, nT)[:, None] * nT  # Gaun Eqs. 64-65
             targets.setdefault(k, []).append((b, w, delta))
     out = dict(faces)
+    rejected: dict[int, float] = {}
     for k, items in targets.items():
         fm = faces[k]
         patch, T = fm.nominal, tie_matrix(fm.red)
@@ -341,8 +351,13 @@ def g1_correct(
         R = fm.data_r if fm.data_r is not None else np.zeros((0, T.shape[1]))
         x, _ = lexlsq([(C0, np.zeros((len(C0), 3))), (C1, np.vstack(d1))], R,
                       np.zeros((R.shape[0], 3)))  # fmt: skip
-        disp = fm.disp + (T @ x).reshape(fm.disp.shape)
-        out[k] = FaceMorph(k, fm.nominal, disp, {**fm.info, "g1_corrected": True},
+        move = (T @ x).reshape(fm.disp.shape)
+        worst = float(np.linalg.norm(move, axis=-1).max()) if move.size else 0.0
+        if not np.isfinite(worst) or worst > move_lim_mm:
+            rejected[k] = worst
+            continue
+        out[k] = FaceMorph(k, fm.nominal, fm.disp + move,
+                           {**fm.info, "g1_corrected": True, "g1_move_max_mm": worst},
                            fm.boundaries, fm.data_r, fm.red)  # fmt: skip
     after: dict[int, float] = {}
     for k, fm in out.items():
@@ -356,7 +371,9 @@ def g1_correct(
             after[b.edge] = max(after.get(b.edge, 0.0), float(_angle(n, no).max()))
     return out, {"edges": len(before),
                  "normal_jump_before_max_deg": max(before.values(), default=0.0),
-                 "normal_jump_after_max_deg": max(after.values(), default=0.0)}  # fmt: skip
+                 "normal_jump_after_max_deg": max(after.values(), default=0.0),
+                 "corrections_rejected": {int(k) + 1: v for k, v in rejected.items()},
+                 "move_limit_mm": move_lim_mm}  # fmt: skip
 
 
 __all__ = ["Boundary", "FaceMorph", "clamped", "g1_correct", "n_samples", "solve_face"]

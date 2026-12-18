@@ -55,6 +55,7 @@ SIMJEB_TIMEOUT_S = 600.0
 #: whose own backstop is budget + measured preparation + 60 s): it must not fire before them
 OUTER_MARGIN_S = 900.0
 TIERS = ("ultra", "high", "engineering", "standard", "coarse")
+ALL_CASES = False  # R7 (``--all-cases``): a non-standard tier runs every case, not only failures
 CRITERIA = ("S1", "S2", "S3", "S4", "S5", "S6")
 
 
@@ -133,7 +134,7 @@ def _final_tasks(split: str):
 
     def tasks(tier: str) -> list[tuple]:
         cases = build_p5_final_cases(split)
-        if tier != "standard":
+        if tier != "standard" and not ALL_CASES:
             std = rows_path(f"final_{split}")
             ok = {r["case_id"] for r in (_jsonl(std) if std.exists() else [])
                   if r.get("run_status") == "success"}  # fmt: skip
@@ -507,7 +508,10 @@ def main() -> int:
     ap.add_argument("--summarise-only", action="store_true")
     ap.add_argument("--tag", help="run the part's cases under this name (rows, jobs, manifest)")
     ap.add_argument("--only", help="comma-separated case ids or model ids to keep")
+    ap.add_argument("--all-cases", action="store_true", help="R7: every case at any tier")
     a = ap.parse_args()
+    global ALL_CASES
+    ALL_CASES = a.all_cases
     if a.summarise_final:
         print("manifest:", write_manifest(MANIFESTS / "p5_final.json", summarise_final()))
         return 0

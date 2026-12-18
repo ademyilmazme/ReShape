@@ -72,8 +72,9 @@ class TransferResult:
 class _Boundaries:
     """Boundary equations of a face for a given net (``faces.Boundary``), pcurves cached."""
 
-    def __init__(self, model, curves, edges, d_v, keep):
+    def __init__(self, model, curves, edges, d_v, keep, grad=None):
         self.model, self.curves, self.edges, self.d_v, self.keep = model, curves, edges, d_v, keep
+        self.grad = grad  # gradient of the local affine field (tangent continuity)
         self.idx = model.handle.index
         self._uv: dict[tuple[int, int, int], list[np.ndarray]] = {}
 
@@ -120,7 +121,19 @@ class _Boundaries:
                     S = patch.evaluate(uv[:, 0], uv[:, 1])
                     target = primitive_project(af.kind, af.refit, S + delta) - S
                 g1 = e in self.model.g1_edges and other is not None
-                out.append(Boundary(e, t, uv, target, g1, other, kept_other))
+                w = dtarget = None
+                if g1 and self.grad is not None:
+                    # tangent continuity: across the edge the displacement changes as the field
+                    # does (its gradient from the nodes applied to this face's cross tangent);
+                    # both faces of a G1 edge get the same 3D gradient, so their tangent planes
+                    # stay in agreement to first order
+                    duv = np.gradient(uv, axis=0)
+                    w = np.c_[-duv[:, 1], duv[:, 0]]
+                    w /= np.maximum(np.linalg.norm(w, axis=1, keepdims=True), 1e-300)
+                    S, Su, Sv = patch.derivatives(uv[:, 0], uv[:, 1])
+                    tw = Su * w[:, :1] + Sv * w[:, 1:]
+                    dtarget = np.einsum("mij,mj->mi", self.grad(S), tw)
+                out.append(Boundary(e, t, uv, target, g1, other, kept_other, w, dtarget))
         return out
 
 
@@ -161,7 +174,7 @@ def run_transfer(
     if plans is None:
         plans = tuple(FacePlan(k, MORPH) for k in range(n_faces))
     fit_lim = opts.budget.surface_share * target_mm
-    bnd_lim = 0.5 * EDGE_SHARE * target_mm
+    bnd_lim = 0.5 * EDGE_SHARE * target_mm  # a face within it of the shared edge: gap <= S6 share
     rounds = opts.refinement_max_rounds
     idx = model.handle.index
     ambient = training_field(model, assoc, U)
@@ -181,7 +194,8 @@ def run_transfer(
                                             f"(> {EDGE_SHARE * target_mm:.3g} mm)"
                                          for k, s in bad.items()})  # fmt: skip
     keep = kept(plans)
-    bounds = _Boundaries(model, curves, edges, d_v, keep)
+    bounds = _Boundaries(model, curves, edges, d_v, keep,
+                         getattr(ambient, "gradient", None))  # fmt: skip
     faces: dict[int, FaceMorph] = {}
     reuse: set[int] = set()
     if previous is not None:

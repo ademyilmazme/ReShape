@@ -65,6 +65,7 @@ from .solve import (
     boundary_poles,
     design,
     lexlsq,
+    lsqi,
     pole_prior,
     pole_ties,
     r_factor,
@@ -73,7 +74,10 @@ from .solve import (
 
 MIN_DEGREE = 3
 MAX_SPANS = 64  # refinement bound per parameter direction
-DISC = 0.5  # boundary stage: points within half the boundary budget (discrepancy principle)
+DISC = 0.5  # data stage: RMS within half the fitting budget (discrepancy principle)
+G1_TOL = 0.5 * np.radians(0.5)  # tangent angle budget: half the G1 threshold of the input
+G1_IN_SOLVE = False  # measured: local affine gradients mislead at curved fillets (report 29)
+DEGENERATE = 1e-3  # |Su x Sv| below this share of |Su||Sv|: no tangent plane (pole, apex)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -88,6 +92,8 @@ class Boundary:
     g1: bool = False
     other: int | None = None  # face across the edge (None: seam, degenerate or free edge)
     other_kept: bool = False
+    w: np.ndarray | None = None  # (M, 2) across-edge direction in (u, v) (G1 boundaries)
+    dtarget: np.ndarray | None = None  # (M, 3) derivative of the displacement along w
 
     @property
     def colloc(self) -> slice:
@@ -200,7 +206,7 @@ def _solve(patch: Patch, uv, U, boundaries, ambient, fit_lim, bnd_lim) -> _Solve
     art_uv, art_U = artificial_samples(patch, uv, U, ambient)
     uv_all = np.vstack([uv, art_uv]) if len(art_uv) else uv
     A = design(patch, uv_all) @ T if len(uv_all) else sp.csr_array((0, T.shape[1]))
-    R, QB = r_factor(sp.csr_array(A), np.vstack([U, art_U]) if len(art_uv) else U)
+    Bv = np.vstack([U, art_U]) if len(art_uv) else U
     if bnds:
         C = sp.vstack([design(patch, b.uv[b.colloc]) @ T for b in bnds]).toarray()
         d = np.vstack([b.target[b.colloc] for b in bnds])
@@ -210,8 +216,26 @@ def _solve(patch: Patch, uv, U, boundaries, ambient, fit_lim, bnd_lim) -> _Solve
     gv = np.clip(greville(patch.vknots, patch.q), *patch.v_range)
     g = np.array(np.meshgrid(gu, gv, indexing="ij")).reshape(2, -1).T
     prior = pole_prior(patch.evaluate(g[:, 0], g[:, 1]), red, ambient)
-    x, sinfo = lexlsq([(C, d)], R, QB, cols1=boundary_poles(patch, red, C), n_rows=len(uv_all),
-                      data_disc=DISC * fit_lim, prior=prior)  # fmt: skip
+    G = np.zeros((0, T.shape[1]))
+    dg = np.zeros((0, 3))
+    gb = [b for b in bnds if b.dtarget is not None] if G1_IN_SOLVE else []
+    if gb:  # tangent continuity across nominally G1 edges, as an angle within G1_TOL
+        rows, tgt = [], []
+        for b in gb:
+            buv, bw = b.uv[b.colloc], b.w[b.colloc]
+            r, cols, (_, ru, rv) = patch.design_coo(buv[:, 0], buv[:, 1], deriv=1)
+            kk = (patch.p + 1) * (patch.q + 1)
+            vals = np.repeat(bw[:, 0], kk) * ru + np.repeat(bw[:, 1], kk) * rv
+            _, su, sv = patch.derivatives(buv[:, 0], buv[:, 1])
+            scale = 1.0 / np.maximum(np.linalg.norm(su * bw[:, :1] + sv * bw[:, 1:], axis=1)
+                                     * G1_TOL, 1e-300)  # residual as an angle  # fmt: skip
+            m = sp.csr_array((vals, (r, cols)), shape=(len(buv), patch.n_poles)) @ T
+            rows.append(sp.diags(scale) @ m)
+            tgt.append(b.dtarget[b.colloc] * scale[:, None])
+        G, dg = sp.vstack(rows).toarray(), np.vstack(tgt)
+    x, sinfo = lsqi(A, Bv, C, d, G, dg, prior=prior, fit_sigma=DISC * fit_lim,
+                    bnd_disc=bnd_lim, n_rows=len(uv_all))  # fmt: skip
+    R = sinfo.pop("R")
     disp = (T @ x).reshape(patch.poles.shape)
     flat = disp.reshape(-1, 3)
     bres: dict[int, float] = {}
@@ -288,7 +312,9 @@ def _frame(fm: FaceMorph, b: Boundary, sl: slice):
     uv = b.uv[sl]
     P, Su, Sv = patch.derivatives(uv[:, 0], uv[:, 1], patch.poles + fm.disp)
     n = np.cross(Su, Sv)
+    scale = np.linalg.norm(Su, axis=1) * np.linalg.norm(Sv, axis=1)
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
+    n[np.linalg.norm(np.cross(Su, Sv), axis=1) <= DEGENERATE * scale] = np.nan  # no normal
     duv = np.gradient(b.uv, axis=0)[sl]  # pcurve tangent in (u, v)
     w = np.c_[-duv[:, 1], duv[:, 0]]
     w /= np.maximum(np.linalg.norm(w, axis=1, keepdims=True), 1e-300)
@@ -311,7 +337,11 @@ def _other_normal(faces, b: Boundary, sl: slice, uv_on) -> np.ndarray | None:
         return None
     _, su, sv = fo.nominal.derivatives(uv[:, 0], uv[:, 1], fo.nominal.poles + fo.disp)
     n = np.cross(su, sv)
-    return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
+    deg = np.linalg.norm(n, axis=1) <= DEGENERATE * np.linalg.norm(su, axis=1) * np.linalg.norm(
+        sv, axis=1)
+    n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
+    n[deg] = np.nan
+    return n
 
 
 def g1_correct(
@@ -341,12 +371,15 @@ def g1_correct(
             no = kept_normal(b.other, P) if b.other_kept else _other_normal(faces, b, sl, uv_on)
             if no is None:
                 continue
+            ok = np.all(np.isfinite(n), axis=1) & np.all(np.isfinite(no), axis=1)
+            if not ok.any():
+                continue  # degenerate parametrisation along the whole edge: no tangent plane
             no = no * np.sign(np.einsum("ij,ij->i", n, no))[:, None]
             nT = no if b.other_kept else n + no
             nT /= np.maximum(np.linalg.norm(nT, axis=1, keepdims=True), 1e-300)
-            before[b.edge] = max(before.get(b.edge, 0.0), float(_angle(n, no).max()))
+            before[b.edge] = max(before.get(b.edge, 0.0), float(_angle(n[ok], no[ok]).max()))
             delta = -np.einsum("ij,ij->i", Tw, nT)[:, None] * nT  # Gaun Eqs. 64-65
-            targets.setdefault(k, []).append((b, w, delta))
+            targets.setdefault(k, []).append((b, w, delta, ok))
     out = dict(faces)
     rejected: dict[int, float] = {}
     for k, items in targets.items():
@@ -355,8 +388,9 @@ def g1_correct(
         keep = [design(patch, b.uv[b.colloc]) @ T for b in fm.boundaries]
         C0 = sp.vstack(keep).toarray() if keep else np.zeros((0, T.shape[1]))
         rows, d1 = [], []
-        for b, w, delta in items:
-            uv = b.uv[b.colloc]
+        for b, w, delta, ok in items:
+            uv = b.uv[b.colloc][ok]
+            w, delta = w[ok], delta[ok]
             r, cols, (_, ru, rv) = patch.design_coo(uv[:, 0], uv[:, 1], deriv=1)
             kk = (patch.p + 1) * (patch.q + 1)
             vals = np.repeat(w[:, 0], kk) * ru + np.repeat(w[:, 1], kk) * rv
@@ -364,8 +398,10 @@ def g1_correct(
             d1.append(delta)
         C1 = sp.vstack(rows).toarray()
         R = fm.data_r if fm.data_r is not None else np.zeros((0, T.shape[1]))
+        # Gaun Eqs. 73-75: the edge control points stay, the poles next to them take the
+        # tangent condition (here: every pole that is not an edge control point)
         x, _ = lexlsq([(C0, np.zeros((len(C0), 3))), (C1, np.vstack(d1))], R,
-                      np.zeros((R.shape[0], 3)))  # fmt: skip
+                      np.zeros((R.shape[0], 3)), cols1=boundary_poles(patch, fm.red, C0))  # fmt: skip
         move = (T @ x).reshape(fm.disp.shape)
         worst = float(np.linalg.norm(move, axis=-1).max()) if move.size else 0.0
         if not np.isfinite(worst) or worst > move_lim_mm:
@@ -383,7 +419,9 @@ def g1_correct(
             no = _other_normal(out, b, b.check, uv_on)
             if no is None:
                 continue
-            after[b.edge] = max(after.get(b.edge, 0.0), float(_angle(n, no).max()))
+            ok = np.all(np.isfinite(n), axis=1) & np.all(np.isfinite(no), axis=1)
+            if ok.any():
+                after[b.edge] = max(after.get(b.edge, 0.0), float(_angle(n[ok], no[ok]).max()))
     return out, {"edges": len(before),
                  "normal_jump_before_max_deg": max(before.values(), default=0.0),
                  "normal_jump_after_max_deg": max(after.values(), default=0.0),

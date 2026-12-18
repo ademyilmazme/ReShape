@@ -197,6 +197,26 @@ def local_affine_field(P: np.ndarray, V: np.ndarray, k: int = 16) -> Callable:
             out[i] = np.clip(val, lo - w, hi + w)
         return out
 
+    def gradient(Q: np.ndarray) -> np.ndarray:
+        """Jacobian ``dV/dx`` (m, 3, 3) of the same local fits at ``Q``."""
+        Q = np.asarray(Q, float).reshape(-1, 3)
+        out = np.zeros((len(Q), 3, 3))
+        if not len(Q):
+            return out
+        _, nb = tree.query(Q, k=k)
+        nb = np.asarray(nb).reshape(len(Q), k)
+        for i, q in enumerate(Q):
+            idx = nb[i]
+            sv = np.linalg.svd(P[idx] - P[idx].mean(axis=0), compute_uv=False)
+            if sv[1] < 1e-3 * sv[0] and k_wide > k:
+                idx = np.asarray(tree.query(q, k=k_wide)[1]).ravel()
+            d = P[idx] - P[idx].mean(axis=0)
+            scale = max(float(np.abs(d).max()), 1e-12)
+            g = np.linalg.lstsq(d / scale, V[idx] - V[idx].mean(axis=0), rcond=1e-3)[0]
+            out[i] = g.T / scale
+        return out
+
+    f.gradient = gradient  # type: ignore[attr-defined]
     return f
 
 
@@ -363,6 +383,42 @@ def lexlsq(levels, R: np.ndarray, QB: np.ndarray, *, cols1: np.ndarray | None = 
     return x0 + x, info
 
 
+def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows: int,
+         lam_max: float = 1e12) -> tuple[np.ndarray, dict[str, Any]]:
+    """Least squares with an inequality constraint (Golub and Van Loan, LSQI) for a trimmed
+    face: the data ``A x ~ B`` (and the tangent rows ``G x ~ dg``, residuals as angles) fitted
+    subject to every boundary collocation point ``|C x - d|_j <= bnd_disc``. Solved through the
+    Lagrangian: ``min |A x - B|^2 / sigma^2 + |G x - dg|^2 + lam |C x - d|^2`` with the
+    multiplier ``lam`` raised (x10) until the constraint holds, up to ``lam_max`` (the
+    lexicographic limit: boundary first). An untrimmed boundary whose pole row the boundary
+    determines is met exactly in that limit (Gaun Eq. 38); on a trimming curve the boundary
+    fixes only the surface's trace along it, which no choice of "edge control points" captures
+    (SimJEB 9 face 215, 279). Directions nothing determines keep ``prior`` (corrections are
+    solved). Truncation: Gaun's rule for the stacked rows."""
+    n = C.shape[1] if len(C) else A.shape[1]
+    x0 = np.zeros((n, 3)) if prior is None else np.asarray(prior, float)
+    Ad = sp.csr_array(A) / fit_sigma
+    Bd = (B - A @ x0) / fit_sigma
+    Gd, gd = sp.csr_array(G), dg - (G @ x0 if len(G) else np.zeros((0, 3)))
+    dd = d - (C @ x0 if len(C) else np.zeros((0, 3)))
+    rc = gaun_rcond(n_rows + len(C) + len(G))
+    lam = 1.0 / bnd_disc**2  # the boundary budget as the boundary's sigma
+    tried = 0
+    while True:
+        rows = [Ad, Gd, sp.csr_array(np.sqrt(lam) * C)]
+        rhs = [Bd, gd, np.sqrt(lam) * dd]
+        R, QB = r_factor(sp.vstack([r for r in rows if r.shape[0]], format="csr"),
+                         np.vstack([r for r in rhs if len(r)]))  # fmt: skip
+        dx, di = lstsq_tsvd(R, QB, rc)
+        worst = float(np.linalg.norm(C @ dx - dd, axis=1).max()) if len(C) else 0.0
+        tried += 1
+        if worst <= bnd_disc or lam >= lam_max:
+            break
+        lam *= 10.0
+    Rdata, _ = r_factor(Ad, Bd) if A.shape[0] else (np.zeros((0, n)), None)
+    return x0 + dx, {"n": n, "multiplier": lam, "rounds": tried, "boundary_max_mm": worst,
+                     "rank": di["rank"], "cond": di["cond"], "R": Rdata * fit_sigma}  # fmt: skip
+
 def pole_prior(points: np.ndarray, red: np.ndarray, ambient) -> np.ndarray | None:
     """Prior pole displacements: the local affine field of the training nodes at the poles'
     Greville points (``points``, nominal 3D), averaged over tied poles. Exact for an affine
@@ -384,6 +440,7 @@ __all__ = [
     "lexlsq",
     "gaun_rcond",
     "local_affine_field",
+    "lsqi",
     "lstsq_tsvd",
     "null_split",
     "pole_prior",

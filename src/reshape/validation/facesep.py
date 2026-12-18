@@ -407,7 +407,10 @@ def face_injective(
 
 def face_stage(result: ShapeHandle, base: ShapeHandle, faces, cm: float, d, cancel) -> dict:
     """``face_injective`` for each face; a face left open by a near self-contact that the base
-    face has as well, in the same region, is a reference contact (excluded and warned, D2)."""
+    face has as well, in the same region, is a reference contact (excluded and warned, D2).
+    1.5: likewise a face whose local injectivity is not shown where the base face's is not
+    shown either (a singular or folded spot of the reference face, SimJEB 417 face 17): the
+    result there is the image of the reference's own defect."""
     t0 = time.perf_counter()
     out: dict = {"cleared": [], "open": [], "reference_contacts": [], "budget_skipped": 0,
                  "work": 0, "work_budget": FACE_STAGE_WORK}  # fmt: skip
@@ -426,14 +429,15 @@ def face_stage(result: ShapeHandle, base: ShapeHandle, faces, cm: float, d, canc
         if status == CLEAR:
             out["cleared"].append(k)
             continue
-        if "open_box_mm" in info and info.get("why", "").startswith("cells of the face"):
+        why = info.get("why", "")
+        if "open_box_mm" in info and why.startswith(("cells of the face", "local injectivity")):
             base_work = min(FACE_WORK, max(FACE_STAGE_WORK - out["work"], 0))
             bst, binf = face_injective(base, k, cm, min(FACE_S, max(left, 1.0)), base_work)
             out["work"] += int(binf.get("work", 0))
             if (
                 bst != CLEAR
                 and "open_box_mm" in binf
-                and binf.get("why", "").startswith("cells of the face")
+                and binf.get("why", "").startswith(why[:12])
             ):
                 grow = float(2.0 * d[k])
                 (alo, ahi), (blo, bhi) = (
@@ -441,11 +445,13 @@ def face_stage(result: ShapeHandle, base: ShapeHandle, faces, cm: float, d, canc
                 )
                 if bool(((alo <= bhi + grow) & (blo <= ahi + grow)).all()):
                     fid = base.index.faces[k]
+                    what = ("near self-contact" if why.startswith("cells") else
+                            "unproven local injectivity (tangent cones)")  # fmt: skip
                     out["reference_contacts"].append({
                         "pair": [fid, fid], "faces": [k + 1, k + 1], "adjacent": False,
                         "d_ref_mm": float(cm),  # closer than the clear margin (as ``hullsep``)
-                        "how": "within the face: the base face has the same near self-contact "
-                               "in the same region (exact Bezier subdivision)"})  # fmt: skip
+                        "how": f"within the face: the base face has the same {what} in the "
+                               "same region (exact Bezier subdivision)"})  # fmt: skip
                     continue
         if len(out["open"]) < 40:
             out["open"].append({"face": k + 1, **info})

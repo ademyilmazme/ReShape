@@ -1,12 +1,22 @@
-"""The exact stages of the relative S4 after its sampled fallback (``selfint_rel``): faces
-(``facesep``, 1.2) and face pairs (``hullsep``, 1.1), and their report sections."""
+"""The exact stages of the relative S4 (``selfint_rel``): faces (``facesep``, 1.2) and face
+pairs (``hullsep``, 1.1), and their report sections.
+
+1.5 (``exact_stages``): they run *before* the sampled frozen-rule fallback, on everything the
+earlier stages left undecided, followed by the witness search (``witness``) on the pairs they
+leave open; the fallback only sees what is still open (``hull_after_fallback``: the 1.2 order,
+kept for callers)."""
 
 from __future__ import annotations
 
+import time
+
 from .facesep import face_stage
 from .hullsep import BAND_MIN_MM, CLEAR, hull_stage
+from .selfint import restricted_check
+from .witness import pair_witnesses
 
 INCONCLUSIVE = "inconclusive"
+INTERSECTING = "intersecting"
 
 
 def hull_after_fallback(
@@ -78,6 +88,91 @@ def hull_after_fallback(
     return (CLEAR if all(ij in done or ij in ref for ij in open_pairs) else INCONCLUSIVE), hull
 
 
+def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list, adj_info: dict,
+                 und_pairs, und_adj, und_faces, fallback_time_s: float, hs=None,
+                 geo=None) -> tuple[str, dict]:  # fmt: skip
+    """The exact stages first (1.5): ``facesep`` for the undecided faces, ``hull_stage`` for
+    the undecided pairs (both with the reference attribution of D2: ``contacts``), the witness
+    search on the pairs left open, then the sampled frozen rule (``restricted_check``) on what
+    is still open: its witnesses count, its ``clear`` counts for non-adjacent pairs and faces
+    (estimated) but never for adjacent pairs (it attributes contacts near a shared edge to the
+    edge: 1.2) nor for pairs with a certified near-contact. Verdict: ``intersecting`` with a
+    witness, ``clear`` when nothing is open, else ``inconclusive``."""
+    t0 = time.perf_counter()
+    cm = p.clear_margin
+    hull = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [], "faces": None,
+            "reference_contacts": [], "budget_skipped": 0, "seconds": 0.0, "work": 0}  # fmt: skip
+    open_faces = list(und_faces)
+    if open_faces:
+        faces = hull["faces"] = face_stage(result, rel.base, open_faces, cm, d, cancel)
+        hull["seconds"] = faces["seconds"]
+        contacts += faces["reference_contacts"]
+        gone = set(faces["cleared"]) | {c["faces"][0] - 1 for c in faces["reference_contacts"]}
+        open_faces = [k for k in open_faces if k not in gone]
+    t1 = time.perf_counter()
+    non, adj = sorted(und_pairs), sorted(und_adj)
+    seeds, bands = {}, {}
+    open_pairs: list[tuple[int, int]] = []
+    if non or adj:
+        pairs = hull_stage(result, rel, S, non, adj, p, cancel, res_tol, d, hs)
+        seeds, bands = pairs.pop("seeds", {}), pairs.pop("bands", {})
+        hull.update({k: v for k, v in pairs.items() if k != "seconds"})
+        hull["seconds"] += pairs["seconds"]
+        ref = {tuple(int(x) - 1 for x in c["faces"]) for c in pairs["reference_contacts"]}
+        contacts += pairs["reference_contacts"]
+        adj_info["reference_contacts"] = adj_info.get("reference_contacts", 0) + len(ref & set(adj))
+        done = set(hull["non_adjacent_cleared"]) | set(hull["adjacent_cleared"]) | ref
+        open_pairs = [ij for ij in non + adj if ij not in done]
+    t2 = time.perf_counter()
+    wit = pair_witnesses(result, geo, open_pairs, seeds, bands, rel.cache["adj"], p, res_tol,
+                         cancel)  # fmt: skip
+    witnesses = list(wit["witnesses"])
+    certified = {tuple(int(x) - 1 for x in w["pair"]) for w in witnesses} | set(wit["near"])
+    t3 = time.perf_counter()
+    fb_faces = [] if witnesses else open_faces
+    fb_pairs = [] if witnesses else [ij for ij in open_pairs if ij not in certified]
+    fb: dict = {"verdict": CLEAR, "witnesses": [], "reasons": [], "n_faces_checked": 0,
+                "n_pairs_checked": 0, "skipped": bool(witnesses)}  # fmt: skip
+    if fb_faces or fb_pairs:
+        fb = restricted_check(result, fb_faces, fb_pairs, p, cancel_check=cancel,
+                              time_cap_s=fallback_time_s)  # fmt: skip
+    witnesses += fb.get("witnesses", [])
+    comps = fb.get("components") or []
+    complete = comps and len(comps) == fb.get("n_faces_checked", 0) + fb.get("n_pairs_checked", 0)
+    if fb["verdict"] == CLEAR:
+        fb_clear = {("face", k) for k in fb_faces} | {("pair", *ij) for ij in fb_pairs}
+    elif complete:
+        fb_clear = {tuple(c[0]) for c in comps if c[1] == CLEAR}
+    else:
+        fb_clear = set()
+    fb_clear = {c for c in fb_clear if c[0] == "face" or tuple(c[1:]) not in adjacent}
+    open_f = [k for k in open_faces if ("face", k) not in fb_clear]
+    open_p = [ij for ij in open_pairs if ("pair", *ij) not in fb_clear]
+    t4 = time.perf_counter()
+    if witnesses:
+        verdict = INTERSECTING
+    else:
+        verdict = CLEAR if not open_f and not open_p else INCONCLUSIVE
+    near = [{**r, "how": "certified near-contact: points inside both faces, beyond the band of "
+             "their shared boundary, closer than the clear margin (not clear; no crossing "
+             "found)"} for r in wit["near"].values()]  # fmt: skip
+    reasons = [{"pair": r["pair"], "how": r["how"], "margin": r["distance_mm"]} for r in near]
+    reasons += [{"pair": o["faces"], "how": f"hull: {o.get('why', 'open')}"} for o in hull["open"]
+                if tuple(x - 1 for x in o["faces"]) in set(open_p) - certified]  # fmt: skip
+    if hull["faces"]:
+        reasons += [{"face": o["face"], "how": f"cones: {o.get('why', 'open')}"}
+                    for o in hull["faces"]["open"] if o["face"] - 1 in open_f]  # fmt: skip
+    reasons += [r for r in fb.get("reasons", [])][:8]
+    return verdict, {
+        "hull": hull, "fallback": fb, "witnesses": witnesses[:5], "reasons": reasons[:20],
+        "near_contacts": near[:20], "fallback_cleared": len(fb_clear),
+        "open": len(open_f) + len(open_p),
+        "witness": {k: v for k, v in wit.items() if k not in ("witnesses", "near")},
+        "seconds": {"exact_faces": t1 - t0, "exact_pairs": t2 - t1, "witness_search": t3 - t2,
+                    "fallback": t4 - t3},
+    }  # fmt: skip
+
+
 def hull_basis(hull: dict) -> dict:
     """Basis counts: non-adjacent pairs, adjacent pairs and faces decided by the exact stages."""
     faces = hull.get("faces") or {}
@@ -116,4 +211,4 @@ def _faces_summary(faces: dict | None) -> dict | None:
             "budget_skipped": faces["budget_skipped"], "seconds": faces["seconds"]}  # fmt: skip
 
 
-__all__ = ["hull_after_fallback", "hull_basis", "hull_summary"]
+__all__ = ["exact_stages", "hull_after_fallback", "hull_basis", "hull_summary"]

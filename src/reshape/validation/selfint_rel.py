@@ -8,92 +8,69 @@ trip):
 
 - **similarity** (affine exact path): a rigid or similarity map with positive determinant is
   injective, so it adds no self-interference (exact, nothing measured);
-- **pairwise motion bound** (P5.1b, ``motion.PairBound``): ``|D_f(x) - D_g(y)| <= delta_fg =
-  max_ij |dP^f_i - dP^g_j|`` for morphed B-spline faces (convex combination of pole
-  differences; maximum over hull vertices), also with ``Q P'_i - P_i`` for a rigid ``Q`` (Kabsch
-  fit of both faces' poles; distances are rigid-invariant), plus the measured refinement
-  deviation and ``slack``: exact; ``delta_fg <= delta_f + delta_g``. Kept analytic faces:
-  displacement samples, estimated;
-- **non-adjacent pairs** (no shared edge or vertex), in order: (1) result face boxes (geometry,
-  not mesh: closed form / convex hull of poles) apart by ``clear_margin`` (exact); (2) base face
-  boxes minus ``delta_fg`` apart by ``clear_margin`` (exact when both faces are morphed
-  B-splines, else estimated); (3) ``d_ref - delta_fg >= clear_margin`` with ``d_ref`` the kernel
-  face distance on the base (``BRepExtrema_DistShapeShape``, the frozen rule's "exact
-  distance": a numerical global minimisation, not a certified bound): basis
-  ``kernel_distance`` (``estimated`` if a face motion is estimated). No kernel query when the
-  closest base sample pair (an upper bound of ``d_ref``) shows that (3) cannot hold and the
-  sampled lower bound rules out a contact, nor when a face motion is estimated and the sampled
-  base gap minus ``delta_fg`` clears the pair (estimated either way). Pairs with ``d_ref <
-  clear_margin`` are **reference
-  contacts**: excluded from the verdict, listed, and warned;
-- **adjacent pairs** (shared edge or vertex) and **within-face folding**, ``estimated``: on
-  level-0 samples of the base (frozen-rule sampling, cover radius ``h``), far samples must stay
-  apart after the motion (``d - h_s - h_o - delta_fg >= clear_margin``, or by the carried
-  samples); near the shared edge the dihedral (wedge) angle ``alpha`` measured from sample
-  normals, less the normal spread inside the band, must give ``sin(alpha / 2) / sqrt(2) > L``
-  with ``L`` taken over the band samples (radius ``rho + 2 h``; the bound only uses ``|D(x) -
-  D(e)|`` for x in the band, e on the edge): then the faces only meet within the band ``(eps +
-  clear_margin) / (c - L)`` of the edge (``eps`` = twice the base + result tolerances of the
-  shared edges). A face is clear if ``2 L < 1`` (local injectivity) and, unless it is planar,
-  its far sample pairs (frozen-rule definition) are apart by ``2 h + 2 delta + clear_margin`` in
-  the base. ``L`` is the sampled Lipschitz estimate times ``SAFETY``; faces with ``L >= 0.5``
-  are listed (``motion.faces_lipschitz_ge_half``);
-- everything else goes to the frozen rule restricted to those faces and pairs on the result
-  (``selfint.restricted_check``, sample caps and a fixed wall-clock guard; P5.1b-1.2: the
-  time cap was what was left of 150 s); its verdict is used as is (a cap reached is
-  ``inconclusive``), except that what it leaves open goes to the exact stages: within-face
-  (``facesep``, 1.2) and face pairs (``hullsep``, 1.1).
+- **motion bounds** (``motion``): ``delta_f`` per face (exact for morphed B-spline faces: convex
+  combination of pole displacements; kept analytic faces estimated), the pairwise bound
+  ``motion.PairBound`` and, 1.5, exact local bounds on the Bezier cells of morphed faces and
+  closed forms for kept planes, cylinders and spheres (``localbound``, ``cellmotion``): the
+  displacement difference of two cells, and the Lipschitz constant of the displacement in the
+  3D metric of the base face (sphere poles and cone apexes included);
+- **non-adjacent pairs, adjacent pairs, faces** (``relstages``): boxes, control hulls of the
+  result cells, kernel distances minus motion bounds, the sampled wedge and fold tests; every
+  decision carries its basis (``exact``, ``kernel_distance``, ``estimated``) and nothing is
+  ever upgraded. Pairs with a base distance below ``clear_margin`` are **reference contacts**:
+  excluded from the verdict, listed, and warned;
+- 1.5: what they leave undecided goes to the **exact stages first** (``exact.exact_stages``):
+  within-face tangent cones (``facesep``), pair hull separation (``hullsep``), each with the
+  reference attribution of D2; then a **witness search** on the result for what stays open
+  (``witness``: a point inside both faces beyond the shared boundary's band, verified by exact
+  distances: ``intersecting``; two such points closer than ``clear_margin``: a certified
+  near-contact, so the pair cannot be ``clear``); only then the sampled frozen rule
+  (``selfint.restricted_check``) on what is left (its witnesses count; it clears non-adjacent
+  pairs and faces by estimate, never adjacent pairs).
 
-The reference-side work (adjacency, boxes, samples, kernel distances) is cached in the context
-and reused after the STEP round trip, where the measured in-memory vs re-imported deviation is
-added to ``delta``.
+The reference-side work (adjacency, boxes, samples, kernel distances, cell structures) is
+cached in the context and reused after the STEP round trip, where the measured in-memory vs
+re-imported deviation is added to ``delta``.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 from ..core.errors import KernelError
 from ..kernel import ShapeHandle, analyzer_report, entity_tolerances
 from ..kernel.facegeom import face_boxes, face_distance, face_is_plane
 from ..kernel.selfint import SIGeometry
-from .exact import hull_after_fallback, hull_basis, hull_summary
+from .exact import exact_stages, hull_basis, hull_summary
+from .hullsep import HullSeparation
+from .localbound import LocalBounds
 from .motion import (
-    EXACT,
     CarriedSamples,
     FaceMotion,
     PairBound,
-    band_lipschitz,
-    face_fold_test,
     sampled_lipschitz,
     sampled_lipschitz_pts,
 )
-from .selfint import (
-    CLEAR,
-    INCONCLUSIVE,
-    INTERSECTING,
-    SampleCapError,
-    SIParams,
-    _samples,
-    _wedge_min,
-    component_check,
-    restricted_check,
+from .relstages import (
+    KD_HARD_QUERIES,
+    KD_SOFT_QUERIES,
+    SAFETY,
+    adjacent_stage,
+    face_stage_early,
+    nonadjacent_stage,
+    ref_components,
+    steep_faces,
 )
+from .selfint import CLEAR, INCONCLUSIVE, INTERSECTING, SampleCapError, SIParams, _samples
 
-SAFETY = 1.5  # factor on sampled Lipschitz estimates
 REF_MAX_PTS_FACE = 8000  # reference samples per face (level 0)
 REF_MAX_POINTS = 3_000_000
-# R7: kernel face distances by count (1.2: by wall time, 20 s / 30 s; about 70 ms a query)
-KD_SOFT_QUERIES = 250  # kernel face distances per check (then carried samples, estimated)
-KD_HARD_QUERIES = 400  # P5.1b: no kernel query after this, also for pairs that may touch
 SEMANTICS = ("relative (D2): the morph introduces no self-interference relative to a "
              "BRepCheck-valid reference; reference contacts are reported, not judged")  # fmt: skip
 
@@ -168,6 +145,17 @@ def _ref_samples(rel: RelativeS4, p: SIParams) -> dict | None:
     return c["samples"]
 
 
+def _ref_geo(rel: RelativeS4) -> SIGeometry | None:
+    """Exact geometry of the input reference (analytic face types), cached."""
+    c = rel.cache
+    if "ref_geo" not in c:
+        try:
+            c["ref_geo"] = SIGeometry(rel.reference)
+        except KernelError:
+            c["ref_geo"] = None
+    return c["ref_geo"]
+
+
 def _dref(rel: RelativeS4, i: int, j: int) -> float | None:
     d = rel.cache["dref"]
     if (i, j) not in d:
@@ -176,138 +164,6 @@ def _dref(rel: RelativeS4, i: int, j: int) -> float | None:
         except KernelError:
             d[(i, j)] = None
     return d[(i, j)]
-
-
-# -- components --------------------------------------------------------------------------------
-
-
-def _pair_eps(rel: RelativeS4, res_tol: dict, edges: list[int], glob: float) -> float:
-    if not edges:
-        return glob
-    rid, bid = rel.base.index.edges, rel.cache["tol"]
-    return 2.0 * max(res_tol.get(rid[e], 0.0) + bid.get(rid[e], 0.0) for e in edges)
-
-
-def _adjacent(rel, S, i, j, d, L, eps, p, M: CarriedSamples, PB=None, Lpts=None):
-    """Relative adjacent-pair test on the base samples (estimated); ``(clear, reason, info)``.
-    Far samples (outside the near-edge band) must stay apart after the motion: by the pairwise
-    relative-motion bound (``PairBound``, Q = I then Kabsch) on the base sample distances, or
-    by the carried samples; inside the band the wedge condition decides, with the Lipschitz
-    estimate taken over the band samples (radius ``rho + 2 h``)."""
-    c = rel.cache
-    pair_edges, pair_vertices = c["adj"]
-    A, B = S[i], S[j]
-    key = (i, j)
-    if key not in c["edge_pts"]:
-        spacing = 0.25 * min(A.h_cov, B.h_cov)
-        pts = [c["geo"].edge_points(e, spacing) for e in pair_edges.get(key, [])]
-        if not pts:
-            pts = [np.asarray(v).reshape(1, 3) for v in pair_vertices[key]]
-        c["edge_pts"][key] = np.vstack(pts)
-    E = c["edge_pts"][key]
-    et = cKDTree(E)
-    rho = p.rho_h * max(A.h_cov, B.h_cov)
-    rads = {k: et.query(S[k].pts) for k in (i, j)}
-    Lm = SAFETY * max(band_lipschitz(Lpts, k, rads[k][0], rho + 2.0 * S[k].h_cov, L[k])
-                      for k in (i, j))  # fmt: skip
-    dsum = d[i] + d[j]
-    spread = []
-    for (si, s), (oi, o) in (((i, A), (j, B)), ((j, B), (i, A))):
-        r, ix = rads[si]
-        far = r >= rho + s.h_cov
-        if far.any():
-            dd = o.tree.query(s.pts[far])[0]
-            bad = dd - s.h_cov - o.h_cov - dsum < p.clear_margin
-            if bad.any() and PB is not None:
-                dsum = min(dsum, PB.bound(i, j))
-                bad = dd - s.h_cov - o.h_cov - dsum < p.clear_margin
-                if bad.any():
-                    dsum = min(dsum, PB.bound(i, j, rigid=True))
-                    bad = dd - s.h_cov - o.h_cov - dsum < p.clear_margin
-            if bad.any():
-                sel = np.flatnonzero(far)[bad]
-                g = M.gap(si, oi, sel)
-                if g is None or g < p.clear_margin:
-                    return False, "far samples closer than the clear margin after the motion", {}
-        band = ~far
-        if band.any():
-            ne = s.nrm[s.tree.query(E)[1]]  # normal at the edge samples
-            nb, nn = s.nrm[band], ne[ix[band]]
-            ok = np.isfinite(nb).all(1) & np.isfinite(nn).all(1)
-            cosang = np.clip(np.einsum("ij,ij->i", nb[ok], nn[ok]), -1, 1)
-            spread.append(float(np.degrees(np.arccos(cosang)).max()) if ok.any() else 180.0)
-    if not spread:
-        return True, "", {"near_band": "empty"}
-    if pair_edges.get(key):
-        wedge = _wedge_min(A, B, E)
-        if wedge is None:
-            return False, "wedge angle not measurable", {}
-        alpha = wedge - sum(spread)
-        cfac = math.sin(math.radians(max(alpha, 0.0)) / 2.0) / math.sqrt(2.0)
-        info = {"wedge_deg": wedge, "band_normal_spread_deg": spread, "alpha_eff_deg": alpha}
-        if alpha < p.wedge_min_deg:
-            return False, f"effective wedge {alpha:.2f} deg", info
-    else:  # vertex only: sampled ratio |x - y| / (|x - v| + |y - v| + |v_x - v_y|)
-        ratios = []
-        for s, o in ((A, B), (B, A)):
-            r, ix = rads[s.k]
-            band = r < rho + s.h_cov
-            if not band.any():
-                continue
-            dd, iy = o.tree.query(s.pts[band])
-            ry, iyE = et.query(o.pts[iy])
-            den = r[band] + ry + np.linalg.norm(E[ix[band]] - E[iyE], axis=1)
-            keep = den > 2.0 * (s.h_cov + o.h_cov)
-            if keep.any():
-                ratios.append(float(((dd[keep] - s.h_cov - o.h_cov) / den[keep]).min()))
-        cfac = 0.8 * min(ratios) if ratios else 1.0
-        info = {"vertex_ratio": cfac}
-    if cfac <= Lm:
-        return False, f"wedge factor {cfac:.3g} <= Lipschitz estimate {Lm:.3g}", info
-    band_w = (eps + p.clear_margin) / (cfac - Lm)
-    info["contact_band_mm"], info["c"], info["L"], info["near_band_mm"] = band_w, cfac, Lm, rho
-    if band_w > rho:  # the possible contact must stay inside the near-edge band
-        return False, f"wedge contact band {band_w:.3g} mm wider than the near band", info
-    return True, "", info
-
-
-def _sample_gap(rel: RelativeS4, S, i: int, j: int) -> tuple[float, float]:
-    """``(ub, lb)``: closest pair of base samples of faces i and j (an upper bound of the base
-    distance: the samples lie on the faces) and that minus both cover radii (sampled lower
-    bound, frozen-rule assumption). Cached."""
-    c = rel.cache.setdefault("sample_gap", {})
-    if (i, j) not in c:
-        a, b = S[i], S[j]
-        if len(a.pts) > len(b.pts):
-            a, b = b, a
-        ub = float(b.tree.query(a.pts)[0].min())
-        c[(i, j)] = (ub, ub - a.h_cov - b.h_cov)
-    return c[(i, j)]
-
-
-def _steep_faces(rel: RelativeS4, L: np.ndarray, S) -> list[dict]:
-    """Faces whose sampled Lipschitz estimate is >= 0.5 (evidence for the morph, P5.1b)."""
-    types = rel.reference.index.surface_types
-    out = []
-    for k in np.argsort(-L)[:60]:
-        if not L[k] >= 0.5:
-            break
-        out.append({"face": int(k) + 1, "id": rel.base.index.faces[k], "type": types[k],
-                    "lipschitz": float(L[k]),
-                    "extent_mm": (float(np.ptp(S[k].pts, axis=0).max())
-                                  if S is not None and k in S else None)})  # fmt: skip
-    return out
-
-
-def _ref_components(rel, faces, pairs, p, cancel) -> dict:
-    """Frozen rule on the base for undecided adjacent pairs and faces (cached per component;
-    levels escalate per component; time cap 60 s)."""
-    c = rel.cache.setdefault("ref_components", {})
-    need_f = [k for k in faces if ("face", k) not in c]
-    need_p = [ij for ij in pairs if ("pair", *ij) not in c]
-    if need_f or need_p:
-        c.update(component_check(rel.base, need_f, need_p, p, cancel_check=cancel))
-    return {key: c[key] for key in [("face", k) for k in faces] + [("pair", *ij) for ij in pairs]}
 
 
 # -- the check ---------------------------------------------------------------------------------
@@ -353,14 +209,33 @@ def relative_check(
         return out
 
 
+def _local_bounds(rel: RelativeS4, motion: FaceMotion, hs: HullSeparation) -> LocalBounds:
+    """Exact local bounds; the cell structures and Lipschitz bounds (independent of the round
+    trip's extra deviation) are shared through the context's cache."""
+
+    def trim(k: int):
+        f = hs._face(k)
+        return None if f is None else f[0]
+
+    lb = LocalBounds(motion, trim)
+    shared = rel.cache.setdefault("local_shared", {"cells": {}, "lip": {}})
+    lb._cells, lb._lip = shared["cells"], shared["lip"]
+    return lb
+
+
+def _result_geo(result: ShapeHandle) -> SIGeometry | None:
+    try:
+        return SIGeometry(result)
+    except KernelError:
+        return None
+
+
 def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
     ref = _ref(rel, p)
     if not ref["valid"] or len(result.index.faces) != len(rel.base.index.faces):
         return None
     motion = rel.motion()
-    d, L, basis = motion.delta, motion.lipschitz, motion.basis
-    exact = np.array([b == EXACT for b in basis])
-    n = len(d)
+    d = motion.delta
     t1 = time.perf_counter()
     pair_edges, pair_vertices = ref["adj"]
     adjacent = set(pair_edges) | set(pair_vertices)
@@ -368,166 +243,38 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
     for i, j in adjacent:
         nbr.setdefault(i, set()).add(j)
     br, bb = face_boxes(result), ref["boxes"]
+    hs = HullSeparation(result)
+    LB = _local_bounds(rel, motion, hs)
     t2 = time.perf_counter()
     S = _ref_samples(rel, p)
     L = sampled_lipschitz(motion, S, rel.cache)
     Lpts = sampled_lipschitz_pts(motion, S, rel.cache)
     PB = PairBound(motion, S, L, SAFETY)
+    carried: dict = {}
+
+    def M_fn():
+        if "M" not in carried:
+            carried["M"] = (CarriedSamples(motion, S, L, SAFETY, rel.cache.setdefault("mapped", {}))
+                            if S is not None else None)  # fmt: skip
+        return carried["M"]
+
     ts = time.perf_counter()
-    counts = {"box_result": 0, "box_motion_exact": 0, "box_motion_estimated": 0,
-              "kernel_distance_motion_exact": 0, "kernel_distance_motion_estimated": 0,
-              "reference_contacts": 0, "undecided": 0, "kernel_budget_skipped": 0,
-              "kernel_skipped_cannot_decide": 0, "rigid_fit_used": 0}  # fmt: skip
-    und_pairs: list[tuple[int, int]] = []
-    pend: list[tuple[int, int]] = []  # decided by the carried samples, else undecided
-    cand: list[tuple[float, int, int]] = []
-    contacts, margins = [], []
-    cm = p.clear_margin
-    for i in range(n):
-        cancel()
-        js = np.arange(i + 1, n)
-        if not len(js):
-            continue
-        mask = np.ones(len(js), bool)
-        for j in nbr.get(i, ()):
-            mask[j - i - 1] = False
-        js = js[mask]
-        g_res = np.linalg.norm(np.maximum(np.maximum(br[js, 0] - br[i, 1], br[i, 0] - br[js, 1]),
-                                          0.0), axis=1)  # fmt: skip
-        g_base = np.linalg.norm(np.maximum(np.maximum(bb[js, 0] - bb[i, 1], bb[i, 0] - bb[js, 1]),
-                                           0.0), axis=1)  # fmt: skip
-        c1 = g_res >= cm
-        counts["box_result"] += int(c1.sum())
-        c2 = ~c1 & (g_base - d[i] - d[js] >= cm)
-        for t in np.flatnonzero(~c1 & ~c2 & (g_base >= cm)):  # pairwise bound (P5.1b)
-            j = int(js[t])
-            if g_base[t] - PB.bound(i, j) >= cm:
-                c2[t] = True
-            elif exact[i] and exact[j] and g_base[t] - PB.bound(i, j, rigid=True) >= cm:
-                c2[t] = True
-                counts["rigid_fit_used"] += 1
-        ex2 = exact[i] & exact[js]
-        counts["box_motion_exact"] += int((c2 & ex2).sum())
-        counts["box_motion_estimated"] += int((c2 & ~ex2).sum())
-        rest = ~c1 & ~c2
-        cand += [(float(g), i, int(j)) for g, j in zip(g_base[rest], js[rest], strict=True)]
-    t3 = time.perf_counter()
-    # kernel distances in order of the base box gap (contacts first), KD_SOFT_QUERIES. No
-    # query where the base samples show that it cannot decide (their closest pair is an upper
-    # bound of the base distance) and cannot be a contact; none either for a pair with an
-    # estimated motion that the sampled base gap already clears (the basis is estimated
-    # either way); after the budget only pairs whose base samples could touch, none after
-    # KD_HARD_QUERIES. The others use the carried samples.
-    t_kd, n_kd = 0.0, 0
-    counts["sample_gap_motion_estimated"] = 0
-    for _g, i, j in sorted(cand):
-        cancel()
-        both = bool(exact[i] and exact[j])
-        if (i, j) not in rel.cache["dref"] and n_kd >= KD_HARD_QUERIES:
-            pend.append((i, j))
-            counts["kernel_budget_skipped"] += 1
-            continue
-        bnd = PB.bound(i, j)  # Q = I; the Kabsch Q only where it can change the decision
-        if (i, j) not in rel.cache["dref"] and S is not None:
-            ub, lb = _sample_gap(rel, S, i, j)
-            if both and ub - bnd < cm <= ub:
-                bnd = PB.bound(i, j, rigid=True)
-            if ub - bnd < cm and lb >= cm:
-                pend.append((i, j))
-                counts["kernel_skipped_cannot_decide"] += 1
-                continue
-            if not both and lb - bnd >= cm:
-                counts["sample_gap_motion_estimated"] += 1
-                continue
-            if n_kd >= KD_SOFT_QUERIES and lb >= cm:
-                pend.append((i, j))
-                counts["kernel_budget_skipped"] += 1
-                continue
-        tq = time.perf_counter()
-        n_kd += (i, j) not in rel.cache["dref"]
-        dr = _dref(rel, i, j)
-        t_kd += time.perf_counter() - tq
-        if dr is None:
-            und_pairs.append((i, j))
-            continue
-        if dr < cm:
-            contacts.append({"pair": [rel.base.index.faces[i], rel.base.index.faces[j]],
-                             "faces": [i + 1, j + 1], "d_ref_mm": dr,
-                             "delta_pair_mm": bnd})  # fmt: skip
-            continue
-        if both and dr - bnd < cm <= dr:
-            bnd = PB.bound(i, j, rigid=True)
-        m = dr - bnd
-        if m >= cm:
-            counts["kernel_distance_motion_exact" if both
-                   else "kernel_distance_motion_estimated"] += 1  # fmt: skip
-            margins.append(m)
-        else:
-            pend.append((i, j))
-    counts["kernel_distance_seconds"] = t_kd
-    counts["kernel_distance_queries_new"] = n_kd
+    counts, und_pairs, contacts, margins, na_decided = nonadjacent_stage(
+        rel, ref, motion, S, PB, LB, M_fn, br, bb, nbr, p, cancel, lambda i, j: _dref(rel, i, j)
+    )
     t4 = time.perf_counter()
-    M = (CarriedSamples(motion, S, L, SAFETY, rel.cache.setdefault("mapped", {}))
-         if S is not None else None)  # fmt: skip
-    counts["mapped_samples_estimated"] = 0
-    for i, j in pend:
-        g = M.gap(i, j) if M is not None else None
-        if g is not None and g >= cm:
-            counts["mapped_samples_estimated"] += 1
-        else:
-            und_pairs.append((i, j))
-    counts["reference_contacts"] = len(contacts)
-    counts["undecided"] = len(und_pairs)
     res_tol = entity_tolerances(result)
     glob = 2.0 * (max(res_tol.values(), default=0.0) + max(ref["tol"].values(), default=0.0))
-    adj_info = {"total": len(adjacent), "clear": 0, "undecided": 0, "reasons": {}}
-    und_adj: list[tuple[int, int]] = []
-    band_max, worst = 0.0, None
-    for i, j in sorted(adjacent):
-        cancel()
-        ok, why, info = (
-            (False, "no base samples", {})
-            if S is None
-            else _adjacent(
-                rel,
-                S,
-                i,
-                j,
-                d,
-                L,
-                _pair_eps(rel, res_tol, pair_edges.get((i, j), []), glob),
-                p,
-                M,
-                PB,
-                Lpts,
-            )  # fmt: skip
-        )
-        if ok:
-            adj_info["clear"] += 1
-            if info.get("contact_band_mm", 0.0) > band_max:
-                band_max, worst = info["contact_band_mm"], (i + 1, j + 1)
-        else:
-            und_adj.append((i, j))
-            key = " ".join(why.split(" ")[:2])
-            adj_info["reasons"][key] = adj_info["reasons"].get(key, 0) + 1
-    adj_info["contact_band_max_mm"], adj_info["contact_band_worst_pair"] = band_max, worst
-    face_info = {"total": n, "clear": 0, "undecided": 0, "reasons": {}}
-    und_faces: list[int] = []
-    for k in range(n):
-        cancel()
-        ok, why = (
-            (False, "no base samples")
-            if S is None
-            else face_fold_test(S, k, L, p.clear_margin, ref["plane"], M, SAFETY)
-        )
-        if ok:
-            face_info["clear"] += 1
-        else:
-            und_faces.append(k)
-            face_info["reasons"][why[:40]] = face_info["reasons"].get(why[:40], 0) + 1
+    M = M_fn()
+    adj_info, und_adj = adjacent_stage(rel, S, adjacent, d, L, p, M, PB, Lpts, LB, res_tol, glob,
+                                       cancel)  # fmt: skip
+    res_geo = _result_geo(result)
+    face_info, und_faces, face_decided = face_stage_early(
+        rel, S, L, p, ref["plane"], M, LB, res_geo, _ref_geo(rel), cancel
+    )
     # reference contacts of adjacent pairs and faces: the frozen rule on the base finds a
     # verified witness (touching away from the shared boundary); excluded like the others
-    ref_c = _ref_components(rel, und_faces, und_adj, p, cancel)
+    ref_c = ref_components(rel, und_faces, und_adj, p, cancel)
     ids = rel.base.index.faces
     for key, (status, margin, how) in sorted(ref_c.items()):
         if status != INTERSECTING:
@@ -544,30 +291,40 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
     adj_info["undecided"] = len(und_adj)
     face_info["undecided"] = len(und_faces)
     t5 = time.perf_counter()
-    fb_cap = fallback_time_s  # R7: a fixed guard (1.2: what the stages before left of 150 s)
-    fb = restricted_check(result, und_faces, und_pairs + und_adj, p, cancel_check=cancel,
-                          time_cap_s=fb_cap)  # fmt: skip
-    given = (und_pairs + und_adj, und_faces)  # 1.1, 1.2: what the exact stages may decide
-    verdict, hull = hull_after_fallback(result, rel, S, fb, adjacent, p, cancel, res_tol, d,
-                                        contacts, adj_info, *given)  # fmt: skip
+    verdict, ex = exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts,
+                               adj_info, und_pairs, und_adj, und_faces, fallback_time_s, hs,
+                               res_geo)  # fmt: skip
     t6 = time.perf_counter()
-    n_fb = len(und_faces) + len(und_pairs) + len(und_adj)
+    hull, fb = ex["hull"], ex["fallback"]
+    est = {"non_adjacent": sorted(ij for ij, b in na_decided.items() if b == "estimated"),
+           "faces": sorted(k for k, b in face_decided.items() if b == "estimated")}  # fmt: skip
+    exact_na = counts["box_result"] + counts["box_motion_exact"] + counts["cells_exact"]
     out.update(
         verdict=verdict,
-        witnesses=fb.get("witnesses", []),
-        reasons=fb.get("reasons", []),
+        witnesses=ex["witnesses"],
+        reasons=ex["reasons"],
         margin_mm=(min(margins) if margins and verdict == CLEAR else None),
         basis_counts={
-            "exact": counts["box_result"] + counts["box_motion_exact"],
-            "kernel_distance": counts["kernel_distance_motion_exact"],
+            "exact": exact_na,
+            "exact_faces": face_info["exact_type"] + face_info["exact_relative"],
+            "kernel_distance": counts["kernel_distance_motion_exact"]
+            + counts["cells_kernel_distance"],
             "estimated": counts["box_motion_estimated"]
             + counts["kernel_distance_motion_estimated"] + counts["sample_gap_motion_estimated"]
-            + counts["mapped_samples_estimated"] + adj_info["clear"] + face_info["clear"],
+            + counts["mapped_samples_estimated"] + adj_info["clear"] + face_info["estimated"],
             **hull_basis(hull),
-            "fallback": n_fb,
+            "fallback": fb.get("n_faces_checked", 0) + fb.get("n_pairs_checked", 0),
+            "fallback_estimated": ex["fallback_cleared"],
             "excluded_reference_contacts": len(contacts),
+            "open": ex["open"],
         },
+        decided_by_estimate={
+            "non_adjacent_pairs": [[i + 1, j + 1] for i, j in est["non_adjacent"][:100]],
+            "faces": [k + 1 for k in est["faces"][:100]],
+            "adjacent_pairs": "every one cleared before the exact stage (sampled wedge test)"},
         hull=hull_summary(hull),
+        witness_search=ex["witness"],
+        near_contacts=ex["near_contacts"],
         non_adjacent_pairs=counts,
         adjacent_pairs=adj_info,
         faces=face_info,
@@ -579,18 +336,24 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
         motion={**motion.detail, "safety_factor_lipschitz": SAFETY,
                 "lipschitz_at_face_samples_max": float(np.max(L, initial=0.0)),
                 "lipschitz_used": "at the base face samples (inside the trimmed face); wedge "
-                                  "test: over the near-edge band samples",
-                "faces_lipschitz_ge_half": _steep_faces(rel, L, S),
+                                  "test: over the near-edge band samples; 1.5: exact bounds "
+                                  "(kept planes/cylinders/spheres, Bezier cells of morphed "
+                                  "faces) where the estimate does not decide",
+                "faces_lipschitz_ge_half": steep_faces(rel, L, S, LB),
+                "local_bounds_seconds": LB.seconds,
                 "pair_bound": "max over hull vertices of pole-displacement differences, "
                               "identity and Kabsch rigid Q (exact for morphed B-spline "
-                              "faces); kept analytic faces: displacement samples (estimated)"},
+                              "faces); 1.5: per Bezier cell pair (exact); kept analytic faces: "
+                              "displacement samples (estimated)"},
         fallback={k: v for k, v in fb.items() if k not in ("witnesses",)},
         seconds=time.perf_counter() - t0,
         seconds_split={"reference_setup": ref["seconds"], "setup": t2 - t1,
-                       "samples_lipschitz_hulls": ts - t2, "non_adjacent_boxes": t3 - ts,
-                       "kernel_distances_and_carried": t4 - t3,
-                       "adjacent_and_faces": t5 - t4, "fallback": t6 - t5 - hull["seconds"],
-                       "hull": hull["seconds"]},
+                       "samples_lipschitz_hulls": ts - t2, "non_adjacent": t4 - ts,
+                       "kernel_distances": counts.get("kernel_distance_seconds", 0.0),
+                       "adjacent_and_faces": t5 - t4, **ex["seconds"],
+                       "exact_and_fallback": t6 - t5},
+        work={"non_adjacent_cells": counts["cell_work"], "hull": hull.get("work", 0),
+              "kernel_queries_soft_hard": [KD_SOFT_QUERIES, KD_HARD_QUERIES]},
     )  # fmt: skip
     if verdict == INTERSECTING and not out["witnesses"]:
         out["verdict"] = INCONCLUSIVE

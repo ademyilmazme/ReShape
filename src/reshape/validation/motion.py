@@ -22,7 +22,11 @@ the face (tangent-plane metric).
 - **Lipschitz constants (estimated).** The largest ratio ``|dD t| / |dS t|`` over tangent
   vectors ``t`` (2x2 generalised eigenvalue), and ``sqrt(2) max(|D_u|/|S_u|, |D_v|/|S_v|)``,
   on a grid of the patch box; never called exact. P5.1b: on a collapsed pole row (``S_u`` and
-  ``D_u`` numerically zero) only the other direction is measured (``_ratio_pts``).
+  ``D_u`` numerically zero) only the other direction is measured (``_ratio_pts``). 1.5: kept
+  planes, cylinders and spheres map their nominal points by an affine map ``x -> O' + M (x - O)``
+  (``affine_lipschitz``), so ``|D(x) - D(y)| <= ||M - I|| |x - y|`` exactly, in 3D, with no
+  parameter metric (a sphere's poles do not matter); morphed B-spline faces get exact bounds on
+  their Bezier cells (``cellmotion``, from ``FaceMotion.patches``).
 - **Pairwise bound (P5.1b, ``PairBound``).** ``|D_f(x) - D_g(y)| <= max_ij |dP^f_i - dP^g_j|``
   (exact for morphed B-spline faces), also after a rigid Kabsch ``Q`` of both faces' poles.
 """
@@ -58,6 +62,9 @@ class FaceMotion:
     # B-spline faces, else None: the pairwise relative-motion bound (P5.1b, ``pair_bound``)
     refdev: np.ndarray | None = None  # per face: measured |nominal patch - base patch|
     lip_pts: Callable[[int, np.ndarray], np.ndarray] | None = None  # per-sample ``lip_at``
+    patches: tuple | None = None  # per face (nominal, morphed) ``Patch`` of a morphed face or None
+    lip_exact: np.ndarray | None = None  # per face: exact Lipschitz bound (inf: none known)
+    uv_box: Callable[[int, np.ndarray], np.ndarray] | None = None  # base (u, v) into the patch box
 
     def with_extra(self, extra: np.ndarray, basis: tuple[str, ...], note: str) -> FaceMotion:
         """Motion of a shape that lies within ``extra`` of this one (STEP round trip)."""
@@ -68,7 +75,8 @@ class FaceMotion:
         ex = np.asarray(extra, float)
         sl = (np.zeros(len(ex)) if self.slack is None else self.slack) + ex
         return FaceMotion(self.delta + ex, b, self.lipschitz, d, self.lip_at, self.disp_at, sl,
-                          self.poles, self.refdev, self.lip_pts)  # fmt: skip
+                          self.poles, self.refdev, self.lip_pts, self.patches,
+                          self.lip_exact, self.uv_box)  # fmt: skip
 
 
 def _grid(patch: Patch, n: int, bounds=None, periods=(None, None)) -> tuple[np.ndarray, ...]:
@@ -166,6 +174,28 @@ def _frame_bound(face: AnalyticFace, corners: np.ndarray) -> float:
     return float("inf")
 
 
+def affine_lipschitz(face: AnalyticFace) -> float | None:
+    """Exact Lipschitz constant of ``D(x) = map(x) - x`` on a kept plane, cylinder or sphere:
+    ``map_points`` takes a nominal point's local coordinates to the refit, which for these kinds
+    is ``x -> O' + M (x - O)`` on the nominal primitive (plane: ``M = x' x^T + y' y^T``;
+    cylinder: ``(R' / R)(x' x^T + y' y^T) + z' z^T``; sphere: ``(R' / R)(x' x^T + y' y^T + z'
+    z^T)``), so ``|D(x) - D(y)| = |(M - I)(x - y)| <= ||M - I|| |x - y|`` (on the plane only its
+    directions count). ``None`` for cones and tori (not affine) and degenerate radii."""
+    N, R = face.nominal, face.refit
+    F = np.column_stack([N["x"], np.cross(N["z"], N["x"]), N["z"]])
+    G = np.column_stack([R["x"], np.cross(R["z"], R["x"]), R["z"]])
+    if face.kind == "plane":
+        return float(np.linalg.norm((G[:, :2] - F[:, :2]), 2))
+    if face.kind not in ("cylinder", "sphere") or not abs(N.get("R", 0.0)) > 1e-12:
+        return None
+    s = float(R["R"]) / float(N["R"])
+    if face.kind == "cylinder":
+        M = s * G[:, :2] @ F[:, :2].T + np.outer(G[:, 2], F[:, 2])
+    else:
+        M = s * G @ F.T
+    return float(np.linalg.norm(M - np.eye(3), 2))
+
+
 def morph_motion(
     base: ShapeHandle,
     base_patches: tuple[Patch, ...],
@@ -181,6 +211,7 @@ def morph_motion(
     n = len(base_patches)
     delta, lip, slack, refdev = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
     poles: list = [None] * n
+    lip_exact = np.full(n, np.inf)
     basis: list[str] = []
     refine_dev, skipped, problems = 0.0, 0, []
     boxes_b, boxes_r = face_boxes(base), face_boxes(result)
@@ -214,8 +245,12 @@ def morph_motion(
             delta[k] = phi + beta
             slack[k] = beta
             basis.append(ESTIMATED)
-            lip[k], s = _lip_kept(S0, A, u, v)
-            skipped += s
+            aff = affine_lipschitz(A)
+            if aff is not None:
+                lip[k] = lip_exact[k] = aff
+            else:
+                lip[k], s = _lip_kept(S0, A, u, v)
+                skipped += s
             continue
         P0, P1 = nominal[k], morphed[k]
         if P0.poles.shape != P1.poles.shape or not np.array_equal(P0.weights, P1.weights):
@@ -258,6 +293,8 @@ def morph_motion(
     def lip_at(k: int, uv: np.ndarray) -> float:
         """Lipschitz estimate at base (u, v) samples of face ``k`` (moved into the patch box)."""
         S0, uv = base_patches[k], boxed(k, uv)
+        if np.isfinite(lip_exact[k]):
+            return float(lip_exact[k])
         if k in analytic:
             return _lip_kept(S0, analytic[k], uv[:, 0], uv[:, 1])[0]
         if k not in dps:
@@ -267,6 +304,8 @@ def morph_motion(
     def lip_pts(k: int, uv: np.ndarray) -> np.ndarray:
         """Per-sample Lipschitz estimate (NaN where the parametrisation degenerates)."""
         S0, uv = base_patches[k], boxed(k, uv)
+        if np.isfinite(lip_exact[k]):
+            return np.full(len(uv), float(lip_exact[k]))
         if k in analytic:
             return _lip_kept(S0, analytic[k], uv[:, 0], uv[:, 1], per_point=True)
         if k not in dps:
@@ -284,31 +323,42 @@ def morph_motion(
         "problems": problems,
         "basis_note": "morphed B-spline faces: max pole displacement (convex hull, exact); kept "
                       "analytic faces: closed-form frame bound + measured boundary motion "
-                      "(estimated); Lipschitz constants: sampled (estimated)",
+                      "(estimated); Lipschitz constants: sampled (estimated), exact for kept "
+                      "planes, cylinders and spheres (affine map) and from the Bezier cells of "
+                      "morphed faces (cellmotion)",
+        "n_kept_affine_lipschitz": int(np.isfinite(lip_exact).sum()),
     }  # fmt: skip
+    pats = tuple((nominal[k], morphed[k]) if k in dps else None for k in range(n))
     return FaceMotion(delta, tuple(basis), lip, detail, lip_at, disp_at, slack, tuple(poles),
-                      refdev, lip_pts)  # fmt: skip
+                      refdev, lip_pts, pats, lip_exact, boxed)  # fmt: skip
 
 
 PAIR_EPS = 1e-9  # mm: Qhull precision and rounding of the transformed poles (|x| < 1e4 mm)
 
 
 def hull_points(V: np.ndarray) -> np.ndarray:
-    """Points whose convex hull contains every row of ``V``: the Qhull vertices (points left
-    out lie inside up to Qhull's precision, covered by ``PAIR_EPS``); for degenerate sets the
-    distinct rows (<= 64) or the 8 corners of the bounding box."""
+    """Points whose convex hull contains every row of ``V``: the distinct rows (<= 64), else the
+    Qhull vertices *when every row lies inside the facets Qhull returned* (within ``PAIR_EPS``
+    / 2), else the 8 corners of the bounding box.
+
+    1.5 (soundness fix): Qhull on a nearly degenerate set (displacements along one direction,
+    e.g. walls pushed sideways) may return without an error and leave extreme points out; the
+    pairwise bound then came out at half its value (0.35 instead of 0.70 mm) and cleared two
+    walls the morph had pushed through each other. The facet check catches that."""
     V = np.asarray(V, float).reshape(-1, 3)
-    if len(V) <= 24:
-        return V
+    U = np.unique(V, axis=0)
+    if len(U) <= 64:
+        return U
+    lo, hi = V.min(0), V.max(0)
+    corners = np.array([[a, b, c] for a in (lo[0], hi[0]) for b in (lo[1], hi[1])
+                        for c in (lo[2], hi[2])])  # fmt: skip
     try:
-        return V[ConvexHull(V).vertices]
+        h = ConvexHull(V)
     except QhullError, ValueError:
-        U = np.unique(V, axis=0)
-        if len(U) <= 64:
-            return U
-        lo, hi = V.min(0), V.max(0)
-        return np.array([[a, b, c] for a in (lo[0], hi[0]) for b in (lo[1], hi[1])
-                         for c in (lo[2], hi[2])])  # fmt: skip
+        return corners
+    if float((V @ h.equations[:, :3].T + h.equations[:, 3]).max()) > 0.5 * PAIR_EPS:
+        return corners
+    return V[h.vertices]
 
 
 def max_dist(A: np.ndarray, B: np.ndarray) -> float:
@@ -466,12 +516,17 @@ def band_lipschitz(Lpts, k: int, r: np.ndarray, radius: float, Lface: float) -> 
     return float(v.max()) if len(v) else Lface
 
 
-def face_fold_test(S, k, L, clear_margin, plane, M: CarriedSamples, safety) -> tuple[bool, str]:
-    """Within-face test (estimated): local injectivity (``2 L < 1``) and, unless the base face
-    is planar, the carried far sample pairs (frozen-rule definition, parameter distance taken
-    ``(1 + L)`` times the base one) apart by ``2 cover + clear_margin``."""
+def face_fold_test(S, k, L, clear_margin, plane, M: CarriedSamples, safety,
+                   exact_L: float | None = None) -> tuple[bool, str]:  # fmt: skip
+    """Within-face test (estimated): local injectivity (``2 L < 1``; 1.5: with an exact bound
+    ``exact_L`` of the face, ``exact_L < 1`` suffices: ``|x' - y'| >= (1 - L)|x - y|``) and,
+    unless the base face is planar, the carried far sample pairs (frozen-rule definition,
+    parameter distance taken ``(1 + L)`` times the base one) apart by ``2 cover +
+    clear_margin``."""
     Lk = L[k] * safety
-    if not 2.0 * Lk < 1.0:
+    if exact_L is not None and exact_L < 1.0:
+        Lk = exact_L
+    elif not 2.0 * Lk < 1.0:
         return False, f"Lipschitz estimate {Lk:.3g} >= 0.5"
     if plane[k]:
         return True, ""
@@ -535,5 +590,6 @@ def sampled_lipschitz_pts(motion: FaceMotion, S, cache: dict) -> dict | None:
 
 
 __all__ = ["ESTIMATED", "EXACT", "CarriedSamples", "FaceMotion", "PairBound",
-           "band_lipschitz", "face_fold_test", "morph_motion", "sampled_lipschitz",
+           "affine_lipschitz", "band_lipschitz", "face_fold_test", "morph_motion",
+           "sampled_lipschitz",
            "sampled_lipschitz_pts"]  # fmt: skip

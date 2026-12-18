@@ -8,7 +8,11 @@ import numpy as np
 import pytest
 from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
-from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCC.Core.BRepPrimAPI import (
+    BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCylinder,
+    BRepPrimAPI_MakeSphere,
+)
 from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
 
 from reshape.core.tolerance import InputCharacteristics, ToleranceContext, ToleranceSpec
@@ -40,6 +44,26 @@ def _holed():
     return BRepAlgoAPI_Cut(_box((-20, -15, -10), (40, 30, 20)), hole.Shape()).Shape()
 
 
+def _thin_slot():
+    """A block with a 0.4 mm slot: walls at x = 14 and x = 14.4, z from 3 to 10."""
+    return BRepAlgoAPI_Cut(_box((0, 0, 0), (30, 20, 10)), _box((14, -1, 3), (0.4, 22, 8))).Shape()
+
+
+def _hemisphere():
+    return BRepPrimAPI_MakeSphere(gp_Pnt(0, 0, 0), 5.0, 0.0, 0.5 * np.pi).Shape()
+
+
+def _bump(R, amp):
+    """``amp`` along x times a bump over the slot wall (y in [0, 20], z in [3, 10])."""
+    y, z = R.poles[..., 1], R.poles[..., 2]
+    b = amp * np.sin(np.pi * np.clip(y, 0, 20) / 20) * np.sin(np.pi * np.clip(z - 3, 0, 7) / 7)
+    return np.stack([b, np.zeros_like(b), np.zeros_like(b)], axis=-1)
+
+
+def _slot_wall(c, x):
+    return abs(c[0] - x) < 1e-6 and c[2] > 3
+
+
 def _centre(model, k):
     P = model.patches[k]
     u = np.mean(P.u_range)
@@ -47,10 +71,11 @@ def _centre(model, k):
     return P.evaluate(np.array([u]), np.array([v]))[0]
 
 
-def _morph(shape, move):
+def _morph(shape, move, interior: bool = True):
     """Reference, converted model, morphed result and relative context. ``move(k, centre,
     refined patch)`` returns pole displacements (``None`` = unchanged); only interior poles
-    move, so the shared edges keep their position."""
+    move, so the shared edges keep their position (``interior=False``: every pole, for a field
+    that moves shared edges alike)."""
     ref = ShapeHandle.from_shape(shape, "c")
     model = nurbs_convert(ref)
     nominal, morphed = [], []
@@ -63,6 +88,7 @@ def _morph(shape, move):
             continue
         mask = np.zeros(R.poles.shape[:2], bool)
         mask[1:-1, 1:-1] = True
+        mask |= not interior
         morphed.append(R.with_poles(R.poles + np.where(mask[:, :, None], dp, 0.0)))
     up = update_geometry(model, tuple(morphed), fit_tol_mm=1e-5)
     nominal, morphed = tuple(nominal), tuple(morphed)
@@ -162,6 +188,13 @@ CONSTRUCTED = {
         _face_at(lambda c: c[2] > 9.9, _edge_fold),
         1,
     ),
+    # 1.5: thin walls (0.4 mm apart) pushed through each other in the middle
+    "thin_slot_walls_cross": (
+        _thin_slot,
+        lambda k, c, R: (_bump(R, 0.35) if _slot_wall(c, 14.0)
+                         else _bump(R, -0.35) if _slot_wall(c, 14.4) else None),  # fmt: skip
+        1,
+    ),
     # controls: large motion, no contact created
     "plate_top_half_thickness": (_plate, _face_at(lambda c: c[2] > 0.9, _const((0, 0, -0.5))), 0),
     "box_top_bump_out": (
@@ -172,6 +205,13 @@ CONSTRUCTED = {
     "hole_wall_small_bulge": (
         _holed,
         _face_at(lambda c: 4.5 < np.hypot(c[0], c[1]) < 5.5, _radial(2.0)),
+        0,
+    ),
+    # 1.5: both thin walls bent together by 1.2 mm (three times their gap): only the local
+    # motion bound (facing cells move together) can clear them
+    "thin_slot_walls_bend_together": (
+        _thin_slot,
+        lambda k, c, R: _bump(R, 1.2) if _slot_wall(c, 14.0) or _slot_wall(c, 14.4) else None,
         0,
     ),
 }
@@ -200,6 +240,38 @@ def test_constructed_interference_is_never_clear(name):
 def test_large_motion_without_contact_is_clear(name):
     _, s4, _ = _run(name)
     assert s4.status == "pass", s4.details["relative"]
+    r = s4.details["relative"]
+    if name == "thin_slot_walls_bend_together":
+        # the facing walls: decided by the cells (exact local bounds), not by an estimate
+        na = r["non_adjacent_pairs"]
+        assert na["cells_exact"] + na["cells_kernel_distance"] >= 1, na
+        assert na["mapped_samples_estimated"] == 0 and na["sample_gap_motion_estimated"] == 0
+
+
+
+@pytest.mark.slow
+def test_a_sphere_pole_is_bounded_in_3d_not_through_its_parameters():
+    """1.5: a hemisphere under an affine (shearing) map of every pole: the sphere face's
+    parametric metric degenerates at its pole, but its exact Lipschitz bound (Bezier cells,
+    the pole divided out) is small, so both faces are embeddings of the reference's: exact."""
+    M = np.array([[1.03, 0.04, 0.0], [0.0, 0.98, 0.02], [0.01, 0.0, 1.02]])
+
+    def move(k, c, R):
+        return R.poles @ M.T + np.array([0.2, -0.1, 0.05]) - R.poles
+
+    ref, model, res, rel = _morph(_hemisphere(), move, interior=False)
+    m = rel.motion()
+    from reshape.validation.cellmotion import FaceLipschitz, face_cells
+
+    k = ref.index.surface_types.index("sphere")
+    fc = face_cells(*m.patches[k])
+    assert any(fc.pole) and fc.closed == fc.pole
+    L, info = FaceLipschitz(fc).bound()
+    assert L < 1.0 and info["additive_mm"] < 1e-9, info
+    assert L >= np.linalg.norm(M - np.eye(3), 2) - 1e-9  # never below the true constant
+    r = relative_check(res, rel)
+    assert r["verdict"] == "clear", r["basis_counts"]
+    assert r["faces"]["exact_relative"] == 2, r["faces"]
 
 
 # -- premises and the decision ladder ----------------------------------------------------------
@@ -280,10 +352,13 @@ def test_zero_motion_is_clear_and_decided_exactly_for_far_pairs():
     assert r["verdict"] == "clear" and r["basis_counts"]["fallback"] == 0
     assert r["basis_counts"]["exact"] > 0 and r["reference"]["n_contacts"] == 0
     assert float(np.max(rel.motion().delta)) < 1e-9
-    # P5.1b: kernel-distance decisions have their own basis, never "exact"
+    # P5.1b: kernel-distance decisions have their own basis, never "exact" (1.5: also those
+    # of the cell branch and bound that used the kernel distance)
     na = r["non_adjacent_pairs"]
-    assert r["basis_counts"]["kernel_distance"] == na["kernel_distance_motion_exact"]
-    assert r["basis_counts"]["exact"] == na["box_result"] + na["box_motion_exact"]
+    assert r["basis_counts"]["kernel_distance"] == (na["kernel_distance_motion_exact"]
+                                                    + na["cells_kernel_distance"])  # fmt: skip
+    assert r["basis_counts"]["exact"] == (na["box_result"] + na["box_motion_exact"]
+                                          + na["cells_exact"])  # fmt: skip
 
 
 def test_similarity_is_clear_by_construction_and_the_cache_is_reused():

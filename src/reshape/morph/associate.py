@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from ..geometry.bspline import project_points
 from ..geometry.primitives import AnalyticFace, primitive_project
 from ..kernel import ShapeHandle
 from ..kernel.convert import NurbsModel
@@ -120,9 +121,11 @@ def node_targets(
     X: np.ndarray,
     U: np.ndarray,
     analytic: Mapping[int, AnalyticFace] | None = None,
+    morphed_patches=None,
 ) -> NodeTargets:
     """``NodeTargets`` of every node (``nominal_patches``: the reference geometry per face as
-    the morph used it, so ``S(u, v)`` is the foot point)."""
+    the morph used it, so ``S(u, v)`` is the foot point; ``morphed_patches``: the result's
+    B-spline faces, whose Newton foot gives a tight bound where it lies inside the face)."""
     n = assoc.n_nodes
     X, U = np.asarray(X, float), np.asarray(U, float)
     feet = np.full((n, 3), np.nan)
@@ -147,6 +150,15 @@ def node_targets(
         np.minimum.at(b21, nodes, np.linalg.norm(p - eq21[nodes], axis=1))
         np.minimum.at(bfe, nodes, np.linalg.norm(p - fe[nodes], axis=1))
         np.maximum.at(fres, nodes, d_res)
+        if morphed_patches is not None:  # tighter: the foot on the morphed patch, if inside
+            for k in np.unique(assoc.face[rows]):
+                sel = assoc.face[rows] == k
+                r = rows[sel]
+                for tgt, bound in ((eq21, b21), (fe, bfe)):
+                    pts = tgt[assoc.node[r]]
+                    uv2, dist = project_points(morphed_patches[int(k)], pts, assoc.uv[r])
+                    inside = inside_faces(result, np.full(len(r), int(k)), uv2)
+                    np.minimum.at(bound, assoc.node[r], np.where(inside, dist, np.inf))
     for k, af in (analytic or {}).items():  # kept faces: foot on the refit, if inside the face
         r = np.flatnonzero(assoc.face == k)
         if len(r):

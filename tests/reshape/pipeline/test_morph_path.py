@@ -60,7 +60,7 @@ def test_report_sections_of_the_morph(bent_run):
     dev = sec["deviation"]
     assert dev["eq21_training"]["basis"] == "exact" and dev["eq21_heldout"]["n_samples"] > 0
     assert dev["combined_max_error"]["upper_mm"] <= 0.01  # Gaun Eq. 21, judged at the target
-    assert dev["fe_node_to_result_distance"]["basis"] == "exact"  # reported, not judged
+    assert dev["fe_node_to_result_distance"]["basis"] == "estimated"  # sampled, reported only
     assert dev["fixed_parameter_residual_mm"]["training"] is not None
     cons = dev["consistency"]
     assert cons["edge_curve_to_face_distance"]["max_mm"] <= 0.25 * 0.01

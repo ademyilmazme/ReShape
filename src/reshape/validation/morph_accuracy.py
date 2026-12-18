@@ -10,9 +10,9 @@ geometric error: Gaun states the fit residual ``d_k - C(u_k)`` is no error estim
 
 Reported, never judged:
 
-- the distance of the displaced FE node ``X_k + U_k`` to the result: it differs from the
-  primary measure by the node's offset from the reference CAD (an input property; the
-  nodal check reports it);
+- the distance of the displaced FE node ``X_k + U_k`` to the result (a sampled lower bound of
+  its maximum): it differs from the primary measure by the node's offset from the reference
+  CAD (an input property; the nodal check reports it);
 - Gaun's fixed-parameter fitting residual ``|S'(u_k, v_k) - d_k|`` (contains the sliding).
 
 Each maximum is exact: nodes are projected in decreasing order of their upper bound (the
@@ -43,6 +43,8 @@ STATEMENT = (
     "the input, so no geometric claim is made there."
 )
 BATCH = 256
+FE_TOP = 512  # reported FE-node distance: nodes with the largest bounds
+FE_EVEN = 2000  # and an even sample
 
 
 def exact_max(
@@ -88,7 +90,8 @@ class MorphAccuracy:
         def m(x: Measurement | None) -> dict[str, Any] | None:
             if x is None:
                 return None
-            return {"lower_mm": x.lower_mm, "upper_mm": x.upper_mm, "basis": x.basis,
+            ub = x.upper_mm if np.isfinite(x.upper_mm) else "inf"
+            return {"lower_mm": x.lower_mm, "upper_mm": ub, "basis": x.basis,
                     "method": x.method, "n_samples": x.n_samples}  # fmt: skip
 
         return {
@@ -126,15 +129,27 @@ def measure_morph_accuracy(
     tr, ho = np.flatnonzero(have & ~holdout), np.flatnonzero(have & holdout)
     m_tr, p1 = exact_max(dist, targets.eq21, targets.bound_eq21, tr, cancel_check)
     m_ho, p2 = exact_max(dist, targets.eq21, targets.bound_eq21, ho, cancel_check)
-    m_fe, p3 = exact_max(dist, targets.fe, targets.bound_fe, np.flatnonzero(have), cancel_check)
+    # reported only: an even sample of the nodes plus those with the largest bounds, exact at
+    # them (a lower bound of the maximum over all nodes)
+    allh = np.flatnonzero(have)
+    top = allh[np.argsort(-targets.bound_fe[allh], kind="stable")[:FE_TOP]]
+    even = allh[np.unique(np.linspace(0, len(allh) - 1, min(FE_EVEN, len(allh))).astype(int))] \
+        if len(allh) else allh
+    fe_sel = np.union1d(top, even)
+    fe_d = dist.distance(targets.fe[fe_sel], cancel_check=cancel_check).distance if len(fe_sel) \
+        else np.zeros(0)
+    m_fe, p3 = (float(fe_d.max()) if len(fe_d) else 0.0), len(fe_sel)
     how = "exact distance of S(u_k, v_k) + U_k to the result B-Rep (Gaun Eq. 21)"
     e_tr = Measurement(m_tr, m_tr, "exact", f"{how}, training nodes", len(tr))
     e_ho = Measurement(m_ho, m_ho, "exact", f"{how}, held-out nodes", len(ho)) if len(ho) else None
     worst = max(m_tr, m_ho)
     combined = Measurement(worst, worst, "exact", f"{how}, max over training and held-out nodes",
                            int(have.sum()))  # fmt: skip
-    fe = Measurement(m_fe, m_fe, "exact", "exact distance of X_k + U_k to the result B-Rep "
-                     "(includes the node's offset from the reference CAD)", int(have.sum()))
+    fe = Measurement(m_fe, float("inf"), "estimated",
+                     f"exact distance of X_k + U_k to the result B-Rep at {len(fe_sel)} nodes "
+                     f"(an even sample and the {FE_TOP} with the largest bounds; includes the "
+                     "node's offset from the reference CAD): a lower bound of the maximum",
+                     len(fe_sel))  # fmt: skip
     fr = targets.fixed_residual
 
     def fmax(sel):

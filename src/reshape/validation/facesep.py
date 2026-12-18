@@ -407,7 +407,10 @@ def face_injective(
 
 def face_stage(result: ShapeHandle, base: ShapeHandle, faces, cm: float, d, cancel) -> dict:
     """``face_injective`` for each face; a face left open by a near self-contact that the base
-    face has as well, in the same region, is a reference contact (excluded and warned, D2)."""
+    face has as well, in the same region, is a reference contact (excluded and warned, D2).
+    Only a near self-contact that the exact subdivision finds in the base counts: a region whose
+    local injectivity is merely not shown in the base as well stays open (absence of a proof
+    is not evidence of a reference defect; report 29)."""
     t0 = time.perf_counter()
     out: dict = {"cleared": [], "open": [], "reference_contacts": [], "budget_skipped": 0,
                  "work": 0, "work_budget": FACE_STAGE_WORK}  # fmt: skip
@@ -426,7 +429,8 @@ def face_stage(result: ShapeHandle, base: ShapeHandle, faces, cm: float, d, canc
         if status == CLEAR:
             out["cleared"].append(k)
             continue
-        if "open_box_mm" in info and info.get("why", "").startswith("cells of the face"):
+        why = info.get("why", "")
+        if "open_box_mm" in info and why.startswith("cells of the face"):
             base_work = min(FACE_WORK, max(FACE_STAGE_WORK - out["work"], 0))
             bst, binf = face_injective(base, k, cm, min(FACE_S, max(left, 1.0)), base_work)
             out["work"] += int(binf.get("work", 0))

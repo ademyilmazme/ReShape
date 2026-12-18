@@ -223,7 +223,8 @@ def run_morph_path(
         return out
 
     def measure(res: ShapeHandle):
-        targets = node_targets(tr.nominal, res, assoc, field_.X, field_.U, analytic)
+        targets = node_targets(tr.nominal, res, assoc, field_.X, field_.U, analytic,
+                               tr.morphed)
         return measure_morph_accuracy(res, reference, targets, assoc.holdout, tc,
                                       cancel_check=lambda: cancel.check("deviation"))  # fmt: skip
 

@@ -54,6 +54,15 @@ def target_deviation(handle: ShapeHandle, vertices: np.ndarray, triangles: np.nd
             "n_cad_samples": int(len(P))}  # fmt: skip
 
 
+def _reason(r: Any) -> str:
+    """One S4 reason as text (a string, or a record naming the faces and how)."""
+    if not isinstance(r, dict):
+        return str(r)
+    where = r.get("pair") or r.get("face") or r.get("faces")
+    how = r.get("how") or ", ".join(r.get("notes") or ()) or "open"
+    return f"faces {where}: {how}" if where is not None else how
+
+
 def check_geometry(handle: ShapeHandle, tol_mm: float = 0.1, *, self_intersection: bool = True,
                    mesh: tuple[np.ndarray, np.ndarray] | None = None,
                    graph: FaceGraph | None = None) -> dict[str, Any]:  # fmt: skip
@@ -95,7 +104,7 @@ def check_geometry(handle: ShapeHandle, tol_mm: float = 0.1, *, self_intersectio
     if self_intersection:  # Mode 1's check of a solid without a reference: S4 time-capped,
         # not evaluated above ``MAX_S4_FACES`` (a 5 000-face faceted vane took 3 GB in 3 minutes)
         s4 = next(c for c in solid_checks(handle) if c["id"] == "S4")
-        why = "; ".join(s4["details"].get("reasons") or ())
+        why = "; ".join(_reason(r) for r in (s4["details"].get("reasons") or ())[:3])
         add("self_intersection", s4["status"],
             {"pass": "no self-intersection", "fail": "self-intersection confirmed",
              "inconclusive": "self-intersection not decided" + (f" ({why})" if why else "")

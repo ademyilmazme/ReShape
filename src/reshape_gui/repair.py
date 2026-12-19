@@ -50,7 +50,7 @@ DEFAULT_ANGLE_DEG = 30.0  # faceted airfoils: their trailing edges turn by 20-30
 EDIT_TIMEOUT_S = 1800.0
 CHECK_TIMEOUT_S = 1800.0
 TOOLS = {  # operation: (button text, icon, tooltip)
-    "merge_faces": ("Merge Faces", "merge_faces", "Merge the selected faces into one: exactly when they lie on one surface, else onto the largest face's surface, an analytic surface or one B-spline (closed round a tube), within the tolerance"),
+    "merge_faces": ("Merge Faces", "merge_faces", "Merge the selected faces into one: exactly when they lie on one surface, else onto the largest face's surface, an analytic surface or one B-spline (closed round a tube), within the tolerance; when one surface cannot hold them, as their two sides. Faces separated by sharp edges are not merged"),
     "remove_extra_edges": ("Remove Extra Edges", "remove_edges", "Remove the selected edges (or all) that shape nothing: edges between faces on one surface, and runs of edges between the same two faces joined into one curve. Sharp edges are kept"),
     "remove_small_faces": ("Remove Small Faces", "small_faces", "Remove faces narrower than the tolerance (slivers and specks; the selected ones, or all): the neighbours close the gap"),
     "delete_faces": ("Delete Face && Heal", "delete_face", "Delete the selected faces; their neighbours are extended to close the solid, else the hole is filled by a new face"),
@@ -62,7 +62,7 @@ TOOLS = {  # operation: (button text, icon, tooltip)
     "fill": ("Fill", "fill", "Remove the selected faces and close the hole with a new face: a plane, or a patch tangent to the faces it continues smoothly. With nothing selected: close the open loops of an open shell (missing faces)"),
 }  # fmt: skip
 METHODS = {"auto": "Auto", "exact": "Exact (same surface)", "analytic": "Analytic refit",
-           "freeform": "B-spline refit"}  # fmt: skip
+           "freeform": "B-spline refit", "parts": "In parts (two sides)"}  # fmt: skip
 AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 SPLITS = {"x": "split normal X", "y": "split normal Y", "z": "split normal Z",
           "iso_u": "split along u-iso", "iso_v": "split along v-iso", "two_points": "split by 2 points"}  # fmt: skip
@@ -183,7 +183,7 @@ class RepairPanel(QFrame):
         self.method = QComboBox()
         for key, name in METHODS.items():
             self.method.addItem(name, key)
-        self.method.setToolTip("Merge Faces: Auto tries exact, the largest face's surface, an analytic surface, a B-spline")
+        self.method.setToolTip("Merge Faces: Auto tries exact, the largest face's surface, an analytic surface, a B-spline, then the selection's two sides (a blade split at its leading and trailing edges)")
         self.axis = QComboBox()
         for key, name in SPLITS.items():
             self.axis.addItem(name, key)

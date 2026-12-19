@@ -44,16 +44,64 @@ class Refit:
     detail: dict[str, Any] = field(default_factory=dict)
 
 
-def region_mesh(handle: ShapeHandle, faces, tol_mm: float, fm=None
+SUBDIVIDE_SHARE = 1.0 / 16.0  # refit data: no mesh edge longer than this share of the diagonal
+SUBDIVIDE_ROUNDS = 4  # midpoint subdivisions at most (x 4 triangles each)
+MAX_SUBDIVIDED = 60_000  # triangles: no round goes past this (a refit's cost)
+ASPECT_GATE = 6.0  # median triangle aspect from which a region mesh is subdivided
+SEARCH_FACTORS = (1.0, 2.0, 3.0)  # B-spline search budgets, in tolerances
+
+
+def region_mesh(handle: ShapeHandle, faces, tol_mm: float, fm=None, dense: bool = False
                 ) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
     """Vertices and triangles of the faces ``faces`` (0-based), welded across their shared
     edges, tessellated to ``DEFLECTION_SHARE * tol_mm`` (``fm``: that tessellation, made once
-    for several regions)."""
+    for several regions), subdivided (``subdivided``; ``dense``: whatever the triangles'
+    shape)."""
     if fm is None:
         fm = region_tessellation(handle, tol_mm)
     keep = np.isin(fm.face_index, np.asarray(list(faces), np.int64))
     vi, inv = np.unique(fm.triangles[keep], return_inverse=True)
-    return fm.vertices[vi], inv.reshape(-1, 3)
+    return subdivided(fm.vertices[vi], inv.reshape(-1, 3), force=dense)
+
+
+def _median_aspect(V: np.ndarray, T: np.ndarray) -> float:
+    """Median of longest edge over height to it (1.15 for an equilateral triangle)."""
+    a, b, c = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
+    longest = np.maximum.reduce([np.linalg.norm(b - a, axis=1), np.linalg.norm(c - b, axis=1),
+                                 np.linalg.norm(a - c, axis=1)])  # fmt: skip
+    area2 = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    return float(np.median(longest**2 / np.maximum(area2, 1e-300)))
+
+
+def subdivided(V: np.ndarray, T: np.ndarray, share: float = SUBDIVIDE_SHARE,
+               rounds: int = SUBDIVIDE_ROUNDS, force: bool = False
+               ) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
+    """``(V, T)`` split into four triangles per round (edge midpoints, conforming) while an edge
+    is longer than ``share`` of the region's diagonal (``rounds`` at most, and none past
+    ``MAX_SUBDIVIDED`` triangles), for a mesh of long thin triangles only (median aspect at
+    least ``ASPECT_GATE``). A planar facet is meshed with its corners only: the long facets of a
+    CAD-exported mesh leave a refit free between their ends (a prism round an ellipse: 0.02 mm
+    at the corners, 0.18 mm between); a tessellator makes them long only where the surface is
+    straight that way, so the points along them are on it. The compact facets of a scanned or
+    faceted curved surface lie on it at their corners only (HPT vane 1: their insides made the
+    tube miss its tolerance)."""
+    if not len(T) or (not force and _median_aspect(V, T) < ASPECT_GATE):
+        return V, T  # a mesh of compact triangles: inside a facet lie chords, not data
+    lim = share * float(np.linalg.norm(V.max(axis=0) - V.min(axis=0)))
+    for _ in range(rounds):
+        if 4 * len(T) > MAX_SUBDIVIDED:
+            break
+        e = np.sort(np.r_[T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]], axis=1)
+        if float(np.linalg.norm(V[e[:, 0]] - V[e[:, 1]], axis=1).max()) <= lim:
+            break
+        uniq, inv = np.unique(e, axis=0, return_inverse=True)
+        mid = len(V) + inv.reshape(3, -1).T  # per triangle: midpoints of (01, 12, 20)
+        V = np.vstack([V, 0.5 * (V[uniq[:, 0]] + V[uniq[:, 1]])])
+        a, b, c = T[:, 0], T[:, 1], T[:, 2]
+        m01, m12, m20 = mid[:, 0], mid[:, 1], mid[:, 2]
+        T = np.vstack([np.c_[a, m01, m20], np.c_[m01, b, m12], np.c_[m20, m12, c],
+                       np.c_[m01, m12, m20]])  # fmt: skip
+    return V, T
 
 
 def region_tessellation(handle: ShapeHandle, tol_mm: float):
@@ -105,11 +153,12 @@ def fit_bspline(V: np.ndarray, T: np.ndarray, tol_mm: float) -> Refit | None:
                   "closure": res.surface.closure or "open"})  # fmt: skip
 
 
-def refit(handle: ShapeHandle, faces, tol_mm: float, method: str = "auto"
+def refit(handle: ShapeHandle, faces, tol_mm: float, method: str = "auto", dense: bool = False
           ) -> tuple[Refit | None, str]:  # fmt: skip
     """A surface for the region ``faces`` by ``method`` (``analytic``, ``freeform`` or ``auto``:
-    analytic first). Returns the fit or ``(None, reason)``."""
-    V, T = region_mesh(handle, faces, tol_mm)
+    analytic first), on the region's mesh (``dense``: subdivided whatever its triangles'
+    shape). Returns the fit or ``(None, reason)``."""
+    V, T = region_mesh(handle, faces, tol_mm, dense=dense)
     if len(T) < 2:
         return None, "the selection has no area"
     if method in ("auto", "analytic"):
@@ -117,8 +166,15 @@ def refit(handle: ShapeHandle, faces, tol_mm: float, method: str = "auto"
         if got is not None or method == "analytic":
             return got, "" if got else f"no plane, cylinder, cone, sphere or torus within " \
                                        f"{tol_mm:g} mm"  # fmt: skip
-    got = fit_bspline(V, T, tol_mm)
-    return got, "" if got else f"no B-spline surface within {tol_mm:g} mm"
+    for factor in SEARCH_FACTORS:  # the fit's budget is a search budget: the edit's measured
+        # change judges the result (within the tolerance, or above it only locally)
+        got = fit_bspline(V, T, factor * tol_mm)
+        if got is not None:
+            if factor > 1.0:
+                got.detail["search_budget_mm"] = factor * tol_mm
+            return got, ""
+    return None, f"no B-spline surface within {SEARCH_FACTORS[-1] * tol_mm:g} mm"
 
 
-__all__ = ["Refit", "fit_analytic", "fit_bspline", "refit", "region_mesh", "region_tessellation"]
+__all__ = ["Refit", "fit_analytic", "fit_bspline", "refit", "region_mesh", "region_tessellation",
+           "subdivided"]

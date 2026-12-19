@@ -116,16 +116,19 @@ on everything; then Check Geometry with self-intersection and the deviation from
 |---|---|---|---|---|---|
 | HPT vane 1 coarse | 4 579 -> 3 | closed B-spline (33 x 14 poles); change 0.105 mm at 0.02 % of the points (local); 20 s | 125 -> 3 edges; 18 s | 0.143 mm at 0.04 % of the points (local) | valid, closed, no self-intersection |
 | HPT vane 1 medium | 25 053 -> 3 | closed B-spline (36 x 13); change 0.043 mm; 124 s | 343 -> 177 edges; 47 s | 0.048 mm | valid, closed, no self-intersection |
-| HPT vane 2 coarse | refused | the tube face: unorientable (periodic), clamped form not valid through STEP nor consistent in memory | - | - | input unchanged |
+| HPT vane 2 coarse | 5 087 -> 3 (since section 4c) | closed B-spline (70 x 61 poles) on the subdivided mesh; change 0.068 mm; 77 s | 129 -> 3 edges | 0.077 mm | valid, closed, no self-intersection |
 | HPT vane 2 medium | refused | the construction moved the geometry by up to 67.9 mm at 99.6 % of the points: caught by the change measure | - | - | input unchanged |
 | LPT vane 5 coarse | refused | no single B-spline within 0.1 mm (sharply faceted thin blade, 90th-percentile facet angle 34 degrees) | - | - | input unchanged |
 | LPT vane 5 medium | refused | the rebuilt face is not valid | - | - | input unchanged |
 
-Two of six blades become one smooth face within the tolerance (HPT vane 1 in both meshes, the
-case 1.3 reconstructed only from the medium mesh); four are refused with their reason, and no
-invalid or inconsistent solid was accepted. HPT vane 2 is the vane whose 43-55 degree trailing
-edge crease defeated Mode 1 in 1.3 as well (report 26). The open work is the explicit seam of
-section 6 and a merge in parts for blades no single surface holds.
+Three of six blades become one smooth face within the tolerance:
+
+- HPT vane 1 in both meshes (1.3 reconstructed it only from the medium mesh);
+- HPT vane 2 coarse, since section 4c. It is the vane whose 43-55 degree trailing-edge crease
+  defeated Mode 1 in 1.3 as well (report 26).
+
+Three are refused with their reason, and no invalid or inconsistent solid was accepted. Merge in
+parts (section 4c) does not hold them either. The rest of section 6 lists what is open.
 
 ## 4a. Healing tools after the SpaceClaim API review (2026-12-20)
 
@@ -151,6 +154,7 @@ points), and power selection (faces by area, by colour, and so on).
 | FixInexactEdges | **Fix Inexact Edges** (new) | reset, then `breplib.SameParameter`; kept where it falls; gaps between faces measured |
 | FixShortEdges | **Remove Short Edges** (new) | `ShapeFix_Wireframe` (drop small edges) |
 | FixMissingFaces, Fill | **Fill** (new); Delete Face & Heal falls back to it | `BRepLib_FindSurface` (plane), else `BRepFill_Filling`, G1 only where the removed face continued its neighbour smoothly |
+| ReplaceFacesWithFace (AllowMultiPatch) | **Merge Faces in parts** (section 4c) | own: two sides of a tube-like selection |
 | SplitFace by point, parametric, two points | **Split Face** modes (section 4b) | `BRepAlgoAPI_Section` + `BRepFeat_SplitShape`; iso line: `BRepAlgoAPI_Splitter` |
 | PowerSelection (by area, length) | **Similar** (section 4b) | own, on the face graph |
 
@@ -226,6 +230,49 @@ Tests: `tests/reshape/edit/test_split_select.py`:
 - the visible crossing of a click's line with a cylinder;
 - three equal holes of four found by Similar, and the four 20 mm edges of a block.
 
+## 4c. Merge in parts; the rules that came with it
+
+When one surface cannot hold a selection, Merge Faces (Auto, or *In parts*) merges a tube-like
+selection as its two sides. The partition works as follows:
+
+- the span axis is the direction the faces' normals avoid: the smallest eigenvector of their
+  area-weighted second moment;
+- the chord is the longest extent across that axis;
+- a face goes to the side its normal points to across the camber plane;
+- islands change sides until each side is one piece.
+
+The sides meet at the leading and trailing edges, so a crease there stays an edge. Each side
+is merged by the usual refits, and the seam between the patches is joined into one curve per
+run. A faceted prism round an ellipse (96 facets) gives two B-spline sides and its caps:
+valid, change below 0.1 mm.
+
+Fixes and rules found on the way, each checked on the vanes:
+
+- **No refit across a sharp edge.** The faces are first joined across their smooth edges only
+  (Tangent's grouping). If that leaves two or more regions with over 5 % of the area each, one
+  surface would round off an intended edge, and the refit is refused. A box's top and side were
+  merged into one bent B-spline once the fit had enough data. The scattered steep facets of a
+  coarse blade do not part it.
+- **Long thin facets are subdivided for the fit (anisotropic meshes only).** A planar facet is
+  meshed with its corners only, so the long facets of a CAD-exported mesh left a refit free
+  between their ends: 0.02 mm at the corners, 0.18 mm between on the prism. The mesh is split
+  at edge midpoints (conforming, at most 4 rounds and 60 000 triangles) when the median
+  triangle aspect is 6 or more: a tessellator makes facets long only where the surface is
+  straight that way. Compact facets of a curved surface are chords inside: subdividing HPT vane
+  1 made its tube miss the tolerance, so it is not done there.
+- **Auto then retries one surface on the subdivided mesh.** If one surface fails on the
+  vertices alone, it is tried once more on the subdivided mesh, before the parts. That merged
+  HPT vane 2 coarse (table above).
+- **A rebuilt face is also tried with its loops reversed.** A fitted surface comes with either
+  normal (`BadOrientationOfSubshape` on a vane side).
+- **The B-spline search budget can grow to 3 x the tolerance.** The measured change then
+  decides, as for every edit; it never let a result above the rules through on the vanes.
+- **Check Geometry formats S4's reasons given as records.** It had stopped with a type error
+  on an undecided self-intersection check.
+
+Tests: `tests/reshape/edit/test_parts.py` covers the two sides of the faceted elliptic tube
+(48 + 48 facets, split at the ends of the long axis) and their merge.
+
 ## 5. Tests
 
 `tests/reshape/edit/test_edit.py`: exact merge, extra edges and sharp edges on fused boxes; a
@@ -246,11 +293,18 @@ export, close) and the selection logic without OpenGL.
 - A refit is one surface for the whole selection: a selection with a sharp edge inside it, or a
   closed region that is not a tube, is refused (select less, or merge in parts).
 - A whole airfoil as one closed B-spline face depends on `ShapeFix_Face` closing the two end
-  loops with a seam. On the HPT vane 2 (coarse) the periodic form leaves the face unorientable;
-  the same geometry in clamped form gives a valid face, but the solid is then invalid through
-  STEP and its exact volume disagrees with its tessellation, so the merge is refused (nothing
-  inconsistent is accepted). The remedy is an explicit seam (an iso-curve edge between the
-  loops, as Mode 1's arrangement builds it) instead of the repair; not done in 1.4.
+  loops with a seam, and so on the fit. On HPT vane 2 coarse, the fit of the mesh's vertices
+  gives a face that is not valid through STEP. The fit on the subdivided mesh (section 4c) gives
+  a valid one. An explicit seam (an iso-curve edge between the loops, as Mode 1's arrangement
+  builds it) would not depend on the fit; not done.
+- HPT vane 2 medium and LPT vane 5 (both meshes) stay refused:
+  - the vane 2 medium tube would move the geometry by 67.9 mm;
+  - no B-spline holds a side of vane 5 within 0.3 mm;
+  - the patches that fit need edge tolerances of 0.2-0.5 mm at the coarse leading and trailing
+    edges.
+
+  More parts (leading- and trailing-edge strips) are the next step. The subdivided fit is not
+  tried above 15 000 triangles (`refit.MAX_SUBDIVIDED`).
 - A solid with several bodies is edited body-preserving, but the sewing fallback of `finish`
   applies to one body only.
 - Operations on very large faceted solids (25 000 to 150 000 faces) take tens of seconds to

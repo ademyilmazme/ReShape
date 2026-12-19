@@ -135,7 +135,9 @@ and 3 results, inconclusive ones included. Design notes: [report 31](architectur
   their change is measured and shown, not refused; the result must still be one valid solid.
 - **Tools.** *Merge Faces* (Auto: the exact merge of faces on one surface, then the largest
   face's own surface, then the simplest analytic surface, then one B-spline, closed round a tube
-  such as an airfoil; or one of them by choice). *Remove Extra Edges* (edges between faces on one
+  such as an airfoil, then the selection's two sides, a blade split at its leading and trailing
+  edges; or one of them by choice. Faces that sharp edges part into separate regions are never
+  merged into one surface). *Remove Extra Edges* (edges between faces on one
   surface, and runs of edges along one boundary joined into one curve; a sharp boundary stays
   sharp). *Remove Small Faces*, *Delete Face & Heal* (the neighbours are extended, else the hole
   is filled), *Stitch / Repair Gaps* (sewing within the tolerance), *Split Face* (at the point

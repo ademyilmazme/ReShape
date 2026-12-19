@@ -213,11 +213,13 @@ def rebuild_faces(handle: ShapeHandle, faces, surface, max_tol_mm: float
         if not all(BRep_Tool.IsClosed(w) for w in loops):
             return None, "the selection's boundary is not closed loops"
         new = ctx = None
-        for surf in _forms(surface):
+        # a fitted surface comes with either normal: its loops then run the wrong way round it
+        # (BadOrientationOfSubshape), so each form is tried with the loops reversed too
+        for surf, flip in ((f, r) for f in _forms(surface) for r in (False, True)):
             bld, face = BRep_Builder(), TopoDS_Face()
             bld.MakeFace(face, surf, 1e-7)
             for w in loops:
-                bld.Add(face, w)
+                bld.Add(face, w.Reversed() if flip else w)
             ctx = ShapeBuild_ReShape()
             fix = ShapeFix_Face(face)
             fix.SetContext(ctx)

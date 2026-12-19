@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
+from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Splitter
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
 from OCC.Core.BRepClass import BRepClass_FaceClassifier
@@ -15,6 +16,7 @@ from OCC.Core.BRepLib import breplib
 from OCC.Core.BRepTools import breptools
 from OCC.Core.Geom2d import Geom2d_Line, Geom2d_TrimmedCurve
 from OCC.Core.Geom2dAPI import Geom2dAPI_InterCurveCurve
+from OCC.Core.GeomAbs import GeomAbs_Plane
 from OCC.Core.GeomLProp import GeomLProp_SLProps
 from OCC.Core.gp import gp_Dir, gp_Dir2d, gp_Lin, gp_Pnt, gp_Pnt2d
 from OCC.Core.IntCurvesFace import IntCurvesFace_ShapeIntersector
@@ -46,6 +48,29 @@ def face_normal_at(handle: ShapeHandle, k: int, point) -> np.ndarray | None:
             return None
         n = np.array(props.Normal().Coord())
         return -n if face.Orientation() == TopAbs_REVERSED else n
+
+
+def face_normals(handle: ShapeHandle, faces) -> np.ndarray:
+    """Outward unit normals of faces ``faces`` (0-based) at the middle of their parameter boxes
+    (a plane's own normal; NaN where a face has none there)."""
+    m = TopTools_IndexedMapOfShape()
+    topexp.MapShapes(handle.shape, TopAbs_FACE, m)
+    out = np.full((len(faces), 3), np.nan)
+    with occ_guard("face_normals"):
+        for i, k in enumerate(faces):
+            face = topods.Face(m.FindKey(int(k) + 1))
+            ad = BRepAdaptor_Surface(face, False)
+            if ad.GetType() == GeomAbs_Plane:
+                n = np.array(ad.Plane().Axis().Direction().Coord())
+            else:
+                u0, u1, v0, v1 = breptools.UVBounds(face)
+                props = GeomLProp_SLProps(BRep_Tool.Surface(face), 0.5 * (u0 + u1),
+                                          0.5 * (v0 + v1), 1, 1e-9)  # fmt: skip
+                if not props.IsNormalDefined():
+                    continue
+                n = np.array(props.Normal().Coord())
+            out[i] = -n if face.Orientation() == TopAbs_REVERSED else n
+    return out
 
 
 def face_ray_point(handle: ShapeHandle, k: int, ray) -> np.ndarray | None:
@@ -133,4 +158,4 @@ def split_face_by_iso(handle: ShapeHandle, k: int, point, direction: str
     return finish(out, handle, f"split:{handle.origin}")
 
 
-__all__ = ["face_normal_at", "face_ray_point", "split_face_by_iso"]
+__all__ = ["face_normal_at", "face_normals", "face_ray_point", "split_face_by_iso"]

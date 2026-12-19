@@ -7,9 +7,11 @@ the faces of the result that are new (for highlighting).
 Merge Faces tries, in order (``method="auto"``): the exact merge of faces on one surface
 (``ShapeUpgrade_UnifySameDomain``); the largest selected face's own surface for all of them
 (slivers absorbed, the large face unchanged); the simplest analytic surface; one B-spline
-(closed round a tube). A refit is accepted within the tolerance only (Mode 1's own tests), and
-the measured change must be within it too. Sharp edges (normals turning by more than the
-angle) are never removed by Remove Extra Edges.
+(closed round a tube); the selection's two sides (``edit.parts``). A refit never spans faces
+that sharp edges part into regions (an intended edge would be rounded off). The fit's own
+budget is a search budget (``refit.SEARCH_FACTORS``); the measured change decides: within the
+tolerance, or above it at no more than ``LOCAL_FRACTION`` of the points (with a warning).
+Sharp edges (normals turning by more than the angle) are never removed by Remove Extra Edges.
 """
 
 from __future__ import annotations
@@ -242,15 +244,19 @@ def _absorb(h: ShapeHandle, gb: FaceGraph, faces: list[int], tol_mm: float):
     return rebuild_faces(h, faces, surf, tol_mm)
 
 
-def merge_faces(h: ShapeHandle, faces, tol_mm: float, method: str = "auto"
-                ) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
+def merge_faces(h: ShapeHandle, faces, tol_mm: float, method: str = "auto", *,
+                in_parts: bool = True) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
     """Faces ``faces`` (0-based, two or more) as one face (see the module notes); ``method``:
-    ``auto``, ``exact``, ``analytic`` or ``freeform``."""
+    ``auto``, ``exact``, ``analytic``, ``freeform`` or ``parts``. ``parts`` (and ``auto`` when
+    one surface cannot hold them, with ``in_parts``) merges a tube-like selection as its two
+    sides (``edit.parts``)."""
     faces = sorted({int(k) for k in faces})
     gb = face_graph(h)
     op = "merge_faces"
     if len(faces) < 2:
         return _outcome(op, h, gb, None, "select two or more faces", faces, tol_mm)
+    if method == "parts":
+        return _merge_parts(h, gb, faces, tol_mm, [])
     tried = []
     if method in ("auto", "exact"):
         out, why = unify_same_domain(h, faces=faces)
@@ -272,19 +278,80 @@ def merge_faces(h: ShapeHandle, faces, tol_mm: float, method: str = "auto"
                 return got
             why = got[1].message
         tried.append(f"largest face's surface: {why}")
-    fit, why = refit(h, faces, tol_mm, method if method in ("analytic", "freeform") else "auto")
-    if fit is None:
-        tried.append(why)
+    sides = _sharp_sides(gb, faces)
+    if sides > 1:  # one surface would round off an intended sharp edge
+        tried.append(f"the faces form {sides} regions that meet at sharp edges (normals turning "
+                     f"by more than {SHARP_DEG:g} degrees): merge each region apart")  # fmt: skip
         return _outcome(op, h, gb, None, "; ".join(tried), faces, tol_mm)
+    kind = method if method in ("analytic", "freeform") else "auto"
+    got = _one_surface(h, gb, faces, tol_mm, kind, False)
+    if got[0] is None and method == "auto":  # the mesh's insides as data too (``refit.dense``)
+        dense = _one_surface(h, gb, faces, tol_mm, kind, True)
+        got = dense if dense[0] is not None else got
+    if got[0] is None and method == "auto" and in_parts:
+        return _merge_parts(h, gb, faces, tol_mm, [*tried, f"one surface: {got[1].message}"])
+    if got[0] is None:
+        msg = "; ".join([*tried, got[1].message])
+        if "not valid" in got[1].message or "do not close" in got[1].message:
+            msg += ("; the refitted surface holds the faces, but no valid solid was bounded by "
+                    "the selection's boundary: select faces left out inside it (Tangent fills "
+                    "enclosed islands), or merge it in parts")  # fmt: skip
+        got = (None, replace(got[1], message=msg))
+    return got
+
+
+def _one_surface(h: ShapeHandle, gb: FaceGraph, faces: list[int], tol_mm: float, kind: str,
+                 dense: bool) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
+    """The faces refitted as one surface (``refit``; ``dense``: on the subdivided mesh) and
+    rebuilt, with the outcome."""
+    fit, why = refit(h, faces, tol_mm, kind, dense=dense)
+    if fit is None:
+        return _outcome("merge_faces", h, gb, None, why, faces, tol_mm)
     out, why = rebuild_faces(h, faces, make_surface(fit.kind, fit.params, fit.points), tol_mm)
-    if out is None:
-        why += ("; the refitted surface holds the faces, but no valid solid was bounded by the "
-                "selection's boundary: select faces left out inside it (Tangent fills enclosed "
-                "islands), or merge it in parts")  # fmt: skip
     what = f"refit: {fit.kind}, largest vertex distance {fit.max_resid:.3g} mm"
     if fit.detail:
         what += f" ({fit.detail.get('route')}, {fit.detail.get('poles')} poles)"
-    return _outcome(op, h, gb, out, why, faces, tol_mm, what, fit=dict(fit.detail))
+    if dense:
+        what += ", on the subdivided mesh"
+    return _outcome("merge_faces", h, gb, out, why, faces, tol_mm, what, fit=dict(fit.detail))
+
+
+def _sharp_sides(g: FaceGraph, faces: list[int], share: float = 0.05) -> int:
+    """How many regions of more than ``share`` of the area the selection falls into when it is
+    joined across its smooth edges only (normals turning by at most ``SHARP_DEG``): more than
+    one means sharp edges separate them. Scattered steep edges of a coarse faceted surface do
+    not part it (Tangent selection reaches across round them)."""
+    sel = set(faces)
+    adj: dict[int, list[int]] = {k: [] for k in faces}
+    for j, fs in enumerate(g.edge_faces):
+        if len(fs) == 2 and fs[0] in sel and fs[1] in sel and g.edge_angle[j] <= SHARP_DEG:
+            adj[fs[0]].append(fs[1])
+            adj[fs[1]].append(fs[0])
+    total, seen, big = float(g.area[faces].sum()), set(), 0
+    for f0 in faces:
+        if f0 in seen:
+            continue
+        comp, stack = {f0}, [f0]
+        while stack:
+            for nb in adj[stack.pop()]:
+                if nb not in comp:
+                    comp.add(nb)
+                    stack.append(nb)
+        seen |= comp
+        big += float(g.area[list(comp)].sum()) > share * total
+    return big
+
+
+def _merge_parts(h: ShapeHandle, gb: FaceGraph, faces: list[int], tol_mm: float, tried: list
+                 ) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
+    from .parts import merge_in_parts
+
+    out, why, info = merge_in_parts(h, faces, tol_mm)
+    if out is None:
+        tried = [*tried, f"in parts: {why}"]
+    what = (f"in {len(info.get('parts', []))} parts ({', '.join(info.get('methods', []))}); "
+            f"{info.get('seam_edges_joined', 0)} seam edges joined")  # fmt: skip
+    return _outcome("merge_faces", h, gb, out, "; ".join(tried), faces, tol_mm, what, **info)
 
 
 # -- Remove Extra Edges -------------------------------------------------------------------------

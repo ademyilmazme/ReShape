@@ -151,7 +151,29 @@ than at 0.10 mm:
 
 The edge curves meet their tighter budget (edge Eq. 21 0.049 -> 0.024 mm) and the boundary
 residuals stay the same, so the loss is in the face interiors under the tighter boundary
-constraint and the extra refinement. 0.10 mm, the default, is not affected by this.
+constraint and the extra refinement.
+
+**Cause and fix (`780f9f4`, after these runs).** In every case of the table, the worst face is
+one whose net cannot follow its boundary within the boundary budget. The face solve (`lsqi`)
+raised the boundary multiplier tenfold until the boundary held, up to 1e12. With the budget out
+of reach, it ran to the cap. There, the net is spent on a boundary it misses anyway, the data are
+left over, and the relative truncation also cuts data directions. At 0.05 mm the boundary
+budget halves and more faces reach the cap; the same happens at 0.10 mm on 55, 446, 479 and 515.
+Now, when no multiplier meets the boundary budget, the solve keeps the multiplier tried whose
+worst error in units of its budget, `max(data / fit budget, boundary / boundary budget)`, is
+smallest. That is the measure the face refinement already judges by. Budgets and multipliers
+scale with the target, so a tighter target tries the same solutions. It is checked on a small
+set, morph and Eq. (21) only, with validation capped:
+
+| case | target | Eq. (21) before | after |
+|---|---|---|---|
+| 148 | 0.05 mm | 0.713 | 0.057 (0.014 % of nodes above, local) |
+| 55 | 0.10 mm | 0.182 | 0.042 |
+| 515 | 0.10 mm | 0.127 | 0.038 |
+| 22 (control) | 0.10 mm | 0.035 | 0.035 (full run: success) |
+
+The release tables in this section predate the fix. They will be measured again at the next
+release milestone.
 
 **Against the previous solver.** At 0.05 mm, 5 successes against 9 (`p5_r7b`, section 1):
 

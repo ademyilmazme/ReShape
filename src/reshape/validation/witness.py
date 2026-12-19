@@ -23,7 +23,6 @@ Nothing here clears a pair. Work: at most ``MAX_FEET`` distance queries per chec
 from __future__ import annotations
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 from ..core.errors import KernelError
 from ..kernel.bezier import edge_polyline, shared_vertex_points
@@ -32,6 +31,23 @@ MAX_SEEDS = 6  # seeds per pair
 ITERS = 25  # alternating projections per seed
 MAX_FEET = 3000  # distance queries per check
 SAG_MM = 1e-4  # polyline sag of the edges used for the boundary distances
+
+
+def polyline_distance(polys: list[np.ndarray], x: np.ndarray) -> float:
+    """Distance from ``x`` to the union of the polylines (their segments, not only their
+    vertices: a sag-bounded polyline of a gently curved edge has vertices tenths of a
+    millimetre apart, so a point on the edge can be far from every vertex)."""
+    best = float("inf")
+    for p in polys:
+        p = np.asarray(p, float).reshape(-1, 3)
+        if len(p) == 1:
+            best = min(best, float(np.linalg.norm(p[0] - x)))
+            continue
+        a, ab = p[:-1], np.diff(p, axis=0)
+        ll = np.einsum("ij,ij->i", ab, ab)
+        t = np.clip(np.einsum("ij,ij->i", x - a, ab) / np.where(ll > 0.0, ll, 1.0), 0.0, 1.0)
+        best = min(best, float(np.linalg.norm(a + t[:, None] * ab - x, axis=1).min()))
+    return best
 
 
 class _Edges:
@@ -56,8 +72,7 @@ class _Edges:
         for e in self.face_edges.get(k, []):
             if self.h.index.flags[(e, k)].degenerate:
                 continue
-            if float(np.linalg.norm(self.poly(e) - x, axis=1).min()) <= self.tol.get(
-                    ids[e], 0.0) + SAG_MM:  # fmt: skip
+            if polyline_distance([self.poly(e)], x) <= self.tol.get(ids[e], 0.0) + SAG_MM:
                 return False
         return True
 
@@ -78,12 +93,12 @@ def pair_witnesses(result, geo, pairs, seeds: dict, bands: dict, adj, p, res_tol
             continue
         out["searched"] += 1
         band = bands.get((i, j))
-        tree = None
+        bound = None
         if band is not None:
             pts = [edges.poly(e) for e in pair_edges.get((i, j), [])]
             pts += [np.asarray(v, float).reshape(1, 3) for v in shared_vertex_points(result, i, j)]
-            tree = cKDTree(np.vstack(pts)) if pts else None
-        res = _search(geo, edges, i, j, sd[:MAX_SEEDS], tree, band, p, out)
+            bound = pts or None
+        res = _search(geo, edges, i, j, sd[:MAX_SEEDS], bound, band, p, out)
         if res is None:
             continue
         dist, x, y, rb = res
@@ -101,7 +116,7 @@ def pair_witnesses(result, geo, pairs, seeds: dict, bands: dict, adj, p, res_tol
     return out
 
 
-def _search(geo, edges, i, j, seeds, tree, band, p, out):
+def _search(geo, edges, i, j, seeds, bound, band, p, out):
     """Best verified pair of points over the seeds (``None``: none verified below the clear
     margin)."""
     best = None
@@ -138,8 +153,8 @@ def _search(geo, edges, i, j, seeds, tree, band, p, out):
         if not dist < p.clear_margin or not (fx[2] and fy[2]):
             continue
         rb = None
-        if tree is not None:
-            rb = float(min(tree.query(x)[0], tree.query(y)[0]))
+        if bound is not None:
+            rb = min(polyline_distance(bound, x), polyline_distance(bound, y))
             if not rb > band + band / 10.0:
                 continue
         if not (edges.clear_of_edges(i, x) and edges.clear_of_edges(j, y)):

@@ -32,7 +32,7 @@ from reshape.validation.cellmotion import (
 from reshape.validation.hullsep import CLEAR, UNDECIDED, HullSeparation
 from reshape.validation.localbound import LocalBounds
 from reshape.validation.motion import FaceMotion, affine_lipschitz
-from reshape.validation.witness import pair_witnesses
+from reshape.validation.witness import _Edges, pair_witnesses, polyline_distance
 
 RNG = np.random.default_rng(7)
 
@@ -295,3 +295,24 @@ def test_witness_search_certifies_a_near_contact_without_a_witness():
     assert not out["witnesses"]
     (near,) = out["near"].values()
     assert near["distance_mm"] == pytest.approx(5e-4, abs=1e-9)
+
+
+def test_witness_edge_distances_use_segments_not_vertices():
+    # a gently curved or straight edge is a sparse polyline: a point on the edge can be far
+    # from every vertex (0.11 mm on a NACA trailing edge made two adjacent faces that meet on
+    # their shared edge look like a crossing beyond the band)
+    seg = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
+    assert polyline_distance([seg], np.array([5.0, 0.0, 0.0])) == pytest.approx(0.0, abs=1e-12)
+    assert polyline_distance([seg], np.array([5.0, 3.0, 4.0])) == pytest.approx(5.0)
+    assert polyline_distance([seg[:1]], np.array([3.0, 4.0, 0.0])) == pytest.approx(5.0)
+    h = ShapeHandle.from_shape(BRepPrimAPI_MakeBox(10, 10, 2).Shape(), "test", prefix="res")
+    geo = SIGeometry(h)
+    top = next(
+        k
+        for k in range(len(h.index.faces))
+        if abs(geo.evaluate(k, np.array([[0.5 * sum(geo.bounds(k)[:2]),
+                                          0.5 * sum(geo.bounds(k)[2:])]]))[0][0, 2] - 2.0) < 1e-9
+    )  # fmt: skip
+    edges = _Edges(h, {})
+    assert not edges.clear_of_edges(top, np.array([5.0, 5e-5, 2.0]))  # by the edge's middle
+    assert edges.clear_of_edges(top, np.array([5.0, 5.0, 2.0]))

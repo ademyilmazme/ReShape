@@ -87,3 +87,16 @@ def test_select_similar_finds_every_hole_of_one_size_and_every_edge_of_one_kind(
     e20 = [j for j in range(g.n_edges) if abs(g.edge_length[j] - 20.0) < 1e-9]
     assert len(e20) == 4
     assert similar_edges(g, [e20[0]]) == sorted(e20)
+
+
+def test_a_click_ray_picks_the_visible_point_of_the_face():
+    from reshape.kernel.edit_split import face_ray_point
+
+    cyl = _h(BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 5, 10).Shape())
+    side = face_graph(cyl).face_type.index("cylinder")
+    # looking along -x from far away: the line crosses the side at x = 5 (seen) and x = -5
+    hit = face_ray_point(cyl, side, (0.0, 0.0, 4.0, -1.0, 0.0, 0.0))
+    assert hit == pytest.approx([5.0, 0.0, 4.0], abs=1e-6)
+    assert face_ray_point(cyl, side, (0.0, 9.0, 4.0, -1.0, 0.0, 0.0)) is None  # misses
+    out, o = split_face(cyl, side, hit, None, TOL, mode="iso_v")
+    assert o.ok and o.faces_after == 4

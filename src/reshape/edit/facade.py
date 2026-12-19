@@ -45,7 +45,8 @@ def cad_topology(source: str | os.PathLike[str], out: str | os.PathLike[str] | N
 def edit_cad(operation: str, source: str | os.PathLike[str], out: str | os.PathLike[str], *,
              faces=None, edges=None, tolerance_mm: float = 0.10, method: str = "auto",
              angle_deg: float = 30.0, point=None, normal=None, step: bool = True,
-             split_mode: str = "plane", point2=None) -> dict[str, Any]:  # fmt: skip
+             split_mode: str = "plane", point2=None, ray=None, ray2=None
+             ) -> dict[str, Any]:  # fmt: skip
     """One editing operation of the CAD repair workspace on the solid in ``source`` (STEP or
     BREP); the edited solid is written to ``out`` (BREP) when the operation succeeds.
 
@@ -54,7 +55,8 @@ def edit_cad(operation: str, source: str | os.PathLike[str], out: str | os.PathL
     tolerance), ``delete_faces`` (``faces``; extended neighbours, else filled), ``stitch``,
     ``split_face`` (``faces[0]``; ``split_mode`` ``plane``: through ``point`` with ``normal``,
     ``two_points``: through ``point`` and ``point2``, ``iso_u``/``iso_v``: along the iso line of
-    the face through ``point``), ``simplify``
+    the face through ``point``; ``ray``/``ray2``: a click's view line ``(x, y, z, dx, dy, dz)``
+    instead of ``point``/``point2``, the point it picked on the face), ``simplify``
     (``faces`` or all freeform faces as analytic surfaces), ``fix_inexact_edges`` (``edges`` or
     all inexact ones), ``remove_short_edges`` (shorter than the tolerance), ``fill`` (``faces``
     removed and every open loop closed by a new face; none: an open shell's missing faces).
@@ -88,10 +90,16 @@ def edit_cad(operation: str, source: str | os.PathLike[str], out: str | os.PathL
     elif operation == "fill":
         res, o = edit.fill(h, faces or (), tol)
     else:
-        if not faces or point is None or (split_mode == "plane" and normal is None):
+        from ..kernel.edit_split import face_ray_point
+
+        k = int(list(faces)[0]) if faces else -1
+        if ray is not None and k >= 0:
+            point = _picked(face_ray_point(h, k, ray), point)
+        if ray2 is not None and k >= 0:
+            point2 = _picked(face_ray_point(h, k, ray2), point2)
+        if k < 0 or point is None or (split_mode == "plane" and normal is None):
             raise ValueError("split_face needs a face, a point and (for a plane) a normal")
-        res, o = edit.split_face(h, int(list(faces)[0]), point, normal, tol, mode=split_mode,
-                                 point2=point2)  # fmt: skip
+        res, o = edit.split_face(h, k, point, normal, tol, mode=split_mode, point2=point2)
     d = o.to_dict()
     graph = d["detail"].pop("graph", None)
     d["graph"] = graph.to_dict() if graph is not None else None
@@ -103,6 +111,10 @@ def edit_cad(operation: str, source: str | os.PathLike[str], out: str | os.PathL
             write_step(res, Path(out).with_suffix(".step"))
             d["step"] = str(Path(out).with_suffix(".step"))
     return d
+
+
+def _picked(hit, fallback):
+    return fallback if hit is None else hit.tolist()
 
 
 def check_cad(source: str | os.PathLike[str], *, tolerance_mm: float = 0.10,

@@ -554,17 +554,17 @@ class RepairSession(QObject):
             k = faces[0]
             if k >= len(centre):
                 return
-            pts, mode = ev.points_on(k), self.panel.axis.currentData()
-            point = pts[-1] if pts else centre[k]
+            rays, mode = ev.rays_on(k), self.panel.axis.currentData()
+            params.update(faces=[k], point=centre[k], ray=rays[-1] if rays else None)
             if mode == "two_points":
-                if len(pts) < 2:
+                if len(rays) < 2:
                     self.panel.outcome.setText("Click the selected face at two points first.")
                     return
-                params.update(faces=[k], point=pts[-2], point2=pts[-1], split_mode=mode)
+                params.update(ray=rays[-2], ray2=rays[-1], split_mode=mode)
             elif mode in ("iso_u", "iso_v"):
-                params.update(faces=[k], point=point, split_mode=mode)
+                params["split_mode"] = mode
             else:
-                params.update(faces=[k], point=point, normal=AXES[mode], split_mode="plane")
+                params.update(normal=AXES[mode], split_mode="plane")
         out = self._folder() / f"v{self.record.edit_pos + 1:03d}_{op}.brep"
         params["out"] = str(out)
         self._run("edit_cad", params, EDIT_TIMEOUT_S, TOOLS[op][0].replace("&&", "&"), self._previewed)

@@ -16,7 +16,8 @@ from OCC.Core.BRepTools import breptools
 from OCC.Core.Geom2d import Geom2d_Line, Geom2d_TrimmedCurve
 from OCC.Core.Geom2dAPI import Geom2dAPI_InterCurveCurve
 from OCC.Core.GeomLProp import GeomLProp_SLProps
-from OCC.Core.gp import gp_Dir2d, gp_Pnt, gp_Pnt2d
+from OCC.Core.gp import gp_Dir, gp_Dir2d, gp_Lin, gp_Pnt, gp_Pnt2d
+from OCC.Core.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
 from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED
 from OCC.Core.TopExp import TopExp_Explorer, topexp
@@ -45,6 +46,23 @@ def face_normal_at(handle: ShapeHandle, k: int, point) -> np.ndarray | None:
             return None
         n = np.array(props.Normal().Coord())
         return -n if face.Orientation() == TopAbs_REVERSED else n
+
+
+def face_ray_point(handle: ShapeHandle, k: int, ray) -> np.ndarray | None:
+    """The point of face ``k`` (0-based) a click picked: ``ray`` is ``(x, y, z, dx, dy, dz)``,
+    a point of the view's line through the click and the viewing direction (towards the
+    scene); of the line's crossings with the face, the one nearest the eye (the visible one)."""
+    o, d = np.asarray(ray[:3], float), np.asarray(ray[3:6], float)
+    if float(np.linalg.norm(d)) <= 0.0:
+        return None
+    with occ_guard("face_ray_point"):
+        inter = IntCurvesFace_ShapeIntersector()
+        inter.Load(_face(handle, k), 1e-7)
+        inter.Perform(gp_Lin(gp_Pnt(*o), gp_Dir(*d)), -1e12, 1e12)
+        if not inter.IsDone() or not inter.NbPnt():
+            return None
+        best = min(range(1, inter.NbPnt() + 1), key=inter.WParameter)
+        return np.array(inter.Pnt(best).Coord())
 
 
 def _inside(face, line, lo: float, hi: float) -> list[tuple[float, float]]:
@@ -115,4 +133,4 @@ def split_face_by_iso(handle: ShapeHandle, k: int, point, direction: str
     return finish(out, handle, f"split:{handle.origin}")
 
 
-__all__ = ["face_normal_at", "split_face_by_iso"]
+__all__ = ["face_normal_at", "face_ray_point", "split_face_by_iso"]

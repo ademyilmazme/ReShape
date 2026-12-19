@@ -186,9 +186,11 @@ Tests: `tests/reshape/edit/test_heal.py`:
 
 ## 4b. Split Face at a point, along an iso line, through two points; Select Similar
 
-A click in the workspace keeps the 3D point it picked on the face
-(`AIS_InteractiveContext.MainSelector().PickedPoint`). Split Face cuts the selected face at
-that point, or at its centre if none was picked:
+A click in the workspace keeps the view's line through it (`V3d_View.ConvertWithProj`: a point
+and the viewing direction; this pythonocc does not wrap the selector's picked point). The library
+intersects that line with the face (`IntCurvesFace_ShapeIntersector`) and takes the crossing
+nearest the eye, the visible one. Split Face cuts the selected face at that point, or at its
+centre if none was picked:
 
 - **plane:** the plane normal to X, Y or Z through the point;
 - **two points:** the plane through the last two points clicked on the face that contains the
@@ -221,6 +223,7 @@ Tests: `tests/reshape/edit/test_split_select.py`:
 - iso splits of a NURBS block's top at a point (30/70 and 40/60);
 - a cylinder split into bands and into halves at its seam;
 - a diagonal split through two points, and two equal points refused;
+- the visible crossing of a click's line with a cylinder;
 - three equal holes of four found by Similar, and the four 20 mm edges of a block.
 
 ## 5. Tests

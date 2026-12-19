@@ -41,7 +41,7 @@ class EditView:
         self.emap: Any = None
         self.ais: Any = None
         self.edge_ais: Any = None
-        self.points: list[tuple[int, tuple]] = []  # (face, xyz) of the last clicks on faces
+        self.rays: list[tuple[int, tuple]] = []  # (face, view ray) of the last clicks on faces
 
     # -- state ---------------------------------------------------------------------------------
     def start(self, shape: Any) -> None:
@@ -51,14 +51,14 @@ class EditView:
         self.fmap = scene.face_map(shape)
         self.emap = scene.edge_map(shape)
         self.faces, self.edges, self.hidden, self.changed = set(), set(), set(), set()
-        self.points = []
+        self.rays = []
 
     def stop(self) -> None:
         self._remove_overlay()
         self.active = False
         self.shape = self.fmap = self.emap = self.ais = None
         self.faces, self.edges, self.hidden, self.changed = set(), set(), set(), set()
-        self.points = []
+        self.rays = []
 
     @property
     def n_faces(self) -> int:
@@ -113,16 +113,18 @@ class EditView:
             return ("edge", k - 1) if k > 0 else None
         return None
 
-    def points_on(self, face: int) -> list[tuple]:
-        """The last two points clicked on face ``face`` (Split Face at a point, by two points)."""
-        return [p for f, p in self.points if f == face][-2:]
+    def rays_on(self, face: int) -> list[tuple]:
+        """The view rays of the last two clicks on face ``face`` (Split Face at a point, by two
+        points; the library finds the points they picked on the face)."""
+        return [r for f, r in self.rays if f == face][-2:]
 
-    def take(self, shapes: Iterable[Any], mode: str = "replace", point=None) -> None:
+    def take(self, shapes: Iterable[Any], mode: str = "replace", ray=None) -> None:
         """Apply picked sub-shapes: ``replace`` the selection, ``toggle`` each (Ctrl+click) or
-        ``add`` them (Ctrl+box). ``point``: the 3D point a click picked, kept with its face."""
+        ``add`` them (Ctrl+box). ``ray``: the view's line through a click (a point and the
+        viewing direction), kept with the face it picked."""
         hits = [h for h in (self._index(s) for s in shapes) if h is not None and h[0] == self.kind]
-        if point is not None and len(hits) == 1 and hits[0][0] == "face":
-            self.points = [*self.points, (hits[0][1], tuple(point))][-6:]
+        if ray is not None and len(hits) == 1 and hits[0][0] == "face":
+            self.rays = [*self.rays, (hits[0][1], tuple(ray))][-6:]
         target = self.faces if self.kind == "face" else self.edges
         if mode == "replace":
             target.clear()

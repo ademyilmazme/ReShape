@@ -1,0 +1,102 @@
+{
+ "created_utc": "2026-12-19T04:03:37Z",
+ "environment": {
+  "python": "3.14.11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "trimesh": "5.2.5",
+  "rtree": "1.4.1",
+  "pythonocc-core": "8.0.1.2"
+ },
+ "increment": "P6 Mode 2",
+ "split": "devval",
+ "tier": "standard",
+ "code": {
+  "git_head": {
+   "ref": null,
+   "commit": null,
+   "error": "FileNotFoundError"
+  },
+  "src_tree_sha256": "e2d85e3c6dbde5b2631e11c52e2f089f6402d0c02c8170cf1763fd89f8525683"
+ },
+ "n_cases": 4,
+ "status_counts": {
+  "inconclusive": 4
+ },
+ "success": 0,
+ "success_rate": 0.0,
+ "success_with_true_error_within_target": 0,
+ "true_shape_error_max_mm_over_successes": null,
+ "wall_s_median": 93.49097450007685,
+ "wall_s_max": 105.57150820014067,
+ "rows_file": "data/benchmarks/experiments/phase6/mode2_devval_standard.jsonl",
+ "cases": [
+  {
+   "case_id": "aerofoil_000_s811637165__combined_0.1",
+   "split": "dev",
+   "field": "combined",
+   "status": "inconclusive",
+   "path": "morph",
+   "wall_s": 70.71736939996481,
+   "true_shape_error_max_mm": 0.0218527978901142,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ]
+  },
+  {
+   "case_id": "aerofoil_000_s811637165__bending_0.1",
+   "split": "dev",
+   "field": "bending",
+   "status": "inconclusive",
+   "path": "morph",
+   "wall_s": 93.49097450007685,
+   "true_shape_error_max_mm": 0.029046173956789753,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ]
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__local_bump_0.1",
+   "split": "val",
+   "field": "local_bump",
+   "status": "inconclusive",
+   "path": "affine",
+   "wall_s": 45.38263850007206,
+   "true_shape_error_max_mm": 0.005367837187245225,
+   "issue_codes": [
+    "MORPH.AFFINE_MODEL_SELECTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ]
+  },
+  {
+   "case_id": "aerofoil_002_s1958856511__bending_0.1",
+   "split": "val",
+   "field": "bending",
+   "status": "inconclusive",
+   "path": "morph",
+   "wall_s": 105.57150820014067,
+   "true_shape_error_max_mm": 0.03895501661725703,
+   "issue_codes": [
+    "MORPH.ARTIFICIAL_SAMPLES",
+    "MORPH.NON_AFFINE_FIELD",
+    "MORPH.TYPES_CONVERTED",
+    "REFERENCE.WEAK_SUPPORT",
+    "UNITS.UNDECLARED",
+    "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"
+   ]
+  }
+ ]
+}

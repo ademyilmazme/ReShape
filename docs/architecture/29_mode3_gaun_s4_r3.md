@@ -86,10 +86,111 @@ its morphed edges; a later revert re-solves only its neighbours). Options `smoot
   many each side has; every edge with geometry, face, wire and vertex is compared as before, and
   S1-S4, the vertex, volume and area checks of the re-imported shape are unchanged. SimJEB 446
   still fails it (a face's wires differ after the import): a real difference stays a failure.
+- S4 witness search (found in the final runs, Mode 2 aerofoils): a verified witness needs both
+  points farther than the band from the shared boundary of two adjacent faces and clear of every
+  edge. Both distances were taken to the *vertices* of the edge's sag-bounded polyline, which on
+  a gently curved or straight edge lie tenths of a millimetre apart (two on a straight edge). A
+  point on the trailing edge, where the two faces simply meet (exact distance to the edge
+  0.0000 mm), was 0.11 mm from every vertex and was reported as a crossing beyond the 0.05 mm
+  band. The distances are now to the polyline's segments, as the rule (tolerance plus sag)
+  assumes (`dc3cc0d`, regression test on a box edge). The sampled fallback was not affected (its
+  edge samples are a quarter of the sample spacing apart, inside its margin).
 
 ## 5. Results
 
-(filled from the final runs, section 5 of the delivery)
+Final runs, 2026-12-19, from a clean export of `72b9a37`. Mode 3: SimJEB, 27 dev and 5 val
+cases, 600 s per case. Mode 2: the 53 dev and val cases. The 14 runs whose S4 verdict came from
+the witness search were re-run with the fix (`dc3cc0d`): Mode 3 220 and 270 at both targets,
+473 and 121 at 0.05 mm, and the four aerofoil cases of Mode 2 at both targets. Their rows replace
+the first ones. Manifest: `benchmarks/manifests/p5_p6_release_1_4.json`, with per case the
+status, result class, deciding criterion, Eq. (21), S4, round trip, runtimes and commit. Mode 2
+also has `p6_mode2_devval_{coarse,standard}_v17.json`, plus the `_v18` files for the re-runs.
+
+**Mode 3** (32 cases)
+
+| target | success | with warnings | inconclusive | failed | Eq. (21) within target | median reconstruction / validation |
+|---|---|---|---|---|---|---|
+| 0.10 mm | 7 | 1 | 15 | 9 | 20 of 30 measured | 137 s / 153 s |
+| 0.05 mm | 4 | 1 | 16 | 11 | 10 of 30 measured | 118 s / 146 s |
+
+At 0.10 mm the val split scores 1 success, 1 with warnings and 3 inconclusive.
+
+- With warnings: 121 at 0.10 mm (Eq. 21 0.103 mm, local deviation; every check passes) and 337
+  at 0.05 mm (0.118 mm, local).
+- Inconclusive at 0.10 mm (15):
+  - S4 left pairs open (9: 55, 183, 248, 275, 345, 417, 459, 515, 518).
+  - The STEP round trip's S4 on the re-imported shape was inconclusive while every check on the
+    result passed (4: 9, 166, 290, 479). The re-imported shape has no correspondence with the
+    reference, so it gets only the sampled check.
+  - The validation budget ran out (2: 466, and 560, which is within target).
+- Failed at 0.10 mm (9):
+  - Self-intersection (220, 473; Eq. 21 0.85 and 0.16 mm). Their witnesses are non-adjacent
+    faces crossing to 1e-13 mm (220, unchanged after its re-run) and a self-overlapping face
+    (473, found by another stage).
+  - Entity tolerance above target (268, 576), invalid solid (270).
+  - STEP round trip (148, 446). 446 is a wire difference. 148 is the round trip judging S4 in
+    absolute terms: the reference has a face contact of its own (F260/F381, distance 0), which
+    S4 on the result excludes. That contact is the likely cause, but the round trip does not
+    record its pair.
+  - Time limit (394, and 630, whose reference is open).
+- Eq. (21) is within the target on 13 of the 24 cases that are not successes at 0.10 mm. Most
+  of those are delivered as unverified geometry, not as wrong geometry.
+
+**Mode 3 depends on the target in a way it should not (open).** At 0.05 mm the morph refines
+more faces and halves the edge budget, yet the training Eq. (21) of several cases gets worse
+than at 0.10 mm:
+
+| case | Eq. (21) at 0.10 mm | at 0.05 mm | faces refined | edges refined |
+|---|---|---|---|---|
+| 148 | 0.058 | 0.713 | 32 -> 51 | 18 -> 28 |
+| 55 | 0.182 | 1.096 | 21 -> 30 | 8 -> 16 |
+| 446 | 0.099 | 0.447 | 8 -> 21 | 2 -> 13 |
+| 22 | 0.035 | 0.420 (held out; training 0.025) | 22 -> 26 | 10 -> 19 |
+| 560 | 0.038 | 0.346 | 15 -> 17 | 1 -> 11 |
+| 166, 479, 515 | 0.059, 0.072, 0.127 | 0.216, 0.217, 0.273 | | |
+
+The edge curves meet their tighter budget (edge Eq. 21 0.049 -> 0.024 mm) and the boundary
+residuals stay the same, so the loss is in the face interiors under the tighter boundary
+constraint and the extra refinement. 0.10 mm, the default, is not affected by this.
+
+**Against the previous solver.** At 0.05 mm, 5 successes against 9 (`p5_r7b`, section 1):
+
+- 166, 479 and 515 are lost to Eq. (21).
+- 446 is lost to Eq. (21) and S6, and 576 to S6.
+- 290 is lost to S4 left open.
+- 169 and 337 are new.
+
+At 0.10 mm, 8 against 13 (`p5_r7bc`):
+
+- 148 is lost to the round trip (above).
+- 166, 290 and 479 are lost to the round trip's S4 left open. Their Eq. (21) is within the
+  target (0.024-0.072 mm).
+- 459 and 515 are lost to S4 left open and to Eq. (21) (0.116 and 0.127 mm).
+- 576 is lost to S6.
+- 121 and 337 are new.
+
+The previous runs were judged with the hull bound that section 4 found unsound, and with the old
+accuracy metric.
+
+**Mode 2** (53 cases)
+
+| target | success | with warnings | inconclusive | failed | v14, before the Gaun morph |
+|---|---|---|---|---|---|
+| 0.10 mm | 47 | 0 | 5 | 1 | 49 / 0 / 3 / 1 |
+| 0.05 mm | 46 | 1 | 5 | 1 | 46 / 0 / 4 / 3 |
+
+- Gained at 0.05 mm: disk_000 rigid, disk_000 bending (with warnings: a local deviation of
+  0.054 mm) and bracket_001 torsion.
+- Moved from success to inconclusive at both targets: the two aerofoil bending cases. Their
+  true-shape error is 0.029 and 0.039 mm, but S4 stops at its pair and work caps at the thin
+  trailing edge. Before the witness fix these two were reported as failed self-intersections.
+- The two affine aerofoil cases are inconclusive on the round trip's S4.
+- The one failure at each target (bracket_000 torsion, bracket_001 combined) is a result that
+  could not be tessellated, as in v14.
+- The true-shape error of the successes is at most 0.100 mm at both targets. It is measured
+  against the generated ground truth and includes the input mesh's own chord error. It is within
+  0.05 mm on 40 of the 47 successes at 0.05 mm.
+- The median case takes 25 s at 0.10 mm and 28 s at 0.05 mm.
 
 ## 6. R3 (fit-driven labelling) closed; Fusion 360 study
 

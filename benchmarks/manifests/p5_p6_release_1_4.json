@@ -1,0 +1,2202 @@
+{
+ "created_utc": "2026-12-19T04:03:51Z",
+ "environment": {
+  "python": "3.13.12",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "numpy": "2.4.3",
+  "scipy": "unavailable (ModuleNotFoundError)",
+  "trimesh": "unavailable (ModuleNotFoundError)",
+  "rtree": "unavailable (ModuleNotFoundError)",
+  "pythonocc-core": "7.9.0"
+ },
+ "increment": "1.4 release acceptance (report 29, section 5)",
+ "mode3": {
+  "coarse": {
+   "target_mm": 0.1,
+   "n_cases": 32,
+   "status_counts": {
+    "success_with_warnings": 1,
+    "failed": 9,
+    "inconclusive": 15,
+    "success": 7
+   },
+   "status_counts_by_split": {
+    "dev": {
+     "failed": 9,
+     "inconclusive": 12,
+     "success": 6
+    },
+    "val": {
+     "success_with_warnings": 1,
+     "inconclusive": 3,
+     "success": 1
+    }
+   },
+   "result_class_counts": {
+    "local_deviation": 1,
+    "step_roundtrip_failed": 2,
+    "unverified": 14,
+    "within_target": 8,
+    "self_intersection": 2,
+    "entity_tolerance_above_target": 2,
+    "invalid_solid": 1,
+    "None": 2
+   },
+   "deciding_counts": {
+    "success_with_warnings:accuracy": 1,
+    "failed:other": 2,
+    "inconclusive:other": 4,
+    "success:none": 7,
+    "inconclusive:S4": 9,
+    "failed:S4": 3,
+    "failed:S1": 1,
+    "failed:timeout": 2,
+    "inconclusive:validation_budget": 2,
+    "failed:S6": 1
+   },
+   "eq21_measured": 30,
+   "eq21_within_target": 20,
+   "median_reconstruction_s": 137.0,
+   "median_validation_s": 153.4,
+   "median_wall_s": 329.7,
+   "cases": [
+    {
+     "case_id": "simjeb_121__ver",
+     "split": "val",
+     "commit": "72b9a37",
+     "status": "success_with_warnings",
+     "result_class": "local_deviation",
+     "deciding_criterion": "accuracy",
+     "failing_criteria": [
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.10307935722980682,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 26.817397,
+     "validation_s": 45.181746,
+     "wall_s": 84.84036300005391
+    },
+    {
+     "case_id": "simjeb_148__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": "step_roundtrip_failed",
+     "deciding_criterion": "other",
+     "failing_criteria": [
+      "other"
+     ],
+     "eq21_max_mm": 0.05829502749867168,
+     "S4": "pass",
+     "step_roundtrip": "fail",
+     "reconstruction_s": 162.551081,
+     "validation_s": 292.314997,
+     "wall_s": 482.04805359989405
+    },
+    {
+     "case_id": "simjeb_166__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "other",
+     "failing_criteria": [
+      "other"
+     ],
+     "eq21_max_mm": 0.0588857825733787,
+     "S4": "pass",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 141.248686,
+     "validation_s": 204.726749,
+     "wall_s": 363.5697703000624
+    },
+    {
+     "case_id": "simjeb_169__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "success",
+     "result_class": "within_target",
+     "deciding_criterion": "none",
+     "failing_criteria": [],
+     "eq21_max_mm": 0.049926232744170414,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 72.927104,
+     "validation_s": 157.356777,
+     "wall_s": 246.1154837999493
+    },
+    {
+     "case_id": "simjeb_183__ver",
+     "split": "val",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4"
+     ],
+     "eq21_max_mm": 0.0733823504079325,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 86.686046,
+     "validation_s": 255.33531100000002,
+     "wall_s": 362.68954520020634
+    },
+    {
+     "case_id": "simjeb_192__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "success",
+     "result_class": "within_target",
+     "deciding_criterion": "none",
+     "failing_criteria": [],
+     "eq21_max_mm": 0.04271652139758711,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 135.75546,
+     "validation_s": 92.50404,
+     "wall_s": 246.59271450014785
+    },
+    {
+     "case_id": "simjeb_205__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "success",
+     "result_class": "within_target",
+     "deciding_criterion": "none",
+     "failing_criteria": [],
+     "eq21_max_mm": 0.04616139920118849,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 43.794439,
+     "validation_s": 26.935952,
+     "wall_s": 81.10956310015172
+    },
+    {
+     "case_id": "simjeb_220__ver",
+     "split": "dev",
+     "commit": "dc3cc0d",
+     "status": "failed",
+     "result_class": "self_intersection",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "S6",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.8539962225773507,
+     "S4": "fail",
+     "step_roundtrip": null,
+     "reconstruction_s": 348.568445,
+     "validation_s": 213.411684,
+     "wall_s": 625.1949587999843
+    },
+    {
+     "case_id": "simjeb_22__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "success",
+     "result_class": "within_target",
+     "deciding_criterion": "none",
+     "failing_criteria": [],
+     "eq21_max_mm": 0.03522744142959454,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 178.10629,
+     "validation_s": 92.673477,
+     "wall_s": 316.6205074999016
+    },
+    {
+     "case_id": "simjeb_248__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4"
+     ],
+     "eq21_max_mm": 0.044483608183969146,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 19.139390000000002,
+     "validation_s": 88.893598,
+     "wall_s": 119.07502320013009
+    },
+    {
+     "case_id": "simjeb_268__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": "entity_tolerance_above_target",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "S6",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.62925995709692,
+     "S4": "inconclusive",
+     "step_roundtrip": null,
+     "reconstruction_s": 431.15002400000003,
+     "validation_s": 91.143788,
+     "wall_s": 536.2100452000741
+    },
+    {
+     "case_id": "simjeb_270__ver",
+     "split": "dev",
+     "commit": "dc3cc0d",
+     "status": "failed",
+     "result_class": "invalid_solid",
+     "deciding_criterion": "S1",
+     "failing_criteria": [
+      "S1",
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.4513898456810153,
+     "S4": "fail",
+     "step_roundtrip": null,
+     "reconstruction_s": 403.193341,
+     "validation_s": 169.64038,
+     "wall_s": 616.4383072000928
+    },
+    {
+     "case_id": "simjeb_275__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.12421236979677826,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 237.593815,
+     "validation_s": 418.713474,
+     "wall_s": 689.1333898999728
+    },
+    {
+     "case_id": "simjeb_280__hor",
+     "split": "val",
+     "commit": "72b9a37",
+     "status": "success",
+     "result_class": "within_target",
+     "deciding_criterion": "none",
+     "failing_criteria": [],
+     "eq21_max_mm": 0.046011514068188375,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 53.680469,
+     "validation_s": 53.432775,
+     "wall_s": 119.26773769990541
+    },
+    {
+     "case_id": "simjeb_290__ver",
+     "split": "val",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "other",
+     "failing_criteria": [
+      "other"
+     ],
+     "eq21_max_mm": 0.024122867320327097,
+     "S4": "pass",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 99.559659,
+     "validation_s": 217.488483,
+     "wall_s": 332.32335610012524
+    },
+    {
+     "case_id": "simjeb_337__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "success",
+     "result_class": "within_target",
+     "deciding_criterion": "none",
+     "failing_criteria": [],
+     "eq21_max_mm": 0.03072244125802949,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 148.46353299999998,
+     "validation_s": 149.474849,
+     "wall_s": 327.0947967998218
+    },
+    {
+     "case_id": "simjeb_345__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4"
+     ],
+     "eq21_max_mm": 0.04283817412119014,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 133.238596,
+     "validation_s": 163.368115,
+     "wall_s": 315.6533631000202
+    },
+    {
+     "case_id": "simjeb_348__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "success",
+     "result_class": "within_target",
+     "deciding_criterion": "none",
+     "failing_criteria": [],
+     "eq21_max_mm": 0.045886925468848476,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 398.83336099999997,
+     "validation_s": 65.711945,
+     "wall_s": 476.67089789989404
+    },
+    {
+     "case_id": "simjeb_394__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": null,
+     "deciding_criterion": "timeout",
+     "failing_criteria": [
+      "timeout"
+     ],
+     "eq21_max_mm": null,
+     "S4": null,
+     "step_roundtrip": null,
+     "reconstruction_s": null,
+     "validation_s": null,
+     "wall_s": 732.6201242001262
+    },
+    {
+     "case_id": "simjeb_417__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4"
+     ],
+     "eq21_max_mm": 0.048303515022586646,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 64.469387,
+     "validation_s": 164.968229,
+     "wall_s": 242.04808310000226
+    },
+    {
+     "case_id": "simjeb_446__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": "step_roundtrip_failed",
+     "deciding_criterion": "other",
+     "failing_criteria": [
+      "other"
+     ],
+     "eq21_max_mm": 0.09905424447575929,
+     "S4": "pass",
+     "step_roundtrip": "fail",
+     "reconstruction_s": 163.253696,
+     "validation_s": 60.602311,
+     "wall_s": 241.8750207000412
+    },
+    {
+     "case_id": "simjeb_459__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.1155123734997315,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 58.983775,
+     "validation_s": 127.024356,
+     "wall_s": 198.5701939999126
+    },
+    {
+     "case_id": "simjeb_466__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "validation_budget",
+     "failing_criteria": [
+      "validation_budget"
+     ],
+     "eq21_max_mm": 0.021476612751200035,
+     "S4": "inconclusive",
+     "step_roundtrip": "not_evaluated",
+     "reconstruction_s": 159.493953,
+     "validation_s": 498.561989,
+     "wall_s": 797.6920239001047
+    },
+    {
+     "case_id": "simjeb_473__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": "self_intersection",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "S6",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.15997857297620457,
+     "S4": "fail",
+     "step_roundtrip": null,
+     "reconstruction_s": 145.73835,
+     "validation_s": 124.603979,
+     "wall_s": 308.35285619995557
+    },
+    {
+     "case_id": "simjeb_479__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "other",
+     "failing_criteria": [
+      "other"
+     ],
+     "eq21_max_mm": 0.07188442036701197,
+     "S4": "pass",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 144.222497,
+     "validation_s": 220.11293899999998,
+     "wall_s": 385.43567070015706
+    },
+    {
+     "case_id": "simjeb_515__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.12683541641723592,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 138.30686599999999,
+     "validation_s": 256.925007,
+     "wall_s": 418.20258769998327
+    },
+    {
+     "case_id": "simjeb_518__ver",
+     "split": "val",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.3701217883492726,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 74.507056,
+     "validation_s": 166.396232,
+     "wall_s": 256.88166960002854
+    },
+    {
+     "case_id": "simjeb_55__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.18153200094949315,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 90.83355,
+     "validation_s": 125.50203499999999,
+     "wall_s": 231.16892950003967
+    },
+    {
+     "case_id": "simjeb_560__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "within_target",
+     "deciding_criterion": "validation_budget",
+     "failing_criteria": [
+      "validation_budget"
+     ],
+     "eq21_max_mm": 0.03754053628107242,
+     "S4": "pass",
+     "step_roundtrip": "not_evaluated",
+     "reconstruction_s": 227.045275,
+     "validation_s": 95.982335,
+     "wall_s": 855.8707751000766
+    },
+    {
+     "case_id": "simjeb_576__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": "entity_tolerance_above_target",
+     "deciding_criterion": "S6",
+     "failing_criteria": [
+      "S6"
+     ],
+     "eq21_max_mm": 0.08447080402370681,
+     "S4": "pass",
+     "step_roundtrip": null,
+     "reconstruction_s": 52.854624,
+     "validation_s": 26.069076000000003,
+     "wall_s": 91.3123039000202
+    },
+    {
+     "case_id": "simjeb_630__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": null,
+     "deciding_criterion": "timeout",
+     "failing_criteria": [
+      "timeout"
+     ],
+     "eq21_max_mm": null,
+     "S4": null,
+     "step_roundtrip": null,
+     "reconstruction_s": null,
+     "validation_s": null,
+     "wall_s": 611.9891923000105
+    },
+    {
+     "case_id": "simjeb_9__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "other",
+     "failing_criteria": [
+      "other"
+     ],
+     "eq21_max_mm": 0.05396799899717611,
+     "S4": "pass",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 124.044843,
+     "validation_s": 322.390525,
+     "wall_s": 476.4998743000906
+    }
+   ]
+  },
+  "standard": {
+   "target_mm": 0.05,
+   "n_cases": 32,
+   "status_counts": {
+    "failed": 11,
+    "inconclusive": 16,
+    "success": 4,
+    "success_with_warnings": 1
+   },
+   "status_counts_by_split": {
+    "dev": {
+     "failed": 9,
+     "inconclusive": 14,
+     "success": 3,
+     "success_with_warnings": 1
+    },
+    "val": {
+     "failed": 2,
+     "inconclusive": 2,
+     "success": 1
+    }
+   },
+   "result_class_counts": {
+    "self_intersection": 4,
+    "step_roundtrip_failed": 1,
+    "unverified": 15,
+    "within_target": 4,
+    "invalid_solid": 1,
+    "local_deviation": 2,
+    "None": 2,
+    "entity_tolerance_above_target": 3
+   },
+   "deciding_counts": {
+    "failed:S4": 7,
+    "inconclusive:accuracy": 4,
+    "success:none": 4,
+    "inconclusive:S4": 9,
+    "failed:S1": 1,
+    "inconclusive:validation_budget": 3,
+    "success_with_warnings:accuracy": 1,
+    "failed:timeout": 2,
+    "failed:S6": 1
+   },
+   "eq21_measured": 30,
+   "eq21_within_target": 10,
+   "median_reconstruction_s": 118.3,
+   "median_validation_s": 146.3,
+   "median_wall_s": 318.7,
+   "cases": [
+    {
+     "case_id": "simjeb_121__ver",
+     "split": "val",
+     "commit": "dc3cc0d",
+     "status": "failed",
+     "result_class": "self_intersection",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.10836265199289807,
+     "S4": "fail",
+     "step_roundtrip": null,
+     "reconstruction_s": 28.209823,
+     "validation_s": 39.335390000000004,
+     "wall_s": 79.04774850001559
+    },
+    {
+     "case_id": "simjeb_148__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": "step_roundtrip_failed",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.7128905320376927,
+     "S4": "inconclusive",
+     "step_roundtrip": "fail",
+     "reconstruction_s": 159.077123,
+     "validation_s": 319.578232,
+     "wall_s": 505.2170305000618
+    },
+    {
+     "case_id": "simjeb_166__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "accuracy",
+     "failing_criteria": [
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.21646039278634716,
+     "S4": "pass",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 96.795202,
+     "validation_s": 212.811206,
+     "wall_s": 326.90621070005
+    },
+    {
+     "case_id": "simjeb_169__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "success",
+     "result_class": "within_target",
+     "deciding_criterion": "none",
+     "failing_criteria": [],
+     "eq21_max_mm": 0.030640497374665412,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 73.760682,
+     "validation_s": 153.937447,
+     "wall_s": 242.0768838999793
+    },
+    {
+     "case_id": "simjeb_183__ver",
+     "split": "val",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.0733823504079325,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 89.92967,
+     "validation_s": 509.914915,
+     "wall_s": 621.1921523001511
+    },
+    {
+     "case_id": "simjeb_192__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "success",
+     "result_class": "within_target",
+     "deciding_criterion": "none",
+     "failing_criteria": [],
+     "eq21_max_mm": 0.03635013169508295,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 152.015364,
+     "validation_s": 95.508837,
+     "wall_s": 262.9506516000256
+    },
+    {
+     "case_id": "simjeb_205__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "success",
+     "result_class": "within_target",
+     "deciding_criterion": "none",
+     "failing_criteria": [],
+     "eq21_max_mm": 0.02807230217815307,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 46.45879,
+     "validation_s": 28.319969999999998,
+     "wall_s": 85.2359060999006
+    },
+    {
+     "case_id": "simjeb_220__ver",
+     "split": "dev",
+     "commit": "dc3cc0d",
+     "status": "failed",
+     "result_class": "self_intersection",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "S6",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.8551226875513696,
+     "S4": "fail",
+     "step_roundtrip": null,
+     "reconstruction_s": 387.698588,
+     "validation_s": 216.931957,
+     "wall_s": 666.9446545001119
+    },
+    {
+     "case_id": "simjeb_22__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.42037594136140216,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 130.613077,
+     "validation_s": 114.551165,
+     "wall_s": 265.70286969980225
+    },
+    {
+     "case_id": "simjeb_248__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4"
+     ],
+     "eq21_max_mm": 0.045423278927821414,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 20.323742,
+     "validation_s": 93.738833,
+     "wall_s": 124.56874060002156
+    },
+    {
+     "case_id": "simjeb_268__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.05644725694293121,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 437.899286,
+     "validation_s": 120.24362599999999,
+     "wall_s": 571.5474146998022
+    },
+    {
+     "case_id": "simjeb_270__ver",
+     "split": "dev",
+     "commit": "dc3cc0d",
+     "status": "failed",
+     "result_class": "invalid_solid",
+     "deciding_criterion": "S1",
+     "failing_criteria": [
+      "S1",
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.47959961847663435,
+     "S4": "fail",
+     "step_roundtrip": null,
+     "reconstruction_s": 498.507469,
+     "validation_s": 159.401609,
+     "wall_s": 700.4056112999097
+    },
+    {
+     "case_id": "simjeb_275__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "validation_budget",
+     "failing_criteria": [
+      "validation_budget"
+     ],
+     "eq21_max_mm": 0.03370712229863082,
+     "S4": "inconclusive",
+     "step_roundtrip": "not_evaluated",
+     "reconstruction_s": 167.328377,
+     "validation_s": 298.534703,
+     "wall_s": 801.9633528999984
+    },
+    {
+     "case_id": "simjeb_280__hor",
+     "split": "val",
+     "commit": "72b9a37",
+     "status": "success",
+     "result_class": "within_target",
+     "deciding_criterion": "none",
+     "failing_criteria": [],
+     "eq21_max_mm": 0.025127926611133514,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 38.780414,
+     "validation_s": 51.932985,
+     "wall_s": 103.66876289993525
+    },
+    {
+     "case_id": "simjeb_290__ver",
+     "split": "val",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4"
+     ],
+     "eq21_max_mm": 0.02238441604857669,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 91.312782,
+     "validation_s": 218.54924499999998,
+     "wall_s": 324.8167489999905
+    },
+    {
+     "case_id": "simjeb_337__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "success_with_warnings",
+     "result_class": "local_deviation",
+     "deciding_criterion": "accuracy",
+     "failing_criteria": [
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.11789491352664491,
+     "S4": "pass",
+     "step_roundtrip": "pass",
+     "reconstruction_s": 127.38827500000001,
+     "validation_s": 155.616573,
+     "wall_s": 312.6223667000886
+    },
+    {
+     "case_id": "simjeb_345__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4"
+     ],
+     "eq21_max_mm": 0.026301911515915075,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 109.318958,
+     "validation_s": 155.429819,
+     "wall_s": 282.80707209999673
+    },
+    {
+     "case_id": "simjeb_348__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.0915843821332445,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 548.126667,
+     "validation_s": 85.181087,
+     "wall_s": 645.4318290001247
+    },
+    {
+     "case_id": "simjeb_394__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": null,
+     "deciding_criterion": "timeout",
+     "failing_criteria": [
+      "timeout"
+     ],
+     "eq21_max_mm": null,
+     "S4": null,
+     "step_roundtrip": null,
+     "reconstruction_s": null,
+     "validation_s": null,
+     "wall_s": 732.0430958999787
+    },
+    {
+     "case_id": "simjeb_417__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4"
+     ],
+     "eq21_max_mm": 0.02422399256231689,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 54.320521,
+     "validation_s": 167.492796,
+     "wall_s": 234.7083725000266
+    },
+    {
+     "case_id": "simjeb_446__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": "entity_tolerance_above_target",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "S6",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.4471642191318763,
+     "S4": "inconclusive",
+     "step_roundtrip": null,
+     "reconstruction_s": 161.807214,
+     "validation_s": 46.255171000000004,
+     "wall_s": 228.00799790001474
+    },
+    {
+     "case_id": "simjeb_459__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "accuracy",
+     "failing_criteria": [
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.10104864169902802,
+     "S4": "pass",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 93.139449,
+     "validation_s": 122.42791000000001,
+     "wall_s": 228.00548639986664
+    },
+    {
+     "case_id": "simjeb_466__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "validation_budget",
+     "failing_criteria": [
+      "validation_budget"
+     ],
+     "eq21_max_mm": 0.025765967987852533,
+     "S4": "inconclusive",
+     "step_roundtrip": "not_evaluated",
+     "reconstruction_s": 176.247194,
+     "validation_s": 482.038373,
+     "wall_s": 814.9405982000753
+    },
+    {
+     "case_id": "simjeb_473__ver",
+     "split": "dev",
+     "commit": "dc3cc0d",
+     "status": "failed",
+     "result_class": "self_intersection",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "S6",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.08386398517817927,
+     "S4": "fail",
+     "step_roundtrip": null,
+     "reconstruction_s": 118.438111,
+     "validation_s": 138.683202,
+     "wall_s": 295.08226990001276
+    },
+    {
+     "case_id": "simjeb_479__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "accuracy",
+     "failing_criteria": [
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.21668248236191773,
+     "S4": "pass",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 163.721069,
+     "validation_s": 204.069727,
+     "wall_s": 388.94770330004394
+    },
+    {
+     "case_id": "simjeb_515__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "accuracy",
+     "failing_criteria": [
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.27270471483953507,
+     "S4": "pass",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 134.160324,
+     "validation_s": 218.199829,
+     "wall_s": 375.72532099997625
+    },
+    {
+     "case_id": "simjeb_518__ver",
+     "split": "val",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": "entity_tolerance_above_target",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "S6",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.3423779461510737,
+     "S4": "inconclusive",
+     "step_roundtrip": null,
+     "reconstruction_s": 81.229961,
+     "validation_s": 56.608553,
+     "wall_s": 153.82096650009044
+    },
+    {
+     "case_id": "simjeb_55__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": "self_intersection",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 1.0959892741628425,
+     "S4": "fail",
+     "step_roundtrip": null,
+     "reconstruction_s": 68.433346,
+     "validation_s": 58.945436,
+     "wall_s": 142.02980659995228
+    },
+    {
+     "case_id": "simjeb_560__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "local_deviation",
+     "deciding_criterion": "validation_budget",
+     "failing_criteria": [
+      "validation_budget"
+     ],
+     "eq21_max_mm": 0.3457640474111894,
+     "S4": "pass",
+     "step_roundtrip": "not_evaluated",
+     "reconstruction_s": 253.566091,
+     "validation_s": 100.049139,
+     "wall_s": 882.1879022000358
+    },
+    {
+     "case_id": "simjeb_576__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": "entity_tolerance_above_target",
+     "deciding_criterion": "S6",
+     "failing_criteria": [
+      "S6",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.08470818267398159,
+     "S4": "pass",
+     "step_roundtrip": null,
+     "reconstruction_s": 53.829185,
+     "validation_s": 26.959248,
+     "wall_s": 93.29677359992638
+    },
+    {
+     "case_id": "simjeb_630__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "failed",
+     "result_class": null,
+     "deciding_criterion": "timeout",
+     "failing_criteria": [
+      "timeout"
+     ],
+     "eq21_max_mm": null,
+     "S4": null,
+     "step_roundtrip": null,
+     "reconstruction_s": null,
+     "validation_s": null,
+     "wall_s": 611.143966600066
+    },
+    {
+     "case_id": "simjeb_9__ver",
+     "split": "dev",
+     "commit": "72b9a37",
+     "status": "inconclusive",
+     "result_class": "unverified",
+     "deciding_criterion": "S4",
+     "failing_criteria": [
+      "S4",
+      "accuracy"
+     ],
+     "eq21_max_mm": 0.06214715588012961,
+     "S4": "inconclusive",
+     "step_roundtrip": "inconclusive",
+     "reconstruction_s": 118.08593099999999,
+     "validation_s": 323.19667599999997,
+     "wall_s": 468.84459770005196
+    }
+   ]
+  }
+ },
+ "mode2": {
+  "coarse": {
+   "n_cases": 53,
+   "status_counts": {
+    "inconclusive": 5,
+    "success": 47,
+    "failed": 1
+   },
+   "success_true_error_within_0_10": 46,
+   "true_shape_error_max_mm_over_successes": 0.10003993980904816,
+   "wall_s_median": 24.6,
+   "cases": [
+    {
+     "case_id": "aerofoil_000_s811637165__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "inconclusive",
+     "true_shape_error_max_mm": 0.028699735725433644,
+     "wall_s": 117.16224900004454,
+     "commit": "dc3cc0d"
+    },
+    {
+     "case_id": "aerofoil_000_s811637165__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "inconclusive",
+     "true_shape_error_max_mm": 0.03929954693198683,
+     "wall_s": 49.104100700002164,
+     "commit": "dc3cc0d"
+    },
+    {
+     "case_id": "aerofoil_002_s1958856511__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "inconclusive",
+     "true_shape_error_max_mm": 0.038932642377137804,
+     "wall_s": 112.26941910013556,
+     "commit": "dc3cc0d"
+    },
+    {
+     "case_id": "aerofoil_002_s1958856511__local_bump_0.1",
+     "split": "val",
+     "field": "local_bump",
+     "status": "inconclusive",
+     "true_shape_error_max_mm": 0.005367837187245225,
+     "wall_s": 45.76554080005735,
+     "commit": "dc3cc0d"
+    },
+    {
+     "case_id": "block_features_000_s1673683666__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.10003993980904816,
+     "wall_s": 11.414876100141555,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "block_fillets_000_s735243550__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.031015059513081325,
+     "wall_s": 3.4748054000083357,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_000_s1665945485__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.07810472593291215,
+     "wall_s": 28.472022600006312,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_000_s1665945485__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.038951746025280225,
+     "wall_s": 24.628464400069788,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_000_s1665945485__local_bump_0.1",
+     "split": "dev",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.004584362097907887,
+     "wall_s": 18.42595410021022,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_000_s1665945485__torsion_0.1",
+     "split": "dev",
+     "field": "torsion",
+     "status": "failed",
+     "true_shape_error_max_mm": null,
+     "wall_s": 15.666149700060487,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_001_s882844033__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "inconclusive",
+     "true_shape_error_max_mm": 0.08365606548583511,
+     "wall_s": 28.953850199934095,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_001_s882844033__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.04171518427863121,
+     "wall_s": 29.241640000138432,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_001_s882844033__local_bump_0.1",
+     "split": "val",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.004744034880494452,
+     "wall_s": 16.875011400086805,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_001_s882844033__torsion_0.1",
+     "split": "val",
+     "field": "torsion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.02150361890612942,
+     "wall_s": 28.951793200103566,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bspline_solid_000_s683876943__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.09597501391250463,
+     "wall_s": 6.9898119000718,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bspline_solid_002_s638029417__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.047160621966497,
+     "wall_s": 11.972142899874598,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__axial_elongation_0.1",
+     "split": "dev",
+     "field": "axial_elongation",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0044781838002779795,
+     "wall_s": 35.71674619987607,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.08014154154581236,
+     "wall_s": 33.207484000129625,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.04261867005027158,
+     "wall_s": 35.031685600057244,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__expansion_0.1",
+     "split": "dev",
+     "field": "expansion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0009668355025193148,
+     "wall_s": 15.034525800030679,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__local_bump_0.1",
+     "split": "dev",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.08756248769944637,
+     "wall_s": 16.759746299823746,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__rigid_0.1",
+     "split": "dev",
+     "field": "rigid",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0015007824786139618,
+     "wall_s": 33.49089069990441,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__torsion_0.1",
+     "split": "dev",
+     "field": "torsion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.015959988042650454,
+     "wall_s": 30.474898499902338,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_009_s771637887__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.08342646488675368,
+     "wall_s": 45.64062610012479,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_009_s771637887__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.04178376184169198,
+     "wall_s": 61.76311289984733,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__axial_elongation_0.1",
+     "split": "dev",
+     "field": "axial_elongation",
+     "status": "success",
+     "true_shape_error_max_mm": 0.04268897808877701,
+     "wall_s": 66.70223530009389,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.02833912805434194,
+     "wall_s": 61.37332160002552,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.027434307174070877,
+     "wall_s": 31.259273800067604,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__expansion_0.1",
+     "split": "dev",
+     "field": "expansion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.004705040358297979,
+     "wall_s": 29.06656669988297,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__local_bump_0.1",
+     "split": "dev",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.019681522887079275,
+     "wall_s": 31.171632600016892,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__rigid_0.1",
+     "split": "dev",
+     "field": "rigid",
+     "status": "success",
+     "true_shape_error_max_mm": 0.04321041901413762,
+     "wall_s": 68.36797709995881,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__torsion_0.1",
+     "split": "dev",
+     "field": "torsion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.05063868106091923,
+     "wall_s": 23.507371800020337,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_001_s2080721508__combined_0.1_diag",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.026492134326175455,
+     "wall_s": 24.169188400032,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_002_s178727751__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.04539866898555976,
+     "wall_s": 24.63841739995405,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_002_s178727751__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.023760474109920538,
+     "wall_s": 19.729732800042257,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__axial_elongation_0.1",
+     "split": "dev",
+     "field": "axial_elongation",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0487840818539753,
+     "wall_s": 22.862706599989906,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.028862196437357927,
+     "wall_s": 24.86362299998291,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.052070427703006336,
+     "wall_s": 10.84303759993054,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__expansion_0.1",
+     "split": "dev",
+     "field": "expansion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.003950189187889815,
+     "wall_s": 9.322834300110117,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__local_bump_0.1",
+     "split": "dev",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.00640226874961721,
+     "wall_s": 10.351099000079557,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__rigid_0.1",
+     "split": "dev",
+     "field": "rigid",
+     "status": "success",
+     "true_shape_error_max_mm": 0.006162014910287749,
+     "wall_s": 26.378902599914,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__torsion_0.1",
+     "split": "dev",
+     "field": "torsion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.05078996377900499,
+     "wall_s": 9.85075099999085,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_011_s1391365947__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.02914194101371503,
+     "wall_s": 22.293094899971038,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_011_s1391365947__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.05209299013565439,
+     "wall_s": 8.507141800131649,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__axial_elongation_0.1",
+     "split": "dev",
+     "field": "axial_elongation",
+     "status": "success",
+     "true_shape_error_max_mm": 0.04160855102807016,
+     "wall_s": 15.172401200048625,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.010506363435637949,
+     "wall_s": 30.087032299954444,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.03392250332457814,
+     "wall_s": 14.331326700048521,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__expansion_0.1",
+     "split": "dev",
+     "field": "expansion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0029941034080297455,
+     "wall_s": 15.98949890001677,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__local_bump_0.1",
+     "split": "dev",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.00974083522346125,
+     "wall_s": 14.117801800137386,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__rigid_0.1",
+     "split": "dev",
+     "field": "rigid",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0003365872215799166,
+     "wall_s": 15.763968600193039,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__torsion_0.1",
+     "split": "dev",
+     "field": "torsion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.00017120291031072672,
+     "wall_s": 14.580957100028172,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_007_s1548859782__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.010469921719430833,
+     "wall_s": 31.549227099865675,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_007_s1548859782__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.034223719119306814,
+     "wall_s": 15.347838600166142,
+     "commit": "72b9a37"
+    }
+   ]
+  },
+  "standard": {
+   "n_cases": 53,
+   "status_counts": {
+    "inconclusive": 5,
+    "success": 46,
+    "failed": 1,
+    "success_with_warnings": 1
+   },
+   "success_true_error_within_0_10": 46,
+   "true_shape_error_max_mm_over_successes": 0.10003993980904816,
+   "wall_s_median": 27.5,
+   "cases": [
+    {
+     "case_id": "aerofoil_000_s811637165__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "inconclusive",
+     "true_shape_error_max_mm": 0.029046173956789753,
+     "wall_s": 93.49097450007685,
+     "commit": "dc3cc0d"
+    },
+    {
+     "case_id": "aerofoil_000_s811637165__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "inconclusive",
+     "true_shape_error_max_mm": 0.0218527978901142,
+     "wall_s": 70.71736939996481,
+     "commit": "dc3cc0d"
+    },
+    {
+     "case_id": "aerofoil_002_s1958856511__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "inconclusive",
+     "true_shape_error_max_mm": 0.03895501661725703,
+     "wall_s": 105.57150820014067,
+     "commit": "dc3cc0d"
+    },
+    {
+     "case_id": "aerofoil_002_s1958856511__local_bump_0.1",
+     "split": "val",
+     "field": "local_bump",
+     "status": "inconclusive",
+     "true_shape_error_max_mm": 0.005367837187245225,
+     "wall_s": 45.38263850007206,
+     "commit": "dc3cc0d"
+    },
+    {
+     "case_id": "block_features_000_s1673683666__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.10003993980904816,
+     "wall_s": 11.2758300001733,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "block_fillets_000_s735243550__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.030535747499917745,
+     "wall_s": 10.154350499855354,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_000_s1665945485__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.08045641102027348,
+     "wall_s": 25.353209299966693,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_000_s1665945485__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.038951746025280225,
+     "wall_s": 24.866158799966797,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_000_s1665945485__local_bump_0.1",
+     "split": "dev",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.004584362097907887,
+     "wall_s": 17.918125699972734,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_000_s1665945485__torsion_0.1",
+     "split": "dev",
+     "field": "torsion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0132858548669256,
+     "wall_s": 23.656099900137633,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_001_s882844033__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "inconclusive",
+     "true_shape_error_max_mm": 0.08365606548583511,
+     "wall_s": 29.729505399940535,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_001_s882844033__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "failed",
+     "true_shape_error_max_mm": null,
+     "wall_s": 20.562301500001922,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_001_s882844033__local_bump_0.1",
+     "split": "val",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.004744034880494452,
+     "wall_s": 16.766487499931827,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bracket_001_s882844033__torsion_0.1",
+     "split": "val",
+     "field": "torsion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.011360726897188238,
+     "wall_s": 28.518417000072077,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bspline_solid_000_s683876943__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.09850323968606225,
+     "wall_s": 6.848956799833104,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "bspline_solid_002_s638029417__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.049923024512981355,
+     "wall_s": 13.102661400102079,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__axial_elongation_0.1",
+     "split": "dev",
+     "field": "axial_elongation",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0044781838002779795,
+     "wall_s": 35.41474170004949,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.08014154154581236,
+     "wall_s": 33.671342300018296,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.04261867005027158,
+     "wall_s": 34.23801019997336,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__expansion_0.1",
+     "split": "dev",
+     "field": "expansion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0009668355025193148,
+     "wall_s": 15.381434099981561,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__local_bump_0.1",
+     "split": "dev",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.08756248769944637,
+     "wall_s": 16.652170999906957,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__rigid_0.1",
+     "split": "dev",
+     "field": "rigid",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0015007824786139618,
+     "wall_s": 32.08991739992052,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_000_s1210806410__torsion_0.1",
+     "split": "dev",
+     "field": "torsion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.016786747522965093,
+     "wall_s": 30.18215320003219,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_009_s771637887__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.08342646488675368,
+     "wall_s": 46.1411529998295,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "cover_plate_009_s771637887__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.04178376184169198,
+     "wall_s": 63.827158000087366,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__axial_elongation_0.1",
+     "split": "dev",
+     "field": "axial_elongation",
+     "status": "success",
+     "true_shape_error_max_mm": 0.02480462262143981,
+     "wall_s": 68.33581269998103,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success_with_warnings",
+     "true_shape_error_max_mm": 0.05353434008599295,
+     "wall_s": 68.07316689984873,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.015921993981473846,
+     "wall_s": 64.60271500004455,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__expansion_0.1",
+     "split": "dev",
+     "field": "expansion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.004705040358297979,
+     "wall_s": 29.885066600050777,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__local_bump_0.1",
+     "split": "dev",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.019681522887079275,
+     "wall_s": 27.48005889984779,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__rigid_0.1",
+     "split": "dev",
+     "field": "rigid",
+     "status": "success",
+     "true_shape_error_max_mm": 0.04228762777012635,
+     "wall_s": 70.46217980002984,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_000_s1202409645__torsion_0.1",
+     "split": "dev",
+     "field": "torsion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.024547017456361894,
+     "wall_s": 61.11468659993261,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_001_s2080721508__combined_0.1_diag",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.01565035406904206,
+     "wall_s": 54.157334899995476,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_002_s178727751__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.020820285896831103,
+     "wall_s": 57.77106980001554,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "disk_002_s178727751__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.023760474109920538,
+     "wall_s": 19.873457900015637,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__axial_elongation_0.1",
+     "split": "dev",
+     "field": "axial_elongation",
+     "status": "success",
+     "true_shape_error_max_mm": 0.032264917808869885,
+     "wall_s": 22.484534400049597,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.025654494375116105,
+     "wall_s": 24.38625709991902,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.01682048671054774,
+     "wall_s": 26.209045600146055,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__expansion_0.1",
+     "split": "dev",
+     "field": "expansion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.003950189187889815,
+     "wall_s": 9.680291899945587,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__local_bump_0.1",
+     "split": "dev",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.00640226874961721,
+     "wall_s": 10.569928899873048,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__rigid_0.1",
+     "split": "dev",
+     "field": "rigid",
+     "status": "success",
+     "true_shape_error_max_mm": 0.006162014910287749,
+     "wall_s": 27.08158460003324,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_000_s721875753__torsion_0.1",
+     "split": "dev",
+     "field": "torsion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.02991399553487704,
+     "wall_s": 27.203366599977016,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_011_s1391365947__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.02750619498041233,
+     "wall_s": 23.06258359993808,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "flange_011_s1391365947__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.016543989856918642,
+     "wall_s": 22.828862800030038,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__axial_elongation_0.1",
+     "split": "dev",
+     "field": "axial_elongation",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0034494601159800586,
+     "wall_s": 30.06564290006645,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__bending_0.1",
+     "split": "dev",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.010506363435637949,
+     "wall_s": 29.88748489995487,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__combined_0.1",
+     "split": "dev",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.006910175109243037,
+     "wall_s": 28.904093499993905,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__expansion_0.1",
+     "split": "dev",
+     "field": "expansion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0029941034080297455,
+     "wall_s": 16.003823900129646,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__local_bump_0.1",
+     "split": "dev",
+     "field": "local_bump",
+     "status": "success",
+     "true_shape_error_max_mm": 0.00974083522346125,
+     "wall_s": 14.181568200001493,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__rigid_0.1",
+     "split": "dev",
+     "field": "rigid",
+     "status": "success",
+     "true_shape_error_max_mm": 0.0003365872215799166,
+     "wall_s": 15.571815300034359,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_001_s1526791694__torsion_0.1",
+     "split": "dev",
+     "field": "torsion",
+     "status": "success",
+     "true_shape_error_max_mm": 0.00017120291031072672,
+     "wall_s": 14.491123199928552,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_007_s1548859782__bending_0.1",
+     "split": "val",
+     "field": "bending",
+     "status": "success",
+     "true_shape_error_max_mm": 0.010469921719430833,
+     "wall_s": 30.17924609989859,
+     "commit": "72b9a37"
+    },
+    {
+     "case_id": "shaft_007_s1548859782__combined_0.1",
+     "split": "val",
+     "field": "combined",
+     "status": "success",
+     "true_shape_error_max_mm": 0.006975961779703652,
+     "wall_s": 30.0308944999706,
+     "commit": "72b9a37"
+    }
+   ]
+  }
+ },
+ "commits": {
+  "first_run": "72b9a37",
+  "s4_witness_fix_reruns": "dc3cc0d"
+ }
+}

@@ -985,7 +985,14 @@ class ViewerPanel(QFrame):
             d.Context.ClearSelected(False)
             d.MoveTo(x, y)
             d.Select(x, y)
-            self.edit.take(list(d.selected_shapes), self._pick_mode())
+            point = None
+            try:  # the 3D point picked on the face (Split Face at a point)
+                sel = d.Context.MainSelector()
+                if sel.NbPicked() > 0:
+                    point = tuple(sel.PickedPoint(1).Coord())
+            except (AttributeError, RuntimeError):
+                point = None
+            self.edit.take(list(d.selected_shapes), self._pick_mode(), point=point)
             d.Context.ClearSelected(True)
             self.editSelectionChanged.emit(*self.edit.selection())
             return

@@ -41,6 +41,7 @@ class EditView:
         self.emap: Any = None
         self.ais: Any = None
         self.edge_ais: Any = None
+        self.points: list[tuple[int, tuple]] = []  # (face, xyz) of the last clicks on faces
 
     # -- state ---------------------------------------------------------------------------------
     def start(self, shape: Any) -> None:
@@ -50,12 +51,14 @@ class EditView:
         self.fmap = scene.face_map(shape)
         self.emap = scene.edge_map(shape)
         self.faces, self.edges, self.hidden, self.changed = set(), set(), set(), set()
+        self.points = []
 
     def stop(self) -> None:
         self._remove_overlay()
         self.active = False
         self.shape = self.fmap = self.emap = self.ais = None
         self.faces, self.edges, self.hidden, self.changed = set(), set(), set(), set()
+        self.points = []
 
     @property
     def n_faces(self) -> int:
@@ -110,10 +113,16 @@ class EditView:
             return ("edge", k - 1) if k > 0 else None
         return None
 
-    def take(self, shapes: Iterable[Any], mode: str = "replace") -> None:
+    def points_on(self, face: int) -> list[tuple]:
+        """The last two points clicked on face ``face`` (Split Face at a point, by two points)."""
+        return [p for f, p in self.points if f == face][-2:]
+
+    def take(self, shapes: Iterable[Any], mode: str = "replace", point=None) -> None:
         """Apply picked sub-shapes: ``replace`` the selection, ``toggle`` each (Ctrl+click) or
-        ``add`` them (Ctrl+box)."""
+        ``add`` them (Ctrl+box). ``point``: the 3D point a click picked, kept with its face."""
         hits = [h for h in (self._index(s) for s in shapes) if h is not None and h[0] == self.kind]
+        if point is not None and len(hits) == 1 and hits[0][0] == "face":
+            self.points = [*self.points, (hits[0][1], tuple(point))][-6:]
         target = self.faces if self.kind == "face" else self.edges
         if mode == "replace":
             target.clear()

@@ -44,15 +44,17 @@ def cad_topology(source: str | os.PathLike[str], out: str | os.PathLike[str] | N
 
 def edit_cad(operation: str, source: str | os.PathLike[str], out: str | os.PathLike[str], *,
              faces=None, edges=None, tolerance_mm: float = 0.10, method: str = "auto",
-             angle_deg: float = 30.0, point=None, normal=None, step: bool = True
-             ) -> dict[str, Any]:  # fmt: skip
+             angle_deg: float = 30.0, point=None, normal=None, step: bool = True,
+             split_mode: str = "plane", point2=None) -> dict[str, Any]:  # fmt: skip
     """One editing operation of the CAD repair workspace on the solid in ``source`` (STEP or
     BREP); the edited solid is written to ``out`` (BREP) when the operation succeeds.
 
     ``operation``: ``merge_faces`` (``faces``, ``method`` auto/exact/analytic/freeform),
     ``remove_extra_edges`` (``edges`` or all), ``remove_small_faces`` (``faces`` or all below the
     tolerance), ``delete_faces`` (``faces``; extended neighbours, else filled), ``stitch``,
-    ``split_face`` (``faces[0]``, a plane through ``point`` with ``normal``), ``simplify``
+    ``split_face`` (``faces[0]``; ``split_mode`` ``plane``: through ``point`` with ``normal``,
+    ``two_points``: through ``point`` and ``point2``, ``iso_u``/``iso_v``: along the iso line of
+    the face through ``point``), ``simplify``
     (``faces`` or all freeform faces as analytic surfaces), ``fix_inexact_edges`` (``edges`` or
     all inexact ones), ``remove_short_edges`` (shorter than the tolerance), ``fill`` (``faces``
     removed and every open loop closed by a new face; none: an open shell's missing faces).
@@ -86,9 +88,10 @@ def edit_cad(operation: str, source: str | os.PathLike[str], out: str | os.PathL
     elif operation == "fill":
         res, o = edit.fill(h, faces or (), tol)
     else:
-        if not faces or point is None or normal is None:
-            raise ValueError("split_face needs a face, a point and a normal")
-        res, o = edit.split_face(h, int(list(faces)[0]), point, normal, tol)
+        if not faces or point is None or (split_mode == "plane" and normal is None):
+            raise ValueError("split_face needs a face, a point and (for a plane) a normal")
+        res, o = edit.split_face(h, int(list(faces)[0]), point, normal, tol, mode=split_mode,
+                                 point2=point2)  # fmt: skip
     d = o.to_dict()
     graph = d["detail"].pop("graph", None)
     d["graph"] = graph.to_dict() if graph is not None else None
@@ -133,6 +136,15 @@ def select_small_faces(graph: dict[str, Any], tolerance_mm: float = 0.10) -> lis
     return small_faces(graph, float(tolerance_mm))
 
 
+def select_similar(graph: dict[str, Any], kind: str, indices) -> list[int]:
+    """``indices`` (faces when ``kind`` is ``"face"``, else edges) and every face or edge like
+    one of them: faces of the same surface type, area and perimeter; edges of the same length,
+    sharpness and face types (within 1 %)."""
+    from .select import similar_edges, similar_faces
+
+    return similar_faces(graph, indices) if kind == "face" else similar_edges(graph, indices)
+
+
 def select_extra_edges(graph: dict[str, Any], angle_deg: float = 30.0) -> list[int]:
     """Edges Remove Extra Edges would consider: smooth edges between two faces and runs of
     edges between the same faces (never an edge sharper than ``angle_deg``)."""
@@ -143,4 +155,4 @@ def select_extra_edges(graph: dict[str, Any], angle_deg: float = 30.0) -> list[i
 
 
 __all__ = ["EDIT_OPERATIONS", "cad_topology", "check_cad", "edit_cad", "select_extra_edges",
-           "select_small_faces", "select_tangent_faces"]  # fmt: skip
+           "select_similar", "select_small_faces", "select_tangent_faces"]  # fmt: skip

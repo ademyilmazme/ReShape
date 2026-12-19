@@ -151,7 +151,8 @@ points), and power selection (faces by area, by colour, and so on).
 | FixInexactEdges | **Fix Inexact Edges** (new) | reset, then `breplib.SameParameter`; kept where it falls; gaps between faces measured |
 | FixShortEdges | **Remove Short Edges** (new) | `ShapeFix_Wireframe` (drop small edges) |
 | FixMissingFaces, Fill | **Fill** (new); Delete Face & Heal falls back to it | `BRepLib_FindSurface` (plane), else `BRepFill_Filling`, G1 only where the removed face continued its neighbour smoothly |
-| SplitFace by point / two points, power selection | not yet | |
+| SplitFace by point, parametric, two points | **Split Face** modes (section 4b) | `BRepAlgoAPI_Section` + `BRepFeat_SplitShape`; iso line: `BRepAlgoAPI_Splitter` |
+| PowerSelection (by area, length) | **Similar** (section 4b) | own, on the face graph |
 
 Measured on real results through `reshape.api`, as the GUI calls it, at 0.10 mm:
 
@@ -183,6 +184,45 @@ Tests: `tests/reshape/edit/test_heal.py`:
 - Remove Short Edges of a 0.028 mm edge.
 - The API's operation list.
 
+## 4b. Split Face at a point, along an iso line, through two points; Select Similar
+
+A click in the workspace keeps the 3D point it picked on the face
+(`AIS_InteractiveContext.MainSelector().PickedPoint`). Split Face cuts the selected face at
+that point, or at its centre if none was picked:
+
+- **plane:** the plane normal to X, Y or Z through the point;
+- **two points:** the plane through the last two points clicked on the face that contains the
+  face's normal between them;
+- **iso u / iso v:** the iso line of the face's surface through the point.
+
+For the iso line, the 2D line is cut where it crosses the parameter curves of the face's
+edges. Only the stretches whose midpoints are inside the face become cutting edges on its
+surface, imprinted by the general fuse. A trimmed face's parameter box is larger than the face:
+the whole line cut through the end caps of a merged airfoil and changed them. A split must
+divide the face, and every other face must stay within the tolerance (an edge of a neighbour
+split at a new vertex is re-approximated through STEP and moves by far less).
+
+HPT vane 1 after Merge Faces (a closed B-spline blade between two caps):
+
+| split | result |
+|---|---|
+| v-iso (round the section) | two bands; change 0.018 mm; valid |
+| u-iso (along the span) | two halves, bounded by the line and the seam; change 3.6e-10 mm; valid |
+
+Select Similar works on the face graph:
+
+- **faces:** the same surface type, and area and perimeter within 1 % (every hole of one size);
+- **edges:** length within 1 %, the same sharpness, the same face types.
+
+On SimJEB 22, simplified, 30 of its 90 cylinders belong to groups of 2, 4 or 6 alike.
+
+Tests: `tests/reshape/edit/test_split_select.py`:
+
+- iso splits of a NURBS block's top at a point (30/70 and 40/60);
+- a cylinder split into bands and into halves at its seam;
+- a diagonal split through two points, and two equal points refused;
+- three equal holes of four found by Similar, and the four 20 mm edges of a block.
+
 ## 5. Tests
 
 `tests/reshape/edit/test_edit.py`: exact merge, extra edges and sharp edges on fused boxes; a
@@ -196,8 +236,8 @@ export, close) and the selection logic without OpenGL.
 
 ## 6. Limits
 
-- Split Face cuts by a plane through the face's centre normal to X, Y or Z; no picked point or
-  free curve.
+- Split Face cuts by a plane (normal to X, Y or Z, or through two points), or along an iso line;
+  no free curve drawn on the face.
 - Delete Face & Heal falls back to Fill (section 7) where the neighbours cannot be extended; a
   patch is one surface per hole (no multi-patch fill of a large or branched hole).
 - A refit is one surface for the whole selection: a selection with a sharp edge inside it, or a

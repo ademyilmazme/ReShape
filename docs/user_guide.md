@@ -125,7 +125,9 @@ and 3 results, inconclusive ones included. Design notes: [report 31](architectur
   removes, Shift+drag selects every one inside the box. **Tangent** adds the faces reached across
   smooth edges (normals turning by at most the smooth angle, default 30 degrees) and the small
   islands they enclose; **Small faces** selects faces narrower than the tolerance; **Extra
-  edges** selects the edges Remove Extra Edges would consider. **Hide** and **Show all** hide
+  edges** selects the edges Remove Extra Edges would consider; **Similar** adds the faces like
+  the selected ones (same surface type, area and perimeter: every hole of one size) or the edges
+  like them (same length, sharpness and face types). **Hide** and **Show all** hide
   selected faces to reach those behind them.
 - **Tolerance.** The repair tolerance (default 0.10 mm) bounds every operation: a refit must fit
   within it, and an edit that would move the geometry farther (measured both ways between the
@@ -136,8 +138,9 @@ and 3 results, inconclusive ones included. Design notes: [report 31](architectur
   such as an airfoil; or one of them by choice). *Remove Extra Edges* (edges between faces on one
   surface, and runs of edges along one boundary joined into one curve; a sharp boundary stays
   sharp). *Remove Small Faces*, *Delete Face & Heal* (the neighbours are extended, else the hole
-  is filled), *Stitch / Repair Gaps* (sewing within the tolerance), *Split Face* (by a plane
-  through the face's centre), *Simplify* (freeform faces, such as the B-spline faces a Mode 2 or 3
+  is filled), *Stitch / Repair Gaps* (sewing within the tolerance), *Split Face* (at the point
+  clicked on the face, else its centre: by the plane normal to X, Y or Z, along the u- or v-iso
+  line of its surface, or through the last two points clicked on it), *Simplify* (freeform faces, such as the B-spline faces a Mode 2 or 3
   morph leaves, moved back onto the plane, cylinder, cone, sphere or torus they lie on within the
   tolerance; a face that would leave the tolerance keeps its surface), *Fix Inexact Edges* (edge
   tolerances recomputed from the geometry and lowered where possible; edges whose faces are

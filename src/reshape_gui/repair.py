@@ -55,7 +55,7 @@ TOOLS = {  # operation: (button text, icon, tooltip)
     "remove_small_faces": ("Remove Small Faces", "small_faces", "Remove faces narrower than the tolerance (slivers and specks; the selected ones, or all): the neighbours close the gap"),
     "delete_faces": ("Delete Face && Heal", "delete_face", "Delete the selected faces; their neighbours are extended to close the solid, else the hole is filled by a new face"),
     "stitch": ("Stitch / Repair Gaps", "stitch", "Sew the faces within the tolerance: close gaps and open edges into one solid"),
-    "split_face": ("Split Face", "split_face", "Split the selected face by a plane through its centre, normal to the chosen axis"),
+    "split_face": ("Split Face", "split_face", "Split the selected face at the point clicked on it (else its centre): by the plane normal to X, Y or Z, along the u- or v-iso line of its surface, or through the last two points clicked (the option next to Merge)"),
     "simplify": ("Simplify", "simplify", "Move freeform faces (the selected ones, or all) onto the plane, cylinder, cone, sphere or torus they lie on within the tolerance; their edges and wires are kept"),
     "fix_inexact_edges": ("Fix Inexact Edges", "inexact_edges", "Recompute the tolerance of the selected edges (or of all inexact ones) from their geometry, lowering it where possible; edges whose faces are really apart are named, for Stitch or a refit"),
     "remove_short_edges": ("Remove Short Edges", "short_edges", "Merge edges shorter than the tolerance into their neighbours"),
@@ -64,6 +64,8 @@ TOOLS = {  # operation: (button text, icon, tooltip)
 METHODS = {"auto": "Auto", "exact": "Exact (same surface)", "analytic": "Analytic refit",
            "freeform": "B-spline refit"}  # fmt: skip
 AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+SPLITS = {"x": "split normal X", "y": "split normal Y", "z": "split normal Z",
+          "iso_u": "split along u-iso", "iso_v": "split along v-iso", "two_points": "split by 2 points"}  # fmt: skip
 STATUS_TEXT = {"pass": "pass", "warning": "warning", "fail": "fail", "inconclusive": "not decided"}
 STATUS_COLOUR = {"pass": STATUS_COLOURS["success"], "warning": STATUS_COLOURS["inconclusive"],
                  "fail": STATUS_COLOURS["failed"], "inconclusive": STATUS_COLOURS["inconclusive"]}  # fmt: skip
@@ -144,6 +146,7 @@ class RepairPanel(QFrame):
                                 ("Small faces", "small_faces", "select_small", "Select the faces narrower than the tolerance"),
                                 ("Extra edges", "remove_edges", "select_extra", "Select the edges Remove Extra Edges would consider")))  # fmt: skip
         lay.addLayout(self._row(("Clear", "", "select_clear", "Clear the selection"),
+                                ("Similar", "", "select_similar", "Add the faces like the selected ones (same surface type, area and perimeter), or the edges like them (same length, sharpness and face types)"),
                                 ("Hide", "hide", "hide", "Hide the selected faces"),
                                 ("Show all", "show", "show_all", "Show the hidden faces")))  # fmt: skip
         hint = QLabel("Click: one · Ctrl+click: add or remove · Shift+drag: box")
@@ -182,9 +185,9 @@ class RepairPanel(QFrame):
             self.method.addItem(name, key)
         self.method.setToolTip("Merge Faces: Auto tries exact, the largest face's surface, an analytic surface, a B-spline")
         self.axis = QComboBox()
-        for key in AXES:
-            self.axis.addItem(f"split normal {key.upper()}", key)
-        self.axis.setToolTip("Split Face: the plane through the face's centre, normal to this axis")
+        for key, name in SPLITS.items():
+            self.axis.addItem(name, key)
+        self.axis.setToolTip("Split Face: the plane normal to X, Y or Z through the point clicked on the face (else its centre); the iso line of the face's surface through that point; or the plane through the last two points clicked on the face")
         label = QLabel("Merge")
         label.setStyleSheet(f"color: {COLORS.text_secondary};")
         options.addWidget(label)
@@ -490,6 +493,10 @@ class RepairSession(QObject):
         elif name == "select_extra" and graph:
             self._set_kind("edge")
             ev.set_selection("edge", api.select_extra_edges(graph, ang))
+        elif name == "select_similar" and graph:
+            kind, picked = ev.selection()
+            if picked:
+                ev.set_selection(kind, api.select_similar(graph, kind, picked))
         elif name == "select_clear":
             ev.clear_selection()
         elif name == "hide":
@@ -544,10 +551,20 @@ class RepairSession(QObject):
             params["faces"] = faces
         elif op == "split_face":
             centre = (self._graph() or {}).get("centre", [])
-            if faces[0] >= len(centre):
+            k = faces[0]
+            if k >= len(centre):
                 return
-            params.update(faces=[faces[0]], point=centre[faces[0]],
-                          normal=AXES[self.panel.axis.currentData()])  # fmt: skip
+            pts, mode = ev.points_on(k), self.panel.axis.currentData()
+            point = pts[-1] if pts else centre[k]
+            if mode == "two_points":
+                if len(pts) < 2:
+                    self.panel.outcome.setText("Click the selected face at two points first.")
+                    return
+                params.update(faces=[k], point=pts[-2], point2=pts[-1], split_mode=mode)
+            elif mode in ("iso_u", "iso_v"):
+                params.update(faces=[k], point=point, split_mode=mode)
+            else:
+                params.update(faces=[k], point=point, normal=AXES[mode], split_mode="plane")
         out = self._folder() / f"v{self.record.edit_pos + 1:03d}_{op}.brep"
         params["out"] = str(out)
         self._run("edit_cad", params, EDIT_TIMEOUT_S, TOOLS[op][0].replace("&&", "&"), self._previewed)

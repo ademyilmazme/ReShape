@@ -10,7 +10,10 @@ in its own process (``reshape.api``) on the graph of the version it shows.
   meet, turning by at most ``angle_deg`` there: a boundary cut into pieces (a faceted solid's
   polyline loops), each run one curve after ``Remove Extra Edges``;
 - ``smooth_edges``: edges between two faces whose normals turn by at most ``angle_deg``: the
-  candidates for merging their faces. Sharp edges (above the angle) are never proposed.
+  candidates for merging their faces. Sharp edges (above the angle) are never proposed;
+- ``similar_faces`` / ``similar_edges``: faces or edges like the selected ones (same surface
+  type, area and perimeter; same length, sharpness and face types): every hole of one size,
+  every fillet of one radius and length, every rounded edge of one kind.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+SIMILAR_REL = 0.01  # equal area, perimeter or length within this share
 SHARP_DEG = 30.0  # default: an edge whose faces' normals turn more is an intended sharp edge
 # (30 degrees: a coarse faceted airfoil's trailing edge turns by 20-30 degrees per facet)
 
@@ -80,6 +84,39 @@ def small_faces(graph: Any, tol_mm: float) -> list[int]:
     per = np.maximum(np.asarray(g["perimeter"], float), 1e-12)
     width = 2.0 * area / per
     return [int(k) for k in np.flatnonzero((width <= tol_mm) | (area <= tol_mm * tol_mm))]
+
+
+def similar_faces(graph: Any, faces, rel: float = SIMILAR_REL) -> list[int]:
+    """``faces`` and every face like one of them: the same surface type, and area and perimeter
+    each within ``rel`` of its own."""
+    g = _graph(graph)
+    kind = np.asarray(g["face_type"])
+    area = np.asarray(g["area"], float)
+    per = np.asarray(g["perimeter"], float)
+    out = {int(k) for k in faces}
+    for k in sorted(out):
+        ok = (kind == kind[k]) & (np.abs(area - area[k]) <= rel * area[k]) \
+            & (np.abs(per - per[k]) <= rel * per[k])  # fmt: skip
+        out |= {int(j) for j in np.flatnonzero(ok)}
+    return sorted(out)
+
+
+def similar_edges(graph: Any, edges, rel: float = SIMILAR_REL, angle_deg: float = SHARP_DEG
+                  ) -> list[int]:  # fmt: skip
+    """``edges`` and every edge like one of them: length within ``rel``, both sharp or both
+    smooth (normals turning by more or at most ``angle_deg``; a free or seam edge is neither),
+    and between faces of the same surface types."""
+    g = _graph(graph)
+    length = np.asarray(g["edge_length"], float)
+    ang = _angle(g)
+    kind = list(g["face_type"])
+    cls = np.where(np.isnan(ang), 0, np.where(ang > angle_deg, 2, 1))
+    types = [tuple(sorted(kind[f] for f in fs)) for fs in g["edge_faces"]]
+    out = {int(j) for j in edges}
+    for j in sorted(out):
+        ok = (np.abs(length - length[j]) <= rel * length[j]) & (cls == cls[j])
+        out |= {int(i) for i in np.flatnonzero(ok) if types[i] == types[j]}
+    return sorted(out)
 
 
 def smooth_edges(graph: Any, angle_deg: float = SHARP_DEG) -> list[int]:
@@ -157,4 +194,5 @@ def edge_chains(graph: Any, edges=None, angle_deg: float = SHARP_DEG, tangents=N
     return runs
 
 
-__all__ = ["SHARP_DEG", "edge_chains", "small_faces", "smooth_edges", "tangent_faces"]
+__all__ = ["SHARP_DEG", "SIMILAR_REL", "edge_chains", "similar_edges", "similar_faces",
+           "small_faces", "smooth_edges", "tangent_faces"]

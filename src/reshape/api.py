@@ -498,9 +498,10 @@ from .edit.facade import (  # noqa: E402
     check_cad,
     edit_cad,
     select_extra_edges,
+    select_similar,
     select_small_faces,
     select_tangent_faces,
 )
 
 __all__ += ["EDIT_OPERATIONS", "cad_topology", "check_cad", "edit_cad", "select_extra_edges",
-            "select_small_faces", "select_tangent_faces"]  # fmt: skip
+            "select_similar", "select_small_faces", "select_tangent_faces"]  # fmt: skip

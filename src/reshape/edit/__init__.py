@@ -15,7 +15,15 @@ from .operations import (
     split_face,
     stitch,
 )
-from .select import SHARP_DEG, edge_chains, small_faces, smooth_edges, tangent_faces
+from .select import (
+    SHARP_DEG,
+    edge_chains,
+    similar_edges,
+    similar_faces,
+    small_faces,
+    smooth_edges,
+    tangent_faces,
+)
 
 __all__ = [
     "SHARP_DEG",
@@ -28,6 +36,8 @@ __all__ = [
     "remove_extra_edges",
     "remove_short_edges",
     "remove_small_faces",
+    "similar_edges",
+    "similar_faces",
     "simplify",
     "small_faces",
     "smooth_edges",

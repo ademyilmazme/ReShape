@@ -413,12 +413,62 @@ def stitch(h: ShapeHandle, tol_mm: float = 0.1) -> tuple[ShapeHandle | None, Edi
     return _outcome("stitch", h, gb, out, why, [], tol_mm, "sewn (BRepBuilderAPI_Sewing)", **info)
 
 
-def split_face(h: ShapeHandle, face: int, point, normal, tol_mm: float = 0.1
+SPLIT_MODES = ("plane", "two_points", "iso_u", "iso_v")
+
+
+def split_face(h: ShapeHandle, face: int, point, normal=None, tol_mm: float = 0.1, *,
+               mode: str = "plane", point2=None
                ) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
-    """Face ``face`` split along its section with a plane (``point``, ``normal``)."""
+    """Face ``face`` (0-based) split: ``mode`` ``plane``, along its section with the plane
+    through ``point`` with ``normal``; ``two_points``, along the plane through ``point`` and
+    ``point2`` that contains the face's normal between them; ``iso_u`` / ``iso_v``, along the iso
+    line of its surface through ``point`` (u or v constant). Only that face may change, and it
+    must be divided."""
+    from ..kernel.edit_split import face_normal_at, split_face_by_iso
+
     gb = face_graph(h)
-    out, why = split_face_by_plane(h, face, point, normal)
-    return _outcome("split_face", h, gb, out, why, [int(face)], tol_mm, "split by a plane")
+    op, k = "split_face", int(face)
+    if mode not in SPLIT_MODES:
+        raise ValueError(f"mode must be one of {SPLIT_MODES}, got {mode!r}")
+    p = np.asarray(point, float)
+    if mode == "plane":
+        out, why = split_face_by_plane(h, k, p, normal)
+        how = "by a plane through the point"
+    elif mode == "two_points":
+        q = np.asarray(point2 if point2 is not None else p, float)
+        n = face_normal_at(h, k, 0.5 * (p + q))
+        cut = None if n is None else np.cross(q - p, n)
+        if cut is None or float(np.linalg.norm(cut)) <= 1e-9 * max(1.0, float(np.abs(p).max())):
+            return _outcome(op, h, gb, None, "pick two different points on the face", [k], tol_mm)
+        out, why = split_face_by_plane(h, k, p, cut / np.linalg.norm(cut))
+        how = "through two points"
+    else:
+        out, why = split_face_by_iso(h, k, p, mode[-1])
+        how = f"along the {mode[-1]}-iso line through the point"
+    if out is not None:
+        ga = face_graph(out)
+        if ga.n_faces <= gb.n_faces:
+            out, why = None, "the cut does not divide the face"
+        elif _unmatched(gb, ga, k, tol_mm):
+            out, why = None, "the cut would change other faces too"
+    return _outcome(op, h, gb, out, why, [k], tol_mm, f"split {how}")
+
+
+def _unmatched(gb: FaceGraph, ga: FaceGraph, k: int, tol_mm: float) -> list[int]:
+    """Faces of ``gb`` other than ``k`` with no face of ``ga`` of the same type, area and centre
+    within the tolerance (an edge split at a new vertex and re-approximated moves a face's
+    boundary by far less than the tolerance, and its area by far less than tolerance times
+    perimeter)."""
+    tb, ta = np.array(gb.face_type), np.array(ga.face_type)
+    out = []
+    for j in range(gb.n_faces):
+        if j == k:
+            continue
+        da = np.abs(ga.area - gb.area[j]) <= max(0.01 * gb.area[j], tol_mm * gb.perimeter[j])
+        dc = np.linalg.norm(ga.centre - gb.centre[j], axis=1) <= 10.0 * tol_mm
+        if not (da & dc & (ta == tb[j])).any():
+            out.append(j)
+    return out
 
 
 __all__ = [
@@ -430,6 +480,7 @@ __all__ = [
     "remove_extra_edges",
     "remove_small_faces",
     "same_faces",
+    "SPLIT_MODES",
     "split_face",
     "stitch",
 ]

@@ -132,11 +132,13 @@ def test_delete_face_and_heal_removes_a_hole():
     h = _h(BRepAlgoAPI_Cut(box, hole).Shape())
     g = face_graph(h)
     cyl = [k for k in range(g.n_faces) if g.face_type[k] == "cylinder"]
-    out, o = delete_faces(h, cyl, 10.0)  # the hole is a large change: a large tolerance
+    # deleting is intended: the change is measured and reported, not held to 0.1 mm (the hole
+    # wall at mid-height is 5 mm from the top and bottom faces now); the result must still be
+    # one valid solid
+    out, o = delete_faces(h, cyl, TOL)
     assert o.ok and o.faces_after == 6 and _valid_solid(out)
     assert volume(out) == pytest.approx(4000.0, rel=1e-9)
-    out, o = delete_faces(h, cyl, TOL)  # filling a 3 mm hole is beyond 0.1 mm: refused
-    assert out is None and "more than the tolerance" in o.message
+    assert o.change_mm == pytest.approx(5.0, abs=0.05) and "intended change" in o.warnings[0]
 
 
 def test_stitch_closes_a_gap():

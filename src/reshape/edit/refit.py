@@ -44,13 +44,21 @@ class Refit:
     detail: dict[str, Any] = field(default_factory=dict)
 
 
-def region_mesh(handle: ShapeHandle, faces, tol_mm: float) -> tuple[np.ndarray, np.ndarray]:
+def region_mesh(handle: ShapeHandle, faces, tol_mm: float, fm=None
+                ) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
     """Vertices and triangles of the faces ``faces`` (0-based), welded across their shared
-    edges, tessellated to ``DEFLECTION_SHARE * tol_mm``."""
-    fm = tessellate(handle, max(DEFLECTION_SHARE * tol_mm, 1e-4), 0.2)
+    edges, tessellated to ``DEFLECTION_SHARE * tol_mm`` (``fm``: that tessellation, made once
+    for several regions)."""
+    if fm is None:
+        fm = region_tessellation(handle, tol_mm)
     keep = np.isin(fm.face_index, np.asarray(list(faces), np.int64))
     vi, inv = np.unique(fm.triangles[keep], return_inverse=True)
     return fm.vertices[vi], inv.reshape(-1, 3)
+
+
+def region_tessellation(handle: ShapeHandle, tol_mm: float):
+    """The tessellation ``region_mesh`` cuts its regions from."""
+    return tessellate(handle, max(DEFLECTION_SHARE * tol_mm, 1e-4), 0.2)
 
 
 def _params(tol_mm: float) -> SegParams:
@@ -113,4 +121,4 @@ def refit(handle: ShapeHandle, faces, tol_mm: float, method: str = "auto"
     return got, "" if got else f"no B-spline surface within {tol_mm:g} mm"
 
 
-__all__ = ["Refit", "fit_analytic", "fit_bspline", "refit", "region_mesh"]
+__all__ = ["Refit", "fit_analytic", "fit_bspline", "refit", "region_mesh", "region_tessellation"]

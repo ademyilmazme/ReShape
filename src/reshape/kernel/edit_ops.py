@@ -24,7 +24,11 @@ import numpy as np
 from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Section
-from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_Sewing
+from OCC.Core.BRepBuilderAPI import (
+    BRepBuilderAPI_Copy,
+    BRepBuilderAPI_MakeEdge,
+    BRepBuilderAPI_Sewing,
+)
 from OCC.Core.BRepCheck import BRepCheck_Analyzer
 from OCC.Core.BRepFeat import BRepFeat_SplitShape
 from OCC.Core.Geom import Geom_BSplineSurface
@@ -193,11 +197,14 @@ def rebuild_faces(handle: ShapeHandle, faces, surface, max_tol_mm: float
     region's outer edges (kept, shared with the neighbours). The caller checks that ``surface``
     lies within the tolerance of the region; ``max_tol_mm`` bounds the edge tolerances
     ``ShapeFix`` may set."""
-    idx = handle.index
     bnd = boundary_edges(handle, faces)
     if not bnd:
         return None, "the selection has no boundary (a whole closed body)"
     with occ_guard("rebuild_faces"):
+        # on a copy (the same entity order): ShapeFix adds parameter curves to the boundary
+        # edges and may raise their tolerances, and the input shares them
+        work = ShapeHandle.from_shape(BRepBuilderAPI_Copy(handle.shape).Shape(), handle.origin)
+        idx = work.index
         seq = TopTools_HSequenceOfShape()
         for j in bnd:
             seq.Append(idx.edge(idx.edges[j]))
@@ -227,7 +234,7 @@ def rebuild_faces(handle: ShapeHandle, faces, surface, max_tol_mm: float
         ctx.Replace(old[0], new)
         for f in old[1:]:
             ctx.Remove(f)
-        out = ctx.Apply(handle.shape)
+        out = ctx.Apply(work.shape)
     return finish(out, handle, f"refit:{handle.origin}")
 
 

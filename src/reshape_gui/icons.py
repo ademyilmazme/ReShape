@@ -741,6 +741,53 @@ def _stitch(p: QPainter) -> None:  # two faces sewn along a seam
         p.drawLine(QPointF(8, y - 1.2), QPointF(12, y + 1.2))
 
 
+@_register("simplify")
+def _simplify(p: QPainter) -> None:  # a wobbly freeform patch becomes a clean cylinder
+    p.setPen(_pen(INK, 1.0, dashed=True))
+    path = QPainterPath(QPointF(2.5, 6))
+    path.cubicTo(QPointF(5, 2.5), QPointF(7, 9), QPointF(9.5, 6))
+    p.drawPath(path)
+    p.setPen(_pen(ACCENT, 1.3))
+    p.setBrush(_fill("#DCE7F2"))
+    p.drawRect(QRectF(5.5, 8, 9, 8))
+    p.drawEllipse(QRectF(5.5, 6.5, 9, 3))
+    p.drawLine(QPointF(10.5, 4), QPointF(14.5, 4))
+    p.drawLine(QPointF(12.8, 2.5), QPointF(14.5, 4))
+
+
+@_register("inexact_edges")
+def _inexact_edges(p: QPainter) -> None:  # a fuzzy edge drawn tight again
+    p.setPen(_pen(ACCENT, 1.2))
+    p.setBrush(_fill("#DCE7F2"))
+    p.drawPolygon(_poly((2.5, 15.5), (2.5, 4.5), (9.5, 4.5), (9.5, 15.5)))
+    p.drawPolygon(_poly((10.5, 15.5), (10.5, 4.5), (17.5, 4.5), (17.5, 15.5)))
+    p.setPen(_pen(AMBER, 3.2))
+    p.drawLine(QPointF(10, 4.5), QPointF(10, 9))
+    p.setPen(_pen(GREEN, 1.4))
+    p.drawLine(QPointF(10, 10), QPointF(10, 15.5))
+
+
+@_register("short_edges")
+def _short_edges(p: QPainter) -> None:  # a tiny edge in a boundary merged away
+    p.setPen(_pen(ACCENT, 1.5))
+    p.drawPolyline(_poly((2.5, 15), (8.8, 8.8), (11.2, 8.8), (17.5, 2.5)))
+    p.setPen(_pen(RED, 1.8))
+    p.drawLine(QPointF(8.8, 8.8), QPointF(11.2, 8.8))
+    p.setBrush(_fill(RED))
+    for x in (8.8, 11.2):
+        p.drawEllipse(QPointF(x, 8.8), 1.1, 1.1)
+
+
+@_register("fill")
+def _fill_hole(p: QPainter) -> None:  # a hole closed by a new face
+    p.setPen(_pen(ACCENT, 1.2))
+    p.setBrush(_fill("#DCE7F2"))
+    p.drawPolygon(_poly((2.5, 15.5), (6.5, 4.5), (17.5, 4.5), (13.5, 15.5)))
+    p.setPen(_pen(GREEN, 1.2))
+    p.setBrush(_fill(GREEN, 0.45))
+    p.drawEllipse(QRectF(7, 7.5, 6.5, 5))
+
+
 @_register("split_face")
 def _split_face(p: QPainter) -> None:
     p.setPen(_pen(ACCENT, 1.2))

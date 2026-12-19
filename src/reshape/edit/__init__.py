@@ -1,9 +1,11 @@
 """The CAD repair workspace (report 31): editing a reconstructed or morphed solid after a run
-(merging faces, removing extra edges and small faces, deleting faces, stitching, splitting) and
+(merging faces, removing extra edges, small faces and short edges, deleting and filling faces,
+simplifying freeform faces, fixing inexact edges, stitching, splitting) and
 checking it again. Operations work on a solid and a selection of its faces or edges (0-based,
 ``TopologyIndex`` order) and return the edited solid with what changed; front ends use them
 through ``reshape.api``."""
 
+from .heal import fill, fix_inexact_edges, remove_short_edges, simplify
 from .operations import (
     EditOutcome,
     delete_faces,
@@ -20,9 +22,13 @@ __all__ = [
     "EditOutcome",
     "delete_faces",
     "edge_chains",
+    "fill",
+    "fix_inexact_edges",
     "merge_faces",
     "remove_extra_edges",
+    "remove_short_edges",
     "remove_small_faces",
+    "simplify",
     "small_faces",
     "smooth_edges",
     "split_face",

@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 
 EDIT_OPERATIONS = ("merge_faces", "remove_extra_edges", "remove_small_faces", "delete_faces",
-                   "stitch", "split_face")  # fmt: skip
+                   "stitch", "split_face", "simplify", "fix_inexact_edges", "remove_short_edges",
+                   "fill")  # fmt: skip
 
 
 def _path(value: str | os.PathLike[str], what: str) -> Path:
@@ -50,11 +51,15 @@ def edit_cad(operation: str, source: str | os.PathLike[str], out: str | os.PathL
 
     ``operation``: ``merge_faces`` (``faces``, ``method`` auto/exact/analytic/freeform),
     ``remove_extra_edges`` (``edges`` or all), ``remove_small_faces`` (``faces`` or all below the
-    tolerance), ``delete_faces`` (``faces``), ``stitch``, ``split_face`` (``faces[0]``, a plane
-    through ``point`` with ``normal``). Returns the outcome (``ok``, ``message``, ``method``,
-    face and edge counts before and after, ``change_mm``, ``valid``, ``max_tolerance_mm``,
-    ``changed_faces``, ``warnings``), ``out``, ``step`` (with ``step``: the result also as STEP
-    next to ``out``) and the result's ``graph`` (``cad_topology``)."""
+    tolerance), ``delete_faces`` (``faces``; extended neighbours, else filled), ``stitch``,
+    ``split_face`` (``faces[0]``, a plane through ``point`` with ``normal``), ``simplify``
+    (``faces`` or all freeform faces as analytic surfaces), ``fix_inexact_edges`` (``edges`` or
+    all inexact ones), ``remove_short_edges`` (shorter than the tolerance), ``fill`` (``faces``
+    removed and every open loop closed by a new face; none: an open shell's missing faces).
+    Returns the outcome (``ok``, ``message``, ``method``, face and edge counts before and after,
+    ``change_mm``, ``valid``, ``max_tolerance_mm``, ``changed_faces``, ``warnings``), ``out``,
+    ``step`` (with ``step``: the result also as STEP next to ``out``) and the result's ``graph``
+    (``cad_topology``)."""
     from .. import edit
     from ..kernel import write_brep, write_step
 
@@ -72,6 +77,14 @@ def edit_cad(operation: str, source: str | os.PathLike[str], out: str | os.PathL
         res, o = edit.delete_faces(h, faces or (), tol)
     elif operation == "stitch":
         res, o = edit.stitch(h, tol)
+    elif operation == "simplify":
+        res, o = edit.simplify(h, faces or None, tol)
+    elif operation == "fix_inexact_edges":
+        res, o = edit.fix_inexact_edges(h, edges or None, tol)
+    elif operation == "remove_short_edges":
+        res, o = edit.remove_short_edges(h, tol)
+    elif operation == "fill":
+        res, o = edit.fill(h, faces or (), tol)
     else:
         if not faces or point is None or normal is None:
             raise ValueError("split_face needs a face, a point and a normal")

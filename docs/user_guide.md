@@ -129,14 +129,22 @@ and 3 results, inconclusive ones included. Design notes: [report 31](architectur
   selected faces to reach those behind them.
 - **Tolerance.** The repair tolerance (default 0.10 mm) bounds every operation: a refit must fit
   within it, and an edit that would move the geometry farther (measured both ways between the
-  faces before and after) is refused.
+  faces before and after) is refused. Deleting and filling faces change the shape on purpose:
+  their change is measured and shown, not refused; the result must still be one valid solid.
 - **Tools.** *Merge Faces* (Auto: the exact merge of faces on one surface, then the largest
   face's own surface, then the simplest analytic surface, then one B-spline, closed round a tube
   such as an airfoil; or one of them by choice). *Remove Extra Edges* (edges between faces on one
   surface, and runs of edges along one boundary joined into one curve; a sharp boundary stays
-  sharp). *Remove Small Faces*, *Delete Face & Heal* (the neighbours are extended), *Stitch /
-  Repair Gaps* (sewing within the tolerance), *Split Face* (by a plane through the face's centre),
-  *Check Geometry*.
+  sharp). *Remove Small Faces*, *Delete Face & Heal* (the neighbours are extended, else the hole
+  is filled), *Stitch / Repair Gaps* (sewing within the tolerance), *Split Face* (by a plane
+  through the face's centre), *Simplify* (freeform faces, such as the B-spline faces a Mode 2 or 3
+  morph leaves, moved back onto the plane, cylinder, cone, sphere or torus they lie on within the
+  tolerance; a face that would leave the tolerance keeps its surface), *Fix Inexact Edges* (edge
+  tolerances recomputed from the geometry and lowered where possible; edges whose faces are
+  really apart are named with their gap, for Stitch or a refit), *Remove Short Edges* (edges
+  shorter than the tolerance merged into their neighbours), *Fill* (the selected faces removed
+  and the hole closed by a plane or a patch tangent to the faces it continues smoothly; with
+  nothing selected, the missing faces of an open shell), *Check Geometry*.
 - **Preview, Apply, Cancel.** Every operation runs in a separate process and comes back as a
   preview: the new and changed faces in green, the face and edge counts before and after, the
   change of the geometry, the largest edge tolerance and whether the result is a valid closed

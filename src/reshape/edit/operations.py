@@ -176,14 +176,17 @@ def _touched(g: FaceGraph, edges) -> list[int]:
 
 
 def _outcome(op: str, before: ShapeHandle, gb: FaceGraph, after: ShapeHandle | None, why: str,
-             old_faces, tol_mm: float, method: str = "", *, removed: bool = False, **detail
+             old_faces, tol_mm: float, method: str = "", *, removed: bool = False,
+             intended: bool = False, **detail
              ) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
     """The outcome of an edit. The change is measured both ways (``change_mm``); a planar face
     before is sampled at its vertices only unless faces were ``removed``: the inside of a flat
     face is the chord between its vertices, and where the planar faces are the facets of a mesh
     (a faceted solid) their distance to a smooth refit is the mesh's own chordal error, which
     Mode 1's accuracy measure (mesh vertices to the B-Rep) and facet test do not count either.
-    The deviation from the target mesh is measured by Check Geometry after every edit."""
+    An ``intended`` change (faces the user deletes, a hole filled) is measured and reported, not
+    held to the tolerance; the result must still be one valid solid. The deviation from the
+    target mesh is measured by Check Geometry after every edit."""
     base = EditOutcome(op, False, why or "not possible", method, gb.n_faces, gb.n_faces,
                        gb.n_edges, gb.n_edges, detail=detail)  # fmt: skip
     if after is None:
@@ -193,15 +196,25 @@ def _outcome(op: str, before: ShapeHandle, gb: FaceGraph, after: ShapeHandle | N
     old = sorted(set(int(k) for k in old_faces) | set(_vanished(gb, ga)))
     inside = old if removed else [k for k in old if gb.face_type[k] != "plane"]
     ch, share = change_mm(before, old, after, new, tol_mm, inside)
-    if ch > tol_mm and share > LOCAL_FRACTION:
+    if ch > tol_mm and share > LOCAL_FRACTION and not intended:
         return None, replace(base, message=f"the edit would move the geometry by up to {ch:.3g} mm,"
                                             f" more than the tolerance {tol_mm:g} mm at "
                                             f"{100 * share:.1f} % of the points (not local)",
                              change_mm=ch)  # fmt: skip
     tol = tolerance_report(after).max_mm
-    warn = [f"an edge needs a tolerance of {tol:.3g} mm (within {tol_mm:g} mm)"] \
+    tol0 = tolerance_report(before).max_mm
+    if tol > tol_mm and tol > 1.01 * tol0:  # an edge would need more than the tolerance (S6)
+        return None, replace(base, message=f"an edge or vertex would need a tolerance of "
+                                            f"{tol:.3g} mm, above the tolerance {tol_mm:g} mm "
+                                            f"(before: {tol0:.3g} mm)", change_mm=ch)  # fmt: skip
+    warn = [f"an edge needs a tolerance of {tol:.3g} mm "
+            + (f"(within {tol_mm:g} mm)" if tol <= tol_mm else f"(as before: {tol0:.3g} mm)")] \
         if tol > 0.25 * tol_mm else []  # fmt: skip
-    if ch > tol_mm:  # acceptance policy: above the tolerance only locally, delivered with a warning
+    if ch > tol_mm and intended:
+        warn.insert(0, f"intended change: the geometry changes by up to {ch:.3g} mm where faces "
+                       f"were removed or filled ({100 * share:.1f} % of the points above "
+                       f"{tol_mm:g} mm)")  # fmt: skip
+    elif ch > tol_mm:  # acceptance policy: above the tolerance only locally, with a warning
         warn.insert(0, f"local deviation: the geometry moves by up to {ch:.3g} mm, above the "
                        f"tolerance {tol_mm:g} mm at {100 * share:.2f} % of the points")  # fmt: skip
     valid = bool(analyzer_report(after).valid and not closure_report(after).free_edges)
@@ -320,12 +333,25 @@ def remove_extra_edges(h: ShapeHandle, edges=None, tol_mm: float = 0.1,
 def delete_faces(h: ShapeHandle, faces, tol_mm: float = 0.1
                  ) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
     """Faces removed and the gap closed by extending their neighbours
-    (``BRepAlgoAPI_Defeaturing``)."""
+    (``BRepAlgoAPI_Defeaturing``); where they cannot be extended, by a new face over each hole
+    (a plane or a patch tangent to the faces round it: ``edit_heal.fill_loops``). The change is
+    intended: measured and reported, not held to the tolerance."""
+    from ..kernel.edit_heal import fill_loops
+
     gb = face_graph(h)
     faces = sorted({int(k) for k in faces})
-    out, why = defeature(h, faces) if faces else (None, "select faces to delete")
-    return _outcome("delete_faces", h, gb, out, why, faces, tol_mm,
-                    "neighbours extended (Defeaturing)", removed=True)
+    if not faces:
+        return _outcome("delete_faces", h, gb, None, "select faces to delete", faces, tol_mm)
+    out, why = defeature(h, faces)
+    how, info = "neighbours extended (Defeaturing)", {}
+    if out is None:
+        from .heal import smooth_midpoints
+
+        out, why2, info = fill_loops(h, faces, tol_mm, smooth_midpoints(gb, faces))
+        how = f"filled: {info.get('planes', 0)} planes, {info.get('patches', 0)} patches"
+        why = f"{why}; fill: {why2}" if out is None else ""
+    return _outcome("delete_faces", h, gb, out, why, faces, tol_mm, how, removed=True,
+                    intended=True, **info)  # fmt: skip
 
 
 def remove_small_faces(h: ShapeHandle, faces=None, tol_mm: float = 0.1

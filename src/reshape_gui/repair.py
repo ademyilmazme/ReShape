@@ -53,9 +53,13 @@ TOOLS = {  # operation: (button text, icon, tooltip)
     "merge_faces": ("Merge Faces", "merge_faces", "Merge the selected faces into one: exactly when they lie on one surface, else onto the largest face's surface, an analytic surface or one B-spline (closed round a tube), within the tolerance"),
     "remove_extra_edges": ("Remove Extra Edges", "remove_edges", "Remove the selected edges (or all) that shape nothing: edges between faces on one surface, and runs of edges between the same two faces joined into one curve. Sharp edges are kept"),
     "remove_small_faces": ("Remove Small Faces", "small_faces", "Remove faces narrower than the tolerance (slivers and specks; the selected ones, or all): the neighbours close the gap"),
-    "delete_faces": ("Delete Face && Heal", "delete_face", "Delete the selected faces; their neighbours are extended to close the solid"),
+    "delete_faces": ("Delete Face && Heal", "delete_face", "Delete the selected faces; their neighbours are extended to close the solid, else the hole is filled by a new face"),
     "stitch": ("Stitch / Repair Gaps", "stitch", "Sew the faces within the tolerance: close gaps and open edges into one solid"),
     "split_face": ("Split Face", "split_face", "Split the selected face by a plane through its centre, normal to the chosen axis"),
+    "simplify": ("Simplify", "simplify", "Move freeform faces (the selected ones, or all) onto the plane, cylinder, cone, sphere or torus they lie on within the tolerance; their edges and wires are kept"),
+    "fix_inexact_edges": ("Fix Inexact Edges", "inexact_edges", "Recompute the tolerance of the selected edges (or of all inexact ones) from their geometry, lowering it where possible; edges whose faces are really apart are named, for Stitch or a refit"),
+    "remove_short_edges": ("Remove Short Edges", "short_edges", "Merge edges shorter than the tolerance into their neighbours"),
+    "fill": ("Fill", "fill", "Remove the selected faces and close the hole with a new face: a plane, or a patch tangent to the faces it continues smoothly. With nothing selected: close the open loops of an open shell (missing faces)"),
 }  # fmt: skip
 METHODS = {"auto": "Auto", "exact": "Exact (same surface)", "analytic": "Analytic refit",
            "freeform": "B-spline refit"}  # fmt: skip
@@ -166,10 +170,11 @@ class RepairPanel(QFrame):
         grid.setVerticalSpacing(4)
         for k, (op, (text, icon_name, tip)) in enumerate(TOOLS.items()):
             grid.addWidget(self._button(text, icon_name, op, tip), k // 2, k % 2)
-        grid.addWidget(self._button("Check Geometry", "check", "check", "Check the current version: validity, closure, small faces, short edges, entity tolerances, self-intersection and the deviation from the target mesh"), 3, 0)
+        last = (len(TOOLS) + 1) // 2
+        grid.addWidget(self._button("Check Geometry", "check", "check", "Check the current version: validity, closure, small faces, short edges, entity tolerances, self-intersection and the deviation from the target mesh"), last, 0)
         self.self_intersection = QCheckBox("self-intersection")
         self.self_intersection.setChecked(True)
-        grid.addWidget(self.self_intersection, 3, 1)
+        grid.addWidget(self.self_intersection, last, 1)
         lay.addLayout(grid)
         options = QHBoxLayout()
         self.method = QComboBox()
@@ -531,8 +536,12 @@ class RepairSession(QObject):
             params["faces"] = faces
         elif op == "remove_small_faces":
             params["faces"] = faces or None
-        elif op == "remove_extra_edges":
+        elif op in ("remove_extra_edges", "fix_inexact_edges"):
             params["edges"] = edges or None
+        elif op == "simplify":
+            params["faces"] = faces or None
+        elif op == "fill":
+            params["faces"] = faces
         elif op == "split_face":
             centre = (self._graph() or {}).get("centre", [])
             if faces[0] >= len(centre):

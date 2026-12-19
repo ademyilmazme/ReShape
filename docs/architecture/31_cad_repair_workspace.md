@@ -127,6 +127,62 @@ invalid or inconsistent solid was accepted. HPT vane 2 is the vane whose 43-55 d
 edge crease defeated Mode 1 in 1.3 as well (report 26). The open work is the explicit seam of
 section 6 and a merge in parts for blades no single surface holds.
 
+## 4a. Healing tools after the SpaceClaim API review (2026-12-20)
+
+The SpaceClaim V251 API documentation (`references/space_claim/`, read only; no dependency) was
+used as a checklist of what a direct modeller's repair workspace offers. Its Scripting API
+offers these fix commands (find the problem areas, then fix all, one, or a given selection):
+
+- extra, split, short and inexact edges;
+- small faces (width and area);
+- missing faces and gaps (fill by extending neighbours, or a patch blend, or both);
+- duplicate faces, Simplify, and stitching (maximum distance).
+
+It also offers Fill, ReplaceFacesWithFace (Merge Faces), SplitFace (by curves, point, or two
+points), and power selection (faces by area, by colour, and so on).
+
+| SpaceClaim | ReShape | OpenCascade / own |
+|---|---|---|
+| FixExtraEdges, FixSplitEdges | Remove Extra Edges | `ShapeUpgrade_UnifySameDomain`, edge runs as one B-spline |
+| FixSmallFaces | Remove Small Faces | `BRepAlgoAPI_Defeaturing`, else merge into the smooth neighbour |
+| StitchFaces, FixGaps | Stitch | `BRepBuilderAPI_Sewing` |
+| ReplaceFacesWithFace | Merge Faces | exact, largest face's surface, Mode 1 refits |
+| FixSimplify | **Simplify** (new) | `GeomConvert_SurfToAnaSurf`, else Mode 1's analytic fit; the face keeps its wires |
+| FixInexactEdges | **Fix Inexact Edges** (new) | reset, then `breplib.SameParameter`; kept where it falls; gaps between faces measured |
+| FixShortEdges | **Remove Short Edges** (new) | `ShapeFix_Wireframe` (drop small edges) |
+| FixMissingFaces, Fill | **Fill** (new); Delete Face & Heal falls back to it | `BRepLib_FindSurface` (plane), else `BRepFill_Filling`, G1 only where the removed face continued its neighbour smoothly |
+| SplitFace by point / two points, power selection | not yet | |
+
+Measured on real results through `reshape.api`, as the GUI calls it, at 0.10 mm:
+
+| input | operation | result |
+|---|---|---|
+| SimJEB 22, Mode 3 result (681 faces, every one a B-spline after the morph) | Simplify | 102 faces back on analytic surfaces (33 planes, 22 cylinders, 6 cones, 18 spheres, 23 tori); 13 faces kept their B-spline because their new surface would leave the tolerance; change 0.085 mm; largest tolerance 0.097 mm; valid; 97 s |
+| SimJEB 576, Mode 3 result that failed S6 (edge tolerance 0.128 mm) | Fix Inexact Edges | 21 edge tolerances lowered, the largest 0.128 -> 0.103 mm; edge 153 is named, its faces 0.195 mm apart (a real gap of the morph: no tolerance goes below half of it); 17 s |
+| HPT vane 1 coarse after Merge Faces (3 faces, 125 edges) | Remove Short Edges | 11 edges merged (125 -> 114); change 1.5e-10 mm; valid |
+| HPT vane 1 coarse (control) | Merge, Remove Extra Edges, Check | unchanged: 4 579 -> 3 faces, 125 -> 3 edges, valid, no self-intersection |
+
+Decisions taken on the way:
+
+- **Delete and Fill: the change is reported, not refused.** Deleting and filling remove geometry
+  on purpose. Their change is measured, reported, and shown in the preview; Apply is the user's
+  decision. The result must still be one valid closed solid.
+- **No edit may raise an entity tolerance above the repair tolerance.** That applies to every
+  operation, unless the input already needed more. It is S6's rule.
+- **A rebuild works on a copy of the solid.** `ShapeFix_Face` adds parameter curves to the
+  boundary edges, which are shared with the input. Fixing them in place raised the input's own
+  tolerances (from 0.027 to 0.84 mm in memory), which then spoiled the before/after measures.
+
+Tests: `tests/reshape/edit/test_heal.py`:
+
+- Simplify of a NURBS-converted block with a hole: 6 planes and 1 cylinder, exact volume.
+- Fill of a box's missing face: a plane.
+- Fill of half a cylinder's side: a patch that is the half cylinder again, to 1 % of the volume,
+  change below the tolerance.
+- Fix Inexact Edges of an inflated edge tolerance: back to 1e-7 mm, vertices included.
+- Remove Short Edges of a 0.028 mm edge.
+- The API's operation list.
+
 ## 5. Tests
 
 `tests/reshape/edit/test_edit.py`: exact merge, extra edges and sharp edges on fused boxes; a
@@ -142,8 +198,8 @@ export, close) and the selection logic without OpenGL.
 
 - Split Face cuts by a plane through the face's centre normal to X, Y or Z; no picked point or
   free curve.
-- Delete Face & Heal is Defeaturing only: a face whose neighbours cannot be extended to close the
-  gap is not deleted (no N-sided patch).
+- Delete Face & Heal falls back to Fill (section 7) where the neighbours cannot be extended; a
+  patch is one surface per hole (no multi-patch fill of a large or branched hole).
 - A refit is one surface for the whole selection: a selection with a sharp edge inside it, or a
   closed region that is not a tube, is refused (select less, or merge in parts).
 - A whole airfoil as one closed B-spline face depends on `ShapeFix_Face` closing the two end

@@ -236,7 +236,8 @@ def _solve(patch: Patch, uv, U, boundaries, ambient, fit_lim, bnd_lim) -> _Solve
         G, dg = sp.vstack(rows).toarray(), np.vstack(tgt)
     x, sinfo = lsqi(A, Bv, C, d, G, dg, prior=prior, fit_sigma=DISC * fit_lim,
                     bnd_disc=bnd_lim, n_rows=len(uv_all),
-                    S=second_differences(patch.nu, patch.nv) @ T)  # fmt: skip
+                    S=second_differences(patch.nu, patch.nv) @ T, fit_lim=fit_lim,
+                    n_fit=len(uv))  # fmt: skip
     R = sinfo.pop("R")
     disp = (T @ x).reshape(patch.poles.shape)
     flat = disp.reshape(-1, 3)

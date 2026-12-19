@@ -13,11 +13,12 @@ from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
 from reshape.core.config import Mode3Options
 from reshape.core.tolerance import InputCharacteristics, ToleranceContext, ToleranceSpec
 from reshape.geometry.bcurve import Curve
+from reshape.geometry.bspline import Patch
 from reshape.kernel import ShapeHandle
 from reshape.kernel.convert import EdgeCurve, edge_samples, nurbs_convert
 from reshape.morph.associate import NodeTargets, associate
 from reshape.morph.edges import morph_edge
-from reshape.morph.solve import FLT_EPSILON, gaun_rcond, lexlsq
+from reshape.morph.solve import FLT_EPSILON, design, gaun_rcond, lexlsq, lsqi, second_differences
 from reshape.morph.transfer import run_transfer
 from reshape.validation.morph_accuracy import measure_morph_accuracy
 
@@ -183,3 +184,40 @@ def test_extending_a_patch_domain_keeps_the_surface():
         return h[..., :3] / h[..., 3:]
 
     assert np.abs(ev(p) - ev(e)).max() < 1e-12
+
+
+def test_an_unreachable_boundary_budget_does_not_sacrifice_the_data():
+    """A 3 x 3 net cannot follow a wiggling trimming boundary within the budget. Raising the
+    multiplier to its cap spends the net on the boundary it misses anyway and leaves the data
+    (SimJEB 148 face 306 at 0.05 mm: 0.77 mm against 0.048 mm at 0.10 mm). The solve keeps the
+    multiplier whose worst error in units of the budgets is smallest; a tighter target tries
+    the same solutions, so it does no worse."""
+    rng = np.random.default_rng(3)
+    g = np.linspace(0.0, 1.0, 3)
+    X, Y = np.meshgrid(10.0 * g, 10.0 * g, indexing="ij")
+    knots = np.r_[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    patch = Patch(np.stack([X, Y, np.zeros((3, 3))], -1), np.ones((3, 3)), knots, knots, 2, 2)
+
+    def field(uv):
+        return np.c_[0.1 * uv[:, 0] ** 2, 0.05 * uv[:, 1], 0.1 * uv[:, 0] * uv[:, 1]]
+
+    uv = rng.uniform(0.1, 0.9, (150, 2))
+    t = np.linspace(0.0, 1.0, 41)
+    buv = np.c_[t, 0.05 + 0.9 * t]  # a trimming curve across the patch
+    d = field(buv) + 0.015 * np.sin(10 * np.pi * t)[:, None] * np.array([0.0, 0.0, 1.0])
+    A, C, U = design(patch, uv), design(patch, buv).toarray(), field(uv)
+    none = (np.zeros((0, 9)), np.zeros((0, 3)))
+    res = {}
+    for target in (0.10, 0.05):
+        fit, bnd = 0.5 * target, 0.125 * target
+        kw = dict(prior=None, fit_sigma=0.5 * fit, bnd_disc=bnd, n_rows=len(uv),
+                  S=second_differences(3, 3))  # fmt: skip
+        x, info = lsqi(A, U, C, d, *none, **kw, fit_lim=fit, n_fit=len(uv))
+        x_cap, _ = lsqi(A, U, C, d, *none, **kw)  # the lexicographic limit
+        res[target] = [float(np.linalg.norm(M @ y - V, axis=1).max())
+                       for y in (x, x_cap) for M, V in ((A, U), (C, d))]  # fmt: skip
+        assert info["boundary_infeasible"]
+    data, bnd_res, data_cap, bnd_cap = res[0.10]
+    assert data_cap > 0.05 >= data  # the cap left the fitting budget; the selection does not
+    assert bnd_res <= bnd_cap + 1e-3  # for no worse boundary
+    assert res[0.05][0] <= data + 1e-9  # the tighter target ends no worse

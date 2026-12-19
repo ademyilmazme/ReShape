@@ -384,7 +384,8 @@ def lexlsq(levels, R: np.ndarray, QB: np.ndarray, *, cols1: np.ndarray | None = 
 
 
 def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows: int,
-         lam_max: float = 1e12, S=None) -> tuple[np.ndarray, dict[str, Any]]:
+         lam_max: float = 1e12, S=None, fit_lim: float | None = None,
+         n_fit: int = 0) -> tuple[np.ndarray, dict[str, Any]]:
     """Least squares with an inequality constraint (Golub and Van Loan, LSQI) for a trimmed
     face: the data ``A x ~ B`` (and the tangent rows ``G x ~ dg``, residuals as angles) fitted
     subject to every boundary collocation point ``|C x - d|_j <= bnd_disc``. Solved through the
@@ -399,9 +400,23 @@ def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows:
     fitting budget costs as much as a data residual of that size. Gaun has no such term: his
     faces carry 3-10 nodes per control point; SimJEB faces may carry 7 nodes in all, and their
     surfaces oscillated between them (22 face 673: 0.005 mm at the nodes, 0.69 mm at held-out
-    ones). Dense data override it. Truncation: Gaun's rule for the stacked rows."""
+    ones). Dense data override it. Truncation: Gaun's rule for the stacked rows.
+
+    When no multiplier meets the constraint (the face's net cannot follow the boundary within
+    ``bnd_disc``), the lexicographic limit spends every pole on a boundary it misses anyway and
+    leaves the data to whatever remains (SimJEB 148 face 306 at 0.05 mm: a 3 x 3 net, data
+    misfit 0.77 mm at the cap against 0.048 mm at 0.10 mm, and a larger boundary residual
+    between the collocation points). Then, given ``fit_lim`` and the ``n_fit`` data rows (the
+    first rows of ``A``), the multiplier tried whose worst error in units of its budget,
+    ``max(max_i |A_i x - B_i| / fit_lim, boundary / bnd_disc)``, is smallest is returned: the
+    measure ``faces.solve_face`` judges a face by (the data residual at fixed (u, v) bounds
+    Eq. 21 from above). Every budget scales with the target and so does every multiplier
+    (``lam sigma^2`` is the same at each rung), so on the same net a tighter target tries the
+    same solutions as a looser one, the one the looser target keeps included."""
     n = C.shape[1] if len(C) else A.shape[1]
     x0 = np.zeros((n, 3)) if prior is None else np.asarray(prior, float)
+    A_fit = sp.csr_array(A)[:n_fit] if fit_lim and n_fit else None
+    B_fit = B[:n_fit] if A_fit is not None else None
     if S is not None and S.shape[0]:  # smooth corrections to the prior (sparse data)
         A = sp.vstack([sp.csr_array(A), sp.csr_array(S)], format="csr")
         B = np.vstack([B, S @ x0])
@@ -411,7 +426,7 @@ def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows:
     dd = d - (C @ x0 if len(C) else np.zeros((0, 3)))
     rc = gaun_rcond(n_rows + len(C) + len(G))
     lam = 1.0 / bnd_disc**2  # the boundary budget as the boundary's sigma
-    tried = 0
+    steps = []
     while True:
         rows = [Ad, Gd, sp.csr_array(np.sqrt(lam) * C)]
         rhs = [Bd, gd, np.sqrt(lam) * dd]
@@ -419,13 +434,25 @@ def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows:
                          np.vstack([r for r in rhs if len(r)]))  # fmt: skip
         dx, di = lstsq_tsvd(R, QB, rc)
         worst = float(np.linalg.norm(C @ dx - dd, axis=1).max()) if len(C) else 0.0
-        tried += 1
+        steps.append((lam, dx, di, worst))
         if worst <= bnd_disc or lam >= lam_max:
             break
         lam *= 10.0
+    extra: dict[str, Any] = {}
+    if worst > bnd_disc and A_fit is not None and len(steps) > 1:
+
+        def score(step) -> float:
+            fit = float(np.linalg.norm(A_fit @ (x0 + step[1]) - B_fit, axis=1).max())
+            return max(fit / fit_lim, step[3] / bnd_disc)
+
+        best = min(steps, key=score)
+        extra = {"boundary_infeasible": True, "multiplier_cap_score": score(steps[-1]),
+                 "selected_score": score(best)}  # fmt: skip
+        lam, dx, di, worst = best
     Rdata, _ = r_factor(Ad, Bd) if A.shape[0] else (np.zeros((0, n)), None)
-    return x0 + dx, {"n": n, "multiplier": lam, "rounds": tried, "boundary_max_mm": worst,
-                     "rank": di["rank"], "cond": di["cond"], "R": Rdata * fit_sigma}  # fmt: skip
+    return x0 + dx, {"n": n, "multiplier": lam, "rounds": len(steps), "boundary_max_mm": worst,
+                     "rank": di["rank"], "cond": di["cond"], **extra,
+                     "R": Rdata * fit_sigma}  # fmt: skip
 
 def second_differences(nu: int, nv: int) -> sp.csr_array:
     """Second differences of a (nu, nv) pole grid along both index directions (rows of +1, -2,

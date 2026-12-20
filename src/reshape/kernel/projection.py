@@ -22,8 +22,6 @@ import numpy as np
 from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
-from OCC.Core.Extrema import Extrema_ExtPC
-from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
 from OCC.Core.gp import gp_Pnt, gp_Pnt2d, gp_Vec
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Edge
 from OCC.Core.TopAbs import TopAbs_FORWARD, TopAbs_IN, TopAbs_ON, TopAbs_REVERSED
@@ -31,7 +29,7 @@ from OCC.Core.TopoDS import topods
 
 from .convert import NurbsModel, pcurve_uv, stored_pcurves
 from .guard import occ_guard
-from .queries import _box_lower_bound, _entity_box
+from .queries import Projectors, _box_lower_bound, _entity_box
 from .shapes import ShapeHandle
 
 
@@ -81,17 +79,16 @@ class FaceProjector:
                 e_hi.append(hi)
         self._f_lo, self._f_hi = np.array(f_lo).reshape(-1, 3), np.array(f_hi).reshape(-1, 3)
         self._e_lo, self._e_hi = np.array(e_lo).reshape(-1, 3), np.array(e_hi).reshape(-1, 3)
-        self._proj = GeomAPI_ProjectPointOnSurf()
-        self._ext = Extrema_ExtPC()
+        self._proj = Projectors(self._surf, [x[1:4] for x in self._edges])
 
     def _interior(self, k: int, p: gp_Pnt) -> tuple[float, tuple[float, float] | None]:
-        self._proj.Init(p, self._surf[k])
+        proj = self._proj.surface(k, p)
         best, uv = np.inf, None
-        for i in range(1, self._proj.NbPoints() + 1):
-            d = self._proj.Distance(i)
+        for i in range(1, proj.NbPoints() + 1):
+            d = proj.Distance(i)
             if d >= best:
                 continue
-            u, v = self._proj.Parameters(i)
+            u, v = proj.Parameters(i)
             if self._cls[k].Perform(gp_Pnt2d(u, v), True) in (TopAbs_IN, TopAbs_ON):
                 best, uv = d, (u, v)
         return best, uv
@@ -103,13 +100,12 @@ class FaceProjector:
             d = ad.Value(t).Distance(p)
             if d < best:
                 best, tb = d, t
-        self._ext.Initialize(ad, a, b, 1e-12)
-        self._ext.Perform(p)
-        if self._ext.IsDone():
-            for i in range(1, self._ext.NbExt() + 1):
-                d = float(np.sqrt(self._ext.SquareDistance(i)))
+        ext = self._proj.edge(j, p)
+        if ext.IsDone():
+            for i in range(1, ext.NbExt() + 1):
+                d = float(np.sqrt(ext.SquareDistance(i)))
                 if d < best:
-                    best, tb = d, self._ext.Point(i).Parameter()
+                    best, tb = d, ext.Point(i).Parameter()
         return best, tb
 
     def _box_uv(self, k: int, uv: np.ndarray) -> np.ndarray:

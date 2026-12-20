@@ -178,6 +178,54 @@ def _box_lower_bound(p: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarra
     return np.sqrt((d * d).sum(axis=1))
 
 
+FINITE = 1e99  # surface parameter bounds beyond this are infinite (planes, cylinders, ...)
+
+
+class Projectors:
+    """Point projection onto faces and edges with OpenCascade's search structures built once
+    per entity: a surface with finite bounds gets its own ``GeomAPI_ProjectPointOnSurf``,
+    initialised on its bounds and then ``Perform``-ed per point (the sample grid of the general
+    extrema is built for the first point and reused; ``Init(point, surface)`` per point rebuilt
+    it every time, the same bounds and tolerance); an unbounded (elementary) surface, solved in
+    closed form without a grid, keeps one shared projector re-initialised per point. Each edge
+    gets its own ``Extrema_ExtPC``, initialised once on its range (report 33, item 6)."""
+
+    def __init__(self, surfaces: list, edges: list) -> None:
+        self._surfaces = surfaces
+        self._edges = edges  # (adaptor, first, last)
+        self._own: dict[int, GeomAPI_ProjectPointOnSurf | None] = {}
+        self._shared = GeomAPI_ProjectPointOnSurf()
+        self._ext: dict[int, Extrema_ExtPC] = {}
+
+    def surface(self, k: int, point: gp_Pnt) -> GeomAPI_ProjectPointOnSurf:
+        """The projector of face ``k`` after projecting ``point``."""
+        if k not in self._own:
+            surf = self._surfaces[k]
+            bounds = surf.Bounds()
+            own = None
+            if all(abs(b) < FINITE for b in bounds):
+                own = GeomAPI_ProjectPointOnSurf()
+                own.Init(surf, *bounds)
+            self._own[k] = own
+        own = self._own[k]
+        if own is not None:
+            own.Perform(point)
+            return own
+        self._shared.Init(point, self._surfaces[k])
+        return self._shared
+
+    def edge(self, j: int, point: gp_Pnt) -> Extrema_ExtPC:
+        """The extrema of edge ``j`` (list position) after projecting ``point``."""
+        ext = self._ext.get(j)
+        if ext is None:
+            adaptor, a, b = self._edges[j][:3]
+            ext = Extrema_ExtPC()
+            ext.Initialize(adaptor, a, b, 1e-12)
+            self._ext[j] = ext
+        ext.Perform(point)
+        return ext
+
+
 @dataclass(frozen=True, slots=True)
 class DistanceResult:
     """Exact unsigned distances of n points to the faces of a shape."""
@@ -246,8 +294,7 @@ class BRepDistance:
             self._f_hi = np.array(f_hi).reshape(-1, 3)
             self._e_lo = np.array(e_lo).reshape(-1, 3)
             self._e_hi = np.array(e_hi).reshape(-1, 3)
-            self._projector = GeomAPI_ProjectPointOnSurf()
-            self._extrema = Extrema_ExtPC()
+            self._proj = Projectors(self._surfaces, self._edges)
 
     @property
     def n_faces(self) -> int:
@@ -259,8 +306,7 @@ class BRepDistance:
         surface = self._surfaces[k]
         if surface is None:
             return np.inf, None
-        proj = self._projector
-        proj.Init(gp_Pnt(*map(float, p)), surface)
+        proj = self._proj.surface(k, gp_Pnt(*map(float, p)))
         best, foot = np.inf, None
         for i in range(1, proj.NbPoints() + 1):
             d = proj.Distance(i)
@@ -282,9 +328,7 @@ class BRepDistance:
             d = q.Distance(point)
             if d < best:
                 best, foot = d, np.array(q.Coord())
-        ext = self._extrema
-        ext.Initialize(adaptor, a, b, 1e-12)
-        ext.Perform(point)
+        ext = self._proj.edge(j, point)
         if ext.IsDone():
             for i in range(1, ext.NbExt() + 1):
                 d = float(np.sqrt(ext.SquareDistance(i)))

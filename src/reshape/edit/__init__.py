@@ -5,7 +5,7 @@ checking it again; fillets are recognised for selection (``kernel.edit_blends``)
 work on a solid and a selection of its faces or edges (0-based, ``TopologyIndex`` order) and
 return the edited solid with what changed; front ends use them through ``reshape.api``."""
 
-from .heal import fair, fill, fix_inexact_edges, remove_short_edges, simplify
+from .heal import fair, fill, fix_inexact_edges, remove_short_edges, simplify, untrim
 from .operations import (
     EditOutcome,
     delete_faces,
@@ -47,4 +47,5 @@ __all__ = [
     "split_face",
     "stitch",
     "tangent_faces",
+    "untrim",
 ]

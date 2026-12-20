@@ -10,7 +10,7 @@ from typing import Any
 
 EDIT_OPERATIONS = ("merge_faces", "remove_extra_edges", "remove_small_faces", "delete_faces",
                    "stitch", "split_face", "simplify", "fix_inexact_edges", "remove_short_edges",
-                   "fill", "fair")  # fmt: skip
+                   "fill", "fair", "untrim")  # fmt: skip
 
 
 def _path(value: str | os.PathLike[str], what: str) -> Path:
@@ -94,6 +94,8 @@ def edit_cad(operation: str, source: str | os.PathLike[str], out: str | os.PathL
         res, o = edit.fill(h, faces or (), tol)
     elif operation == "fair":
         res, o = edit.fair(h, faces or None, tol)
+    elif operation == "untrim":
+        res, o = edit.untrim(h, faces or (), tol)
     else:
         from ..kernel.edit_split import face_ray_point
 

@@ -187,6 +187,35 @@ def fair(h: ShapeHandle, faces=None, tol_mm: float = 0.1
                     faired={int(k): v for k, v in info.items() if k in surfaces})  # fmt: skip
 
 
+def untrim(h: ShapeHandle, faces, tol_mm: float = 0.1
+           ) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
+    """Each four-sided face of ``faces`` (0-based) rebuilt on a B-spline whose natural boundary is
+    its outline (``kernel.edit_untrim``: Coons patch of its sides, interior fitted to the old
+    surface within ``FAIR_SHARE`` of the tolerance both ways), its edges kept."""
+    from ..kernel.edit_untrim import untrimmed_surface
+
+    gb = face_graph(h)
+    faces = sorted({int(k) for k in faces})
+    op = "untrim"
+    if not faces:
+        return _outcome(op, h, gb, None, "select the four-sided faces to untrim", [], tol_mm)
+    surfaces, info = {}, {}
+    for k in faces:
+        s, i = untrimmed_surface(h, k, FAIR_SHARE * tol_mm)
+        info[k] = i
+        if s is not None:
+            surfaces[k] = s
+    if not surfaces:
+        why = sorted({i.get("reason", "") for i in info.values()} - {""})
+        return _outcome(op, h, gb, None, "; ".join(why), faces, tol_mm)
+    out, why, _kept = replace_face_surfaces(h, surfaces, tol_mm)
+    dev = max(info[k]["deviation_mm"] for k in surfaces)
+    what = (f"{len(surfaces)} of {len(faces)} faces on boundary-conforming B-splines (largest "
+            f"deviation {dev:.3g} mm)")  # fmt: skip
+    return _outcome(op, h, gb, out, why, sorted(surfaces), tol_mm, what,
+                    untrimmed={int(k): v for k, v in info.items() if k in surfaces})  # fmt: skip
+
+
 def fix_inexact_edges(h: ShapeHandle, edges=None, tol_mm: float = 0.1
                       ) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
     """The tolerance of each edge of ``edges`` (0-based; default: every edge above

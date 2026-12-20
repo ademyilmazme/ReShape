@@ -61,6 +61,7 @@ TOOLS = {  # operation: (button text, icon, tooltip)
     "fix_inexact_edges": ("Fix Inexact Edges", "inexact_edges", "Recompute the tolerance of the selected edges (or of all inexact ones) from their geometry, lowering it where possible; edges whose faces are really apart are named, for Stitch or a refit"),
     "remove_short_edges": ("Remove Short Edges", "short_edges", "Merge edges shorter than the tolerance into their neighbours"),
     "fair": ("Fair Face", "fair", "Smooth the selected B-spline faces (or all) as far as they stay within 0.9 of the tolerance, their edges held: least change plus an exact bending energy"),
+    "untrim": ("Untrim Face", "fair", "Rebuild the selected four-sided faces on B-splines whose natural boundary is their outline (Coons patch of their sides, interior fitted to the old surface within 0.9 of the tolerance)"),
     "fill": ("Fill", "fill", "Remove the selected faces and close the hole with a new face: a plane, or a patch tangent to the faces it continues smoothly. With nothing selected: close the open loops of an open shell (missing faces)"),
 }  # fmt: skip
 METHODS = {"auto": "Auto", "exact": "Exact (same surface)", "join": "Exact join (B-spline)",
@@ -560,6 +561,8 @@ class RepairSession(QObject):
             params["faces"] = faces
         elif op == "fair":
             params["faces"] = faces or None
+        elif op == "untrim":
+            params["faces"] = faces
         elif op == "split_face":
             centre = (self._graph() or {}).get("centre", [])
             k = faces[0]

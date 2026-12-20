@@ -8,7 +8,9 @@ Runs, each with its own time limit, the checks an installation must pass and wri
    of the frozen executable (``Execution(mode="worker")``), with a wall-time budget;
 3. the repair workspace's operations on the Mode 1 result (face graph, selection, Remove Extra
    Edges, Check Geometry: OpenCascade's repair operators in the frozen build);
-4. the main window built offscreen for a few seconds.
+4. the Retopology workspace on the Mode 1 sample mesh (Mode 1's segmentation as a network, an
+   edit in memory, the solid built from it, checked and measured against the mesh);
+5. the main window built offscreen for a few seconds.
 """
 
 from __future__ import annotations
@@ -79,6 +81,27 @@ def _repair(out: Path) -> None:
         raise RuntimeError(f"check failed: {check['findings']}")
 
 
+def _retopo(out: Path) -> None:
+    from reshape import api
+
+    view = api.retopo.start(_samples() / "part.stl", out, tolerance_mm=0.10)
+    if not view["regions"] or view["problems"]:
+        raise RuntimeError(f"no network: {view['problems']}")
+    net = api.retopo.load(view["file"])
+    if view["curves"]:
+        a, b = view["curves"][0]["regions"]
+        merged, message = api.retopo.apply(net, "merge_regions", regions=[a, b])
+        if merged is None and "refused" not in message and "touch" not in message:
+            raise RuntimeError(f"merge: {message}")
+    r = api.retopo.build(view["file"], out / "v000.brep")
+    checks = r.get("checks") or {}
+    if not (r.get("brep") and checks.get("valid") and checks.get("closed")):
+        raise RuntimeError(f"solid: {r.get('level')} {checks} {r.get('failed', '')}")
+    worst = max(r["deviation"]) if len(r["deviation"]) else 0.0
+    if worst > 0.10:
+        raise RuntimeError(f"deviation {worst:.3g} mm from the mesh")
+
+
 def _gui() -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtCore import QTimer
@@ -100,6 +123,7 @@ def run(folder: str | os.PathLike[str]) -> int:
     checks = [("imports", _check_imports)]
     checks += [(k, lambda k=k: _job(k, out / k)) for k in ("mode3", "mode2", "mode1")]
     checks.append(("repair", lambda: _repair(out / "repair")))
+    checks.append(("retopology", lambda: _retopo(out / "retopology")))
     checks.append(("gui", _gui))
     results = []
     for name, fn in checks:

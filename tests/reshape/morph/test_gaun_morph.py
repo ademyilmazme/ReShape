@@ -245,3 +245,72 @@ def test_lsqi_reduces_the_multiplier_independent_rows_exactly():
     M = np.vstack([A.toarray() / sigma, s * C])
     ref, _ = lstsq_tsvd(M, np.vstack([B / sigma, s * d]), gaun_rcond(m + c))
     assert np.abs(x - ref).max() < 1e-9
+
+
+def _faces_along_x(field, spacing: float = 1.0):
+    """Training nodes of two faces meeting at the x axis (the plane z = 0 on y > 0 and the
+    plane y = 0 on z < 0), on a grid of ``spacing`` offset by 0.4 spacing from the edge."""
+    x = np.arange(0.0, 10.0 + 1e-9, spacing)
+    off = (np.arange(3) + 0.4) * spacing
+    a = np.array([[xi, o, 0.0] for xi in x for o in off])
+    b = np.array([[xi, 0.0, -o] for xi in x for o in off])
+    P = np.vstack([a, b])
+    return P, field(P)
+
+
+def _bulge(P):  # displacement along the edge, zero at its vertices
+    return np.c_[np.zeros(len(P)), np.zeros(len(P)), 0.1 * np.sin(np.pi * P[:, 0] / 10.0)]
+
+
+def test_an_edge_without_nodes_takes_its_displacement_from_the_adjacent_face_nodes():
+    """No FE node lies on the edge (the mesh does not resolve it): without the adjacent faces'
+    nodes the edge keeps its vertices' displacement (0 here) and the faces, which follow their
+    edges, would miss their own nodes next to it by 0.1 mm; with them it follows the field."""
+    from reshape.morph.edges import band_samples
+
+    ec, _, _, d_v = _line_edge(1, _bulge)
+    P, Up = _faces_along_x(_bulge)
+    t0 = np.zeros(0)
+    tb, Ub, wb, info = band_samples(ec.curve, ec.a, ec.b, t0, P, Up)
+    assert 0.5 < info["band_spacing_mm"] <= 1.0  # the grid, or the nearer pair across the edge
+    assert len(tb) and np.abs(Ub - _bulge(ec.curve.evaluate(tb))).max() < 1e-12  # first row only
+    s = info["band_spacing_mm"]
+    assert wb.max() == 1.0 and np.all(np.minimum(tb, 10.0 - tb) > s)  # none next to a vertex
+    bare = morph_edge(ec, t0, np.zeros((0, 3)), d_v, None, 0.005, 6)
+    band = morph_edge(ec, t0, np.zeros((0, 3)), d_v, None, 0.005, 6, (P, Up))
+    mid = np.array([5.0])
+    assert np.abs(bare.at(mid)).max() < 1e-12
+    assert np.abs(band.at(mid) - _bulge(ec.curve.evaluate(mid))).max() < 0.005
+    assert np.abs(band.at(np.array([0.0, 10.0])) - d_v).max() < 1e-12  # vertices stay exact
+
+
+def test_an_edge_with_dense_nodes_is_unchanged_by_the_adjacent_face_nodes():
+    from reshape.morph.edges import band_samples
+
+    ec, t, U, d_v = _line_edge(39, _bulge)  # a node every 0.25 mm on the edge
+    P, Up = _faces_along_x(_bulge)
+    assert band_samples(ec.curve, ec.a, ec.b, t, P, Up)[3]["n_band"] == 0
+    own = morph_edge(ec, t, U, d_v, None, 0.005, 6)
+    both = morph_edge(ec, t, U, d_v, None, 0.005, 6, (P, Up))
+    assert both.nominal.n == own.nominal.n and np.array_equal(both.disp, own.disp)
+
+
+def test_face_node_displacements_are_carried_to_the_edge_by_the_gradient():
+    """A field that changes across the edge: a node one row off the edge moves differently
+    from the edge; the displacement gradient carries it to its foot on the edge exactly for
+    an affine field."""
+    from reshape.morph.edges import band_samples
+
+    G = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.02, -0.03]])
+
+    def field(P):
+        return P @ G.T
+
+    ec, _, _, _ = _line_edge(1, field)
+    P, Up = _faces_along_x(field)
+    tb, Ub, _, _ = band_samples(ec.curve, ec.a, ec.b, np.zeros(0), P, Up)
+    off = np.abs(Ub - field(ec.curve.evaluate(tb))).max()
+    assert off > 1e-3  # zeroth order: the row's own displacement
+    tb, Ub, _, _ = band_samples(ec.curve, ec.a, ec.b, np.zeros(0), P, Up,
+                                grad=lambda Q: np.broadcast_to(G, (len(Q), 3, 3)))
+    assert np.abs(Ub - field(ec.curve.evaluate(tb))).max() < 1e-12

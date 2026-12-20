@@ -63,7 +63,7 @@ class _FS:
     """Samples of one face (mutable working data of one level)."""
 
     __slots__ = ("k", "analytic", "pts", "nrm", "uv", "tri", "met", "h_cov", "tree", "poles",
-                 "period")  # fmt: skip
+                 "period", "lo", "hi")  # fmt: skip
 
 
 def _refine(geo: SIGeometry, k: int, uv, tri, pts, h: float, cap: int):
@@ -137,6 +137,7 @@ def _samples(
         fs.k, fs.uv, fs.tri = k, uv, tri
         fs.pts, fs.nrm, fs.met = geo.evaluate(k, uv)
         fs.h_cov = _cover_radius(geo, k, uv, tri, fs.pts)
+        fs.lo, fs.hi = fs.pts.min(0), fs.pts.max(0)  # the samples' box, once per face
         fs.tree = cKDTree(fs.pts)
         fs.analytic = geo.analytic_embedded(k)
         fs.poles = geo.poles(k)
@@ -152,10 +153,21 @@ class SampleCapError(Exception):
     """The restricted check reached its sample (memory) cap."""
 
 
+def _box_gaps(a: _FS, others: list[_FS]) -> tuple[np.ndarray, np.ndarray]:
+    """Lower bounds of the distance between face ``a`` and each of ``others`` from the boxes of
+    their samples less both cover radii, and whether the boxes are apart (report 33, item 7:
+    the boxes are taken once per face, the bounds a row at a time)."""
+    lo = np.maximum(a.lo, np.array([b.lo for b in others]))
+    hi = np.minimum(a.hi, np.array([b.hi for b in others]))
+    cov = np.array([b.h_cov for b in others])
+    gap = np.linalg.norm(np.maximum(lo - hi, 0), axis=1) - a.h_cov - cov
+    return gap, (lo > hi).any(axis=1)
+
+
 def _pair_nonadjacent(geo: SIGeometry, a: _FS, b: _FS, p: SIParams) -> dict:
-    lo, hi = np.maximum(a.pts.min(0), b.pts.min(0)), np.minimum(a.pts.max(0), b.pts.max(0))
-    gap_lb = float(np.linalg.norm(np.maximum(lo - hi, 0))) - a.h_cov - b.h_cov
-    if gap_lb >= p.clear_margin and (lo > hi).any():
+    gap, apart = _box_gaps(a, [b])
+    gap_lb = float(gap[0])
+    if gap_lb >= p.clear_margin and apart[0]:
         return {"status": CLEAR, "margin": gap_lb, "how": "box"}
     ub = float(a.tree.query(b.pts)[0].min())
     lb = ub - a.h_cov - b.h_cov
@@ -343,17 +355,24 @@ def _run_level(
         comps.append(_face_self(geo, samples[k], p, max_pairs))
     n = geo.n_faces
     todo = ((i, j) for i in range(n) for j in range(i + 1, n)) if pairs is None else sorted(pairs)
-    last = -1
+    last, row = -1, {}
     for i, j in todo:
         if i != last:
             cancel()
             last = i
+            if pairs is None and i + 1 < n:  # the box test of the whole row at once
+                gap, apart = _box_gaps(samples[i], [samples[k] for k in range(i + 1, n)])
+                row = {i + 1 + t: (float(gap[t]), bool(apart[t])) for t in range(n - i - 1)}
+            else:
+                row = {}
         if (i, j) in pair_edges or (i, j) in pair_vertices:
             spacing = 0.25 * min(samples[i].h_cov, samples[j].h_cov)
             pts = [geo.edge_points(e, spacing) for e in pair_edges.get((i, j), [])]
             if not pts:
                 pts = [np.asarray(v).reshape(1, 3) for v in pair_vertices[(i, j)]]
             r = _pair_adjacent(geo, samples[i], samples[j], np.vstack(pts), p)
+        elif j in row and row[j][0] >= p.clear_margin and row[j][1]:
+            r = {"status": CLEAR, "margin": row[j][0], "how": "box"}
         else:
             r = _pair_nonadjacent(geo, samples[i], samples[j], p)
         r["pair"] = (i + 1, j + 1)

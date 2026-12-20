@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
+from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
 from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
 from OCC.Core.gp import gp_Pnt
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
+from OCC.Core.TopAbs import TopAbs_FORWARD, TopAbs_IN, TopAbs_ON
+from OCC.Core.TopoDS import topods
 
 from .guard import occ_guard
 from .shapes import ShapeHandle
@@ -31,7 +34,8 @@ def sample_faces(handle: ShapeHandle, faces, deflection_mm: float,
     face's surface. A plane or a ruled face is meshed with boundary vertices only, and a mesh
     triangle of a curved face can stray from it (BRepMesh on a closed B-spline: 0.15 mm at
     0.01 mm deflection): the inside is sampled on the surface, never at triangle points. A
-    triangle lies inside its face's boundary, so the projection stays on the face."""
+    triangle can reach past its face where the boundary is concave (the chords of a hole's circle
+    cut into the hole), so a projected point outside the face's trimmed domain is dropped."""
     fm = tessellate(handle, max(float(deflection_mm), 1e-4), 0.2)
     keep = np.isin(fm.face_index, np.asarray(list(faces), np.int64))
     V, T, F = fm.vertices, fm.triangles, fm.face_index
@@ -53,15 +57,29 @@ def sample_faces(handle: ShapeHandle, faces, deflection_mm: float,
     with occ_guard("sample_faces"):
         for f in np.unique(face_of):
             sas = ShapeAnalysis_Surface(face_surface(handle, int(f)))
+            face = handle.index.face(handle.index.faces[int(f)])
+            cls = BRepTopAdaptor_FClass2d(topods.Face(face.Oriented(TopAbs_FORWARD)), 1e-9)
             for p in pts[face_of == f]:
                 uv = sas.ValueOfUV(gp_Pnt(*map(float, p)), 1e-7)
-                out.append(sas.Value(uv).Coord())
+                if cls.Perform(uv, True) in (TopAbs_IN, TopAbs_ON):
+                    out.append(sas.Value(uv).Coord())
     return np.concatenate([corners, np.asarray(out, float).reshape(-1, 3)])
+
+
+CLOSED_FORM = ("plane", "cylinder", "sphere", "torus")  # whole surfaces: the formula is exact
 
 
 def surface_distance(surface, points: np.ndarray) -> np.ndarray:
     """Distance of each point to the untrimmed ``surface`` (its nearest orthogonal foot; inf
-    where it has none)."""
+    where it has none). A bare plane, cylinder, sphere or torus is measured in closed form
+    (``geometry.primitives.primitive_distance``; report 33, item 10), anything else (a cone:
+    the formula ignores its other nappe) by ``GeomAPI_ProjectPointOnSurf``."""
+    from ..geometry.primitives import primitive_distance
+    from .analytic import surface_primitive
+
+    prim = surface_primitive(surface)
+    if prim is not None and prim[0] in CLOSED_FORM and len(points):
+        return np.abs(primitive_distance(prim[0], prim[1], np.asarray(points, float)))
     out = np.full(len(points), np.inf)
     with occ_guard("surface_distance"):
         pr = GeomAPI_ProjectPointOnSurf()

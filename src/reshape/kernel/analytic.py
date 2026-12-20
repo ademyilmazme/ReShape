@@ -39,6 +39,7 @@ from OCC.Core.GeomAbs import (
     GeomAbs_Sphere,
     GeomAbs_Torus,
 )
+from OCC.Core.GeomAdaptor import GeomAdaptor_Surface
 from OCC.Core.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Pnt2d, gp_Vec2d
 from OCC.Core.TColgp import TColgp_HArray1OfPnt2d
 from OCC.Core.TColStd import TColStd_HArray1OfReal
@@ -70,21 +71,38 @@ def _vec(d) -> np.ndarray:
 def read_primitive(face) -> tuple[str, dict] | None:
     """Kind and OCC-style frame parameters of an analytic face (``None`` if it is not one)."""
     with occ_guard("read_primitive"):
-        ad = BRepAdaptor_Surface(face, True)
-        kind = _KINDS.get(ad.GetType())
-        if kind is None:
-            return None
-        obj = {"plane": ad.Plane, "cylinder": ad.Cylinder, "cone": ad.Cone,
-               "sphere": ad.Sphere, "torus": ad.Torus}[kind]()  # fmt: skip
-        pos = obj.Position()
-        prm = {"O": _vec(pos.Location()), "z": _vec(pos.Direction()), "x": _vec(pos.XDirection())}
-        if kind in ("cylinder", "sphere"):
-            prm["R"] = obj.Radius()
-        elif kind == "cone":
-            prm["R"], prm["alpha"] = obj.RefRadius(), obj.SemiAngle()
-        elif kind == "torus":
-            prm["R"], prm["r"] = obj.MajorRadius(), obj.MinorRadius()
-        return kind, prm
+        return _primitive(BRepAdaptor_Surface(face, True))
+
+
+ELEMENTARY = {"Geom_Plane": "plane", "Geom_CylindricalSurface": "cylinder",
+              "Geom_SphericalSurface": "sphere", "Geom_ToroidalSurface": "torus",
+              "Geom_ConicalSurface": "cone"}  # fmt: skip
+
+
+def surface_primitive(surface) -> tuple[str, dict] | None:
+    """Kind and frame parameters of an untrimmed elementary ``Geom_*`` surface (not of a
+    trimmed or offset wrapper), else ``None``."""
+    if surface is None or surface.DynamicType().Name() not in ELEMENTARY:
+        return None
+    with occ_guard("surface_primitive"):
+        return _primitive(GeomAdaptor_Surface(surface))
+
+
+def _primitive(ad) -> tuple[str, dict] | None:
+    kind = _KINDS.get(ad.GetType())
+    if kind is None:
+        return None
+    obj = {"plane": ad.Plane, "cylinder": ad.Cylinder, "cone": ad.Cone,
+           "sphere": ad.Sphere, "torus": ad.Torus}[kind]()  # fmt: skip
+    pos = obj.Position()
+    prm = {"O": _vec(pos.Location()), "z": _vec(pos.Direction()), "x": _vec(pos.XDirection())}
+    if kind in ("cylinder", "sphere"):
+        prm["R"] = obj.Radius()
+    elif kind == "cone":
+        prm["R"], prm["alpha"] = obj.RefRadius(), obj.SemiAngle()
+    elif kind == "torus":
+        prm["R"], prm["r"] = obj.MajorRadius(), obj.MinorRadius()
+    return kind, prm
 
 
 def to_geom(af: AnalyticFace):

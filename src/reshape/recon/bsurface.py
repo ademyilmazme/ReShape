@@ -82,8 +82,10 @@ class FreeformSurface:
     # -- closest points ------------------------------------------------------------------------
     def closest(self, X: np.ndarray, iterations: int = 12,
                 accept=None) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
-        """Parameters ``(m, 2)`` of the closest surface points and the signed distances
-        (along ``Su x Sv``). A point farther than ``RESEED_MM`` is retried from other seeds;
+        """Parameters ``(m, 2)`` of the closest surface points and the signed distances to
+        them (``|X - S|``, signed by the side of ``Su x Sv``; at a foot held on the domain
+        boundary ``X - S`` is not normal to the surface, and its normal component alone would
+        understate the distance). A point farther than ``RESEED_MM`` is retried from other seeds;
         ``accept`` (mm, scalar or per point): not below this, for a caller that only asks
         whether the distance is within it (a retry can only bring a point closer)."""
         X = np.asarray(X, float).reshape(-1, 3)
@@ -172,8 +174,10 @@ class FreeformSurface:
             act = act[np.maximum(np.abs(du), np.abs(dv)) >= 1e-12]
         S, Su, Sv = self.derivatives(uv[:, 0], uv[:, 1], 1)
         n = np.cross(Su, Sv)
-        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
-        return uv, np.einsum("ij,ij->i", X - S, n)
+        r = X - S
+        side = np.einsum("ij,ij->i", r, n)  # the normal's length does not change the sign
+        dist = np.linalg.norm(r, axis=1)
+        return uv, np.where(side < 0.0, -dist, dist)
 
     def distance(self, X: np.ndarray, accept=None) -> np.ndarray:
         return self.closest(X, accept=accept)[1]

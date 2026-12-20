@@ -45,7 +45,7 @@ from OCC.Core.TopoDS import topods
 
 from ..core.errors import KernelError
 from ..geometry.bcurve import Curve
-from ..geometry.bspline import Patch
+from ..geometry.bspline import Patch, knot_tol
 from .checks import vertex_positions
 from .guard import check_done, occ_guard
 from .shapes import ShapeHandle
@@ -94,8 +94,9 @@ def geom_to_patch(bs: Geom_BSplineSurface) -> tuple[Patch, tuple[float | None, f
 def _distinct(knots: np.ndarray) -> tuple[list[float], list[int]]:
     vals: list[float] = []
     mults: list[int] = []
+    tol = knot_tol(knots)
     for x in np.asarray(knots, float):
-        if vals and abs(x - vals[-1]) < 1e-14:
+        if vals and abs(x - vals[-1]) < tol:
             mults[-1] += 1
         else:
             vals.append(float(x))

@@ -37,6 +37,22 @@ def test_a_height_field_is_fitted_within_tolerance_between_the_vertices():
     assert np.abs(res.surface.distance(Q)).max() < 0.01
 
 
+def test_a_translated_region_gives_the_same_poles_translated():
+    """The poles are solved about the data's centroid: a region far from the origin (with a
+    hole, poles without data, and the small penalty of a description-length fit) gives the
+    same surface translated (1e-8 mm before the data were centred)."""
+    x, y = np.meshgrid(np.linspace(0, 40, 41), np.linspace(0, 30, 31))
+    P = np.stack([x.ravel(), y.ravel(), _height(x, y).ravel()], 1)
+    tri = _grid(41, 31)
+    keep = np.linalg.norm(P[:, :2] - [20.0, 15.0], axis=1) > 6.0
+    vi, inv = np.unique(tri[keep[tri].all(axis=1)], return_inverse=True)
+    t = np.array([1.0e3, -2.0e3, 5.0e2])
+    r0 = fit_freeform(P[vi], inv.reshape(-1, 3), 0.01, mdl_sigma0=1e-4)
+    r1 = fit_freeform(P[vi] + t, inv.reshape(-1, 3), 0.01, mdl_sigma0=1e-4)
+    assert r0.surface.poles.shape == r1.surface.poles.shape
+    assert np.abs(r1.surface.poles - t - r0.surface.poles).max() < 1e-9
+
+
 def _tube(n_theta: int = 72, n_z: int = 21):
     """Elliptic tube (semi-axes 10 and 3, length 20), vertices shared around: closed in theta;
     the mesh edges at theta = 0 are returned as the crease."""

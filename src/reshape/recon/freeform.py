@@ -333,18 +333,22 @@ def _solve(uv, X, ku, kv, ext, smooth: float, facets=None, closure: str = "",
     lam = smooth * (hu * hv) ** 2 * len(X) / (ns * nv)
     BW = B if weights is None else sp.diags(weights) @ B
     M = BW.T @ B + lam * (D.T @ D)
-    rhs = BW.T @ X
+    # solved for the poles less the data's centroid: exact (the basis is a partition of unity
+    # and the penalty is blind to a translation), and the rounding no longer scales with the
+    # distance of the region from the origin (data-free poles at a small ``smooth``)
+    c0 = X.mean(axis=0)
+    rhs = BW.T @ (X - c0)
     if facets is not None:
         Bc = _design(facets[0], ku, kv, nv, closure)
         M = M + facets[2] ** 2 * (Bc.T @ Bc)
-        rhs = rhs + facets[2] ** 2 * (Bc.T @ facets[1])
+        rhs = rhs + facets[2] ** 2 * (Bc.T @ (facets[1] - c0))
     solve = _factor(M.tocsc(), ns, nv, closure)
     if solve is None:
         return None
     sol = np.stack([solve(np.ascontiguousarray(rhs[:, k])) for k in range(3)], 1)
     if not np.all(np.isfinite(sol)):
         return None
-    poles = sol.reshape(ns, nv, 3)[cmap]
+    poles = sol.reshape(ns, nv, 3)[cmap] + c0
     return FreeformSurface(poles, ku, kv, X, uv, "", closure=closure,
                            edf=_edf(solve, (BW.T @ B).tocsr()))  # fmt: skip
 

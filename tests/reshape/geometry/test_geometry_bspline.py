@@ -103,3 +103,29 @@ def test_invalid_patches_are_rejected():
         Patch(p.poles, -p.weights, p.uknots, p.vknots, p.p, p.q)
     with pytest.raises(ValueError):
         Patch(p.poles, p.weights, p.uknots[:-1], p.vknots, p.p, p.q)
+
+
+def test_derivatives_above_the_degree_are_zero():
+    from reshape.geometry.bspline import basis_ders
+
+    knots = np.r_[0.0, 0.0, 0.3, 0.5, 1.0, 1.0]
+    x = np.r_[np.linspace(0.0, 1.0, 11), knots]
+    _, d = basis_ders(x, knots, 1, 3)
+    assert d.shape == (4, 2, len(x)) and not d[2:].any()
+    _, d1 = basis_ders(x, knots, 1, 1)
+    assert np.array_equal(d[:2], d1)
+
+
+def test_a_knot_far_from_the_origin_is_identified_up_to_rounding():
+    """Inserting a value a few ulp off an existing knot of a face far from the parameter
+    origin raises that knot's multiplicity; it does not open a span of rounding size."""
+    p = _patch(seed=2)
+    shift = 1.0e3
+    far = Patch(p.poles, p.weights, p.uknots + shift, p.vknots, p.p, p.q)
+    x = far.uknots[4] + 2 * np.spacing(far.uknots[4])  # the knot 0.3 + 1e3, two ulp off
+    q = insert_knots(far, u_new=[x])
+    vals, counts = np.unique(q.uknots, return_counts=True)
+    assert np.diff(vals).min() > 0.1 and counts[vals == far.uknots[4]] == 2
+    u, v = _grid(far, 21)
+    assert np.abs(q.evaluate(u, v) - far.evaluate(u, v)).max() < 1e-9
+    assert is_clamped(np.r_[[shift] * 3, shift + 4 * np.spacing(shift), 1.5e3, [2e3] * 4], 3)

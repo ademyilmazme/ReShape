@@ -5223,7 +5223,9 @@ and a few representative geometries; no full benchmark), and what was tried and 
 | 10 | closed-form distances to bare planes, cylinders, spheres, tori (cones keep OCC) | agree with OCC to 2e-14 mm; minor saving (OCC is ~8 us/point on these) | 3775985 |
 | 11 | OCC's parallel BRepCheck and self-interference analysis | identical statuses and interferences; BRepCheck 2-3x faster | 517681d |
 | 17 | exact thin-plate energy (`geometry.energy`) | Gram error < 1e-12, affine energy zero; **not wired into the fitters**: as their smoothing it worsened the HPT vane 1 tube (47 x 18 -> 76 x 28 poles, facet points 0.072 -> 0.249 mm), a bracket and one morph face (0.063 -> 0.131 mm); used by Fair Face and Untrim | a25d81a |
-| 18, 19, 28 | exact G1 chain joins; constrained chain curves; shared blade seam | in progress (branch t28-seams) | - |
+| 18 | exact concatenation of G1 edge chains before the refit (Remove Extra Edges, seam joins) | SimJEB 22: 33 runs joined exactly, change 0.044 -> 0.0007 mm, edge tolerance 0.043 -> 0.019 mm | b4020ed |
+| 19 | constrained least-squares chain curves (ends exact by elimination, exact bending term, parameter correction) | HPT vane 1 coarse: change 0.146 -> 0.024 mm, edge tolerance 0.063 -> 0.027 mm; faceted prisms 2-3x lower tolerances | 2c4d919 |
+| 28 | shared blade seam (LPT vane 5) | in progress (branch t28-seams) | - |
 | 21 | MinGap conversion when the simplest is not exact | a 600 mm band 20 mm wide stays a cylinder (gap 0) instead of a plane (0.042 mm) | 76c6ab1 |
 | 26 | Simplify turns spline edges of analytic faces into lines, circles, ellipses (seams kept) | NURBS block: 12 lines + 2 circles, change 0; all-NURBS SimJEB 22: 674 of 681 faces analytic, 1 682 edges converted, valid | 5062c58 |
 | 29 | exact join of B-spline faces sharing a whole boundary (Merge Faces: Join, and Auto after Exact) | two faces of one curve join with change < 1e-6 mm | 18b4703 |

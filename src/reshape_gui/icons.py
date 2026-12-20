@@ -768,6 +768,20 @@ def _fair(p: QPainter) -> None:  # a wavy curve over its smooth fairing
     p.drawPath(smooth)
 
 
+@_register("untrim")
+def _untrim(p: QPainter) -> None:  # a trimmed patch (dashed) rebuilt on its own outline
+    p.setPen(_pen(INK, 1.0, dashed=True))
+    p.drawRect(QRectF(2.5, 2.5, 13, 13))
+    p.setPen(_pen(ACCENT, 1.3))
+    p.setBrush(_fill("#DCE7F2"))
+    outline = QPainterPath(QPointF(4, 6))
+    outline.cubicTo(QPointF(8, 3.5), QPointF(11, 4.5), QPointF(14, 5))
+    outline.lineTo(QPointF(13, 14))
+    outline.cubicTo(QPointF(10, 12.5), QPointF(7, 14.5), QPointF(5, 13))
+    outline.closeSubpath()
+    p.drawPath(outline)
+
+
 @_register("inexact_edges")
 def _inexact_edges(p: QPainter) -> None:  # a fuzzy edge drawn tight again
     p.setPen(_pen(ACCENT, 1.2))

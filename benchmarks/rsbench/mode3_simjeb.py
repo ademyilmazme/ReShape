@@ -163,8 +163,11 @@ def _cli(args: list[str], timeout: float) -> subprocess.CompletedProcess:
     return run_tree([sys.executable, "-m", "reshape", *args], timeout, env)
 
 
-def independent_distance(work: Path, c: SJCase, max_nodes: int = 3000) -> dict[str, Any] | None:
-    """Exact distance of target nodes ``X + U`` (an even sample) to the result B-Rep."""
+def independent_distance(
+    work: Path, c: SJCase, max_nodes: int = 3000, target_mm: float | None = None
+) -> dict[str, Any] | None:
+    """Exact distance of target nodes ``X + U`` (an even sample) to the result B-Rep; with
+    ``target_mm`` also P95, P99 and the share of the sample above it (report 35)."""
     from OCC.Core.BRep import BRep_Builder
     from OCC.Core.BRepTools import breptools
     from OCC.Core.TopoDS import TopoDS_Shape
@@ -183,7 +186,14 @@ def independent_distance(work: Path, c: SJCase, max_nodes: int = 3000) -> dict[s
     pts = X + U
     sel = np.unique(np.linspace(0, len(pts) - 1, min(max_nodes, len(pts))).astype(int))
     d = BRepDistance(res).distance(pts[sel]).distance
-    return {"max_mm": float(d.max()), "rms_mm": float(np.sqrt(np.mean(d**2))), "upper_mm": None,
+    extra: dict[str, Any] = {}
+    if target_mm is not None:
+        from .metrics.dstats import distance_summary
+
+        st = distance_summary(d, target_mm) or {}
+        extra = {k: st.get(k) for k in ("p95_mm", "p99_mm", "share_above_target", "target_mm")}
+    return {**extra, "max_mm": float(d.max()), "rms_mm": float(np.sqrt(np.mean(d**2))),
+            "upper_mm": None,
             "basis": "estimated", "n_samples": int(len(sel)), "outputs": f"{pre}result.brep",
             "method": "exact distance of target nodes X+U (even sample, all nodes in the "
                       "sample, training and held-out) to the result B-Rep; sampled lower bound "
@@ -257,6 +267,7 @@ def run_case(c: SJCase, root: Path, tier: str = "engineering", timeout_s: float 
         for key, m in (("heldout_rel_to_umax", ho), ("train_rel_to_umax", tr)):
             row[key] = m["upper_mm"] / umax if m.get("upper_mm") is not None and umax else None
         row["combined_max_error_mm"] = (dev.get("combined_max_error") or {}).get("upper_mm")
+        row["eq21_share_above_target"] = dev.get("share_of_nodes_above_target")
         row["tier_verdicts"] = dev.get("tier_verdicts")
         cons = dev.get("consistency", {})
         row["edge_curve_dev_max_mm"] = cons.get("edge_curve_to_face_distance", {}).get("max_mm")
@@ -272,7 +283,8 @@ def run_case(c: SJCase, root: Path, tier: str = "engineering", timeout_s: float 
                                    sec.get("nodal_validation", {}).get("checks", [])}  # fmt: skip
         row["status"] = "ok"
         try:
-            row["independent_distance"] = independent_distance(work, c)
+            row["independent_distance"] = independent_distance(
+                work, c, target_mm=rep["tolerance"].get("target_mm"))  # fmt: skip
         except Exception as exc:  # noqa: BLE001 - the independent measure is optional
             row["independent_distance_error"] = f"{type(exc).__name__}: {exc}"
     except Exception as exc:  # noqa: BLE001 - a case failure is a row, not a crash

@@ -10,6 +10,10 @@ to ``benchmarks/manifests/redesign/<tag>_<job>.jsonl``; ``--summary`` writes
 
 RESHAPE_BENCH_INTENT=1: Mode 1 with design intent (rows carry the NX feature history).
 RESHAPE_BENCH_TIER=coarse: run at another target tier (default standard, as the 1.3 baseline).
+RESHAPE_BENCH_WORKTAG=NAME: job folders ``mode1_<tier>_NAME`` (a campaign keeps the earlier
+outputs). Rows carry P95/P99 and the share above the target of the true error and of
+the mesh-vertex distance, the reconstruction/validation seconds and the product's
+deviation verdict details (report 35).
 """
 
 from __future__ import annotations
@@ -106,15 +110,19 @@ def _topo(h) -> dict:
 def run_mode1(case_id: str, method: str) -> dict:
     import numpy as np
     from rsbench.metrics.continuity import edge_continuity
+    from rsbench.metrics.dstats import distance_summary, runtime_split
     from rsbench.redesign.cases import TIER, build
 
     from reshape.api import reconstruct_mesh, step_properties
+    from reshape.core.tolerance import TIERS_MM
     from reshape.kernel import BRepDistance, ShapeHandle, read_step
     from reshape.kernel.checks import analyzer_report
     from reshape.kernel.sampling import area_samples
 
     c = build(case_id, WORK / "meshes")
-    work = WORK / f"mode1_{TIER}" / case_id.replace(":", "_")
+    target = TIERS_MM[TIER]
+    tag = os.environ.get("RESHAPE_BENCH_WORKTAG", "")
+    work = WORK / (f"mode1_{TIER}_{tag}" if tag else f"mode1_{TIER}") / case_id.replace(":", "_")
     t0 = time.perf_counter()
     intent = os.environ.get("RESHAPE_BENCH_INTENT") == "1"  # design intent + NX feature history
     r = reconstruct_mesh(c.stl_path, tolerance=TIER, output_dir=work, design_intent=intent)
@@ -126,6 +134,19 @@ def run_mode1(case_id: str, method: str) -> dict:
            "fallback_reason": rec.get("fallback_reason"), "regions": seg.get("n_regions"),
            "region_types": rec.get("region_types"), "verdicts": dict(r.report.verdicts),
            "issue_codes": sorted({i.code for i in r.issues}), **c.meta}  # fmt: skip
+    stages = [dict(st) for st in r.report.stages]
+    row["stage_seconds"] = {}
+    for st in stages:
+        row["stage_seconds"][st["name"]] = row["stage_seconds"].get(st["name"], 0.0) + float(
+            st.get("seconds") or 0.0)  # fmt: skip
+    row["runtime"] = runtime_split(stages)
+    row["product_peak_mb"] = (r.report.peak_working_set_bytes or 0) / 2**20
+    dev = r.report.sections.get("deviation") or {}
+    row["mesh_deviation_product"] = {
+        k: (dev.get(k) or {}).get("upper_mm") if isinstance(dev.get(k), dict) else dev.get(k)
+        for k in ("mesh_to_result", "result_to_mesh", "combined_max_error",
+                  "share_of_samples_above_target", "verdict_at_target")}  # fmt: skip
+    row["mixed_rejected"] = rec.get("mixed_rejected")
     fh = r.report.sections.get("feature_history")
     if fh is not None:  # the parametric history (recon.parametric): verified features
         row["feature_history"] = {k: fh.get(k) for k in ("base", "verified", "parametric",
@@ -146,7 +167,7 @@ def run_mode1(case_id: str, method: str) -> dict:
         if len(out.index.faces) <= 3000:
             row["result_continuity"] = edge_continuity(out.shape, g1_tol_deg=1.0).summary()
         if ref is not None:
-            rng = np.random.default_rng(0)
+            rng = np.random.default_rng(0)  # the same samples as the earlier campaigns
 
             def sub(P):
                 return P[rng.choice(len(P), 30000, replace=False)] if len(P) > 30000 else P
@@ -155,7 +176,19 @@ def run_mode1(case_id: str, method: str) -> dict:
             d2 = BRepDistance(ref).distance(sub(area_samples(out, 0.5)[0])).distance
             d = np.concatenate([d1, d2])
             row.update(true_error_max_mm=float(d.max()),
-                       true_error_rms_mm=float(np.sqrt(np.mean(d * d))))  # fmt: skip
+                       true_error_rms_mm=float(np.sqrt(np.mean(d * d))),
+                       true_error=distance_summary(d, target))  # fmt: skip
+        # the mesh vertices (at most 30 000, a random sample) to the STEP result, exact at the
+        # vertices (the product's two-sided measure: mesh_deviation_product). Measured last and
+        # only with time to spare: the case limit (TIMEOUT_S) is the same as in earlier campaigns
+        if time.perf_counter() - t0 < 0.6 * TIMEOUT_S["mode1"]:
+            V = np.asarray(c.V, float)
+            if len(V) > 30000:
+                V = V[np.random.default_rng(1).choice(len(V), 30000, replace=False)]
+            row["mesh_vertex_distance"] = distance_summary(
+                BRepDistance(out).distance(V).distance, target)  # fmt: skip
+        else:
+            row["mesh_vertex_distance"] = "skipped: case near its time limit"
     return row
 
 

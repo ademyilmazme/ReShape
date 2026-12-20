@@ -55,9 +55,11 @@ def run_one(spec: dict, root: str, tier: str, mesh: str = "fine") -> dict:
     from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
     from rsbench import occ_utils as ou
     from rsbench.deform import make_mode2_input
+    from rsbench.metrics.dstats import distance_summary
     from rsbench.mode3_vs2 import VS2Case, make_field, make_shape
 
     from reshape.api import morph_to_mesh
+    from reshape.core.tolerance import TIERS_MM
     from reshape.kernel import BRepDistance, read_step
     from reshape.kernel.sampling import area_samples
 
@@ -82,7 +84,9 @@ def run_one(spec: dict, root: str, tier: str, mesh: str = "fine") -> dict:
            "deviation": r.report.sections.get("deviation"),
            "correspondence": r.report.sections.get("correspondence"),
            "path": "morph" if "morph" in r.report.sections else "affine",
-           "peak_mib": r.report.peak_working_set_bytes / 2**20}  # fmt: skip
+           "peak_mib": r.report.peak_working_set_bytes / 2**20,
+           "runtime": r.report.sections.get("runtime"),
+           "stage_seconds": {st["name"]: st["seconds"] for st in r.report.stages}}  # fmt: skip
     res = r.outputs.get("step") or r.outputs.get("partial_step")
     if res is not None:
         ref = read_step(work / "reference.step").handle
@@ -93,6 +97,7 @@ def run_one(spec: dict, root: str, tier: str, mesh: str = "fine") -> dict:
         d = BRepDistance(read_step(res).handle).distance(Y).distance
         row["true_shape_error_max_mm"] = float(d.max())
         row["true_shape_error_p99_mm"] = float(np.percentile(d, 99))
+        row["true_shape_error"] = distance_summary(d, TIERS_MM[tier])
     return row
 
 

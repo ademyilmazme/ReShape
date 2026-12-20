@@ -77,8 +77,20 @@ class AnalyzerReport:
     statuses: dict[str, tuple[str, ...]]
 
 
+def _memo(handle: ShapeHandle, key: str, compute):
+    """``compute()`` once per handle (its shape does not change once wrapped: ``shapes``)."""
+    if key not in handle.cache:
+        handle.cache[key] = compute()
+    return handle.cache[key]
+
+
 def analyzer_report(handle: ShapeHandle) -> AnalyzerReport:
-    """``BRepCheck_Analyzer.IsValid()`` plus per-entity statuses when it fails."""
+    """``BRepCheck_Analyzer.IsValid()`` plus per-entity statuses when it fails (once per
+    handle)."""
+    return _memo(handle, "analyzer", lambda: _analyzer_report(handle))
+
+
+def _analyzer_report(handle: ShapeHandle) -> AnalyzerReport:
     with occ_guard("brep_check"):
         an = BRepCheck_Analyzer(handle.shape)
         valid = bool(an.IsValid())
@@ -130,7 +142,11 @@ class ClosureReport:
 
 def closure_report(handle: ShapeHandle) -> ClosureReport:
     """Edge-face incidence from ``TopologyIndex`` (a seam counts twice) and the count of edges
-    in the free wires of ``ShapeAnalysis_FreeBounds``."""
+    in the free wires of ``ShapeAnalysis_FreeBounds`` (once per handle)."""
+    return _memo(handle, "closure", lambda: _closure_report(handle))
+
+
+def _closure_report(handle: ShapeHandle) -> ClosureReport:
     idx = handle.index
     free, nonman = [], []
     hist: Counter[int] = Counter()
@@ -243,7 +259,12 @@ class ToleranceReport:
 
 
 def tolerance_report(handle: ShapeHandle) -> ToleranceReport:
-    """Largest vertex, edge and face tolerance (``BRep_Tool.Tolerance``) with the entity id."""
+    """Largest vertex, edge and face tolerance (``BRep_Tool.Tolerance``) with the entity id
+    (once per handle)."""
+    return _memo(handle, "tolerance", lambda: _tolerance_report(handle))
+
+
+def _tolerance_report(handle: ShapeHandle) -> ToleranceReport:
     out: dict[str, tuple[float, str]] = {}
     with occ_guard("tolerance_report"):
         for name, kind, fn in (
@@ -262,6 +283,27 @@ def tolerance_report(handle: ShapeHandle) -> ToleranceReport:
         out["vertex"][0], out["edge"][0], out["face"][0],
         out["vertex"][1], out["edge"][1], out["face"][1],
     )  # fmt: skip
+
+
+def genus(handle: ShapeHandle) -> int | None:
+    """The genus of the solid's boundary from the Euler-Poincare formula
+    ``V - E + F - (L - F) = 2 (S - G)`` (L: wires, S: shells; degenerate edges at poles and
+    apexes not counted, a seam counted once), or ``None`` where the count does not give a whole
+    genus (an open or non-manifold shape). Once per handle (Analysis Situs' check-euler)."""
+
+    def compute():
+        idx = handle.index
+        n_e = sum(1 for e, fs in enumerate(idx.edge_faces)
+                  if not (fs and all(idx.flags[(e, f)].degenerate for f in fs)))  # fmt: skip
+        n_v, n_f = len(idx.vertices), len(idx.faces)
+        n_l, n_s = _map(handle.shape, TopAbs_WIRE).Size(), _map(handle.shape, TopAbs_SHELL).Size()
+        chi = n_v - n_e + n_f - (n_l - n_f)
+        if n_s == 0 or chi % 2:
+            return None
+        g = n_s - chi // 2
+        return g if g >= 0 else None
+
+    return _memo(handle, "genus", compute)
 
 
 def entity_tolerances(handle: ShapeHandle) -> dict[str, float]:

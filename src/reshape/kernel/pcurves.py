@@ -339,9 +339,17 @@ def repair_pcurves(conv: ShapeHandle, reference: ShapeHandle) -> dict[str, dict[
                 touched.update(_ends(idx, fwd))
         # NurbsConvert raised the vertices of a bad pcurve as well (SimJEB 9: V43 and V123 to
         # 28.96 mm): a repaired edge's vertices take their measured need
+        if touched:  # each edge's end vertices once, not per touched vertex
+            ends = {}
+            for e in range(len(idx.edges)):
+                fwd = topods.Edge(idx.edge(idx.edges[e]).Oriented(TopAbs_FORWARD))
+                v0, v1 = _ends(idx, fwd)
+                for v in {v0, v1} & touched:
+                    ends.setdefault(v, []).append((e, fwd, v0, v1))
         for v in sorted(touched):
             vert = idx.vertex(idx.vertices[v])
-            set_tolerance(vert, max(1e-7, _vertex_need(idx, v, vert) * 1.02 + 1e-8))
+            need = _vertex_need(idx, v, vert, ends.get(v, []))
+            set_tolerance(vert, max(1e-7, need * 1.02 + 1e-8))
     return out
 
 
@@ -350,15 +358,14 @@ def _ends(idx, fwd) -> tuple[int, int]:
     return (vmap.FindIndex(topexp.FirstVertex(fwd)) - 1, vmap.FindIndex(topexp.LastVertex(fwd)) - 1)
 
 
-def _vertex_need(idx, v: int, vert) -> float:
+def _vertex_need(idx, v: int, vert, edges) -> float:
     """Measured tolerance a vertex needs: the largest distance from its point to the ends of
-    its edges' 3D curves and of their pcurves on every face (what ``BRepCheck`` checks)."""
+    its edges' 3D curves and of their pcurves on every face (what ``BRepCheck`` checks);
+    ``edges``: the vertex's edges as ``(e, forward edge, first vertex, last vertex)``."""
     p = BRep_Tool.Pnt(vert)
     need = 0.0
-    for e in range(len(idx.edges)):
-        fwd = topods.Edge(idx.edge(idx.edges[e]).Oriented(TopAbs_FORWARD))
-        v0, v1 = _ends(idx, fwd)
-        if v not in (v0, v1) or BRep_Tool.Degenerated(fwd):
+    for e, fwd, v0, v1 in edges:
+        if BRep_Tool.Degenerated(fwd):
             continue
         a, b = BRep_Tool.Range(fwd)
         curve = BRepAdaptor_Curve(fwd)

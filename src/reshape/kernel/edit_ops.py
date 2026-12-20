@@ -73,12 +73,16 @@ def _faces(shape) -> list:
     return out
 
 
-def _sound(shape, n_solids: int) -> bool:
-    if shape is None or shape.IsNull() or len(_solids(shape)) != n_solids:
+def _wrapped(shape, origin: str) -> ShapeHandle | None:
+    return None if shape is None or shape.IsNull() else ShapeHandle.from_shape(shape, origin)
+
+
+def _sound(h: ShapeHandle | None, n_solids: int) -> bool:
+    """One valid closed solid per body (the checks are memoised on the handle, so the edit's
+    outcome reads them again for free)."""
+    if h is None or len(_solids(h.shape)) != n_solids:
         return False
-    if not BRepCheck_Analyzer(shape).IsValid():
-        return False
-    return not closure_report(ShapeHandle.from_shape(shape, "check")).free_edges
+    return analyzer_report(h).valid and not closure_report(h).free_edges
 
 
 def finish(shape, before: ShapeHandle, origin: str) -> tuple[ShapeHandle | None, str]:
@@ -87,22 +91,24 @@ def finish(shape, before: ShapeHandle, origin: str) -> tuple[ShapeHandle | None,
     B-spline face is normalised through STEP (``build._as_step``)."""
     n = len(before.index.solids) or 1
     with occ_guard("edit_finish"):
-        out = shape if _sound(shape, n) else None
+        out = _wrapped(shape, origin)
+        out = out if _sound(out, n) else None
         if out is None:
             fix = ShapeFix_Shape(shape)
             fix.Perform()
-            out = fix.Shape() if _sound(fix.Shape(), n) else None
+            out = _wrapped(fix.Shape(), origin)
+            out = out if _sound(out, n) else None
         if out is None and n == 1:
             sew = BRepBuilderAPI_Sewing(SEW_MM)
             for f in _faces(shape):
                 sew.Add(f)
             sew.Perform()
-            solid = _solid_from_shell_shape(sew.SewedShape())
-            out = solid if _sound(solid, 1) else None
+            out = _wrapped(_solid_from_shell_shape(sew.SewedShape()), origin)
+            out = out if _sound(out, 1) else None
         if out is None:
             return None, "the edited faces do not close one valid solid"
-        handle = ShapeHandle.from_shape(out, origin)
-        if any(_closed_bspline(BRep_Tool.Surface(f)) for f in _faces(out)):
+        handle = out
+        if any(_closed_bspline(BRep_Tool.Surface(f)) for f in _faces(out.shape)):
             stepped = _as_step(handle, origin)
             if analyzer_report(stepped).valid:
                 handle = stepped

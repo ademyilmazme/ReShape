@@ -169,7 +169,7 @@ def test_face_removal_must_stay_in_the_region_of_the_removed_faces():
 def test_a_removal_must_change_the_volume_in_the_direction_of_its_rim():
     """A hole's rim is convex: removing its wall must add material; a boss's base is concave:
     removing it must take material away (the sign guard of Analysis Situs' suppression)."""
-    from reshape.edit.operations import _rim_sign
+    from reshape.edit.removal import _rim_sign
     from reshape.kernel.feature_geom import confined_change, defeature
 
     box = BRepPrimAPI_MakeBox(gp_Pnt(-50, -50, 0), 100.0, 100.0, 10.0).Shape()

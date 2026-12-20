@@ -8,13 +8,13 @@ return the edited solid with what changed; front ends use them through ``reshape
 from .heal import fair, fill, fix_inexact_edges, remove_short_edges, simplify, untrim
 from .operations import (
     EditOutcome,
-    delete_faces,
     merge_faces,
     remove_extra_edges,
     remove_small_faces,
     split_face,
     stitch,
 )
+from .removal import delete_faces
 from .select import (
     SHARP_DEG,
     edge_chains,

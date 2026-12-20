@@ -13,6 +13,7 @@ from OCC.Core.gp import gp_Pnt, gp_Vec
 
 from reshape.edit import merge_faces
 from reshape.edit.parts import blade_sides
+from reshape.edit.seamfit import seam_paths
 from reshape.kernel import ShapeHandle
 from reshape.kernel.checks import analyzer_report, closure_report
 from reshape.kernel.edit_graph import face_graph
@@ -48,10 +49,38 @@ def test_a_tube_parts_into_its_two_sides_at_the_ends_of_its_chord(faceted_ellips
     assert all(abs(len(p) - 48) <= 2 for p in parts)
 
 
-def test_merge_in_parts_gives_two_patches_meeting_along_curves(faceted_ellipse):
-    h = faceted_ellipse
-    out, o = merge_faces(h, _sides(h), TOL, "parts")
+@pytest.fixture(scope="module")
+def merged_in_parts(faceted_ellipse):
+    return merge_faces(faceted_ellipse, _sides(faceted_ellipse), TOL, "parts")
+
+
+def test_merge_in_parts_gives_two_patches_meeting_along_curves(merged_in_parts):
+    out, o = merged_in_parts
     assert o.ok and o.faces_after == 4, o.message  # two sides, two caps
     assert analyzer_report(out).valid and not closure_report(out).free_edges
     assert o.change_mm <= TOL
     assert o.detail["parts"] == [48, 48] or sum(o.detail["parts"]) == 96
+
+
+def test_the_two_sides_share_one_seam_curve_per_edge(merged_in_parts):
+    out, o = merged_in_parts
+    assert o.detail["route"] == "shared seam", o.message
+    g = face_graph(out)
+    sides = [k for k in range(g.n_faces) if g.face_type[k] == "bspline"]
+    assert len(sides) == 2
+    seam = [j for j, fs in enumerate(g.edge_faces) if sorted(fs) == sorted(sides)]
+    assert len(seam) == 2  # one curve at each end of the long axis
+    assert o.detail["seam_gap_mm"] <= 0.1 * TOL  # both surfaces through the curves
+    assert o.max_tolerance_mm <= TOL
+
+
+def test_seam_paths_run_from_corner_to_corner():
+    # two zigzag paths between faces 0 and 1 (edges 0-2 and 3-4), one edge to a third face
+    edge_faces = [(0, 1), (1, 0), (0, 1), (0, 1), (1, 0), (0, 2)]
+    edge_vertices = [(0, 1), (2, 1), (2, 3), (10, 11), (11, 12), (3, 20)]
+    paths = seam_paths(edge_faces, edge_vertices, [0], [1])
+    assert sorted((p.start, p.end, len(p.edges)) for p in paths) == [(0, 3, 3), (10, 12, 2)]
+    a = next(p for p in paths if p.start == 0)
+    assert a.vertices == [0, 1, 2, 3] and a.forward == [True, False, True]
+    # a branch (three seam edges at vertex 1) is no simple path
+    assert seam_paths([*edge_faces, (0, 1)], [*edge_vertices, (1, 30)], [0], [1]) is None

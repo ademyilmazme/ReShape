@@ -345,14 +345,25 @@ def _sharp_sides(g: FaceGraph, faces: list[int], share: float = 0.05) -> int:
 
 def _merge_parts(h: ShapeHandle, gb: FaceGraph, faces: list[int], tol_mm: float, tried: list
                  ) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
+    """Merge in parts (``edit.parts``): the shared-seam route, then side by side when it does
+    not apply or its result fails the edit's tests (change, tolerances, validity)."""
     from .parts import merge_in_parts
 
-    out, why, info = merge_in_parts(h, faces, tol_mm)
-    if out is None:
-        tried = [*tried, f"in parts: {why}"]
-    what = (f"in {len(info.get('parts', []))} parts ({', '.join(info.get('methods', []))}); "
-            f"{info.get('seam_edges_joined', 0)} seam edges joined")  # fmt: skip
-    return _outcome("merge_faces", h, gb, out, "; ".join(tried), faces, tol_mm, what, **info)
+    for shared in (True, False):
+        out, why, info = merge_in_parts(h, faces, tol_mm, shared_seam=shared, graph=gb)
+        if out is None:
+            tried = [*tried, f"in parts ({info.get('route', 'side by side')}): {why}"]
+            if not info:  # no two sides: the other route has none either
+                break
+        what = (f"in {len(info.get('parts', []))} parts, {info.get('route', '')} "
+                f"({', '.join(info.get('methods', []))}); "
+                f"{info.get('seam_edges_joined', 0)} seam edges joined")  # fmt: skip
+        got = _outcome("merge_faces", h, gb, out, "; ".join(tried), faces, tol_mm, what, **info)
+        if got[0] is not None:
+            return got
+        if out is not None:
+            tried = [*tried, f"in parts ({info.get('route')}): {got[1].message}"]
+    return _outcome("merge_faces", h, gb, None, "; ".join(tried), faces, tol_mm)
 
 
 # -- Remove Extra Edges -------------------------------------------------------------------------

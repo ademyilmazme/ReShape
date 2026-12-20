@@ -56,6 +56,33 @@ def training_field(model: NurbsModel, assoc: Association, U: np.ndarray):
     return local_affine_field(P, U[assoc.node[rows]])
 
 
+def _face_nodes(model: NurbsModel, assoc: Association, U: np.ndarray):
+    """``near(e)``: the CAD foot points, displacements and node spacings (nearest neighbour on
+    the same face) of the training nodes of the faces adjacent to edge ``e`` (edge data where
+    the edge's own nodes leave gaps, ``edges.band_samples``); computed once per face."""
+    from scipy.spatial import cKDTree
+
+    cache: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    edge_faces = model.handle.index.edge_faces
+
+    def of_face(k: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        if k not in cache:
+            r = assoc.rows_of(k, training=True)
+            P = model.patches[k].evaluate(assoc.uv[r, 0], assoc.uv[r, 1]) if len(r) \
+                else np.zeros((0, 3))  # fmt: skip
+            h = cKDTree(P).query(P, k=2)[0][:, 1] if len(P) > 1 else np.full(len(P), np.inf)
+            cache[k] = (P, U[assoc.node[r]], h)
+        return cache[k]
+
+    def near(e: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        got = [of_face(int(k)) for k in sorted(set(edge_faces[e]))]
+        if not got:
+            return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0)
+        return tuple(np.concatenate([g[i] for g in got]) for i in range(3))  # type: ignore[return-value]
+
+    return near
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class TransferResult:
     plans: tuple[FacePlan, ...]
@@ -181,7 +208,8 @@ def run_transfer(
     curves = edge_curves(model)
     d_v, v_source = vertex_displacements(assoc, U, vertex_positions(model.handle), curves,
                                          ambient)  # fmt: skip
-    edges = morph_edges(assoc, U, curves, d_v, ambient, fit_lim, rounds, cancel_check)
+    edges = morph_edges(assoc, U, curves, d_v, ambient, fit_lim, rounds, cancel_check,
+                        _face_nodes(model, assoc, U))  # fmt: skip
     # kept analytic faces whose morphed edges leave the refit revert now (VS3, once)
     shifts_all: dict[int, float] = {}
     while True:
@@ -237,7 +265,9 @@ def run_transfer(
         "edges": {"n": len(edges), "refined": sum(em.info["rounds"] > 0 for em in edges.values()),
                   "eq21_max_mm": max((em.info["eq21_max_mm"] for em in edges.values()),
                                      default=0.0),
-                  "n_artificial": sum(em.info["n_artificial"] for em in edges.values())},
+                  "n_artificial": sum(em.info["n_artificial"] for em in edges.values()),
+                  "with_face_nodes": sum(em.info.get("n_band", 0) > 0 for em in edges.values()),
+                  "face_node_samples": sum(em.info.get("n_band", 0) for em in edges.values())},
         "kept_face_edge_shift_mm": {k + 1: v for k, v in sorted(shifts_all.items())},
         "faces_refined": sum(f["rounds"] > 0 for f in finfo),
         "eq21_training_max_mm": max((f["eq21_max_mm"] for f in finfo), default=0.0),

@@ -88,6 +88,12 @@ def make_box():
 
 
 @pytest.fixture
+def make_cylinder():
+    """``cylinder_mesh`` as a fixture (test modules do not import ``conftest``)."""
+    return cylinder_mesh
+
+
+@pytest.fixture
 def vertex_at():
     """``vertex_at(net, p)``: the mesh vertex nearest the point ``p``."""
     return nearest_vertex

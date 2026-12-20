@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from conftest import box_mesh, cylinder_mesh
 
 from reshape.retopo.curves import pick
 from reshape.retopo.cut import cut_curve, insert_point
@@ -30,8 +29,8 @@ def _pick(net, x, y, z, d):
     return h["point"], h["triangle"]
 
 
-def test_a_cut_across_a_coarse_face_is_straight_and_splits_it_there():
-    V, T, F = box_mesh(1)  # two triangles per side: no interior vertex anywhere
+def test_a_cut_across_a_coarse_face_is_straight_and_splits_it_there(make_box):
+    V, T, F = make_box(1)  # two triangles per side: no interior vertex anywhere
     net = Network(V, T, F)
     top = int(F[np.argmax(V[T].mean(axis=1)[:, 2])])
     before = {r: region_key(net, np.nonzero(net.labels == r)[0], "auto")
@@ -65,8 +64,8 @@ def test_a_cut_across_a_coarse_face_is_straight_and_splits_it_there():
     assert {r for r in before if after[r] == before[r]} == set(before) - ends  # their fits kept
 
 
-def test_a_cut_with_a_bend_and_points_inside_triangles():
-    V, T, F = box_mesh(2)
+def test_a_cut_with_a_bend_and_points_inside_triangles(make_box):
+    V, T, F = make_box(2)
     net = Network(V, T, F)
     top = int(F[np.argmax(V[T].mean(axis=1)[:, 2])])
     picks = [_pick(net, 3.0, 0.4, 20.0, (0, 0, -1)), _pick(net, 17.0, 9.0, 20.0, (0, 0, -1)),
@@ -78,8 +77,8 @@ def test_a_cut_with_a_bend_and_points_inside_triangles():
     assert len(split_region(new, chain).regions()) == 7
 
 
-def test_insert_point_on_a_vertex_an_edge_and_inside():
-    V, T, F = box_mesh(1)
+def test_insert_point_on_a_vertex_an_edge_and_inside(make_box):
+    V, T, F = make_box(1)
     net = Network(V, T, F)
     t = int(np.argmax(V[T].mean(axis=1)[:, 2]))
     P = V[T[t]]
@@ -100,8 +99,8 @@ def test_insert_point_on_a_vertex_an_edge_and_inside():
         assert np.cross(Q[1] - Q[0], Q[2] - Q[0]) @ n0 > 0  # wound as the triangle it split
 
 
-def test_a_cut_on_a_cylinder_lies_on_its_mesh():
-    V, T, L = cylinder_mesh(24, 6)
+def test_a_cut_on_a_cylinder_lies_on_its_mesh(make_cylinder):
+    V, T, L = make_cylinder(24, 6)
     net = Network(V, T, L)
     picks = [_pick(net, 30.0, 0.0, 2.0, (-1, 0, 0)), _pick(net, 30.0, 0.0, 28.0, (-1, 0, 0))]
     new, chain = cut_curve(net, picks, 0, first_on_boundary=True, last_on_boundary=True)
@@ -116,8 +115,8 @@ def test_a_cut_on_a_cylinder_lies_on_its_mesh():
     assert (r >= 10.0 * np.cos(np.pi / 24) - 1e-9).all()
 
 
-def test_a_curve_that_leaves_its_region_is_refused():
-    V, T, F = box_mesh(2)
+def test_a_curve_that_leaves_its_region_is_refused(make_box):
+    V, T, F = make_box(2)
     net = Network(V, T, F)
     top = int(F[np.argmax(V[T].mean(axis=1)[:, 2])])
     side = _pick(net, 15.0, -5.0, 5.0, (0, 1, 0))  # a point on another face

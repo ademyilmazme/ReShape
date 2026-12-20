@@ -3,8 +3,15 @@ a few patches that meet along curves. The counterpart of a direct modeller's mul
 replace. For a tube-like selection (an airfoil between its end caps, the case that needs it),
 the parts are its two sides: the faces whose outward normals point to either side of the
 camber plane (span axis and chord). The sides meet at the leading and trailing edges, so a
-trailing edge crease stays an edge. Each part is merged by Merge Faces' own refits; the seam
-between the patches is then joined into one curve per run (Remove Extra Edges' edge runs).
+trailing edge crease stays an edge. Two routes (``merge_in_parts``):
+
+- **shared seam** (report 33 item 28): both sides fitted first (Merge Faces' refits), one
+  smooth curve per seam path lying on both fits (``edit.seamfit``), each side's surface held
+  to those curves, and the two faces rebuilt at once with the curves as their common edges
+  (``kernel.edit_seam``). The seam chain of mesh edges, whose chords lay off both fits by their
+  sagitta, is gone;
+- **side by side** (the fallback): each part merged by Merge Faces, the original seam chain
+  kept between them and joined into one curve per run afterwards (Remove Extra Edges' runs).
 """
 
 from __future__ import annotations
@@ -13,11 +20,17 @@ from collections import defaultdict
 
 import numpy as np
 
+from ..kernel.build import make_surface
+from ..kernel.checks import vertex_positions
 from ..kernel.edit_graph import FaceGraph, face_graph
+from ..kernel.edit_seam import rebuild_sides
 from ..kernel.edit_split import face_normals
 from ..kernel.shapes import ShapeHandle
+from .refit import refit
+from .seamfit import curve_samples, held_to_curves, seam_curve, seam_paths
 
 MIN_PART = 0.05  # a side must hold this share of the selection's area
+AGREE_SHARE = 0.5  # shared seam: its curve within this share of the tolerance of both fits
 
 
 def _components(faces: set[int], adj: dict[int, list[int]]) -> list[set[int]]:
@@ -100,17 +113,78 @@ def _locate(g: FaceGraph, sig: np.ndarray) -> list[int] | None:
     return out
 
 
-def merge_in_parts(h: ShapeHandle, faces, tol_mm: float):
+def merge_in_parts(h: ShapeHandle, faces, tol_mm: float, shared_seam: bool = True,
+                   graph: FaceGraph | None = None):  # fmt: skip
     """``(solid or None, reason, info)``: the selection ``faces`` merged as its two sides
-    (``blade_sides``), each by Merge Faces (without parts), the seam between them joined into
-    curves. ``info``: the parts' face counts and methods."""
-    from .operations import merge_faces, remove_extra_edges
-
-    gb = face_graph(h)
+    (``blade_sides``) by the shared-seam route (``shared_seam``) or side by side (module
+    notes); ``graph``: the face graph of ``h`` when the caller has it. ``info``: the parts'
+    face counts, how each was fitted, the route and how many seam edges were joined."""
+    gb = face_graph(h) if graph is None else graph
     faces = sorted({int(k) for k in faces})
     parts = blade_sides(gb, faces, face_normals(h, faces))
     if parts is None:
         return None, "the selection does not part into two sides", {}
+    if shared_seam:
+        return _shared_seam(h, gb, parts, tol_mm)
+    return _side_by_side(h, gb, parts, tol_mm)
+
+
+def _shared_seam(h: ShapeHandle, gb: FaceGraph, parts, tol_mm: float):
+    """Both sides fitted, held to one curve per seam path, rebuilt together (module notes)."""
+    from .operations import _sharp_sides
+
+    info: dict = {"parts": [len(p) for p in parts], "methods": [], "route": "shared seam"}
+    paths = seam_paths(gb.edge_faces, gb.edge_vertices, *parts)
+    if paths is None:
+        return None, "the seam between the sides is not simple paths", info
+    if any(_sharp_sides(gb, p) > 1 for p in parts):
+        return None, "a side has sharp edges inside it", info
+    fits = []
+    for p in parts:
+        fit, why = refit(h, p, tol_mm, "auto")
+        if fit is None:
+            fit, why = refit(h, p, tol_mm, "auto", dense=True)
+        if fit is None or fit.kind != "bspline" or fit.params["surface"].closure:
+            what = why or (fit.kind if fit is not None else "no fit")
+            return None, f"a side is not one freeform patch ({what})", info
+        fits.append(fit)
+    surfaces = [f.params["surface"] for f in fits]
+    V = vertex_positions(h)
+    curves = []
+    for path in paths:
+        got = seam_curve(V[path.vertices], surfaces, tol_mm)
+        if got is None:
+            return None, "no seam curve on both sides' fits", info
+        if got[1] > AGREE_SHARE * tol_mm:  # held to it, the sides would bend off their data
+            return None, (f"the seam curve between the two sides' fits lies up to "
+                          f"{got[1]:.3g} mm off them: they disagree along the seam"
+                          ), info  # fmt: skip
+        curves.append(got[0])
+    Y = np.concatenate([curve_samples(c) for c in curves])
+    held, gaps = [], []
+    for fit, surf in zip(fits, surfaces, strict=True):
+        got = held_to_curves(surf, Y, tol_mm)
+        if got is None:
+            return None, "a side could not be held to the seam", info
+        held.append(make_surface("bspline", {"surface": got[0]}, fit.points))
+        gaps.append(got[1])
+        info["methods"].append(f"B-spline {fit.detail.get('poles')} poles, vertex distance "
+                               f"{got[2]:.3g} mm")  # fmt: skip
+    seams = [(c.poles, c.knots, c.degree, p.start, p.end)
+             for c, p in zip(curves, paths, strict=True)]  # fmt: skip
+    out, why = rebuild_sides(h, parts, held, seams, tol_mm)
+    if out is None:
+        return None, why, info
+    info["seam_edges_joined"] = sum(len(p.edges) for p in paths) - len(paths)
+    info["seam_gap_mm"] = max(gaps)
+    return out, "", info
+
+
+def _side_by_side(h: ShapeHandle, gb: FaceGraph, parts, tol_mm: float):
+    """Each side merged by Merge Faces (without parts), the seam between them joined into
+    curves afterwards."""
+    from .operations import merge_faces, remove_extra_edges
+
     sigs = [np.c_[gb.area[p], gb.centre[p]] for p in parts]
     cur, methods = h, []
     for sig in sigs:
@@ -132,7 +206,7 @@ def merge_in_parts(h: ShapeHandle, faces, tol_mm: float):
         if nxt is not None:
             cur, joined = nxt, o.edges_before - o.edges_after
     return cur, "", {"parts": [len(p) for p in parts], "methods": methods,
-                     "seam_edges_joined": joined}  # fmt: skip
+                     "route": "side by side", "seam_edges_joined": joined}  # fmt: skip
 
 
 def _known(gb: FaceGraph, g: FaceGraph, k: int) -> bool:

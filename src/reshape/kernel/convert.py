@@ -362,6 +362,9 @@ def edge_curves(model: NurbsModel) -> dict[int, EdgeCurve]:
             ef = topods.Edge(idx.edge(idx.edges[e]).Oriented(TopAbs_FORWARD))
             v0 = vmap.FindIndex(topexp.FirstVertex(ef)) - 1
             v1 = vmap.FindIndex(topexp.LastVertex(ef)) - 1
+            if v0 < 0 or v1 < 0:  # index -1 would silently name the last vertex
+                raise KernelError.create("KERNEL.BAD_STATUS",
+                                         f"edge {e + 1}: an end vertex is missing")
             if any(idx.flags[(e, f)].degenerate for f in faces):
                 a, b = BRep_Tool.Range(ef)
                 out[e] = EdgeCurve(e, None, float(a), float(b), int(v0), int(v1))

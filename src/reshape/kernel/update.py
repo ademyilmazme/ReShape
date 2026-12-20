@@ -199,6 +199,8 @@ def update_geometry(
             a, b = BRep_Tool.Range(ef)
             v0 = vmap_index.FindIndex(topexp.FirstVertex(ef)) - 1
             v1 = vmap_index.FindIndex(topexp.LastVertex(ef)) - 1
+            if v0 < 0 or v1 < 0:  # index -1 would silently name the last vertex
+                raise _fail(f"edge {e + 1}: an end vertex is missing")
             T = np.linspace(a, b, N_FINE)
             entries = []
             for fk in idx.edge_faces[e]:

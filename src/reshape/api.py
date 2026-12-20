@@ -504,6 +504,11 @@ from .edit.facade import (  # noqa: E402
     select_tangent_faces,
 )
 
+# -- Retopology workspace (report 34): implemented in ``reshape.retopo.facade`` ----------------
+from .retopo import facade as retopo  # noqa: E402
+
+__all__ += ["retopo"]
+
 __all__ += ["EDIT_OPERATIONS", "cad_topology", "check_cad", "edit_cad", "select_extra_edges",
             "select_fillets", "select_similar", "select_small_faces",
             "select_tangent_faces"]  # fmt: skip

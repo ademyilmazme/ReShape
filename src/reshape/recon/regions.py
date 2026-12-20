@@ -78,6 +78,12 @@ def _accepted(seg_fits: dict, types: dict, table: EdgeTable, labels: np.ndarray,
     return fits, free, errors
 
 
+def facet_cap_mm(sagitta_mm: float) -> float:
+    """Bound of the chord error of a mesh's facets (``fits.facet_ok``) from its sagitta
+    estimate (``StlMesh.sagitta_mm``): the ``facet_cap_mm`` of Mode 1's regions."""
+    return 2.0 * sagitta_mm + 1e-4
+
+
 def find_regions(
     V: np.ndarray,
     T: np.ndarray,
@@ -161,6 +167,7 @@ __all__ = [
     "MeshSegmentation",
     "Regions",
     "edge_sets",
+    "facet_cap_mm",
     "find_regions",
     "region_rows",
 ]

@@ -25,9 +25,11 @@ from OCC.Core.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_Copy,
     BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_MakeVertex,
     BRepBuilderAPI_Sewing,
 )
 from OCC.Core.BRepCheck import BRepCheck_Analyzer
+from OCC.Core.BRepExtrema import BRepExtrema_DistShapeShape
 from OCC.Core.BRepFill import BRepFill_Filling
 from OCC.Core.BRepLib import BRepLib_FindSurface, breplib
 from OCC.Core.BRepTools import breptools
@@ -356,14 +358,37 @@ def _loop_face(wire, efm, tol_mm: float, smooth: np.ndarray):
     return fill.Face(), "patch"
 
 
+GAP_SAMPLES = 16  # points per boundary edge of a new face where its gap to the loop is measured
+
+
+def _patch_gap(face, wire) -> float:
+    """Largest distance from points along the boundary edges of a new face to the loop it
+    closes: the gap the sewing has to bridge (0 where the face was built on the loop's edges)."""
+    gap = 0.0
+    ex = TopExp_Explorer(face, TopAbs_EDGE)
+    while ex.More():
+        edge = topods.Edge(ex.Current())
+        if not BRep_Tool.Degenerated(edge):
+            c = BRepAdaptor_Curve(edge)
+            for t in np.linspace(c.FirstParameter(), c.LastParameter(), GAP_SAMPLES):
+                v = BRepBuilderAPI_MakeVertex(c.Value(float(t))).Vertex()
+                d = BRepExtrema_DistShapeShape(v, wire)
+                if d.IsDone():
+                    gap = max(gap, float(d.Value()))
+        ex.Next()
+    return gap
+
+
 def fill_loops(handle: ShapeHandle, remove=(), tol_mm: float = 0.1, smooth=None
                ) -> tuple[ShapeHandle | None, str, dict]:  # fmt: skip
     """Faces ``remove`` (0-based) taken out and every open loop of what is left (the hole they
     leave, and any face already missing) closed by a new face (``_loop_face``; ``smooth``: the
     midpoints of the loop edges along which the new face continues its neighbour tangentially);
-    all faces sewn within ``tol_mm`` into one solid. The dict: loops, planes, patches."""
+    all faces sewn into one solid at twice the largest measured gap between a new face and its
+    loop (at least 1e-6 mm, at most ``tol_mm``: a wider sewing tolerance may join edges that
+    are only near each other). The dict: loops, planes, patches, gap_mm."""
     smooth = np.zeros((0, 3)) if smooth is None else np.asarray(smooth, float).reshape(-1, 3)
-    info = {"loops": 0, "planes": 0, "patches": 0}
+    info = {"loops": 0, "planes": 0, "patches": 0, "gap_mm": 0.0}
     drop = {int(k) for k in remove}
     with occ_guard("fill_loops"):
         fmap = _map(handle.shape, TopAbs_FACE)
@@ -386,11 +411,14 @@ def fill_loops(handle: ShapeHandle, remove=(), tol_mm: float = 0.1, smooth=None
             if face is None:
                 return None, f"loop {info['loops']}: {how}", info
             info["planes" if how == "plane" else "patches"] += 1
+            info["gap_mm"] = max(info["gap_mm"], _patch_gap(face, topods.Wire(ex.Current())))
             new.append(face)
             ex.Next()
         if not new:
             return None, "no open loop to fill", info
-        sew2 = BRepBuilderAPI_Sewing(float(tol_mm))
+        if info["gap_mm"] > tol_mm:
+            return None, f"a new face leaves a gap of {info['gap_mm']:.3g} mm to its loop", info
+        sew2 = BRepBuilderAPI_Sewing(min(float(tol_mm), max(1e-6, 2.0 * info["gap_mm"])))
         ex = TopExp_Explorer(shell, TopAbs_FACE)
         while ex.More():
             sew2.Add(ex.Current())

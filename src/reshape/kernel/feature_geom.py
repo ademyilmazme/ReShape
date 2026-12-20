@@ -30,10 +30,10 @@ from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
 from OCC.Core.GeomAbs import GeomAbs_Circle, GeomAbs_Line
 from OCC.Core.gp import gp_Pnt2d
 from OCC.Core.GProp import GProp_GProps
-from OCC.Core.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_WIRE
+from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_WIRE
 from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import topods
-from OCC.Core.TopTools import TopTools_ListOfShape
+from OCC.Core.TopTools import TopTools_IndexedMapOfShape, TopTools_ListOfShape
 
 from .analytic import read_primitive
 from .checks import analyzer_report
@@ -192,16 +192,23 @@ def describe_solid(
 CHANGE_BOX_MARGIN = 0.1  # the removed faces' box grows by this share of its diagonal per side
 
 
+VOLUME_NOISE = 1e-7  # share of the volume below which a volume change has no sign
+
+
 def confined_change(
-    before: ShapeHandle, faces: list[int] | tuple[int, ...], after: ShapeHandle
+    before: ShapeHandle, faces: list[int] | tuple[int, ...], after: ShapeHandle,
+    sign: int = 0,
 ) -> tuple[bool, str]:
     """Whether ``after`` (``before`` with ``faces`` removed and the gap closed) changes the
     volume by no more than the box round the removed faces can hold. A neighbour extended
     over the gap can wrap round its periodic surface (a pad's wall turning into a full
     cylinder through the part) and give a valid solid that adds or removes far more material
     than the gap holds (the guard of Analysis Situs' ``asiAlgo_SuppressHard``, BSD-3). The
-    box comes from the faces' geometry, not a mesh. ``(False, reason)`` also when a volume
-    cannot be computed: the result is then unverified."""
+    box comes from the faces' geometry, not a mesh. ``sign`` (+1, -1): the volume must grow
+    (a depression removed: its rim is convex) or shrink (a protrusion removed: its rim is
+    concave), beyond the integration noise (Analysis Situs' corpus: valid solids with the
+    material added on the wrong side). ``(False, reason)`` also when a volume cannot be
+    computed: the result is then unverified."""
     if not faces:
         return True, ""
     idx = before.index
@@ -226,15 +233,20 @@ def confined_change(
     if v0 > 0.0 and (v1 <= 0.0 or abs(v1 - v0) > held):
         return False, (f"the volume would change from {v0:.6g} to {v1:.6g} mm3, more than the "
                        f"region of the removed faces can hold ({held:.4g} mm3)")  # fmt: skip
+    if sign and (v1 - v0) * sign < -VOLUME_NOISE * abs(v0):
+        want = "grow" if sign > 0 else "shrink"
+        return False, (f"the volume would change from {v0:.6g} to {v1:.6g} mm3; removing faces "
+                       f"with this rim should make it {want}")  # fmt: skip
     return True, ""
 
 
 def defeature(
-    handle: ShapeHandle, faces: list[int] | tuple[int, ...]
+    handle: ShapeHandle, faces: list[int] | tuple[int, ...], sign: int = 0
 ) -> tuple[ShapeHandle | None, str]:
     """``handle`` without ``faces`` (0-based), or ``(None, reason)``: one valid solid, built
     without warnings (one is a feature that could not be removed), whose volume changes no
-    more than the removed faces' region can hold (``confined_change``)."""
+    more than the removed faces' region can hold, in the direction ``sign`` asks for when it is
+    given (``confined_change``), with fewer faces than before."""
     if not faces:
         return handle, ""
     try:
@@ -258,6 +270,10 @@ def defeature(
             if df.HasWarnings():
                 return None, "BRepAlgoAPI_Defeaturing warned (a face could not be removed cleanly)"
             shape = df.Shape()
+            n_after = TopTools_IndexedMapOfShape()
+            topexp.MapShapes(shape, TopAbs_FACE, n_after)
+            if n_after.Size() >= len(idx.faces):  # nothing was removed (or faces were split)
+                return None, "defeaturing removed no face"
             exp = TopExp_Explorer(shape, TopAbs_SOLID)
             solids = []
             while exp.More():
@@ -270,7 +286,7 @@ def defeature(
         return None, f"{type(exc).__name__}: {exc}"
     if not analyzer_report(out).valid:
         return None, "defeatured solid is not valid"
-    ok, why = confined_change(handle, faces, out)
+    ok, why = confined_change(handle, faces, out, sign)
     if not ok:
         return None, why
     return out, ""

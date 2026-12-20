@@ -166,6 +166,70 @@ def test_face_removal_must_stay_in_the_region_of_the_removed_faces():
     assert face_graph(h).n_faces == g.n_faces
 
 
+def test_a_removal_must_change_the_volume_in_the_direction_of_its_rim():
+    """A hole's rim is convex: removing its wall must add material; a boss's base is concave:
+    removing it must take material away (the sign guard of Analysis Situs' suppression)."""
+    from reshape.edit.operations import _rim_sign
+    from reshape.kernel.feature_geom import confined_change, defeature
+
+    box = BRepPrimAPI_MakeBox(gp_Pnt(-50, -50, 0), 100.0, 100.0, 10.0).Shape()
+    hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1)), 3.0, 12.0).Shape()
+    h = _h(BRepAlgoAPI_Cut(box, hole).Shape())
+    g = face_graph(h)
+    cyl = [k for k in range(g.n_faces) if g.face_type[k] == "cylinder"]
+    assert _rim_sign(g, cyl) == 1
+    out, why = defeature(h, cyl, 1)
+    assert out is not None
+    assert why == ""
+    ok, why = confined_change(h, cyl, out, -1)  # the same result claimed for a protrusion
+    assert not ok
+    assert "should make it shrink" in why
+    pin = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 10), gp_Dir(0, 0, 1)), 3.0, 5.0).Shape()
+    hb = _h(BRepAlgoAPI_Fuse(box, pin).Shape())
+    gb = face_graph(hb)
+    boss = [k for k in range(gb.n_faces) if gb.face_type[k] == "cylinder"
+            or (gb.face_type[k] == "plane" and gb.centre[k][2] > 14.0)]  # fmt: skip
+    assert _rim_sign(gb, boss) == -1
+    out, why = delete_faces(hb, boss, TOL)
+    assert why.ok
+    assert volume(out) == pytest.approx(100 * 100 * 10, rel=1e-9)
+
+
+def test_genus_counts_the_holes_through_a_solid():
+    from reshape.kernel.checks import genus
+
+    box = BRepPrimAPI_MakeBox(20.0, 20.0, 10.0).Shape()
+
+    def hole(x):
+        axis = gp_Ax2(gp_Pnt(x, 10, -1), gp_Dir(0, 0, 1))
+        return BRepPrimAPI_MakeCylinder(axis, 2.0, 12.0).Shape()
+
+    assert genus(_h(box)) == 0
+    assert genus(_h(BRepAlgoAPI_Cut(box, hole(10)).Shape())) == 1
+    assert genus(_h(BRepAlgoAPI_Cut(BRepAlgoAPI_Cut(box, hole(5)).Shape(), hole(15)).Shape())) == 2
+
+
+def test_a_lone_fillet_that_defeaturing_cannot_remove_is_refused_not_patched():
+    """One fillet of a filleted box runs into corner patches: Defeaturing cannot remove it
+    alone, and a patch over its hole would only round the edge again."""
+    from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCC.Core.TopAbs import TopAbs_EDGE
+
+    b = BRepPrimAPI_MakeBox(20.0, 20.0, 10.0).Shape()
+    mf = BRepFilletAPI_MakeFillet(b)
+    ex = TopExp_Explorer(b, TopAbs_EDGE)
+    while ex.More():
+        mf.Add(2.0, ex.Current())
+        ex.Next()
+    h = _h(mf.Shape())
+    g = face_graph(h)
+    one = [k for k in range(g.n_faces) if g.face_type[k] == "cylinder"][:1]
+    out, o = delete_faces(h, one, TOL)
+    assert out is None
+    assert not o.ok
+    assert "fillets" in o.message
+
+
 def test_stitch_closes_a_gap():
     box = BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape()
     comp, bld = TopoDS_Compound(), BRep_Builder()

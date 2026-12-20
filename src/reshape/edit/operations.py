@@ -23,7 +23,7 @@ import numpy as np
 
 from ..core.tolerance import LOCAL_FRACTION
 from ..kernel.build import make_surface
-from ..kernel.checks import analyzer_report, closure_report, tolerance_report
+from ..kernel.checks import analyzer_report, closure_report, genus, tolerance_report
 from ..kernel.edit_graph import FaceGraph, face_graph
 from ..kernel.edit_ops import (
     merge_edge_chains,
@@ -193,6 +193,10 @@ def _outcome(op: str, before: ShapeHandle, gb: FaceGraph, after: ShapeHandle | N
                        gb.n_edges, gb.n_edges, detail=detail)  # fmt: skip
     if after is None:
         return None, base
+    g0, g1 = genus(before), genus(after)
+    if not intended and g0 is not None and g1 is not None and g0 != g1:
+        return None, replace(base, message=f"the edit would change the solid's genus (holes "
+                                            f"through it) from {g0} to {g1}")  # fmt: skip
     ga = face_graph(after)
     new = [int(k) for k in np.flatnonzero(same_faces(gb, ga) < 0)]
     old = sorted(set(int(k) for k in old_faces) | set(_vanished(gb, ga)))
@@ -247,9 +251,11 @@ def _absorb(h: ShapeHandle, gb: FaceGraph, faces: list[int], tol_mm: float):
 def merge_faces(h: ShapeHandle, faces, tol_mm: float, method: str = "auto", *,
                 in_parts: bool = True) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
     """Faces ``faces`` (0-based, two or more) as one face (see the module notes); ``method``:
-    ``auto``, ``exact``, ``analytic``, ``freeform`` or ``parts``. ``parts`` (and ``auto`` when
-    one surface cannot hold them, with ``in_parts``) merges a tube-like selection as its two
-    sides (``edit.parts``)."""
+    ``auto``, ``exact``, ``join``, ``analytic``, ``freeform`` or ``parts``. ``join`` (and
+    ``auto`` after ``exact``) joins B-spline faces whose surfaces share whole boundaries into one
+    B-spline of their own poles (``kernel.edit_join``). ``parts`` (and ``auto`` when one surface
+    cannot hold them, with ``in_parts``) merges a tube-like selection as its two sides
+    (``edit.parts``)."""
     faces = sorted({int(k) for k in faces})
     gb = face_graph(h)
     op = "merge_faces"
@@ -269,6 +275,20 @@ def merge_faces(h: ShapeHandle, faces, tol_mm: float, method: str = "auto", *,
             return _outcome(op, h, gb, out, "", faces, tol_mm, what)
         tried.append(f"exact: {why or 'the faces are not all on one surface'}")
         if method == "exact":
+            return _outcome(op, h, gb, None, "; ".join(tried), faces, tol_mm)
+    if method in ("auto", "join"):
+        from ..kernel.edit_join import join_faces_surface
+
+        surf, why = join_faces_surface(h, faces, tol_mm)
+        if surf is not None:
+            out, why = rebuild_faces(h, faces, surf, tol_mm)
+            got = _outcome(op, h, gb, out, why, faces, tol_mm,
+                           "joined exactly: one B-spline of the faces' own poles")  # fmt: skip
+            if got[0] is not None:
+                return got
+            why = got[1].message
+        tried.append(f"exact join: {why}")
+        if method == "join":
             return _outcome(op, h, gb, None, "; ".join(tried), faces, tol_mm)
     if method == "auto":
         out, why = _absorb(h, gb, faces, tol_mm)
@@ -397,6 +417,15 @@ def remove_extra_edges(h: ShapeHandle, edges=None, tol_mm: float = 0.1,
 # -- Remove Small Faces, Delete Face ---------------------------------------------------------------
 
 
+def _rim_sign(g: FaceGraph, faces) -> int:
+    """+1 when every edge between the faces and the rest is convex (a depression: removing it
+    adds material), -1 when every one is concave (a protrusion), else 0."""
+    sel = set(faces)
+    signs = {int(g.edge_convex[j]) for j, fs in enumerate(g.edge_faces)
+             if len(fs) == 2 and (fs[0] in sel) != (fs[1] in sel)}  # fmt: skip
+    return 1 if signs == {1} else (-1 if signs == {-1} else 0)
+
+
 def delete_faces(h: ShapeHandle, faces, tol_mm: float = 0.1
                  ) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
     """Faces removed and the gap closed by extending their neighbours
@@ -410,14 +439,21 @@ def delete_faces(h: ShapeHandle, faces, tol_mm: float = 0.1
     faces = sorted({int(k) for k in faces})
     if not faces:
         return _outcome("delete_faces", h, gb, None, "select faces to delete", faces, tol_mm)
-    out, why = defeature(h, faces)
+    sign = _rim_sign(gb, faces)
+    out, why = defeature(h, faces, sign)
     how, info = "neighbours extended (Defeaturing)", {}
     if out is None:
+        from ..kernel.edit_blends import blend_faces
         from .heal import smooth_midpoints
 
+        if set(faces) <= {b.face for b in blend_faces(h, gb, float("inf"))}:
+            # a patch over the hole a fillet leaves only rounds the edge again
+            return _outcome("delete_faces", h, gb, None, f"{why}; the faces are fillets and "
+                            "their neighbours could not be extended to the sharp edge",
+                            faces, tol_mm)  # fmt: skip
         out, why2, info = fill_loops(h, faces, tol_mm, smooth_midpoints(gb, faces))
         if out is not None:  # the patches, too, may change only the region of the faces
-            ok, why2 = confined_change(h, faces, out)
+            ok, why2 = confined_change(h, faces, out, sign)
             out = out if ok else None
         how = f"filled: {info.get('planes', 0)} planes, {info.get('patches', 0)} patches"
         why = f"{why}; fill: {why2}" if out is None else ""

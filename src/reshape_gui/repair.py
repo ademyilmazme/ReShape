@@ -62,8 +62,9 @@ TOOLS = {  # operation: (button text, icon, tooltip)
     "remove_short_edges": ("Remove Short Edges", "short_edges", "Merge edges shorter than the tolerance into their neighbours"),
     "fill": ("Fill", "fill", "Remove the selected faces and close the hole with a new face: a plane, or a patch tangent to the faces it continues smoothly. With nothing selected: close the open loops of an open shell (missing faces)"),
 }  # fmt: skip
-METHODS = {"auto": "Auto", "exact": "Exact (same surface)", "analytic": "Analytic refit",
-           "freeform": "B-spline refit", "parts": "In parts (two sides)"}  # fmt: skip
+METHODS = {"auto": "Auto", "exact": "Exact (same surface)", "join": "Exact join (B-spline)",
+           "analytic": "Analytic refit", "freeform": "B-spline refit",
+           "parts": "In parts (two sides)"}  # fmt: skip
 AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 SPLITS = {"x": "split normal X", "y": "split normal Y", "z": "split normal Z",
           "iso_u": "split along u-iso", "iso_v": "split along v-iso", "two_points": "split by 2 points"}  # fmt: skip

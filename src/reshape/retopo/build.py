@@ -140,9 +140,13 @@ def enforce_g1(
         if a not in use or b not in use:
             rec[c.key] = {"note": "a side has no surface"}
             continue
+        if use[a][1].get("split", {}).get("twin") == b:  # Mode 1's twins: one surface
+            rec[c.key] = {"note": "one surface on both sides (a wrapped region's split line)"}
+            continue
         sides = [r for r in (a, b) if _refittable(use[r])]
         if not sides:
-            rec[c.key] = {"note": "tangency of two analytic or closed patches: the assembly's"}
+            rec[c.key] = {"note": "analytic or closed surfaces on both sides: tangent as the "
+                                  "assembly builds them (blends), measured only"}  # fmt: skip
             continue
         side = min(sides, key=lambda r: (len(members[r]), r))
         jobs.setdefault(side, []).append((c, b if side == a else a))

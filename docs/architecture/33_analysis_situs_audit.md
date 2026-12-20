@@ -5256,3 +5256,14 @@ from an own node to full at two (``morph.edges.band_samples``). Traced edges: 14
 0.0243 (local share 0.014 % -> 0; still failed by the STEP round trip of report 29), 148 at 0.10 mm
 0.0583 -> 0.0499, 121 at 0.10 mm 0.103 -> 0.064 (success with warnings -> success), 55 0.0418 ->
 0.0438 (within the target, verdict unchanged), 515, 22 and the VS2 B-spline solid identical.
+
+**Interactive Retopology (roadmap addition, report 34): built.** `reshape.retopo` plus the GUI
+workspace (Ctrl+T) on Mode 1's own segmentation, fitters and assembly (no second pipeline). From
+the AS references: the RE data model's idea that patches share their boundary curves (made
+structural here: curves are derived from the region labels, so they cannot diverge), curves pulled
+onto the mesh between picked points (`asiAlgo_MeshProjectLine`; here a path on the mesh's edges
+weighted towards the segment), independent per-patch reconstruction (cached by content), and
+G1 at patch joints (`asiAlgo_PatchJointAdaptor` aligns poles approximately; here tangency rows in
+the B-spline fit, kept only when the fit still meets the tolerance). AS's absolute thresholds and
+missing fold checks are not carried over: every patch passes Mode 1's acceptance and every solid
+Mode 1's checks. Results and limits: report 34 section 7.

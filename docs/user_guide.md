@@ -189,6 +189,52 @@ and 3 results, inconclusive ones included. Design notes: [report 31](architectur
 
 ![The repair panel: version, selection, tolerance, tools; the preview with Apply and Cancel stays in view](images/gui/repair_panel.png)
 
+## Retopology
+
+When Mode 1's automatic segmentation is not what the part needs (a region that should be two
+faces, two regions that are one surface, a boundary in the wrong place), the mesh can be rebuilt
+as CAD by hand: **Retopology** (toolbar, Run menu, Ctrl+T; Modes 1 and 2, with a mesh open). The
+panel takes the property panel's place. It starts from Mode 1's own segmentation at the
+tolerance (default 0.10 mm), so an untouched session gives Mode 1's result; every edit then
+changes only what you touch. Design notes: [report 34](architecture/34_retopology_workspace.md).
+
+- **What you see.** Each region (the mesh data of one face) in its own colour; the boundary
+  curves between regions (G1 curves blue); topology vertices as dots (the ones you added
+  orange). A boundary curve always belongs to exactly the two regions it separates, so
+  neighbouring patches share it.
+- **Selecting.** Regions, curves or vertices (the radio buttons). Click selects; Ctrl+click
+  adds or removes regions.
+- **Regions.** **Merge** the selected regions (they must touch). **Draw curve**: click points on
+  the mesh, starting near the region's boundary (the first and last points move onto it); the
+  curve runs straight over the surface between your clicks, exactly where you drew it (the mesh is
+  refined along it, so this works on coarse meshes too); **Finish curve** (Enter) splits the
+  region along it, **Cancel curve** (Esc) drops it. A closed tube needs two curves along it to
+  split. **Brush**: each click moves the triangles within the radius into the
+  selected region (with none selected, into a new region). A region that an edit would break
+  into separate pieces is refused, with the reason.
+- **Surfaces.** For the selected regions: **Automatic** (Mode 1 chooses), plane, cylinder, cone,
+  sphere, torus, B-spline or closed tube. A forced kind that does not fit within the tolerance is
+  reported as refused, not stretched. **Locked** keeps a region's triangles out of later edits.
+- **Curves.** **Continuity** of the selected curve: G0 (the patches meet) or G1 (they meet
+  tangentially; a B-spline patch is fitted to its neighbour's tangent plane along the curve);
+  Automatic takes it from the mesh's edges there.
+- **Topology vertices.** Junctions of three regions are always vertices. **Add** makes a point
+  of a boundary a vertex (its curve is split there), **Move** slides one along the boundaries,
+  **Remove** takes it away again.
+- **Reconstruct.** **Fit selected** fits only the selected regions and shows their errors;
+  **Build solid** fits every region (regions that did not change since the last fit come from
+  the session's cache, so each patch is reconstructed independently), sews the patches into a
+  solid with Mode 1's builder and checks, and measures every mesh vertex against it. Show
+  **Regions**, **Solid** or **Deviation** (the mesh coloured by its distance from the solid).
+  **Export STEP** writes the solid. An untouched session gives Mode 1's result (B-spline patches
+  beside tangent boundaries may be refitted for G1 within the tolerance); where Mode 1's
+  assembly fails, Build fails the same way and names the region to edit.
+- **A split along one surface stays one face.** Splitting a plane in two gives two regions on the
+  same plane, and the solid keeps one face there (that is the right CAD). Split the built face
+  with Split Face in the repair workspace if you need two.
+- **Undo and Redo** (Ctrl+Z, Ctrl+Y) step through every edit. The session's versions, fits and
+  solids are kept in `retopo/` under the output folder.
+
 ## Results
 
 | Status | Exit code | Meaning |

@@ -157,3 +157,120 @@ cases); a full benchmark only at the release that ships the workspace.
   `MeshCtx`, incremental boundary updates), fitting stays in workers.
 - Non-manifold or self-intersecting input meshes: detected at import (report 33 item 36) and
   reported; the workspace does not repair meshes.
+
+## 7. Implementation (1.4 development)
+
+The workspace was built on this design with three deliberate simplifications, each keeping one
+pipeline rather than two:
+
+- **Curves are derived, not stored.** The state the user edits is the region label of every
+  triangle, the extra topology vertices (mesh vertex ids on region boundaries), the surface asked
+  for per region and the continuity asked for per neighbouring pair
+  (`reshape.retopo.network.Network`). Boundary curves are computed from it: the mesh edges between
+  two regions, chained and split at junctions (where three or more regions meet) and at the user's
+  vertices. Two neighbouring patches therefore share every boundary curve by construction, and no
+  edit can leave a curve that bounds nothing or a loop that does not close. `check` lists any
+  broken invariant (a region in several pieces, a spec or continuity naming a missing region or
+  pair, a vertex off the boundaries); an edit that would break one is refused with the reason.
+- **Curves drawn on the mesh are projected exactly, and the mesh is refined along them.** Each
+  segment between two clicks is the section of the mesh by the plane through the segment that
+  holds the surface's mean normal at its ends (the projection Analysis Situs'
+  `asiAlgo_MeshProjectLine` makes; the normal at either end, or the edge path that follows the
+  segment, where that plane misses an end), walked through the region's triangles, wrapping round
+  an edge when it must. The clicks become mesh vertices, the crossed edges are split at the
+  section and the triangles re-made (orientation kept, the mesh closed and conforming), so the
+  curve is a chain of mesh edges and the region is split exactly where it was drawn, also on
+  coarse CAD tessellations without interior vertices (`reshape/retopo/cut.py`). Points are
+  inserted on the input's triangles: the surface does not change. New vertices and triangles are
+  appended and untouched triangles keep their indices, so the network stays a labelling of the
+  mesh and every untouched region keeps its cached fit (fits are keyed by the region's own
+  triangles and coordinates, not by the whole mesh); the two regions at the ends of a splitting
+  curve gain a boundary vertex and are refitted. The reconstruction gives each curve its exact
+  geometry (an intersection of the two surfaces, or a curve fitted to both sides).
+- **The solid is built by Mode 1's own builder.** The patches are fitted by Mode 1's fitters and
+  acceptance tests and assembled by `kernel.arrangement.arrangement_solid` with Mode 1's
+  tolerances, demotion and checks, with the user's labels and surface choices in place of the
+  automatic ones. An untouched network therefore reproduces Mode 1's result, and every check
+  Mode 1 makes (validity, closure, solid checks, distance to the mesh) applies to a hand-made one.
+
+Module map:
+
+| module | content |
+|---|---|
+| `reshape/retopo/network.py` | `Network`, `PatchSpec`, derived curves, junctions, `check`, `History` (undo/redo), versions as `.npz` + `.json` |
+| `reshape/retopo/edit.py` | import of Mode 1's segmentation; merge, split along a path, brush (assign triangles), add/move/remove vertices, surface and continuity choices |
+| `reshape/retopo/curves.py` | picking with a view ray, paths on the mesh's edges, smoothed display curves |
+| `reshape/retopo/cut.py` | curves projected exactly: clicks inserted, the mesh cut along plane sections between them |
+| `reshape/retopo/fit.py` | per-region fits with Mode 1's fitters, cached by the region's content |
+| `reshape/retopo/build.py` | the solid through `arrangement_solid`, G1 along chosen curves, per-curve G0 gap and G1 angle, deviation of every mesh vertex |
+| `reshape/retopo/facade.py` | `reshape.api.retopo`: in-memory edits for the GUI, file-based start/fit/build/export for worker processes |
+| `reshape_gui/retopo.py`, `retopoview.py` | the panel and session; the network drawn in the viewport |
+
+Interactivity: edits, picks and paths run in the GUI process (array operations; the edge table is
+cached per mesh, junctions and region connectivity are vectorised: the full view of a
+70 000-triangle mesh is recomputed in about 0.3 s), and the viewport rebuilds only the regions an
+edit changed. Segmentation, fitting, assembly and STEP export run in worker processes, as in the
+repair workspace.
+
+### 7.1 Tolerances and the automatic start
+
+A network's `tol_mm` is the target, as a Mode 1 run's (0.10 mm by default); the fit tolerance
+(the surface budget, half the target) and the sewing tolerance (a tenth) derive from it as
+`pipeline.mode1` derives them. A session starts from `recon.regions.find_regions` at exactly
+those tolerances, so its regions are Mode 1's (identical labels on four real meshes), every region
+is **Automatic**, and the session's fit cache is seeded with Mode 1's own fits: an untouched
+region is not refitted. (A first version stored Mode 1's kinds as forced kinds; forced-kind
+fitting accepts only that kind and is stricter, and refused 4 of the 41 regions Mode 1 had
+accepted on an ABC part. Automatic plus seeding reproduces Mode 1's fits: 0 refused.)
+
+### 7.2 Continuity
+
+G0 holds by construction: two patches share the edges of their common curve (Mode 1's
+arrangement builds them from the two surfaces). G1 is measured on every curve of the solid (the
+largest normal angle across its edges) and enforced where it is asked for (G1) or appropriate
+(Automatic over tangent mesh edges) when one side is a B-spline patch: that patch is refitted
+with tangency rows to its neighbour's normals along the curve, and the refit is kept only if
+Mode 1's acceptance still passes. A fillet forced to a B-spline: 1.72 degrees on the solid before,
+0.06 after, gap 0.009 mm. Between two analytic surfaces tangency is Mode 1's (constructed
+blends) and only measured; closed tubes and split twins are not refitted (reported per curve).
+An untouched network therefore gives Mode 1's faces and surfaces except B-spline patches beside
+tangent boundaries, which may be refitted for G1 within the tolerance.
+
+### 7.3 Results (targeted checks, 0.10 mm)
+
+| mesh | regions | untouched build | after a split |
+|---|---|---|---|
+| synth block features (coarse) | 9 | complete, valid, closed, 9 faces, max deviation 0.0025 mm | the same |
+| ABC 2532 (coarse) | 14 | complete, valid, closed, 14 faces, 0.0024 mm | the same |
+| synth block fillets (coarse) | 10 | complete, valid, closed, 10 faces, 0.0023 mm | the same |
+| NASA HPT vane 1 (coarse) | 3 | complete, valid, closed, 3 faces (closed tube + caps), 0.026 mm | complete, valid, closed, 5 faces, 0.050 mm |
+| ABC 302, ABC 920 (coarse) | 41, 22 | no solid: the same assembly failure as Mode 1 (Mode 1 falls back to a faceted solid); the report names the region | - |
+
+The GUI's end-to-end test (`tests/gui/test_retopo.py`: open, select by view ray, merge, undo,
+redo, draw and split, build, deviation, close) passes; the box is rebuilt within 0.10 mm.
+Interactive cost on SimJEB 148 (102 032 triangles, 3 549 regions): an edit 2-130 ms, the full
+view 0.18 s, a pick 21 ms, a path inside a region 5 ms; a three-click curve projected across the
+25 067-triangle tube of HPT vane 1 medium 0.6 s (282 curve vertices, 392 triangles added);
+deviation preview about 2 s per 10^5 vertices (exact distances 5-19 s). A session's start seeds
+its fit cache with Mode 1's fits and marks it, so no later fit runs the segmentation again (a
+first version re-ran it on the first build after an edit).
+
+### 7.4 Limits
+
+- **A split along one surface stays one face.** When both sides of a split are fitted by the same
+  surface (a plane split in two), the arrangement has no edge between coincident surfaces and the
+  solid keeps one face (the checks above: the face counts after splitting a plane are unchanged).
+  This is the geometrically right CAD; to split a face for other reasons use Split Face in the
+  repair workspace on the built solid.
+- Where Mode 1's assembly fails (ABC 302, 920 coarse), the workspace fails the same way; it names
+  the failing region so it can be merged, split or given another surface, but does not by itself
+  repair the assembly.
+- A drawn curve is a chain of plane sections between the clicks (bends at the clicks); there is
+  no smooth spline through them, and closed curves are a library feature (first click repeated),
+  not yet a GUI one. The initial network has no corners where a boundary turns sharply
+  (junctions only).
+- G1 is enforced only on B-spline patches (the smaller of two), not on closed tubes or split
+  twins; analytic-analytic tangency is measured only.
+- The first build of a session whose regions were edited fits the changed regions; the
+  segmentation (and so the start) costs what Mode 1's does (35-90 s on the vanes and ABC 302,
+  5.6 min on SimJEB 148).

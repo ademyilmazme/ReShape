@@ -121,6 +121,14 @@ def _sagitta(m: trimesh.Trimesh) -> float:
     return float(np.percentile(s, 99.5)) if len(s) else 0.0
 
 
+def sagitta_of(vertices: np.ndarray, triangles: np.ndarray) -> float:
+    """``StlMesh.sagitta_mm`` of a mesh given as arrays (merged vertices, as ``read_stl``
+    returns them): the same estimate, for callers that hold the mesh but not its file."""
+    m = trimesh.Trimesh(vertices=np.asarray(vertices, float),
+                        faces=np.asarray(triangles, np.int64), process=False)  # fmt: skip
+    return _sagitta(m)
+
+
 def read_stl(path: str | Path, unit_factor: float = 1.0) -> StlMesh:
     """Read an ASCII or binary STL (coordinates times ``unit_factor`` give mm)."""
     path = Path(path)
@@ -187,4 +195,5 @@ __all__ = [
     "facet_sagitta",
     "feature_points",
     "read_stl",
+    "sagitta_of",
 ]

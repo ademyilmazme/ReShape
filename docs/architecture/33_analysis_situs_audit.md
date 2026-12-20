@@ -5203,3 +5203,48 @@ phases: report 34 (AS's interactive reverse-engineering workflow is its technica
   re-initialises its projectors per point (sections 9-10).
 - **Fillet recognition.** The port in report 32 differs from AS in 19 points (section 8, B2); one is a
   false-positive class (candidate 2).
+
+## 15. Implementation status (2026-12-20)
+
+What was implemented after the audit, with the evidence each change was kept on (targeted tests
+and a few representative geometries; no full benchmark), and what was tried and not kept.
+
+| item | change | evidence | commit |
+|---|---|---|---|
+| 1 | Euclidean signed freeform distance at clamped and unconverged feet | unit test beside the patch edge; tube and sections tests unchanged | 88fb4c2 |
+| 2 | Analysis Situs' corner-patch rules, per-side spring count, cliff blends (out of the Fillets selection) | a filleted arc roof is no longer a "vertex blend" (it was); filleted box 12 + 8 unchanged | dea6eac |
+| 3 | removal guards: face count, rim volume sign, genus (Euler-Poincare), no re-blend of an unremovable fillet, Fill sewn at the measured gap | guard tests; genus right on 8 solids incl. spheres, tori, two-hole plates | 18b4703 |
+| 4 | centred freeform solve, relative knot identity, explicit zero derivatives above the degree | translated fit 1.4e-8 -> 5e-11 mm; `basis_ders` rows were already zero (the audit's "wrong values" claim was false) | d165558 |
+| 5 | an edge without an end vertex fails clearly (index -1) | code read | d22eeda |
+| 6 | projectors built once per face and edge | identical distances (1.5e-11 mm), faces, edges; 2.6x on a 69 x 29-pole face | a9a26d3 |
+| 7 | S4 broad phase with cached boxes, a row at a time | identical components (116k, 232k, 3.2M); 311 -> 158 s, 421 -> 291 s | b0ad376 |
+| 8 | checks memoised per handle: one validity analysis per edit; vertex map in `repair_pcurves` | 322 affected tests pass | a32be83 |
+| 9 | `lsqi` reduces the multiplier-independent rows once | max diff 3.2e-13 mm on 18 SimJEB calls; 222 -> 32 ms per call (SimJEB 22) | 35d95be |
+| 10 | closed-form distances to bare planes, cylinders, spheres, tori (cones keep OCC) | agree with OCC to 2e-14 mm; minor saving (OCC is ~8 us/point on these) | 3775985 |
+| 11 | OCC's parallel BRepCheck and self-interference analysis | identical statuses and interferences; BRepCheck 2-3x faster | 517681d |
+| 17 | exact thin-plate energy (`geometry.energy`) | Gram error < 1e-12, affine energy zero; **not wired into the fitters**: as their smoothing it worsened the HPT vane 1 tube (47 x 18 -> 76 x 28 poles, facet points 0.072 -> 0.249 mm), a bracket and one morph face (0.063 -> 0.131 mm); used by Fair Face and Untrim | a25d81a |
+| 18, 19, 28 | exact G1 chain joins; constrained chain curves; shared blade seam | in progress (branch t28-seams) | - |
+| 21 | MinGap conversion when the simplest is not exact | a 600 mm band 20 mm wide stays a cylinder (gap 0) instead of a plane (0.042 mm) | 76c6ab1 |
+| 26 | Simplify turns spline edges of analytic faces into lines, circles, ellipses (seams kept) | NURBS block: 12 lines + 2 circles, change 0; all-NURBS SimJEB 22: 674 of 681 faces analytic, 1 682 edges converted, valid | 5062c58 |
+| 29 | exact join of B-spline faces sharing a whole boundary (Merge Faces: Join, and Auto after Exact) | two faces of one curve join with change < 1e-6 mm | 18b4703 |
+| 40 | Untrim Face: four-sided faces on boundary-conforming B-splines (Coons + interior fit) | a cylinder patch trimmed at 25 degrees: 11 x 9 poles within 6.4e-7 mm | b6a5552 |
+| 42 | Fair Face: least change plus exact bending energy, edges held, budget on the change of shape | 0.04 mm bumps more than halved within 0.09 mm, edges held | 5d13855 |
+
+Also found and fixed while testing: the change measure sampled points outside a face where its
+boundary is concave (chords of a hole's circle), 1.2e-4 mm of false change (3775985).
+
+Tried and not kept: seam placement of recognised periodic surfaces in Simplify (item 20; no
+measurable gain on SimJEB 22 or 10 synthetic cases). Deferred: item 12 (forward evaluation of area
+samples) and item 13 (measured tessellation deviation), which need the triangles' parameters in
+the tessellation; the diagnostic justifies item 13: BRepMesh exceeded the requested deflection by
+up to 3.5x on SimJEB 22 and 8x on a closed B-spline blade face (0.080 mm at 0.01 mm requested).
+
+**Mode 3's localised deviations** (the question raised with the audit): not explained by the
+numerical defects. The clamped-foot distance is not used by the morph; the smoothing weighting is
+irrelevant there (uniform single spans with 79-2068 nodes; the exact energy changed SimJEB 148 by
+0.0003 mm). The cause is edges with no or one FE node: the morph fits edges first and their faces
+must follow them. SimJEB 148 at 0.05 mm: faces 14 and 64 share edge 85 (16.9 mm, no node), whose
+interpolated displacement differs by up to 0.067 mm from the face nodes beside it; SimJEB 121
+face 6: edge 5 (41.6 mm, one node), up to 0.35 mm. Without the boundary rows the same faces fit to
+0.006 and 0.037 mm. A fix (sparse edges fitted to the nodes of their faces in a band along them)
+is in progress (branch t17-energy).

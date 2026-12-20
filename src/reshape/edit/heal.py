@@ -150,6 +150,43 @@ def _canonical_edges(h: ShapeHandle, tol_mm: float) -> tuple[ShapeHandle, dict]:
     return got, info
 
 
+FAIR_SHARE = 0.9  # of the tolerance: the displacement budget of Fair Face (the rest for edges)
+
+
+def fair(h: ShapeHandle, faces=None, tol_mm: float = 0.1
+         ) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
+    """Each B-spline face of ``faces`` (0-based; default: all) smoothed as far as its
+    displacement stays within ``FAIR_SHARE`` of the tolerance, its trimming edges held
+    (``kernel.edit_fair``: least displacement plus a weighted exact thin-plate energy); the
+    solid is then judged as every edit (change both ways, tolerances, validity)."""
+    from ..kernel.edit_fair import faired_surfaces
+
+    gb = face_graph(h)
+    pool = range(gb.n_faces) if faces is None else sorted({int(k) for k in faces})
+    pool = [k for k in pool if gb.face_type[k] == "bspline"]
+    op = "fair"
+    if not pool:
+        return _outcome(op, h, gb, None, "no B-spline face to fair", [], tol_mm)
+    surfaces, info = {}, {}
+    for k in pool:
+        s, i = faired_surfaces(h, k, FAIR_SHARE * tol_mm)
+        info[k] = i
+        if s is not None:
+            surfaces[k] = s
+    if not surfaces:
+        why = sorted({i.get("reason", "") for i in info.values()} - {""})
+        return _outcome(op, h, gb, None, "; ".join(why) or "no face could be faired", pool,
+                        tol_mm)  # fmt: skip
+    out, why, _kept = replace_face_surfaces(h, surfaces, tol_mm)
+    e0 = sum(info[k]["energy_before"] for k in surfaces)
+    e1 = sum(info[k]["energy_after"] for k in surfaces)
+    what = (f"{len(surfaces)} of {len(pool)} B-spline faces faired; bending energy "
+            f"{e0:.4g} -> {e1:.4g} ({100 * (1 - e1 / e0):.0f} % less)" if e0 > 0 else
+            f"{len(surfaces)} faces faired")  # fmt: skip
+    return _outcome(op, h, gb, out, why, sorted(surfaces), tol_mm, what,
+                    faired={int(k): v for k, v in info.items() if k in surfaces})  # fmt: skip
+
+
 def fix_inexact_edges(h: ShapeHandle, edges=None, tol_mm: float = 0.1
                       ) -> tuple[ShapeHandle | None, EditOutcome]:  # fmt: skip
     """The tolerance of each edge of ``edges`` (0-based; default: every edge above

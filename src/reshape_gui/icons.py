@@ -755,6 +755,19 @@ def _simplify(p: QPainter) -> None:  # a wobbly freeform patch becomes a clean c
     p.drawLine(QPointF(12.8, 2.5), QPointF(14.5, 4))
 
 
+@_register("fair")
+def _fair(p: QPainter) -> None:  # a wavy curve over its smooth fairing
+    p.setPen(_pen(INK, 1.0, dashed=True))
+    path = QPainterPath(QPointF(2, 10))
+    path.cubicTo(QPointF(5, 3), QPointF(7, 15), QPointF(10, 8))
+    path.cubicTo(QPointF(12, 4), QPointF(14, 12), QPointF(16, 9))
+    p.drawPath(path)
+    p.setPen(_pen(ACCENT, 1.4))
+    smooth = QPainterPath(QPointF(2, 12))
+    smooth.cubicTo(QPointF(7, 8.5), QPointF(11, 8.5), QPointF(16, 11))
+    p.drawPath(smooth)
+
+
 @_register("inexact_edges")
 def _inexact_edges(p: QPainter) -> None:  # a fuzzy edge drawn tight again
     p.setPen(_pen(ACCENT, 1.2))

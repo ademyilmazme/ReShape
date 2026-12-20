@@ -163,7 +163,9 @@ and 3 results, inconclusive ones included. Design notes: [report 31](architectur
   really apart are named with their gap, for Stitch or a refit), *Remove Short Edges* (edges
   shorter than the tolerance merged into their neighbours), *Fill* (the selected faces removed
   and the hole closed by a plane or a patch tangent to the faces it continues smoothly; with
-  nothing selected, the missing faces of an open shell), *Check Geometry*.
+  nothing selected, the missing faces of an open shell), *Fair Face* (the selected B-spline
+  faces, or all, smoothed as far as their shape changes by at most 0.9 of the tolerance, their
+  edges held: least change plus an exact bending energy), *Check Geometry*.
 - **Preview, Apply, Cancel.** Every operation runs in a separate process and comes back as a
   preview: the new and changed faces in green, the face and edge counts before and after, the
   change of the geometry, the largest edge tolerance and whether the result is a valid closed

@@ -5170,6 +5170,13 @@ JOINSURF, UNTRIM and APPSURF2 as written, `PatchJointAdaptor`, `RepatchFaces`, `
 `Join3dEdges`, the Euler manual tools, the canonical-recognition code (OpenCascade-derived) and every
 LGPL, GPL, non-commercial or proprietary file in section 2.
 
+### Roadmap addition: interactive Retopology workspace
+
+Not among the 44 candidates above, which improve existing modes: a workspace to edit the
+automatic segmentation, draw boundary curves on the mesh, split and merge regions, define patches,
+keep shared boundary curves, refit regions independently and sew them into solids. Design and
+phases: report 34 (AS's interactive reverse-engineering workflow is its technical reference).
+
 ## 14. Corrections to report 32
 
 - **Licence of the canonical recognition.** Report 32 listed the AS core as BSD-3. The canonical

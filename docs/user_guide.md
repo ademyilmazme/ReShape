@@ -129,17 +129,22 @@ and 3 results, inconclusive ones included. Design notes: [report 31](architectur
   the selected ones (same surface type, area and perimeter: every hole of one size) or the edges
   like them (same length, sharpness and face types); **Fillets** selects the fillets and rounds
   up to the fillet radius (default 5 mm), and the corner patches where they meet: faces that bend
-  round a tangent edge more than along it and more than their neighbours (Analysis Situs' test).
+  round a tangent edge more than along it and more than their neighbours (Analysis Situs' test);
+  a fillet with only one tangent side (one that runs into a sharp edge) is not selected, and a
+  curved face that fillets merely surround is not taken for a corner patch.
   Delete Face & Heal removes them; delete a whole tangent chain (a fillet alone cannot be removed
-  from the corner patches it runs into), and expect long chains to take minutes (Cancel stops
-  them). **Hide** and **Show all** hide
+  from the corner patches it runs into, and is then refused rather than patched over), and expect
+  long chains to take minutes (Cancel stops them). **Hide** and **Show all** hide
   selected faces to reach those behind them.
 - **Tolerance.** The repair tolerance (default 0.10 mm) bounds every operation: a refit must fit
   within it, and an edit that would move the geometry farther (measured both ways between the
   faces before and after) is refused. Deleting and filling faces change the shape on purpose:
   their change is measured and shown, not refused; the result must still be one valid solid
   whose volume changes no more than the region of the deleted faces can hold (an extended
-  neighbour that wraps round a cylinder through the part is refused).
+  neighbour that wraps round a cylinder through the part is refused), and in the direction the
+  deleted faces' rim implies (a hole or pocket removed adds material, a boss removes it). Edits
+  that are not meant to change the shape (merges, edge and small-face removal, Simplify, Split)
+  must keep the number of holes through the solid.
 - **Tools.** *Merge Faces* (Auto: the exact merge of faces on one surface, then the largest
   face's own surface, then the simplest analytic surface, then one B-spline, closed round a tube
   such as an airfoil, then the selection's two sides, a blade split at its leading and trailing
@@ -151,7 +156,9 @@ and 3 results, inconclusive ones included. Design notes: [report 31](architectur
   clicked on the face, else its centre: by the plane normal to X, Y or Z, along the u- or v-iso
   line of its surface, or through the last two points clicked on it), *Simplify* (freeform faces, such as the B-spline faces a Mode 2 or 3
   morph leaves, moved back onto the plane, cylinder, cone, sphere or torus they lie on within the
-  tolerance; a face that would leave the tolerance keeps its surface), *Fix Inexact Edges* (edge
+  tolerance; a face that would leave the tolerance keeps its surface; then the spline edges of
+  analytic faces become lines, circles and ellipses where they lie within half the tolerance of
+  their curves and faces), *Fix Inexact Edges* (edge
   tolerances recomputed from the geometry and lowered where possible; edges whose faces are
   really apart are named with their gap, for Stitch or a refit), *Remove Short Edges* (edges
   shorter than the tolerance merged into their neighbours), *Fill* (the selected faces removed

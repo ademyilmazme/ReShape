@@ -237,6 +237,9 @@ def main() -> int:
     ap.add_argument("--filter", default="", help="comma-separated substrings of case ids")
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--summary", action="store_true")
+    ap.add_argument("--budget-min", type=float, default=0.0,
+                    help="job wall-time budget (0: none); a case not started by then is left "
+                         "for a later run (resume)")  # fmt: skip
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     rows_path = OUT / f"{a.tag}_{a.job}.jsonl"
@@ -257,8 +260,15 @@ def main() -> int:
         done = {json.loads(x)["case"] for x in rows_path.read_text().splitlines() if x.strip()}
     todo = [c for c in todo if c not in done]
     print(f"{len(todo)} cases, {a.workers} workers", flush=True)
+    t_end = time.perf_counter() + 60 * a.budget_min if a.budget_min > 0 else float("inf")
+
+    def job(c):
+        return None if time.perf_counter() > t_end else _worker(c, a.job, a.method)
+
     with ThreadPoolExecutor(a.workers) as ex, open(rows_path, "a") as fh:
-        for row in ex.map(lambda c: _worker(c, a.job, a.method), todo):
+        for row in ex.map(job, todo):
+            if row is None:  # past the job budget: not run, not recorded
+                continue
             fh.write(json.dumps(row, default=str) + "\n")
             fh.flush()
             keys = ("accuracy", "extra_segments", "seconds", "status", "level", "wall_s")

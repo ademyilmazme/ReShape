@@ -160,12 +160,14 @@ def select_similar(graph: dict[str, Any], kind: str, indices) -> list[int]:
     return similar_faces(graph, indices) if kind == "face" else similar_edges(graph, indices)
 
 
-def select_fillets(graph: dict[str, Any], max_radius_mm: float = 5.0) -> list[int]:
+def select_fillets(graph: dict[str, Any], max_radius_mm: float = 5.0, cliffs: bool = False
+                   ) -> list[int]:  # fmt: skip
     """The fillet faces (edge blends and the corner patches where they meet, as recognised by
-    the curvature test of ``kernel.edit_blends``) of radius up to ``max_radius_mm``."""
+    the curvature test of ``kernel.edit_blends``) of radius up to ``max_radius_mm``; with
+    ``cliffs`` also the fillets with one tangent side."""
     from .select import fillet_faces
 
-    return fillet_faces(graph, float(max_radius_mm))
+    return fillet_faces(graph, float(max_radius_mm), bool(cliffs))
 
 
 def select_extra_edges(graph: dict[str, Any], angle_deg: float = 30.0) -> list[int]:

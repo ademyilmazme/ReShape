@@ -73,6 +73,72 @@ def test_a_concave_fillet_and_a_boss_wall_that_is_no_fillet():
     assert g.area[walls[0]] == pytest.approx(2 * 3.141592653589793 * 3 * 4.0, rel=0.05)
 
 
+def _profile_prism(points_and_arcs, depth: float = 10.0) -> ShapeHandle:
+    """A prism of a closed planar profile in z = 0: segments and arcs through three points."""
+    from OCC.Core.BRepBuilderAPI import (
+        BRepBuilderAPI_MakeEdge,
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_MakeWire,
+    )
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakePrism
+    from OCC.Core.GC import GC_MakeArcOfCircle
+    from OCC.Core.gp import gp_Vec
+
+    wire = BRepBuilderAPI_MakeWire()
+    for item in points_and_arcs:
+        pts = [gp_Pnt(x, y, 0.0) for x, y in item]
+        if len(pts) == 2:
+            wire.Add(BRepBuilderAPI_MakeEdge(*pts).Edge())
+        else:
+            wire.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(*pts).Value()).Edge())
+    face = BRepBuilderAPI_MakeFace(wire.Wire()).Face()
+    return ShapeHandle.from_shape(BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, depth)).Shape(), "t")
+
+
+def test_a_curved_face_filleted_all_round_is_no_corner_patch():
+    """A large-radius arc roof with its four edges filleted is the fillets' support face, not a
+    vertex blend (Analysis Situs' rule; it was one before)."""
+    import math
+
+    r_roof, half = 200.0, 10.0
+    sag = r_roof - math.sqrt(r_roof**2 - half**2)
+    roof = _profile_prism([((-half, 0), (half, 0)), ((half, 0), (half, 10)),
+                           ((half, 10), (0, 10 + sag), (-half, 10)), ((-half, 10), (-half, 0))],
+                          depth=20.0)  # fmt: skip
+    g0 = face_graph(roof)
+    top = [k for k in range(g0.n_faces) if g0.face_type[k] == "cylinder"]
+    mf = BRepFilletAPI_MakeFillet(roof.shape)
+    top_face = roof.index.face(roof.index.faces[top[0]])
+    ex = TopExp_Explorer(top_face, TopAbs_EDGE)
+    while ex.More():
+        mf.Add(3.0, ex.Current())
+        ex.Next()
+    h = ShapeHandle.from_shape(mf.Shape(), "t")
+    g = face_graph(h)
+    b = {x.face: x for x in blend_faces(h, g, 5.0)}
+    roof = max((k for k in range(g.n_faces) if g.face_type[k] == "cylinder"),
+               key=lambda k: g.area[k])  # the R 200 roof, trimmed by the fillets
+    assert roof not in b  # the roof keeps its role: support of the fillets
+    assert sum(x.kind == "edge" for x in b.values()) == 4
+
+
+def test_a_fillet_with_one_tangent_side_is_a_cliff_blend_left_out_of_the_selection(tmp_path):
+    import math
+
+    c, r = (14.0, 4.0), 6.0
+    end = (c[0] + r * math.cos(math.radians(60)), c[1] + r * math.sin(math.radians(60)))
+    mid = (c[0] + r * math.cos(math.radians(30)), c[1] + r * math.sin(math.radians(30)))
+    h = _profile_prism([((0, 0), (20, 0)), ((20, 0), (20, 4)), ((20, 4), mid, end),
+                        (end, (0, end[1])), ((0, end[1]), (0, 0))])  # fmt: skip
+    b = blend_faces(h, face_graph(h), 10.0)
+    assert [x.kind for x in b] == ["cliff"]
+    assert b[0].radius_mm == pytest.approx(6.0, rel=1e-6)
+    write_brep(h, tmp_path / "c.brep")
+    graph = api.cad_topology(tmp_path / "c.brep")
+    assert api.select_fillets(graph, 10.0) == []
+    assert api.select_fillets(graph, 10.0, cliffs=True) == [b[0].face]
+
+
 def test_select_fillets_and_remove_them(tmp_path):
     h = _filleted(BRepPrimAPI_MakeBox(20, 20, 10).Shape(), 2.0)
     write_brep(h, tmp_path / "v.brep")

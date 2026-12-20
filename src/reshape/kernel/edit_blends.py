@@ -5,11 +5,18 @@ BSD-3, S. Slyadnev), on ReShape's face graph.
 A **spring edge** of a curved face is a tangent edge (normals within ``SPRING_DEG``) to another
 face. At its middle the face's normal curvature across the edge (``a2``) must exceed the one
 along it (``a1``) and ``SPRING_RATIO`` times the neighbour's across it (``b2``): a fillet bends
-round the edge it replaced, its neighbours do not (or less). The radius is ``1 / a2``. A face
-with at least two such edges is an **edge blend** (an ordinary fillet, a round when convex); a
-curved face tangent to at least three edge blends that is no edge blend itself (a sphere's
-curvatures are equal) is a **vertex blend** (the corner patch where fillets meet). Heuristic,
-as in Analysis Situs: no fit, the constants are theirs.
+round the edge it replaced, its neighbours do not (or less). The radius is ``1 / a2``. Spring
+edges are counted per neighbour face (a side split into two edges is one side). A face with two
+spring neighbours is an **edge blend** (an ordinary fillet, a round when convex), with one a
+**cliff blend** (a fillet running into a sharp edge on its other side: kept apart, the Fillets
+selection leaves it out unless asked); the neighbours across its spring edges are its
+**support faces**. A **vertex blend** (the corner patch where fillets meet) is, as in Analysis
+Situs' ``asiAlgo_RecognizeVBF``: curved, not a plane or a cone, not a support face of any
+blend, tangent to at least ``VERTEX_MIN`` edge blends, with no sharp edge to an edge blend and
+no vertex blend beside it (taken in face order); a face with three or more spring neighbours
+that passes is promoted from edge to vertex blend, else it stays an edge blend. Heuristic, as in
+Analysis Situs: no fit; convexity comes from the signed curvature (works for B-spline blends,
+where theirs is uncertain).
 """
 
 from __future__ import annotations
@@ -29,12 +36,13 @@ from .shapes import ShapeHandle
 SPRING_DEG = 5.0  # a tangent edge: outward normals within this angle along it
 SPRING_RATIO = 1.5  # the blend's curvature across the edge over the neighbour's (Analysis Situs)
 VERTEX_MIN = 3  # edge blends a vertex blend is tangent to
+UMBILIC = 1e-6  # across and along curvatures closer than this share are equal (a sphere)
 
 
 @dataclass(frozen=True, slots=True)
 class Blend:
     face: int
-    kind: str  # "edge" or "vertex"
+    kind: str  # "edge", "cliff" or "vertex"
     radius_mm: float  # 1 / curvature across the spring edges (mean); a vertex blend: smallest
     convex: bool  # a round (bends away from the material), else a fillet
 
@@ -80,7 +88,7 @@ def blend_faces(handle: ShapeHandle, g: FaceGraph, max_radius_mm: float) -> list
             face_edges[fs[1]].append(j)
     faces, surfs = {}, {}
     edges = {}
-    springs: dict[int, list[tuple[float, float]]] = {}  # face: (radius, signed across)
+    springs: dict[int, list[tuple[int, float, float]]] = {}  # face: (side, radius, signed)
     with occ_guard("blend_faces"):
 
         def geo(k):
@@ -111,22 +119,34 @@ def blend_faces(handle: ShapeHandle, g: FaceGraph, max_radius_mm: float) -> list
                 if mine is None or theirs is None:
                     continue
                 a1, a2, b2 = abs(mine[0]), abs(mine[1]), abs(theirs[1])
-                if a2 > a1 and a2 > SPRING_RATIO * b2 and 1.0 / a2 <= max_radius_mm:
-                    springs.setdefault(k, []).append((1.0 / a2, mine[1]))
+                if a2 - a1 > UMBILIC * a2 and a2 > SPRING_RATIO * b2 and 1.0 / a2 <= max_radius_mm:
+                    springs.setdefault(k, []).append((other, 1.0 / a2, mine[1]))
     out: dict[int, Blend] = {}
-    for k, sp in springs.items():
-        if len(sp) >= 2:
-            r = float(np.mean([x[0] for x in sp]))
-            out[k] = Blend(k, "edge", r, float(np.mean([x[1] for x in sp])) < 0.0)
-    for k in curved:
-        if k in out:
+    support: set[int] = set()
+    for k, sp in springs.items():  # sp: (neighbour, radius, signed across curvature)
+        sides = {nb for nb, _, _ in sp}
+        r = float(np.mean([x[1] for x in sp]))
+        convex = float(np.mean([x[2] for x in sp])) < 0.0
+        out[k] = Blend(k, "cliff" if len(sides) == 1 else "edge", r, convex)
+        support |= sides
+    adj: dict[int, dict[int, list[int]]] = {}  # face: {neighbour: shared edges}
+    for j, fs in enumerate(g.edge_faces):
+        if len(fs) == 2 and fs[0] != fs[1]:
+            adj.setdefault(fs[0], {}).setdefault(fs[1], []).append(j)
+            adj.setdefault(fs[1], {}).setdefault(fs[0], []).append(j)
+    for k in curved:  # vertex blends, in face order (no vertex blend beside another)
+        if g.face_type[k] in ("plane", "cone") or k in support:
             continue
-        near = {g.edge_faces[j][0] if g.edge_faces[j][1] == k else g.edge_faces[j][1]
-                for j in face_edges[k]}  # fmt: skip
-        tied = [out[o] for o in near if o in out and out[o].kind == "edge"]
-        if len(tied) >= VERTEX_MIN:
-            r = min(b.radius_mm for b in tied)
-            out[k] = Blend(k, "vertex", r, sum(b.convex for b in tied) * 2 > len(tied))
+        if k in out and len({nb for nb, _, _ in springs[k]}) < VERTEX_MIN:
+            continue
+        near = adj.get(k, {})
+        tied = [o for o in near if o in out and out[o].kind == "edge"]
+        if len(tied) < VERTEX_MIN or any(o in out and out[o].kind == "vertex" for o in near):
+            continue
+        if any(g.edge_angle[j] > SPRING_DEG for o in tied for j in near[o]):
+            continue  # a sharp edge to a fillet: the face ends the fillet, it joins none
+        r = min(out[o].radius_mm for o in tied)
+        out[k] = Blend(k, "vertex", r, sum(out[o].convex for o in tied) * 2 > len(tied))
     return [out[k] for k in sorted(out)]
 
 

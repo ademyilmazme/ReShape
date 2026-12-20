@@ -87,18 +87,31 @@ class Network:
 # -- derived topology ---------------------------------------------------------------------------
 
 
+_EDGES: list[tuple[np.ndarray, tuple[np.ndarray, np.ndarray]]] = []  # (triangles, result)
+
+
 def edge_pairs(net: Network) -> tuple[np.ndarray, np.ndarray]:
-    """Interior mesh edges ``(E, 2)`` (sorted vertex ids) and their two triangles ``(E, 2)``."""
-    T = np.asarray(net.triangles, np.int64)
-    he = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
-    owner = np.tile(np.arange(len(T)), 3)
-    key = np.sort(he, axis=1)
-    uniq, inv, cnt = np.unique(key, axis=0, return_inverse=True, return_counts=True)
-    inv = inv.reshape(-1)
-    order = np.argsort(inv, kind="stable")
-    inv_s, own_s = inv[order], owner[order]
-    first = np.nonzero(cnt[inv_s] == 2)[0][::2]
-    return uniq[inv_s[first]], np.stack([own_s[first], own_s[first + 1]], axis=1)
+    """Interior mesh edges ``(E, 2)`` (sorted vertex ids) and their two triangles ``(E, 2)``.
+    Cached per triangle array: every version of a session shares its mesh."""
+    T = net.triangles
+    for arr, res in _EDGES:
+        if arr is T:
+            return res
+    T64 = np.asarray(T, np.int64)
+    he = np.concatenate([T64[:, [0, 1]], T64[:, [1, 2]], T64[:, [2, 0]]])
+    owner = np.tile(np.arange(len(T64)), 3)
+    lo, hi = he.min(axis=1), he.max(axis=1)
+    key = lo * (int(T64.max(initial=0)) + 1) + hi
+    order = np.argsort(key, kind="stable")
+    ks, own = key[order], owner[order]
+    start = np.r_[0, np.nonzero(np.diff(ks))[0] + 1]
+    count = np.diff(np.r_[start, len(ks)])
+    first = start[count == 2]
+    res = (np.stack([lo[order][first], hi[order][first]], axis=1),
+           np.stack([own[first], own[first + 1]], axis=1))  # fmt: skip
+    _EDGES.insert(0, (T, res))
+    del _EDGES[4:]
+    return res
 
 
 def boundary_edges(net: Network) -> tuple[np.ndarray, np.ndarray]:
@@ -112,36 +125,39 @@ def boundary_edges(net: Network) -> tuple[np.ndarray, np.ndarray]:
 
 def junctions(net: Network) -> set[int]:
     """Mesh vertices where three or more regions meet (always topology vertices)."""
-    T = np.asarray(net.triangles, np.int64)
-    seen: dict[int, set[int]] = defaultdict(set)
-    for k in range(3):
-        for v, r in zip(T[:, k].tolist(), net.labels.tolist(), strict=True):
-            seen[v].add(r)
-    return {v for v, rs in seen.items() if len(rs) >= 3}
+    T = np.asarray(net.triangles, np.int64).ravel()
+    lab = np.repeat(net.labels - net.labels.min(initial=0), 3)
+    base = int(lab.max(initial=0)) + 1
+    key = np.unique(T * base + lab)
+    v, n = np.unique(key // base, return_counts=True)
+    return set(v[n >= 3].tolist())
 
 
 def topology_vertices(net: Network) -> set[int]:
     """Junctions and the user's corners that lie on a boundary."""
     b, _ = boundary_edges(net)
-    on = set(np.unique(b).tolist())
-    return junctions(net) | {int(v) for v in net.corners if v in on}
+    on = np.zeros(len(net.vertices), bool)
+    on[b.ravel()] = True
+    return junctions(net) | {int(v) for v in net.corners if 0 <= v < len(on) and on[v]}
 
 
-def curves(net: Network) -> list[Curve]:
+def curves(net: Network, stops: set[int] | None = None) -> list[Curve]:
     """The boundary curves (see the module notes), each chain from one topology vertex to the
-    next along the boundary of one region pair, or a closed loop without a vertex."""
+    next along the boundary of one region pair, or a closed loop without a vertex. ``stops``:
+    the topology vertices, when the caller has them."""
     edges, pairs = boundary_edges(net)
-    stops = topology_vertices(net)
+    stops = topology_vertices(net) if stops is None else stops
     out: list[Curve] = []
+    el = edges.tolist()
     by_pair: dict[tuple[int, int], list[int]] = defaultdict(list)
     for i, (a, b) in enumerate(pairs.tolist()):
         by_pair[(a, b)].append(i)
     for pair, ids in sorted(by_pair.items()):
         adj: dict[int, list[int]] = defaultdict(list)
         for i in ids:
-            u, v = edges[i]
-            adj[int(u)].append(i)
-            adj[int(v)].append(i)
+            u, v = el[i]
+            adj[u].append(i)
+            adj[v].append(i)
         used: set[int] = set()
         starts = [v for v in adj if v in stops or len(adj[v]) != 2]
         for s in starts + list(adj):  # open chains from their ends, then the closed loops
@@ -151,8 +167,8 @@ def curves(net: Network) -> list[Curve]:
                 chain, cur, i = [s], s, i0
                 while True:
                     used.add(i)
-                    u, v = edges[i]
-                    nxt = int(v) if int(u) == cur else int(u)
+                    u, v = el[i]
+                    nxt = v if u == cur else u
                     chain.append(nxt)
                     cur = nxt
                     if cur == s or cur in stops or len(adj[cur]) != 2:
@@ -182,25 +198,19 @@ def check(net: Network) -> list[str]:
     out = []
     if len(net.labels) != len(net.triangles):
         return [f"{len(net.labels)} labels for {len(net.triangles)} triangles"]
-    edges, tri = edge_pairs(net)
-    same = net.labels[tri[:, 0]] == net.labels[tri[:, 1]]
-    parent = np.arange(len(net.triangles))
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
 
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for a, b in tri[same]:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[ra] = rb
-    roots: dict[int, set[int]] = defaultdict(set)
-    for t, r in enumerate(net.labels.tolist()):
-        roots[r].add(find(t))
-    out += [f"region {r} has {len(s)} separate pieces" for r, s in sorted(roots.items())
-            if len(s) > 1]  # fmt: skip
+    _, tri = edge_pairs(net)
+    same = tri[net.labels[tri[:, 0]] == net.labels[tri[:, 1]]]
+    m = len(net.triangles)
+    graph = coo_matrix((np.ones(len(same)), (same[:, 0], same[:, 1])), shape=(m, m))
+    _, comp = connected_components(graph, directed=False)
+    pieces = np.unique(np.stack([net.labels, comp], axis=1), axis=0)
+    regs_all, n_pieces = np.unique(pieces[:, 0], return_counts=True)
+    split = zip(regs_all.tolist(), n_pieces.tolist(), strict=True)
+    out += [f"region {r} has {k} separate pieces" for r, k in split if k > 1]
+    roots = dict.fromkeys(regs_all.tolist())
     regs = set(roots)
     out += [f"spec of missing region {r}" for r in net.specs if r not in regs]
     adj = region_adjacency(net)

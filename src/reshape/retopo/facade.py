@@ -25,7 +25,17 @@ from typing import Any
 
 import numpy as np
 
-from .network import DEFAULT_TOL_MM, Network, check, curves, load, save, topology_vertices
+from .network import (
+    DEFAULT_TOL_MM,
+    History,
+    Network,
+    check,
+    curves,
+    edge_pairs,
+    load,
+    save,
+    topology_vertices,
+)
 
 EDIT_OPERATIONS = ("merge_regions", "split_region", "assign_triangles", "add_corner",
                    "move_corner", "remove_corner", "set_spec", "set_continuity")  # fmt: skip
@@ -36,19 +46,21 @@ def network_view(net: Network) -> dict[str, Any]:
     vertices, per region its spec, area and triangle count, and the broken invariants."""
     tri = net.vertices[net.triangles]
     area = 0.5 * np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
+    ids, inv = np.unique(net.labels, return_inverse=True)
+    counts = np.bincount(inv, minlength=len(ids))
+    areas = np.bincount(inv, weights=area, minlength=len(ids))
     regions = []
-    for r in net.regions().tolist():
-        sel = net.labels == r
+    for r, n, a in zip(ids.tolist(), counts.tolist(), areas.tolist(), strict=True):
         s = net.spec(r)
-        regions.append({"region": r, "kind": s.kind, "locked": s.locked,
-                        "triangles": int(sel.sum()), "area": float(area[sel].sum())})  # fmt: skip
+        regions.append({"region": r, "kind": s.kind, "locked": s.locked, "triangles": int(n),
+                        "area": float(a)})  # fmt: skip
+    stops = topology_vertices(net)
     cs = [{"key": list(c.key), "regions": list(c.regions), "chain": c.chain.tolist(),
            "closed": c.closed, "continuity": net.continuity.get(c.regions, "auto")}
-          for c in curves(net)]  # fmt: skip
+          for c in curves(net, stops)]  # fmt: skip
     return {"vertices": net.vertices, "triangles": net.triangles, "labels": net.labels,
-            "regions": regions, "curves": cs,
-            "topology_vertices": sorted(topology_vertices(net)), "corners": sorted(net.corners),
-            "tol_mm": net.tol_mm, "problems": check(net)}  # fmt: skip
+            "regions": regions, "curves": cs, "topology_vertices": sorted(stops),
+            "corners": sorted(net.corners), "tol_mm": net.tol_mm, "problems": check(net)}  # fmt: skip
 
 
 def start(
@@ -74,43 +86,101 @@ def start(
     return {**network_view(net), "file": str(out)}
 
 
-def edit(
-    network_file: str | os.PathLike[str],
-    out_file: str | os.PathLike[str],
-    operation: str,
-    **args: Any,
-) -> dict[str, Any]:
-    """One edit (``EDIT_OPERATIONS``) of the network in ``network_file``, written to
-    ``out_file`` when the result keeps every invariant. Returns ``ok``, ``message``, the view."""
+def apply(net: Network, operation: str, **args: Any) -> tuple[Network | None, str]:
+    """One edit (``EDIT_OPERATIONS``) of ``net`` in memory (an interactive front end calls this
+    in its own process: the edits are fast array operations). Returns the new network and
+    ``"done"``, or ``None`` and why the edit is not possible or would break an invariant."""
     from . import edit as ed
 
     if operation not in EDIT_OPERATIONS:
         raise ValueError(f"unknown operation {operation!r}; one of {', '.join(EDIT_OPERATIONS)}")
-    net = load(network_file)
     try:
         new = getattr(ed, operation)(net, **args)
     except ValueError as exc:  # an edit that is not possible says why
-        return {"ok": False, "message": str(exc), **network_view(net)}
+        return None, str(exc)
     problems = check(new)
-    if problems:
-        return {"ok": False, "message": "; ".join(problems), **network_view(net)}
+    return (None, "; ".join(problems)) if problems else (new, "done")
+
+
+def edit(network_file: str | os.PathLike[str], out_file: str | os.PathLike[str],
+         operation: str, **args: Any) -> dict[str, Any]:  # fmt: skip
+    """``apply`` on files: the network in ``network_file`` edited and written to ``out_file``
+    when the edit is possible. Returns ``ok``, ``message``, the view."""
+    net = load(network_file)
+    new, message = apply(net, operation, **args)
+    if new is None:
+        return {"ok": False, "message": message, **network_view(net)}
     out = save(new, out_file)
-    return {"ok": True, "message": "done", "file": str(out), **network_view(new)}
+    return {"ok": True, "message": message, "file": str(out), **network_view(new)}
 
 
-def pick(network_file: str | os.PathLike[str], origin, direction) -> dict[str, Any] | None:
-    """The mesh point under a view ray: triangle, region, point, nearest mesh vertex."""
+def brush(net: Network, triangle: int, point, radius_mm: float) -> np.ndarray:
+    """The triangles of a brush stroke: those with a corner within ``radius_mm`` of ``point``,
+    edge-connected to ``triangle`` through such triangles (never across the mesh to another
+    sheet that happens to be near)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    V, T = net.vertices, net.triangles
+    near_v = np.linalg.norm(V - np.asarray(point, float), axis=1) <= float(radius_mm)
+    inside = near_v[T].any(axis=1)
+    inside[int(triangle)] = True
+    ids = np.nonzero(inside)[0]
+    pos = np.full(len(T), -1)
+    pos[ids] = np.arange(len(ids))
+    _, tri = edge_pairs(net)
+    keep = inside[tri[:, 0]] & inside[tri[:, 1]]
+    a, b = pos[tri[keep, 0]], pos[tri[keep, 1]]
+    graph = coo_matrix((np.ones(len(a)), (a, b)), shape=(len(ids), len(ids)))
+    _, comp = connected_components(graph, directed=False)
+    return ids[comp == comp[pos[int(triangle)]]]
+
+
+def export_step(brep_file: str | os.PathLike[str], step_file: str | os.PathLike[str]) -> str:
+    """The solid a ``build`` wrote, as STEP."""
+    from ..kernel import read_brep, write_step
+
+    write_step(read_brep(Path(brep_file)), Path(step_file))
+    return str(step_file)
+
+
+def _net(source: Network | str | os.PathLike[str]) -> Network:
+    return source if isinstance(source, Network) else load(source)
+
+
+def pick(source: Network | str | os.PathLike[str], origin, direction) -> dict[str, Any] | None:
+    """The mesh point under a view ray (``source``: a network or its file): triangle, region,
+    point, nearest mesh vertex, nearest boundary and topology vertex."""
     from .curves import pick as _pick
 
-    return _pick(load(network_file), np.asarray(origin, float), np.asarray(direction, float))
+    return _pick(_net(source), np.asarray(origin, float), np.asarray(direction, float))
 
 
-def path(network_file: str | os.PathLike[str], a: int, b: int, region: int | None = None
+def path(source: Network | str | os.PathLike[str], a: int, b: int, region: int | None = None
          ) -> list[int]:  # fmt: skip
     """The mesh vertices of a curve on the mesh from vertex ``a`` to ``b`` (inside ``region``)."""
     from .curves import path as _path
 
-    return _path(load(network_file), int(a), int(b), region).tolist()
+    return _path(_net(source), int(a), int(b), region).tolist()
+
+
+def smooth(source: Network | str | os.PathLike[str], chain) -> np.ndarray:
+    """A chain of mesh vertices as a smooth curve on the mesh (for display)."""
+    from .curves import smooth as _smooth
+
+    net = _net(source)
+    return _smooth(net, np.asarray(chain, np.int64), net.tol_mm)
+
+
+def fit(network_file: str | os.PathLike[str], regions=None) -> dict[int, dict[str, Any]]:
+    """Fit ``regions`` (default all) alone, without building the solid: per region its fit
+    (kind, errors, accepted or why not). Fits are cached in the session's ``fits`` folder."""
+    from .fit import fit_regions
+
+    net = load(network_file)
+    cache = Path(network_file).parent / "fits"
+    fits = fit_regions(net, None if regions is None else [int(r) for r in regions], cache)
+    return {int(r): f.to_dict() for r, f in fits.items()}
 
 
 def build(
@@ -135,4 +205,5 @@ def build(
     return out
 
 
-__all__ = ["EDIT_OPERATIONS", "build", "edit", "network_view", "path", "pick", "start"]
+__all__ = ["EDIT_OPERATIONS", "History", "apply", "brush", "build", "edit", "export_step", "fit",
+           "load", "network_view", "path", "pick", "save", "smooth", "start"]  # fmt: skip

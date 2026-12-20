@@ -141,6 +141,31 @@ def test_delete_face_and_heal_removes_a_hole():
     assert o.change_mm == pytest.approx(5.0, abs=0.05) and "intended change" in o.warnings[0]
 
 
+def test_face_removal_must_stay_in_the_region_of_the_removed_faces():
+    """``confined_change`` (the guard of Analysis Situs' face suppression): removing the hole
+    wall may add the hole's material back, but not material far from it (a neighbour extended
+    round its periodic surface gives such a valid but wrong solid)."""
+    from reshape.kernel.feature_geom import confined_change, defeature
+
+    box = BRepPrimAPI_MakeBox(gp_Pnt(-50, -50, 0), 100.0, 100.0, 10.0).Shape()
+    hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1)), 3.0, 12.0).Shape()
+    h = _h(BRepAlgoAPI_Cut(box, hole).Shape())
+    g = face_graph(h)
+    cyl = [k for k in range(g.n_faces) if g.face_type[k] == "cylinder"]
+    out, why = defeature(h, cyl)
+    assert out is not None
+    assert why == ""
+    assert confined_change(h, cyl, out) == (True, "")
+    # the same removal claimed for a solid that also lost a slab far from the hole
+    slab = BRepPrimAPI_MakeBox(gp_Pnt(30, 30, -1), 20.0, 20.0, 12.0).Shape()
+    wrong = _h(BRepAlgoAPI_Cut(out.shape, slab).Shape())
+    ok, why = confined_change(h, cyl, wrong)
+    assert not ok
+    assert "more than the region of the removed faces" in why
+    # the input is not touched by the removal (it runs on a copy)
+    assert face_graph(h).n_faces == g.n_faces
+
+
 def test_stitch_closes_a_gap():
     box = BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape()
     comp, bld = TopoDS_Compound(), BRep_Builder()

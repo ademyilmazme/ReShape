@@ -127,12 +127,19 @@ and 3 results, inconclusive ones included. Design notes: [report 31](architectur
   islands they enclose; **Small faces** selects faces narrower than the tolerance; **Extra
   edges** selects the edges Remove Extra Edges would consider; **Similar** adds the faces like
   the selected ones (same surface type, area and perimeter: every hole of one size) or the edges
-  like them (same length, sharpness and face types). **Hide** and **Show all** hide
+  like them (same length, sharpness and face types); **Fillets** selects the fillets and rounds
+  up to the fillet radius (default 5 mm), and the corner patches where they meet: faces that bend
+  round a tangent edge more than along it and more than their neighbours (Analysis Situs' test).
+  Delete Face & Heal removes them; delete a whole tangent chain (a fillet alone cannot be removed
+  from the corner patches it runs into), and expect long chains to take minutes (Cancel stops
+  them). **Hide** and **Show all** hide
   selected faces to reach those behind them.
 - **Tolerance.** The repair tolerance (default 0.10 mm) bounds every operation: a refit must fit
   within it, and an edit that would move the geometry farther (measured both ways between the
   faces before and after) is refused. Deleting and filling faces change the shape on purpose:
-  their change is measured and shown, not refused; the result must still be one valid solid.
+  their change is measured and shown, not refused; the result must still be one valid solid
+  whose volume changes no more than the region of the deleted faces can hold (an extended
+  neighbour that wraps round a cylinder through the part is refused).
 - **Tools.** *Merge Faces* (Auto: the exact merge of faces on one surface, then the largest
   face's own surface, then the simplest analytic surface, then one B-spline, closed round a tube
   such as an airfoil, then the selection's two sides, a blade split at its leading and trailing

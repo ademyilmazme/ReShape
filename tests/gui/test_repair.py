@@ -102,6 +102,9 @@ def test_repair_workspace_preview_apply_undo_check_export(edited_window, tmp_pat
     assert s.panel.isVisibleTo(w) and not w.properties.isVisibleTo(w)
     g = record.edits[0]["graph"]
     assert len(g["area"]) == 10
+    assert g["face_blend_radius"] == [None] * 10  # two fused boxes: no fillets
+    s._on_request("select_fillets")
+    assert list(w.viewer.edit.selection()[1]) == []
     top = [k for k, c in enumerate(g["centre"]) if abs(c[2] - 10.0) < 1e-6]
     w.viewer.edit.set_selection("face", top)
     s.operate("merge_faces")

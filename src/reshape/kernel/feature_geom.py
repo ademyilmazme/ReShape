@@ -5,7 +5,9 @@ the face with the solid's outward normal there, and the ordered wires (outer fir
 the vertex at the start of every edge); per edge, the curve type, points along it, the
 adjacent faces and the largest angle between the two faces' outward normals along it (0 for a
 tangent edge). ``defeature`` removes faces with ``BRepAlgoAPI_Defeaturing`` (the neighbouring
-faces are extended to close the gap) and returns the result only when it is one valid solid.
+faces are extended to close the gap) and returns the result only when it is one valid solid,
+built without warnings, whose volume change the removed faces' region can hold
+(``confined_change``).
 """
 
 from __future__ import annotations
@@ -15,9 +17,12 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+from OCC.Core.Bnd import Bnd_Box
 from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
+from OCC.Core.BRepBndLib import brepbndlib
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCC.Core.BRepGProp import brepgprop
 from OCC.Core.BRepLProp import BRepLProp_SLProps
 from OCC.Core.BRepTools import BRepTools_WireExplorer, breptools
@@ -184,26 +189,74 @@ def describe_solid(
     return faces, edges
 
 
+CHANGE_BOX_MARGIN = 0.1  # the removed faces' box grows by this share of its diagonal per side
+
+
+def confined_change(
+    before: ShapeHandle, faces: list[int] | tuple[int, ...], after: ShapeHandle
+) -> tuple[bool, str]:
+    """Whether ``after`` (``before`` with ``faces`` removed and the gap closed) changes the
+    volume by no more than the box round the removed faces can hold. A neighbour extended
+    over the gap can wrap round its periodic surface (a pad's wall turning into a full
+    cylinder through the part) and give a valid solid that adds or removes far more material
+    than the gap holds (the guard of Analysis Situs' ``asiAlgo_SuppressHard``, BSD-3). The
+    box comes from the faces' geometry, not a mesh. ``(False, reason)`` also when a volume
+    cannot be computed: the result is then unverified."""
+    if not faces:
+        return True, ""
+    idx = before.index
+    try:
+        with occ_guard("confined_change"):
+            box = Bnd_Box()
+            for k in faces:
+                brepbndlib.Add(idx.face(idx.faces[k]), box, False)
+            if box.IsVoid():
+                return True, ""
+            box.Enlarge(CHANGE_BOX_MARGIN * math.sqrt(box.SquareExtent()))
+            x0, y0, z0, x1, y1, z1 = box.Get()
+            held = (x1 - x0) * (y1 - y0) * (z1 - z0)
+            vols = []
+            for shp in (before.shape, after.shape):
+                props = GProp_GProps()
+                brepgprop.VolumeProperties(shp, props, 1e-6, False, False)
+                vols.append(float(props.Mass()))
+    except Exception as exc:  # noqa: BLE001 - no volume: the change is unverified
+        return False, f"the volume change could not be measured ({type(exc).__name__})"
+    v0, v1 = vols
+    if v0 > 0.0 and (v1 <= 0.0 or abs(v1 - v0) > held):
+        return False, (f"the volume would change from {v0:.6g} to {v1:.6g} mm3, more than the "
+                       f"region of the removed faces can hold ({held:.4g} mm3)")  # fmt: skip
+    return True, ""
+
+
 def defeature(
     handle: ShapeHandle, faces: list[int] | tuple[int, ...]
 ) -> tuple[ShapeHandle | None, str]:
-    """``handle`` without ``faces`` (0-based), or ``(None, reason)``."""
+    """``handle`` without ``faces`` (0-based), or ``(None, reason)``: one valid solid, built
+    without warnings (one is a feature that could not be removed), whose volume changes no
+    more than the removed faces' region can hold (``confined_change``)."""
     if not faces:
         return handle, ""
-    idx = handle.index
     try:
         with occ_guard("defeature"):
+            # on a copy (the same entity order): the Boolean algorithms may raise tolerances
+            # of the input's edges and vertices in place
+            work = ShapeHandle.from_shape(BRepBuilderAPI_Copy(handle.shape).Shape(),
+                                          handle.origin)  # fmt: skip
+            idx = work.index
             lst = TopTools_ListOfShape()
             for k in faces:
                 lst.Append(idx.face(idx.faces[k]))
             df = BRepAlgoAPI_Defeaturing()
-            df.SetShape(handle.shape)
+            df.SetShape(work.shape)
             df.AddFacesToRemove(lst)
             df.SetRunParallel(False)
             df.SetToFillHistory(False)
             df.Build()
             if not df.IsDone() or df.HasErrors():
                 return None, "BRepAlgoAPI_Defeaturing failed"
+            if df.HasWarnings():
+                return None, "BRepAlgoAPI_Defeaturing warned (a face could not be removed cleanly)"
             shape = df.Shape()
             exp = TopExp_Explorer(shape, TopAbs_SOLID)
             solids = []
@@ -217,7 +270,10 @@ def defeature(
         return None, f"{type(exc).__name__}: {exc}"
     if not analyzer_report(out).valid:
         return None, "defeatured solid is not valid"
+    ok, why = confined_change(handle, faces, out)
+    if not ok:
+        return None, why
     return out, ""
 
 
-__all__ = ["EdgeGeom", "FaceGeom", "defeature", "describe_solid"]
+__all__ = ["EdgeGeom", "FaceGeom", "confined_change", "defeature", "describe_solid"]

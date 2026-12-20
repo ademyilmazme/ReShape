@@ -101,6 +101,12 @@ def similar_faces(graph: Any, faces, rel: float = SIMILAR_REL) -> list[int]:
     return sorted(out)
 
 
+def fillet_faces(graph: Any, max_radius_mm: float) -> list[int]:
+    """The faces the graph marks as fillets (``face_blend_radius``) up to ``max_radius_mm``."""
+    radius = _graph(graph).get("face_blend_radius") or []
+    return [k for k, r in enumerate(radius) if r is not None and r <= max_radius_mm]
+
+
 def similar_edges(graph: Any, edges, rel: float = SIMILAR_REL, angle_deg: float = SHARP_DEG
                   ) -> list[int]:  # fmt: skip
     """``edges`` and every edge like one of them: length within ``rel``, both sharp or both

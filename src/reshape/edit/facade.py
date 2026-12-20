@@ -29,17 +29,20 @@ def _solid(source: str | os.PathLike[str]):
 def cad_topology(source: str | os.PathLike[str], out: str | os.PathLike[str] | None = None
                  ) -> dict[str, Any]:  # fmt: skip
     """The face graph of a solid (STEP or BREP; faces and edges 0-based in ``TopExp`` map
-    order): per face type, area, perimeter, centre; per edge faces, length, the angle between
-    the faces' normals (degrees), vertices, midpoint. For the selection helpers below. With
-    ``out``, the solid as read is written there as BREP (the first version of an edit: a front
-    end shows that file, so its face numbering is the one the operations use)."""
+    order): per face type, area, perimeter, centre and fillet radius, kind and convexity (no
+    fillet: ``None``); per edge faces, length, the angle between the faces' normals (degrees),
+    convexity, vertices, midpoint. For the selection helpers below. With ``out``, the solid as
+    read is written there as BREP (the first version of an edit: a front end shows that file,
+    so its face numbering is the one the operations use)."""
     from ..kernel import write_brep
+    from ..kernel.edit_blends import blend_table
     from ..kernel.edit_graph import face_graph
 
     h = _solid(source)
     if out is not None:
         write_brep(h, Path(out))
-    return face_graph(h).to_dict()
+    g = face_graph(h)
+    return {**g.to_dict(), **blend_table(h, g)}
 
 
 def edit_cad(operation: str, source: str | os.PathLike[str], out: str | os.PathLike[str], *,
@@ -155,6 +158,14 @@ def select_similar(graph: dict[str, Any], kind: str, indices) -> list[int]:
     from .select import similar_edges, similar_faces
 
     return similar_faces(graph, indices) if kind == "face" else similar_edges(graph, indices)
+
+
+def select_fillets(graph: dict[str, Any], max_radius_mm: float = 5.0) -> list[int]:
+    """The fillet faces (edge blends and the corner patches where they meet, as recognised by
+    the curvature test of ``kernel.edit_blends``) of radius up to ``max_radius_mm``."""
+    from .select import fillet_faces
+
+    return fillet_faces(graph, float(max_radius_mm))
 
 
 def select_extra_edges(graph: dict[str, Any], angle_deg: float = 30.0) -> list[int]:

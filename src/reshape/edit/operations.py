@@ -33,7 +33,7 @@ from ..kernel.edit_ops import (
     unify_same_domain,
 )
 from ..kernel.edit_surface import face_surface, sample_faces, surface_distance
-from ..kernel.feature_geom import defeature
+from ..kernel.feature_geom import confined_change, defeature
 from ..kernel.queries import BRepDistance
 from ..kernel.shapes import ShapeHandle
 from .refit import refit
@@ -402,7 +402,8 @@ def delete_faces(h: ShapeHandle, faces, tol_mm: float = 0.1
     """Faces removed and the gap closed by extending their neighbours
     (``BRepAlgoAPI_Defeaturing``); where they cannot be extended, by a new face over each hole
     (a plane or a patch tangent to the faces round it: ``edit_heal.fill_loops``). The change is
-    intended: measured and reported, not held to the tolerance."""
+    intended: measured and reported, not held to the tolerance; but a result whose volume
+    changes more than the region of the faces can hold is refused (``confined_change``)."""
     from ..kernel.edit_heal import fill_loops
 
     gb = face_graph(h)
@@ -415,6 +416,9 @@ def delete_faces(h: ShapeHandle, faces, tol_mm: float = 0.1
         from .heal import smooth_midpoints
 
         out, why2, info = fill_loops(h, faces, tol_mm, smooth_midpoints(gb, faces))
+        if out is not None:  # the patches, too, may change only the region of the faces
+            ok, why2 = confined_change(h, faces, out)
+            out = out if ok else None
         how = f"filled: {info.get('planes', 0)} planes, {info.get('patches', 0)} patches"
         why = f"{why}; fill: {why2}" if out is None else ""
     return _outcome("delete_faces", h, gb, out, why, faces, tol_mm, how, removed=True,

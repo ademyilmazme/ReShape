@@ -117,18 +117,21 @@ on everything; then Check Geometry with self-intersection and the deviation from
 | HPT vane 1 coarse | 4 579 -> 3 | closed B-spline (33 x 14 poles); change 0.105 mm at 0.02 % of the points (local); 20 s | 125 -> 3 edges; 18 s | 0.143 mm at 0.04 % of the points (local) | valid, closed, no self-intersection |
 | HPT vane 1 medium | 25 053 -> 3 | closed B-spline (36 x 13); change 0.043 mm; 124 s | 343 -> 177 edges; 47 s | 0.048 mm | valid, closed, no self-intersection |
 | HPT vane 2 coarse | 5 087 -> 3 (since section 4c) | closed B-spline (70 x 61 poles) on the subdivided mesh; change 0.068 mm; 77 s | 129 -> 3 edges | 0.077 mm | valid, closed, no self-intersection |
-| HPT vane 2 medium | refused | the construction moved the geometry by up to 67.9 mm at 99.6 % of the points: caught by the change measure | - | - | input unchanged |
+| HPT vane 2 medium | 25 228 -> 29 (blade alone; report 32) | closed B-spline (69 x 29 poles); change 0.061 mm; 170 s. Tangent at 30 degrees reaches 18 faces into the end caps, and one surface over blade and caps is rightly refused (67.9 mm) | 340 -> 71 edges; 86 s (the end caps stay faceted) | 0.061 mm | valid, closed; self-intersection inconclusive (the closed face is too large for the sampled pair test) |
 | LPT vane 5 coarse | refused | no single B-spline within 0.1 mm (sharply faceted thin blade, 90th-percentile facet angle 34 degrees) | - | - | input unchanged |
 | LPT vane 5 medium | refused | the rebuilt face is not valid | - | - | input unchanged |
 
-Three of six blades become one smooth face within the tolerance:
+Four of six blades become one smooth face within the tolerance:
 
 - HPT vane 1 in both meshes (1.3 reconstructed it only from the medium mesh);
 - HPT vane 2 coarse, since section 4c. It is the vane whose 43-55 degree trailing-edge crease
-  defeated Mode 1 in 1.3 as well (report 26).
+  defeated Mode 1 in 1.3 as well (report 26);
+- HPT vane 2 medium with the blade selected without its end caps (report 32): the earlier
+  refusal came from a selection that reached into the caps.
 
-Three are refused with their reason, and no invalid or inconsistent solid was accepted. Merge in
-parts (section 4c) does not hold them either. The rest of section 6 lists what is open.
+LPT vane 5 is refused in both meshes with its reason, and no invalid or inconsistent solid was
+accepted. Merge in parts (section 4c) does not hold it either. The rest of section 6 lists what
+is open.
 
 ## 4a. Healing tools after the SpaceClaim API review (2026-12-20)
 
@@ -297,14 +300,17 @@ export, close) and the selection logic without OpenGL.
   gives a face that is not valid through STEP. The fit on the subdivided mesh (section 4c) gives
   a valid one. An explicit seam (an iso-curve edge between the loops, as Mode 1's arrangement
   builds it) would not depend on the fit; not done.
-- HPT vane 2 medium and LPT vane 5 (both meshes) stay refused:
-  - the vane 2 medium tube would move the geometry by 67.9 mm;
+- LPT vane 5 (both meshes) stays refused (on the medium mesh Auto runs past 15 minutes):
   - no B-spline holds a side of vane 5 within 0.3 mm;
   - the patches that fit need edge tolerances of 0.2-0.5 mm at the coarse leading and trailing
     edges.
 
-  More parts (leading- and trailing-edge strips) are the next step. The subdivided fit is not
-  tried above 15 000 triangles (`refit.MAX_SUBDIVIDED`).
+  The next step is a seam shared by the two sides (both fitted with their boundary poles held
+  to one leading- and one trailing-edge curve, report 32); more parts (leading- and
+  trailing-edge strips) after that. The subdivided fit is not tried above 15 000 triangles
+  (`refit.MAX_SUBDIVIDED`).
+- Tangent selection at 30 degrees can reach into a vane's end caps on a fine mesh; select the
+  blade without them (or lower the smooth angle) before merging.
 - A solid with several bodies is edited body-preserving, but the sewing fallback of `finish`
   applies to one body only.
 - Operations on very large faceted solids (25 000 to 150 000 faces) take tens of seconds to

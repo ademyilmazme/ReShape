@@ -46,6 +46,7 @@ from .jobs import ApiThread
 from .theme import COLORS, STATUS_COLOURS
 
 DEFAULT_TOLERANCE_MM = 0.10
+DEFAULT_FILLET_MM = 5.0  # the Fillets selection's largest radius
 DEFAULT_ANGLE_DEG = 30.0  # faceted airfoils: their trailing edges turn by 20-30 degrees per facet
 EDIT_TIMEOUT_S = 1800.0
 CHECK_TIMEOUT_S = 1800.0
@@ -144,7 +145,8 @@ class RepairPanel(QFrame):
             lambda i, on: on and self.kindChanged.emit("face" if i == 0 else "edge"))  # fmt: skip
         lay.addLayout(self._row(("Tangent", "tangent", "select_tangent", "Add the faces reached across smooth edges (normals turning by at most the angle)"),
                                 ("Small faces", "small_faces", "select_small", "Select the faces narrower than the tolerance"),
-                                ("Extra edges", "remove_edges", "select_extra", "Select the edges Remove Extra Edges would consider")))  # fmt: skip
+                                ("Extra edges", "remove_edges", "select_extra", "Select the edges Remove Extra Edges would consider"),
+                                ("Fillets", "", "select_fillets", "Select the fillets and rounds up to the fillet radius (faces that bend round a tangent edge more than along it and more than their neighbours), and the corner patches where they meet")))  # fmt: skip
         lay.addLayout(self._row(("Clear", "", "select_clear", "Clear the selection"),
                                 ("Similar", "", "select_similar", "Add the faces like the selected ones (same surface type, area and perimeter), or the edges like them (same length, sharpness and face types)"),
                                 ("Hide", "hide", "hide", "Hide the selected faces"),
@@ -156,8 +158,10 @@ class RepairPanel(QFrame):
         lay.addWidget(self._caption("Tolerance"))
         self.tolerance = self._spin(" mm", 0.001, 10.0, DEFAULT_TOLERANCE_MM, 3, 0.01)
         self.angle = self._spin(" deg", 0.5, 89.0, DEFAULT_ANGLE_DEG, 1, 1.0)
+        self.fillet = self._spin(" mm", 0.01, 1000.0, DEFAULT_FILLET_MM, 2, 0.5)
         for text, w, tip in (("Repair tolerance", self.tolerance, "Largest change an operation may make, and the bound of refits and edge tolerances"),
-                             ("Smooth angle", self.angle, "Edges whose faces' normals turn by more are sharp: never removed, and tangent selection stops there")):  # fmt: skip
+                             ("Smooth angle", self.angle, "Edges whose faces' normals turn by more are sharp: never removed, and tangent selection stops there"),
+                             ("Fillet radius", self.fillet, "The largest radius the Fillets selection takes")):  # fmt: skip
             row = QHBoxLayout()
             label = QLabel(text)
             label.setStyleSheet(f"color: {COLORS.text_secondary};")
@@ -493,6 +497,9 @@ class RepairSession(QObject):
         elif name == "select_extra" and graph:
             self._set_kind("edge")
             ev.set_selection("edge", api.select_extra_edges(graph, ang))
+        elif name == "select_fillets" and graph:
+            self._set_kind("face")
+            ev.set_selection("face", api.select_fillets(graph, self.panel.fillet.value()))
         elif name == "select_similar" and graph:
             kind, picked = ev.selection()
             if picked:

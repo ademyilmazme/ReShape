@@ -79,6 +79,7 @@ def check_self_interference(handle: ShapeHandle) -> SelfInterferenceResult:
             for name in _MODES_OFF:
                 getattr(an, name)(False)
             an.SetSelfInterMode(True)
+            an.SetRunParallel(True)  # OCC's parallel mode: same interferences
             an.Perform()
             results = list(an.GetCheckResult())
             faces: set[str] = set()

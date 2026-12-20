@@ -92,7 +92,7 @@ def analyzer_report(handle: ShapeHandle) -> AnalyzerReport:
 
 def _analyzer_report(handle: ShapeHandle) -> AnalyzerReport:
     with occ_guard("brep_check"):
-        an = BRepCheck_Analyzer(handle.shape)
+        an = BRepCheck_Analyzer(handle.shape, True, True)  # OCC's parallel mode: same statuses
         valid = bool(an.IsValid())
         found: dict[str, list[str]] = {}
         if not valid:

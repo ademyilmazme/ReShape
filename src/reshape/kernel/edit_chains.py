@@ -7,8 +7,10 @@ items 18 and 19). Two routes, tried in this order by ``kernel.edit_ops._chain_cu
   tangents allow), and the junction knots are lowered with ``Geom_BSplineCurve.RemoveKnot``
   within a small share of the tolerance. The geometry is unchanged up to that share; the
   deviation is measured over the whole curve, both ways (``exact_chain_curve``);
-- **fit**: otherwise, a B-spline through the run's points within the tolerance
-  (``kernel.edit_ops._chain_curve``).
+- **fit**: a cubic least-squares curve with its end points held exactly
+  (``geometry.curvefit.fit_curve``: elimination, a small exact-energy term, parameter
+  correction, adaptive knots) instead of an unconstrained ``GeomAPI_PointsToBSpline`` whose end
+  poles were overwritten afterwards (``fitted_chain_curve``).
 """
 
 from __future__ import annotations
@@ -21,11 +23,15 @@ from OCC.Core.GeomAbs import GeomAbs_BezierCurve, GeomAbs_BSplineCurve, GeomAbs_
 from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnCurve
 from OCC.Core.GeomConvert import GeomConvert_CompCurveToBSplineCurve, geomconvert
 from OCC.Core.gp import gp_Pnt, gp_Vec
+from OCC.Core.TColgp import TColgp_Array1OfPnt
+from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
 
+from ..geometry.curvefit import fit_curve
 from .shapes import ShapeHandle
 
 JOIN_DEG = 0.5  # joints tangent within this angle are concatenated exactly
 JOIN_SHARE = 0.1  # exact route: joint gaps and the knot-removal error, share of the tolerance
+FIT_SHARE = 0.25  # fit route: target distance of the points, share of the tolerance
 CHECK_POINTS = 24  # exact route: points per edge where the deviation is measured
 
 
@@ -156,8 +162,40 @@ def exact_chain_curve(handle: ShapeHandle, chain, forward, tol_mm: float, ends=N
     return (out if dev <= limit else None), dev
 
 
+def bspline_curve(poles: np.ndarray, knots: np.ndarray, degree: int) -> Geom_BSplineCurve:
+    """OCC curve of non-rational poles on a full (flat) knot vector."""
+    vals, mults = np.unique(np.asarray(knots, float), return_counts=True)
+    pa = TColgp_Array1OfPnt(1, len(poles))
+    for i, p in enumerate(poles):
+        pa.SetValue(i + 1, gp_Pnt(*map(float, p)))
+    ka, ma = TColStd_Array1OfReal(1, len(vals)), TColStd_Array1OfInteger(1, len(vals))
+    for i, (x, m) in enumerate(zip(vals, mults, strict=True)):
+        ka.SetValue(i + 1, float(x))
+        ma.SetValue(i + 1, int(m))
+    return Geom_BSplineCurve(pa, ka, ma, int(degree))
+
+
+def fitted_chain_curve(P: np.ndarray, tol_mm: float, ends=None, held=()):
+    """``(curve, deviation)``: the constrained cubic fit of the points ``P`` within
+    ``FIT_SHARE`` of the tolerance, its ends (``ends``: the run's end vertices, else the first
+    and last points) and the points ``held`` met exactly; the deviation is the largest
+    distance of the points from the curve (OCC's projection: the acceptance test). ``(None,
+    deviation)`` when no curve holds them within ``tol_mm``."""
+    Q = np.asarray(P, float).copy()
+    if ends is not None:
+        Q[0], Q[-1] = ends[0].Coord(), ends[1].Coord()
+    fit = fit_curve(Q, FIT_SHARE * float(tol_mm), held=held)
+    if fit is None:
+        return None, float("inf")
+    curve = bspline_curve(fit.poles, fit.knots, fit.degree)
+    dev = _project_max(curve, np.asarray(P, float))
+    return (curve if dev <= tol_mm else None), dev
+
+
 __all__ = [
     "JOIN_DEG",
+    "bspline_curve",
     "exact_chain_curve",
+    "fitted_chain_curve",
     "tangent_joints",
 ]

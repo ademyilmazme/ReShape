@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeFace,
@@ -106,3 +107,20 @@ def test_tangent_joints_are_those_of_curves_not_of_polygons():
     bottom = [j for j in range(gp.n_edges) if abs(gp.edge_mid[j][2]) < 1e-9]
     ((chain, fwd),) = edge_chains(gp, bottom, 95.0, gp.edge_tangents)
     assert not tangent_joints(p, chain, fwd)  # 15 degrees at every corner
+
+
+def test_the_fitted_curve_ends_on_the_run_vertices_and_holds_its_points():
+    from OCC.Core.gp import gp_Pnt
+
+    from reshape.kernel.edit_chains import fitted_chain_curve
+
+    k = np.arange(17)
+    V = np.c_[10 * np.cos(np.pi * k / 32), 10 * np.sin(np.pi * k / 32), 0 * k] + 5000.0
+    w = np.linspace(0.0, 1.0, 24)[1:, None]
+    P = np.concatenate([V[:1], *(a + w * (b - a) for a, b in zip(V[:-1], V[1:], strict=True))])
+    ends = (gp_Pnt(*map(float, V[0])), gp_Pnt(*map(float, V[-1])))
+    curve, dev = fitted_chain_curve(P, TOL, ends)
+    assert curve is not None and curve.Degree() == 3
+    assert curve.StartPoint().Distance(ends[0]) < 1e-9
+    assert curve.EndPoint().Distance(ends[1]) < 1e-9
+    assert dev <= 0.5 * TOL

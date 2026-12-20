@@ -144,6 +144,18 @@ def brush(net: Network, triangle: int, point, radius_mm: float) -> np.ndarray:
     return ids[comp == comp[pos[int(triangle)]]]
 
 
+def cut(net: Network, picks, region: int, *, first_on_boundary: bool = True,
+        last_on_boundary: bool = True) -> tuple[Network, list[int]]:  # fmt: skip
+    """A curve drawn through ``picks`` (``(point, triangle)`` on the mesh) inside ``region``,
+    projected exactly: the network with its mesh refined along the curve (untouched triangles
+    keep their indices), and the curve's mesh vertices (``retopo.cut``). Raises ``ValueError``
+    when the curve leaves the region."""
+    from .cut import cut_curve
+
+    return cut_curve(net, picks, int(region), first_on_boundary=first_on_boundary,
+                     last_on_boundary=last_on_boundary)  # fmt: skip
+
+
 def export_step(brep_file: str | os.PathLike[str], step_file: str | os.PathLike[str]) -> str:
     """The solid a ``build`` wrote, as STEP."""
     from ..kernel import read_brep, write_step
@@ -214,5 +226,6 @@ def build(
     return out
 
 
-__all__ = ["EDIT_OPERATIONS", "History", "apply", "brush", "build", "edit", "export_step", "fit",
+__all__ = ["EDIT_OPERATIONS", "History", "apply", "brush", "build", "cut", "edit", "export_step",
+           "fit",
            "load", "network_view", "path", "pick", "save", "smooth", "start"]  # fmt: skip

@@ -50,8 +50,9 @@ from ..recon.reconstruct import chord_cap
 from ..recon.segment import BSPLINE, SegParams, _Ctx, _simplest
 from .network import Network
 
-CACHE_VERSION = 1  # bump when a fitter changes: older cached fits are then not read
+CACHE_VERSION = 2  # bump when a fitter changes: older cached fits are then not read
 ANALYTIC = F.TYPE_ORDER
+SEEDED = "mode1-seeded.done"  # the session's cache holds Mode 1's own fits
 
 
 def tolerances(net: Network) -> tuple[float, float]:
@@ -270,10 +271,12 @@ def fit_region(md: MeshContext, net: Network, region: int, tris: np.ndarray) -> 
 # -- cache ----------------------------------------------------------------------------------------
 
 
-def region_key(net: Network, tris: np.ndarray, spec: str, digest: str) -> str:
-    """Cache key of a region's fit (module notes)."""
+def region_key(net: Network, tris: np.ndarray, spec: str, digest: str = "") -> str:
+    """Cache key of a region's fit: the spec, the tolerance, the region's triangles and their
+    coordinates (not the rest of the mesh: a mesh refined elsewhere along a drawn curve keeps
+    every untouched region's fit; ``digest`` is accepted and not used)."""
     h = hashlib.sha256()
-    h.update(f"retopo-fit {CACHE_VERSION} {spec} {float(net.tol_mm)!r} {digest}".encode())
+    h.update(f"retopo-fit {CACHE_VERSION} {spec} {float(net.tol_mm)!r}".encode())
     t = np.ascontiguousarray(np.sort(tris), np.int64)
     h.update(t.tobytes())
     h.update(np.ascontiguousarray(net.vertices[net.triangles[t]], np.float64).tobytes())
@@ -371,6 +374,9 @@ def seed_segmentation(
         save_fit(Path(cache_dir) / f"{key}.npz",
                  RegionFit(int(r), "auto", kind, params, float(err[0]), float(err[1]), True,
                            "", 0.0, key))  # fmt: skip
+    mark = Path(cache_dir) / SEEDED
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(json.dumps({"fits": len(fits)}), encoding="utf-8")
     return len(fits)
 
 
@@ -380,8 +386,8 @@ def _seed_mode1(net: Network, md: MeshContext, cache: Path, digest: str) -> None
     from ..recon.regions import find_regions
 
     mark = cache / f"mode1-{digest[:32]}-{md.tol!r}.done"
-    if mark.exists():
-        return
+    if mark.exists() or (cache / SEEDED).exists():  # once per session: later meshes are the
+        return  # same surface refined along drawn curves
     reg = find_regions(net.vertices, net.triangles, fit_tol_mm=md.tol, facet_cap_mm=md.facet_cap)
     seed_segmentation(net, reg.labels, reg.fits, reg.errors, cache, digest)
     cache.mkdir(parents=True, exist_ok=True)

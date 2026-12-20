@@ -273,8 +273,7 @@ class RetopoSession(QObject):
         self.regions: list[int] = []
         self.curve: tuple | None = None
         self.vertex: int | None = None
-        self.draft: list[int] = []  # mesh vertices of the curve being drawn
-        self.waypoints: list[int] = []
+        self.draft: list[tuple[list, int]] = []  # the clicks of the curve being drawn
         self.draft_region: int | None = None
         self.built: dict[str, Any] | None = None
         self.fits: dict[int, dict] = {}
@@ -437,13 +436,13 @@ class RetopoSession(QObject):
         self._refresh()
 
     def _clear_draft(self) -> None:
-        self.draft, self.waypoints, self.draft_region = [], [], None
+        self.draft, self.draft_region = [], None
         if self.w.viewer.retopo.active:
             self.w.viewer.retopo.set_draft(None)
 
     def _on_request(self, name: str) -> None:
-        if not self.active or (self.busy and name != "close"):
-            return
+        if not self.active or (self.busy and name != "close" and not name.startswith("show:")):
+            return  # view switches stay free while a worker runs
         if name.startswith("select:"):
             self.tool = ""
             self.regions, self.curve, self.vertex = [], None, None
@@ -467,10 +466,7 @@ class RetopoSession(QObject):
                 self.regions = [min(self.regions)] if min(self.regions) in self.net.labels else []
                 self._refresh()
         elif name == "finish" and len(self.draft) >= 2:
-            if self._apply("split_region", path=list(self.draft)):
-                self._clear_draft()
-                self.regions = []
-                self._refresh()
+            self._finish_draft()
         elif name == "cancel_draft":
             self._clear_draft()
             self._refresh()
@@ -577,24 +573,42 @@ class RetopoSession(QObject):
         return key
 
     def _draw_to(self, hit: dict[str, Any]) -> None:
-        v = hit.get("boundary_vertex")
-        v = int(hit["vertex"] if v is None else v)
-        if not self.waypoints:
+        """A click of the curve being drawn: the curve through the clicks, projected on the
+        mesh (``reshape.api.retopo.cut``), is previewed; the first click goes to the boundary."""
+        pick = (list(hit["point"]), int(hit["triangle"]))
+        if not self.draft:
             self.draft_region = int(hit["region"])
-            self.waypoints, self.draft = [v], [v]
+            self.draft = [pick]
             self.panel.message.setText("curve started: click the next points, end on the boundary, then Finish (Enter)")
             self._refresh()
             return
         try:
-            seg = api.retopo.path(self.net, self.waypoints[-1], v, self.draft_region)
+            new, chain = api.retopo.cut(self.net, [*self.draft, pick], self.draft_region,
+                                        first_on_boundary=True, last_on_boundary=False)  # fmt: skip
         except ValueError as exc:
             self.panel.message.setText(f"draw curve: {exc}")
             return
-        self.waypoints.append(v)
-        self.draft = [*self.draft, *seg[1:]]
-        V = np.asarray(self.view["vertices"])
-        self.w.viewer.retopo.set_draft(V[np.asarray(self.draft)])
+        self.draft.append(pick)
+        self.w.viewer.retopo.set_draft(np.asarray(new.vertices)[np.asarray(chain)])
+        self.panel.message.setText(f"curve: {len(self.draft)} points; Finish (Enter) splits the region (the last point goes to the boundary)")
         self._refresh()
+
+    def _finish_draft(self) -> None:
+        """Cut the mesh along the drawn curve (its ends on the boundary) and split the region
+        along it: one version."""
+        try:
+            new, chain = api.retopo.cut(self.net, self.draft, self.draft_region)
+        except ValueError as exc:
+            self.panel.message.setText(f"draw curve: {exc}")
+            return
+        split, message = api.retopo.apply(new, "split_region", path=chain)
+        if split is None:
+            self.panel.message.setText(f"split region: {message}")
+            return
+        self.history.push(split)
+        self._clear_draft()
+        self.regions = []
+        self._show_current("split region: done (the mesh was refined along the curve)")
 
     # -- reconstruction (worker process) ---------------------------------------------------------
     def _save_current(self) -> str:
@@ -627,8 +641,9 @@ class RetopoSession(QObject):
             if dev is not None:
                 viewer.set_deviation(np.asarray(self.view["vertices"]), np.asarray(self.view["triangles"]),
                                      np.asarray(self.view["labels"]), np.asarray(dev, float),
-                                     "Deviation from the mesh (mm)", show=False)  # fmt: skip
+                                     "Deviation from the mesh", show=False)  # fmt: skip
             self.panel.show_group.button(1).setChecked(True)
+            self._show_mode("solid")
         self._refresh()
 
     @staticmethod

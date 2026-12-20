@@ -105,12 +105,16 @@ class RetopoView:
         self.net = net
         labels = np.asarray(net["labels"])
         regions = [int(r["region"]) for r in net["regions"]]
-        if old is None or len(old["labels"]) != len(labels):
+        if old is None:
             stale = set(regions)
             self.faces = {}
-        else:
-            moved = np.nonzero(np.asarray(old["labels"]) != labels)[0]
-            stale = set(np.asarray(old["labels"])[moved].tolist()) | set(labels[moved].tolist())
+        else:  # a curve drawn on the mesh appends triangles (and vertices): compare the rest
+            L0, T0 = np.asarray(old["labels"]), np.asarray(old["triangles"])
+            T1 = np.asarray(net["triangles"])
+            m = min(len(L0), len(labels))
+            moved = (L0[:m] != labels[:m]) | (T0[:m] != T1[:m]).any(axis=1)
+            stale = set(L0[:m][moved].tolist()) | set(labels[:m][moved].tolist())
+            stale |= set(L0[m:].tolist()) | set(labels[m:].tolist())
             stale |= {r for r in regions if r not in self.faces}
         self.faces = {r: f for r, f in self.faces.items() if r in regions and r not in stale}
         if stale:

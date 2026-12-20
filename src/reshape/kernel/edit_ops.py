@@ -7,8 +7,9 @@ own operator wherever it has one:
   selection's outer edges, which stay shared with the neighbours (``ShapeFix_Face`` adds their
   parameter curves and the seam of a closed surface; its ``ShapeBuild_ReShape`` context carries
   every edge it splits to the neighbouring faces);
-- ``merge_edge_chains``: runs of edges each replaced by one B-spline curve
-  (``GeomAPI_PointsToBSpline`` within the tolerance), its faces re-bounded (``ShapeFix_Shape``);
+- ``merge_edge_chains``: runs of edges each replaced by one B-spline curve (joined exactly
+  when the run is tangent at its joints, else fitted within the tolerance:
+  ``kernel.edit_chains``), its faces re-bounded (``ShapeFix_Shape``);
 - ``sew_shape``: ``BRepBuilderAPI_Sewing`` then ``ShapeFix``; ``split_face_by_plane``:
   ``BRepAlgoAPI_Section`` and ``BRepFeat_SplitShape``; removing faces: ``feature_geom.defeature``
   (``BRepAlgoAPI_Defeaturing``).
@@ -32,14 +33,11 @@ from OCC.Core.BRepBuilderAPI import (
 from OCC.Core.BRepCheck import BRepCheck_Analyzer
 from OCC.Core.BRepFeat import BRepFeat_SplitShape
 from OCC.Core.Geom import Geom_BSplineSurface
-from OCC.Core.GeomAbs import GeomAbs_C2
-from OCC.Core.GeomAPI import GeomAPI_PointsToBSpline, GeomAPI_ProjectPointOnCurve
 from OCC.Core.gp import gp_Dir, gp_Pln, gp_Pnt
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_FreeBounds
 from OCC.Core.ShapeBuild import ShapeBuild_ReShape
 from OCC.Core.ShapeFix import ShapeFix_Face, ShapeFix_Shape
 from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-from OCC.Core.TColgp import TColgp_Array1OfPnt
 from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD, TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import TopoDS_Face, topods
@@ -48,6 +46,7 @@ from OCC.Core.TopTools import TopTools_HSequenceOfShape, TopTools_MapOfShape
 from .build import _as_step, _solid_from_shell_shape
 from .buildface import _closed_bspline
 from .checks import analyzer_report, closure_report
+from .edit_chains import exact_chain_curve, fitted_chain_curve
 from .guard import occ_guard
 from .queries import volume
 from .shapes import ShapeHandle
@@ -261,37 +260,28 @@ def _chain_points(handle: ShapeHandle, chain: list[int], forward: list[bool]) ->
 
 
 def _chain_curve(handle: ShapeHandle, chain, forward, tol_mm: float, ends=None):
-    """One B-spline through the chain's points within half of ``tol_mm``
-    (``GeomAPI_PointsToBSpline``), its end poles on ``ends`` (the chain's end vertices: a clamped
-    curve ends at them exactly), and the largest distance of the points from it; ``None`` when no
-    curve holds them within ``tol_mm``."""
-    P = _chain_points(handle, chain, forward)
-    arr = TColgp_Array1OfPnt(1, len(P))
-    for i, p in enumerate(P):
-        arr.SetValue(i + 1, gp_Pnt(*map(float, p)))
-    fit = GeomAPI_PointsToBSpline(arr, 3, 8, GeomAbs_C2, 0.5 * float(tol_mm))
-    if not fit.IsDone():
-        return None, float("inf")
-    curve = fit.Curve()
-    if ends is not None:
-        curve.SetPole(1, ends[0])
-        curve.SetPole(curve.NbPoles(), ends[1])
-    dev = 0.0
-    for p in P:
-        pr = GeomAPI_ProjectPointOnCurve(gp_Pnt(*map(float, p)), curve)
-        dev = max(dev, pr.LowerDistance() if pr.NbPoints() else float("inf"))
-    return (curve if dev <= tol_mm else None), dev
+    """One curve for the chain (``kernel.edit_chains``): its exact concatenation when its
+    joints are tangent and it is not a faceted polyline, else a cubic least-squares curve
+    through its points within a quarter of ``tol_mm`` (``edit_chains.FIT_SHARE``) with its ends
+    on ``ends`` (the chain's end vertices) held exactly. Returns ``(curve or None, largest
+    distance, route)``; ``None`` when no curve holds the chain within ``tol_mm``."""
+    curve, dev = exact_chain_curve(handle, chain, forward, tol_mm, ends)
+    if curve is not None:
+        return curve, dev, "exact"
+    curve, dev = fitted_chain_curve(_chain_points(handle, chain, forward), tol_mm, ends)
+    return curve, dev, "fit"
 
 
 def merge_edge_chains(handle: ShapeHandle, runs, tol_mm: float
                       ) -> tuple[ShapeHandle | None, str, dict]:  # fmt: skip
     """Each run of edges (``(edges, forward)``: 0-based, in order, each edge running along the
-    run or not) replaced by one B-spline curve between its end vertices, fitted within the
-    tolerance; all in one pass (``ShapeBuild_ReShape``), then the faces re-bounded
-    (``ShapeFix_Shape`` adds the parameter curves). The dict: runs merged, runs whose points no
-    curve holds, the largest distance of a merged run's points from its curve."""
+    run or not) replaced by one B-spline curve between its end vertices (``_chain_curve``:
+    joined exactly, or fitted within the tolerance); all in one pass (``ShapeBuild_ReShape``),
+    then the faces re-bounded (``ShapeFix_Shape`` adds the parameter curves). The dict: runs
+    merged (``exact``: of them, joined exactly), runs whose points no curve holds, the largest
+    distance of a merged run's points from its curve."""
     idx = handle.index
-    info = {"merged": 0, "not_fitted": 0, "deviation_mm": 0.0}
+    info = {"merged": 0, "exact": 0, "not_fitted": 0, "deviation_mm": 0.0}
     with occ_guard("merge_edge_chains"):
         ctx = ShapeBuild_ReShape()
         for chain, forward in runs:
@@ -301,7 +291,7 @@ def merge_edge_chains(handle: ShapeHandle, runs, tol_mm: float
             v0 = topexp.FirstVertex(e0, False) if forward[0] else topexp.LastVertex(e0, False)
             v1 = topexp.LastVertex(e1, False) if forward[-1] else topexp.FirstVertex(e1, False)
             ends = (BRep_Tool.Pnt(v0), BRep_Tool.Pnt(v1))
-            curve, dev = _chain_curve(handle, chain, forward, tol_mm, ends)
+            curve, dev, route = _chain_curve(handle, chain, forward, tol_mm, ends)
             if curve is None:
                 info["not_fitted"] += 1
                 continue
@@ -317,6 +307,7 @@ def merge_edge_chains(handle: ShapeHandle, runs, tol_mm: float
             for j in chain[1:]:
                 ctx.Remove(idx.edge(idx.edges[j]))
             info["merged"] += 1
+            info["exact"] += route == "exact"
             info["deviation_mm"] = max(info["deviation_mm"], dev)
         if not info["merged"]:
             return None, "no run of edges is held by one curve within the tolerance", info

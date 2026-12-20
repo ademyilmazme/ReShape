@@ -134,7 +134,7 @@ def _runs_one_by_one(cur: ShapeHandle, g0: FaceGraph, keep, angle_deg: float, to
     midpoints, which do not move while other runs are merged). ``(solid or None, reason,
     info)``."""
     failed: set[frozenset] = set()
-    info = {"merged": 0, "not_fitted": 0, "deviation_mm": 0.0}
+    info = {"merged": 0, "exact": 0, "not_fitted": 0, "deviation_mm": 0.0}
     why = "no run of edges could be joined"
     for _ in range(MAX_RUNS):
         g = face_graph(cur)
@@ -154,6 +154,7 @@ def _runs_one_by_one(cur: ShapeHandle, g0: FaceGraph, keep, angle_deg: float, to
             continue
         cur = nxt
         info["merged"] += 1
+        info["exact"] += got.get("exact", 0)
         info["deviation_mm"] = max(info["deviation_mm"], got["deviation_mm"])
     return (cur, "", info) if info["merged"] else (None, why, info)
 
@@ -404,7 +405,8 @@ def remove_extra_edges(h: ShapeHandle, edges=None, tol_mm: float = 0.1,
             # a wire that would cross itself): the runs one at a time, failures skipped
             out, why, info = _runs_one_by_one(cur, g, keep, angle_deg, tol_mm)
         if out is not None:
-            steps.append(f"{info['merged']} runs of edges as one curve each (largest distance "
+            steps.append(f"{info['merged']} runs of edges as one curve each ("
+                         f"{info.get('exact', 0)} joined exactly; largest distance "
                          f"{info['deviation_mm']:.3g} mm)")  # fmt: skip
             cur = out
     if cur is h:

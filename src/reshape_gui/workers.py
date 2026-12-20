@@ -18,7 +18,8 @@ from typing import Any
 
 
 API_FUNCTIONS = ("deviation_field", "mesh_segmentation", "cad_topology", "edit_cad",
-                 "check_cad")  # what a worker process may run
+                 "check_cad", "retopo.start", "retopo.fit", "retopo.build",
+                 "retopo.export_step")  # what a worker process may run (dotted: a module's)
 
 
 def api_main(conn: Any, name: str, params: dict[str, Any]) -> None:
@@ -29,7 +30,10 @@ def api_main(conn: Any, name: str, params: dict[str, Any]) -> None:
             raise ValueError(f"not a worker function: {name}")
         import reshape.api as api
 
-        result = getattr(api, name)(**params)
+        fn: Any = api
+        for part in name.split("."):
+            fn = getattr(fn, part)
+        result = fn(**params)
         conn.send(("ok", result))
     except BaseException as exc:  # noqa: BLE001 - reported to the supervisor, never lost
         try:

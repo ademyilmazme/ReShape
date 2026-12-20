@@ -689,6 +689,21 @@ def _repair(p: QPainter) -> None:  # a wrench over a face
     p.drawArc(QRectF(12, 2, 6, 6), 200 * 16, 250 * 16)
 
 
+@_register("retopo")
+def _retopo(p: QPainter) -> None:  # a mesh patch with a curve drawn across it
+    p.setPen(_pen(INK, 1.0))
+    p.setBrush(_fill("#E3EEDC"))
+    p.drawPolygon(_poly((2.5, 14.5), (5, 4), (15.5, 3.5), (15, 14)))
+    p.setPen(_pen(INK, 0.6))
+    for a, b in (((5, 4), (8.7, 14.3)), ((10, 3.7), (12, 14.1)), ((2.5, 14.5), (15.5, 3.5))):
+        p.drawLine(QPointF(*a), QPointF(*b))
+    p.setPen(_pen(ACCENT, 1.8))
+    path = QPainterPath(QPointF(3.6, 9.5))
+    path.cubicTo(QPointF(7, 6), QPointF(11, 12), QPointF(15.2, 8.5))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(path)
+
+
 @_register("merge_faces")
 def _merge_faces(p: QPainter) -> None:  # three patches become one
     p.setPen(_pen(ACCENT, 1.2))

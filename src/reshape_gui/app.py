@@ -56,6 +56,7 @@ from .project import (
 )
 from .properties import PropertyPanel, file_rows
 from .repair import RepairSession
+from .retopo import RetopoSession
 from .runs import RUNNING, RunRecord
 from .summary import status_value
 from .theme import (
@@ -129,6 +130,7 @@ class MainWindow(QMainWindow):
         self.viewer = ViewerPanel()
         self.bottom = BottomPanel()
         self.repair = RepairSession(self)  # the CAD repair workspace (report 31)
+        self.retopo = RetopoSession(self)  # the Retopology workspace (report 34)
         self._build_layout()
         self._create_actions()
         self._create_menus()
@@ -159,6 +161,7 @@ class MainWindow(QMainWindow):
         self.navigator.addWidget(self.tree)
         self.navigator.addWidget(self.properties)
         self.navigator.addWidget(self.repair.panel)  # in the property panel's place while open
+        self.navigator.addWidget(self.retopo.panel)  # likewise
         self.navigator.setChildrenCollapsible(False)
         self.navigator_panel = QFrame()
         self.navigator_panel.setObjectName("navigatorPanel")
@@ -281,6 +284,11 @@ class MainWindow(QMainWindow):
             "Repair && &Edit CAD...", self.start_repair, "repair", "Ctrl+R",
             "edit the result before exporting it: merge faces, remove extra edges and small faces, "
             "delete faces, stitch gaps, split faces, check the geometry")  # fmt: skip
+        self.retopo_action = self._act(
+            "Re&topology...", self.start_retopo, "retopo", "Ctrl+T",
+            "rebuild the mesh as CAD by hand: start from Mode 1's segmentation, edit the regions "
+            "and their boundary curves, choose each patch's surface and continuity, reconstruct "
+            "and sew the patches into a solid, and see its deviation from the mesh")  # fmt: skip
         self.export_step_action = self._act("Export &STEP...", lambda: self.export_result("step"), "export_step",
                                             "Ctrl+E", "write the result (or the selected bodies) to a STEP file")  # fmt: skip
         self.export_brep_action = self._act("Export &BREP...", lambda: self.export_result("brep"), "export_brep",
@@ -336,6 +344,7 @@ class MainWindow(QMainWindow):
         for a in (self.run_action, self.cancel_action):
             run_menu.addAction(a)
         run_menu.addAction(self.segment_action)
+        run_menu.addAction(self.retopo_action)
         run_menu.addAction(self.repair_action)
         run_menu.addSeparator()
         run_menu.addAction(self.report_action)
@@ -401,10 +410,11 @@ class MainWindow(QMainWindow):
             "Export the result or the selected bodies: STEP, BREP or a Siemens NX part"
         )
         bar.addWidget(self.export_button)
-        bar.addAction(self.repair_action)
-        button = bar.widgetForAction(self.repair_action)
-        if isinstance(button, QToolButton):
-            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        for a in (self.retopo_action, self.repair_action):
+            bar.addAction(a)
+            button = bar.widgetForAction(a)
+            if isinstance(button, QToolButton):
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         bar.addWidget(spacer)
@@ -494,6 +504,7 @@ class MainWindow(QMainWindow):
                                                      else f"disabled. {NX_MISSING_TIP}"))  # fmt: skip
         self.export_button.setEnabled(has_step)
         self.repair_action.setEnabled(has_step and not running and not self.repair.busy)
+        self.retopo_action.setEnabled(not running and self.retopo.available())
         self.report_action.setEnabled(rec is not None and rec.report_md is not None)
         self.folder_action.setEnabled(
             rec is not None and rec.folder is not None and rec.folder.is_dir()
@@ -1036,22 +1047,40 @@ class MainWindow(QMainWindow):
         record = record or self.active_record()
         if record is None or self.running:
             return False
+        self.retopo.close()
         self._active = record.index
         return self.repair.start(record)
 
     def show_repair_panel(self, on: bool) -> None:
-        """The repair panel in the property panel's place, with most of the height while open."""
-        if on and not self.repair.panel.isVisible():
-            self._navigator_sizes = self.navigator.sizes()
-            total = sum(self._navigator_sizes)
-            self.properties.setVisible(False)
-            self.repair.panel.setVisible(True)
-            self.navigator.setSizes([int(0.3 * total), 0, int(0.7 * total)])
+        self._show_workspace_panel(self.repair.panel, on)
+
+    # ----- Retopology workspace (report 34) -------------------------------------------------
+    def start_retopo(self) -> bool:
+        """Open the Retopology workspace on the project's mesh."""
+        if self.running or self.retopo.active:
+            return False
+        self.repair.close()
+        return self.retopo.start()
+
+    def show_retopo_panel(self, on: bool) -> None:
+        self._show_workspace_panel(self.retopo.panel, on)
+
+    def _show_workspace_panel(self, panel: Any, on: bool) -> None:
+        """A workspace panel in the property panel's place, with most of the height while open."""
+        widgets = [self.navigator.widget(k) for k in range(self.navigator.count())]
+        if on and not panel.isVisibleTo(self):
+            if self.properties.isVisibleTo(self):
+                self._navigator_sizes = self.navigator.sizes()
+            total = sum(self.navigator.sizes())
+            for w in widgets[1:]:
+                w.setVisible(w is panel)
+            self.navigator.setSizes([int(0.3 * total)] + [int(0.7 * total) if w is panel else 0
+                                                          for w in widgets[1:]])  # fmt: skip
         elif not on:
-            self.repair.panel.setVisible(False)
+            panel.setVisible(False)
             self.properties.setVisible(True)
             sizes = getattr(self, "_navigator_sizes", None)
-            if sizes:
+            if sizes and len(sizes) == len(widgets):
                 self.navigator.setSizes(sizes)
         self.update_state()
 
@@ -1076,6 +1105,7 @@ class MainWindow(QMainWindow):
             return
         self._cancel_field()
         self.repair.close()  # a new run: the workspace leaves the previous result
+        self.retopo.close()
         request = self.build_request()
         record = RunRecord.of(len(self.runs) + 1, request, self.project)
         self.runs.append(record)
@@ -1171,6 +1201,8 @@ class MainWindow(QMainWindow):
     def _show_result_in_viewer(self, record: RunRecord, *, defaults: bool) -> None:
         if self.repair.active and self.repair.record is record:
             return  # the repair workspace shows its version
+        if self.retopo.active:
+            return  # the Retopology workspace shows its network and solid
         self._active = record.index
         step = record.step
         v = self.viewer

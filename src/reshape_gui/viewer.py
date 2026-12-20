@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 from . import icons, scene
 from .editview import EditView
 from .legend import ContourScale, LegendOverlay
+from .retopoview import RetopoView
 from .theme import TOOLBAR_ICON_SIZE, VIEWPORT
 
 ROLES = ("reference", "deformed", "segmentation", "result", "deviation")
@@ -165,6 +166,7 @@ class ViewerPanel(QFrame):
     visibilityChanged = Signal()
     stateChanged = Signal()
     editSelectionChanged = Signal(str, list)  # repair workspace: kind, 0-based indices
+    retopoClicked = Signal(object, str)  # Retopology workspace: view ray of a click, pick mode
 
     def __init__(self, parent: Any = None) -> None:
         super().__init__(parent)
@@ -189,6 +191,7 @@ class ViewerPanel(QFrame):
         self.banner.setVisible(False)
         self.actions: dict[str, QAction] = {}
         self.edit = EditView(self)
+        self.retopo = RetopoView(self)
         self.toolbar = self._create_toolbar()
 
         self.canvas = self._make_canvas()
@@ -981,6 +984,13 @@ class ViewerPanel(QFrame):
 
     def _on_click(self, x: int, y: int) -> None:
         d = self._display
+        if self.retopo.active:  # the session picks on the mesh with the view ray
+            try:
+                ray = tuple(float(t) for t in d.View.ConvertWithProj(x, y))
+            except (AttributeError, RuntimeError, TypeError):
+                return
+            self.retopoClicked.emit(ray, self._pick_mode())
+            return
         if self.edit.active:
             d.Context.ClearSelected(False)
             d.MoveTo(x, y)

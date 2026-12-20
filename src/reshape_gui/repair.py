@@ -336,6 +336,7 @@ class RepairSession(QObject):
             act = QAction(self.panel)
             act.setShortcut(keys)
             act.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+            act.setEnabled(False)  # only while open: the Retopology workspace has its own
             act.triggered.connect(lambda _c=False, n=name: self.active and self._on_request(n))
             window.addAction(act)
             self.shortcuts.append(act)
@@ -414,6 +415,8 @@ class RepairSession(QObject):
         QTimer.singleShot(0, lambda: self.check(self_intersection=False))
 
     def _enter(self) -> None:
+        for act in self.shortcuts:
+            act.setEnabled(True)
         self.w.show_repair_panel(True)
         self._show_version()
         self.w.bottom.append_log(f"repair workspace opened on run {self.record.index}")
@@ -432,6 +435,8 @@ class RepairSession(QObject):
             self.thread.cancel()
         self.preview = None
         record, self.record = self.record, None
+        for act in self.shortcuts:
+            act.setEnabled(False)
         self.w.viewer.stop_edit()
         self.w.show_repair_panel(False)
         self.w._show_result_in_viewer(record, defaults=False)

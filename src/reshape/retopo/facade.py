@@ -60,7 +60,8 @@ def network_view(net: Network) -> dict[str, Any]:
           for c in curves(net, stops)]  # fmt: skip
     return {"vertices": net.vertices, "triangles": net.triangles, "labels": net.labels,
             "regions": regions, "curves": cs, "topology_vertices": sorted(stops),
-            "corners": sorted(net.corners), "tol_mm": net.tol_mm, "problems": check(net)}  # fmt: skip
+            "corners": sorted(net.corners), "tol_mm": net.tol_mm,
+            "problems": check(net)}  # fmt: skip
 
 
 def start(

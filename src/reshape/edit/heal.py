@@ -65,7 +65,9 @@ def simplify(h: ShapeHandle, faces=None, tol_mm: float = 0.1
     recognition on the face's own surface first (``GeomConvert_SurfToAnaSurf``), else Mode 1's
     analytic fit on its tessellation. All in one rebuild of the solid; if that solid is not
     valid, one face at a time (at most ``MAX_SIMPLIFY``). A face that would move by more than the
-    tolerance, or whose edges would need more, keeps its surface (``face_departures``)."""
+    tolerance, or whose edges would need more, keeps its surface (``face_departures``). Then the
+    B-spline edges of analytic faces become lines, circles and ellipses where they are within half
+    the tolerance of their curves and faces (``kernel.edit_curves``; seam edges stay)."""
     gb = face_graph(h)
     pool = range(gb.n_faces) if faces is None else sorted({int(k) for k in faces})
     targets = [k for k in pool if is_freeform(h, k)]
@@ -125,8 +127,27 @@ def simplify(h: ShapeHandle, faces=None, tol_mm: float = 0.1
         + ", ".join(f"{n} {t}" for t, n in sorted(types.items()))
         + f"), {route}; {len(targets) - sum(types.values())} kept"
     )
+    out, edges = _canonical_edges(out, tol_mm)
+    if edges.get("converted"):
+        what += (f"; {edges['converted']} edges as {edges['line']} lines, {edges['circle']} "
+                 f"circles, {edges['ellipse']} ellipses")  # fmt: skip
     return _outcome(op, h, gb, out, "", targets, tol_mm, what, recognised=how["recognised"],
-                    fitted=how["fitted"])  # fmt: skip
+                    fitted=how["fitted"], edges=edges)  # fmt: skip
+
+
+def _canonical_edges(h: ShapeHandle, tol_mm: float) -> tuple[ShapeHandle, dict]:
+    """``h`` with the B-spline edges of its analytic faces as lines, circles and ellipses
+    (``kernel.edit_curves``), when that solid is valid, closed and needs no larger tolerance;
+    else ``h`` as it is."""
+    from ..kernel.checks import analyzer_report, closure_report
+    from ..kernel.edit_curves import canonical_edges
+
+    got, info = canonical_edges(h, tol_mm)
+    if got is None or not analyzer_report(got).valid or closure_report(got).free_edges:
+        return h, {**info, "converted": 0}
+    if tolerance_report(got).max_mm > max(tol_mm, tolerance_report(h).max_mm):
+        return h, {**info, "converted": 0}
+    return got, info
 
 
 def fix_inexact_edges(h: ShapeHandle, edges=None, tol_mm: float = 0.1

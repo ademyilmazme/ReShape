@@ -52,6 +52,32 @@ def _nurbs_block() -> ShapeHandle:
     return _h(BRepBuilderAPI_NurbsConvert(BRepAlgoAPI_Cut(box, hole).Shape(), True).Shape())
 
 
+def test_simplify_turns_bspline_edges_on_analytic_faces_into_lines_and_circles():
+    from collections import Counter
+
+    from OCC.Core.BRep import BRep_Tool
+    from OCC.Core.GeomAdaptor import GeomAdaptor_Curve
+    from OCC.Core.GeomAbs import GeomAbs_BSplineCurve, GeomAbs_Circle, GeomAbs_Line
+    from OCC.Core.TopAbs import TopAbs_EDGE
+    from OCC.Core.TopExp import topexp
+    from OCC.Core.TopTools import TopTools_IndexedMapOfShape
+    from OCC.Core.TopoDS import topods
+
+    out, o = simplify(_nurbs_block(), None, TOL)
+    assert o.ok
+    assert _valid_solid(out)
+    assert o.detail["edges"]["converted"] == 14
+    m = TopTools_IndexedMapOfShape()
+    topexp.MapShapes(out.shape, TopAbs_EDGE, m)
+    kinds = Counter(GeomAdaptor_Curve(BRep_Tool.Curve(topods.Edge(m.FindKey(i)))[0]).GetType()
+                    for i in range(1, m.Size() + 1))  # fmt: skip
+    # the box's 12 edges are lines, the hole's ends circles; its seam keeps its curve
+    assert kinds[GeomAbs_Line] == 12
+    assert kinds[GeomAbs_Circle] == 2
+    assert kinds[GeomAbs_BSplineCurve] == 1
+    assert o.change_mm == pytest.approx(0.0, abs=1e-6)
+
+
 def test_simplify_moves_bspline_faces_back_onto_planes_and_cylinders():
     h = _nurbs_block()
     assert set(face_graph(h).face_type) == {"bspline"}

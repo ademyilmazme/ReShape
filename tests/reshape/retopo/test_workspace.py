@@ -11,9 +11,9 @@ from collections import Counter
 import numpy as np
 
 from reshape.api import mesh_segmentation
-from reshape.mesh.stl import read_stl, sagitta_of
+from reshape.mesh.stl import mesh_sagitta, read_stl
 from reshape.pipeline.mode1 import facet_cap
-from reshape.recon.regions import facet_cap_mm
+from reshape.recon.reconstruct import chord_cap
 from reshape.retopo import facade
 from reshape.retopo.curves import path, pick, vertex_normals
 from reshape.retopo.edit import (
@@ -22,6 +22,7 @@ from reshape.retopo.edit import (
     adjacent_pairs,
     assign_triangles,
     boundary_vertices,
+    fit_kind,
     from_segmentation,
     interior_edges,
     merge_regions,
@@ -42,14 +43,16 @@ INTERACTIVE_S = 0.5  # every edit and pick on the large mesh (measured 2-40 ms)
 def test_from_segmentation_is_mode1s_segmentation(bench_mesh):
     p = bench_mesh(ABC)
     stl = read_stl(p)
-    assert sagitta_of(stl.vertices, stl.triangles) == stl.sagitta_mm
-    assert facet_cap_mm(stl.sagitta_mm) == facet_cap(stl)
-    net = from_segmentation(stl.vertices, stl.triangles, 0.10, origin=p.name)
+    assert mesh_sagitta(stl.vertices, stl.triangles) == stl.sagitta_mm
+    assert chord_cap(stl.sagitta_mm) == facet_cap(stl)
+    found: list = []
+    net = from_segmentation(stl.vertices, stl.triangles, 0.10, origin=p.name, regions=found)
     seg = mesh_segmentation(p, tolerance="coarse")  # what a Mode 1 run at 0.10 mm segments
     assert np.array_equal(net.labels, seg.labels)
-    assert {r: net.spec(r).kind for r in net.regions().tolist()} == {
+    assert {r: fit_kind(found[0].fits.get(r)) for r in net.regions().tolist()} == {
         row["region"]: row["kind"] for row in seg.regions
     }
+    assert all(net.spec(r).kind == "auto" for r in net.regions().tolist())
     assert check(net) == []
 
 
@@ -89,9 +92,10 @@ def test_a_filleted_block_starts_as_planes_and_fillets_with_g1_seams(tmp_path):
     view = facade.start(filleted_block_stl(tmp_path), tmp_path / "session")
     assert view["problems"] == []
     net = load(view["file"])
-    assert Counter(s.kind for s in net.specs.values()) == {"plane": 6, "cylinder": 4}
+    kind = {int(r): f["kind"] for r, f in view["fits"].items()}  # Mode 1's, from the seeded cache
+    assert Counter(kind.values()) == {"plane": 6, "cylinder": 4}
+    assert all(f["ok"] and f["cached"] for f in view["fits"].values())
     assert Counter(net.continuity.values()) == {"G0": 16, "G1": 8}
-    kind = {r: net.spec(r).kind for r in net.regions().tolist()}
     assert all("cylinder" in (kind[a], kind[b]) for (a, b), c in net.continuity.items()
                if c == "G1")  # fmt: skip
     # the facade's file-based edits: a fillet merged with its two tangent planes

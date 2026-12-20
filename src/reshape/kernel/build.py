@@ -49,15 +49,9 @@ from OCC.Core.Geom import (
     Geom_ToroidalSurface,
     Geom_TrimmedCurve,
 )
-from OCC.Core.GeomAPI import (
-    GeomAPI_Interpolate,
-    GeomAPI_ProjectPointOnCurve,
-    GeomAPI_ProjectPointOnSurf,
-)
+from OCC.Core.GeomAPI import GeomAPI_Interpolate, GeomAPI_ProjectPointOnCurve
 from OCC.Core.GeomConvert import geomconvert
-from OCC.Core.GeomLProp import GeomLProp_SLProps
 from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt
-from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
 from OCC.Core.ShapeFix import ShapeFix_Shape
 from OCC.Core.TColgp import TColgp_Array2OfPnt, TColgp_HArray1OfPnt
 from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
@@ -70,7 +64,8 @@ from .facets import Facets, faceted_solid
 from .guard import occ_guard
 from .seam import open_seam, seam_direction, surface_axis
 from .shapes import ShapeHandle
-from .tangency import TANGENT_GAP_MM, is_tangent, ordered_points, refine_tangent
+from .tangency import on_surfaces, ordered_points
+from .tangency import project_point as _project
 
 
 def _pnt(p) -> gp_Pnt:
@@ -203,50 +198,6 @@ def make_surface(kind: str, g: dict, P: np.ndarray, xdir: np.ndarray | None = No
         loc = np.asarray(g["apex"], float) + h0 * a
         return Geom_ConicalSurface(_ax3(loc, a, xdir), beta, abs(h0 * np.tan(beta)))
     raise ValueError(f"no surface for {kind!r}")
-
-
-def _project(surf, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Nearest point on ``surf`` and the unit normal there. Where no orthogonal projection
-    exists (the nearest point is on the boundary of a bounded surface, e.g. a B-spline's
-    domain edge), ``ShapeAnalysis_Surface`` gives the nearest point including the boundary."""
-    pr = GeomAPI_ProjectPointOnSurf(_pnt(p), surf)
-    if pr.NbPoints() > 0:
-        u, v = pr.LowerDistanceParameters()
-        q = pr.NearestPoint()
-    else:
-        uv = ShapeAnalysis_Surface(surf).ValueOfUV(_pnt(p), 1e-9)
-        u, v = uv.X(), uv.Y()
-        q = surf.Value(u, v)
-    props = GeomLProp_SLProps(surf, u, v, 1, 1e-9)
-    if not props.IsNormalDefined() and pr.NbPoints() == 0:
-        raise ValueError("projection failed")
-    n = props.Normal() if props.IsNormalDefined() else gp_Dir(0, 0, 1)
-    return np.array(q.Coord()), np.array(n.Coord())
-
-
-def on_surfaces(surfs, p0: np.ndarray, iterations: int = 30) -> np.ndarray:
-    """Point near ``p0`` on all ``surfs`` (2: on their intersection curve; 3+: the corner),
-    by Gauss-Newton on the signed distances with minimal-norm steps."""
-    p = np.asarray(p0, float).copy()
-    if len(surfs) == 2 and is_tangent(*(_project(sf, p)[1] for sf in surfs)):
-        # a G1 edge: the point where the surfaces are parallel (``tangency``), if it is on both
-        q = refine_tangent(surfs, p, _project)
-        if q is not p and max(float(np.linalg.norm(q - _project(sf, q)[0])) for sf in surfs) <= (
-            TANGENT_GAP_MM
-        ):
-            return q
-    for _ in range(iterations):
-        rows, r = [], []
-        for s in surfs:
-            q, n = _project(s, p)
-            rows.append(n)
-            r.append(float(n @ (q - p)))
-        N, r = np.asarray(rows), np.asarray(r)
-        step = np.linalg.lstsq(N, r, rcond=None)[0]
-        p += step
-        if np.linalg.norm(step) < 1e-12:
-            break
-    return p
 
 
 def _loops(T: np.ndarray, labels: np.ndarray, region: int) -> list[list[tuple[int, int, int]]]:

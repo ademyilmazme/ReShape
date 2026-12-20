@@ -121,11 +121,11 @@ def _sagitta(m: trimesh.Trimesh) -> float:
     return float(np.percentile(s, 99.5)) if len(s) else 0.0
 
 
-def sagitta_of(vertices: np.ndarray, triangles: np.ndarray) -> float:
-    """``StlMesh.sagitta_mm`` of a mesh given as arrays (merged vertices, as ``read_stl``
-    returns them): the same estimate, for callers that hold the mesh but not its file."""
-    m = trimesh.Trimesh(vertices=np.asarray(vertices, float),
-                        faces=np.asarray(triangles, np.int64), process=False)  # fmt: skip
+def mesh_sagitta(vertices: np.ndarray, triangles: np.ndarray) -> float:
+    """``StlMesh.sagitta_mm`` of a mesh held as arrays (as ``read_stl`` returns them): the same
+    estimate for a mesh that is no longer a file (the Retopology workspace's network)."""
+    m = trimesh.Trimesh(np.asarray(vertices, float), np.asarray(triangles, np.int64),
+                        process=False)  # fmt: skip
     return _sagitta(m)
 
 
@@ -194,6 +194,6 @@ __all__ = [
     "extent_issue",
     "facet_sagitta",
     "feature_points",
+    "mesh_sagitta",
     "read_stl",
-    "sagitta_of",
 ]

@@ -340,7 +340,7 @@ class RetopoSession(QObject):
                         f"{' (locked)' if row.get('locked') else ''}, {row.get('triangles', 0)} triangles, "
                         f"{row.get('area', 0.0):.4g} mm²")  # fmt: skip
                 if fit:
-                    text += (f"; fit {fit.get('kind')}: max {_mm(fit.get('max_resid'))}"
+                    text += (f"; fit {fit.get('kind')}: max {_mm(fit.get('max_resid_mm'))}"
                              + ("" if fit.get("ok") else f" <i>refused: {fit.get('reason', '')}</i>"))  # fmt: skip
                 out.append(text)
             return "<br>".join(out) + ("<br>..." if len(self.regions) > 6 else "")
@@ -348,8 +348,9 @@ class RetopoSession(QObject):
             c = next((c for c in v.get("curves", ()) if tuple(c["key"]) == self.curve), None)
             if c is not None:
                 measured = next((m for m in (self.built or {}).get("curves", ()) if tuple(m.get("key", ())) == self.curve), None)
-                extra = "" if measured is None else (f"; built: gap {_mm(measured.get('g0_gap'))}, "
-                                                    f"angle {measured.get('g1_angle_deg', float('nan')):.3g}°")  # fmt: skip
+                angle = measured.get("angle_deg") if measured else None
+                extra = "" if measured is None else (f"; built: gap {_mm(measured.get('gap_mm'))}, "
+                                                    f"normals {'-' if angle is None else f'{angle:.3g}°'} apart")  # fmt: skip
                 return (f"<b>Curve</b> between R{c['regions'][0]} and R{c['regions'][1]}: "
                         f"{len(c['chain'])} mesh vertices{' (closed)' if c['closed'] else ''}, "
                         f"continuity {c['continuity']}{extra}")  # fmt: skip
@@ -381,7 +382,8 @@ class RetopoSession(QObject):
         net = api.retopo.load(view["file"])
         self.history = api.retopo.History(net)
         self.view = api.retopo.network_view(net)
-        self.regions, self.curve, self.vertex, self.built, self.fits = [], None, None, None, {}
+        self.regions, self.curve, self.vertex, self.built = [], None, None, None
+        self.fits = {int(r): f for r, f in (view.get("fits") or {}).items()}  # Mode 1's own
         self._clear_draft()
         self.w.show_retopo_panel(True)
         for a in self.shortcuts:
@@ -632,18 +634,26 @@ class RetopoSession(QObject):
     @staticmethod
     def _report_html(r: dict[str, Any]) -> str:
         if not r.get("brep"):
-            return f"<b>Not built</b>: {r.get('message') or r.get('reason') or 'the patches did not sew into a solid'}"
-        lines = [f"<b>{r.get('status', 'built')}</b>: {r.get('n_faces', '?')} faces"]
-        for key in ("valid", "closed", "solid_checks"):
-            if key in r:
-                lines.append(f"{key.replace('_', ' ')}: {r[key]}")
+            return f"<b>Not built</b>: {r.get('failed') or 'the patches did not sew into a solid'}"
+        level = {"complete": "Complete solid", "partial": "Partial solid (some regions faceted)"}.get(r.get("level"), r.get("level", "built"))
+        c = r.get("checks") or {}
+        lines = [f"<b>{level}</b>: {c.get('faces', '?')} faces, "
+                 f"{'valid' if c.get('valid') else '<b>not valid</b>'}, "
+                 f"{'closed' if c.get('closed') and not c.get('free_edges') else '<b>open</b>'}, "
+                 f"{c.get('solids', '?')} solid(s)"]  # fmt: skip
         dev = r.get("deviation")
+        tol = 2.0 * float(r.get("tolerance_mm") or 0.05)  # the target (fit tolerance = half)
         if dev is not None and len(dev):
             d = np.abs(np.asarray(dev, float))
-            lines.append(f"deviation from the mesh: max {d.max():.3g} mm, p95 {np.percentile(d, 95):.3g} mm")
-        demoted = r.get("demoted")
-        if demoted:
-            lines.append(f"regions not built as asked: {demoted}")
+            lines.append(f"deviation from the mesh: max {d.max():.3g} mm, p95 {np.percentile(d, 95):.3g} mm, "
+                         f"{100.0 * float(np.mean(d > tol)):.2g} % of vertices above {tol:.3g} mm")  # fmt: skip
+        if r.get("faceted_regions"):
+            lines.append(f"faceted regions (no accepted surface): {', '.join(f'R{x}' for x in r['faceted_regions'][:12])}")
+        if r.get("demoted_regions"):
+            lines.append(f"regions demoted by the builder: {r['demoted_regions']}")
+        g1 = [x for x in r.get("curves", ()) if x.get("continuity") == "G1" and x.get("angle_deg") is not None]
+        if g1:
+            lines.append(f"G1 curves: largest normal angle {max(x['angle_deg'] for x in g1):.3g}°")
         return "<br>".join(lines)
 
     def _show_mode(self, mode: str) -> None:

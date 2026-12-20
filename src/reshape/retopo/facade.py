@@ -75,16 +75,23 @@ def start(
     as version 0. Returns the view and the version file."""
     from ..mesh import read_stl
     from .edit import from_segmentation
+    from .fit import fit_regions, seed_segmentation
 
     stl = read_stl(Path(mesh_file), unit_factor)
     if not (stl.watertight and stl.winding_consistent):
         raise ValueError("the mesh is not closed and consistently oriented")
+    found: list = []
     net = from_segmentation(stl.vertices, stl.triangles, float(tolerance_mm),
-                            origin=str(mesh_file))  # fmt: skip
+                            origin=str(mesh_file), regions=found)  # fmt: skip
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    reg = found[0]  # Mode 1's own fits of its regions: an untouched region is not refitted
+    seed_segmentation(net, reg.labels, reg.fits, reg.errors, folder / "fits")
+    fits = fit_regions(net, None, folder / "fits")  # the pieces of split regions fitted too
     out = save(net, folder / "v000")
-    return {**network_view(net), "file": str(out)}
+    summary = {int(r): {k: v for k, v in f.to_dict().items() if k not in ("surface", "parameters")}
+               for r, f in fits.items()}  # fmt: skip
+    return {**network_view(net), "file": str(out), "fits": summary}
 
 
 def apply(net: Network, operation: str, **args: Any) -> tuple[Network | None, str]:
@@ -180,7 +187,8 @@ def fit(network_file: str | os.PathLike[str], regions=None) -> dict[int, dict[st
 
     net = load(network_file)
     cache = Path(network_file).parent / "fits"
-    fits = fit_regions(net, None if regions is None else [int(r) for r in regions], cache)
+    fits = fit_regions(net, None if regions is None else [int(r) for r in regions], cache,
+                       only=regions is not None)  # fmt: skip
     return {int(r): f.to_dict() for r, f in fits.items()}
 
 

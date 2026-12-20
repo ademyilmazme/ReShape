@@ -31,9 +31,10 @@ import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
 from ..core.tolerance import ErrorBudget
-from ..mesh.stl import sagitta_of
+from ..mesh.stl import mesh_sagitta
 from ..recon.edges import SHARP
-from ..recon.regions import facet_cap_mm, find_regions
+from ..recon.reconstruct import chord_cap
+from ..recon.regions import find_regions
 from .network import CONTINUITY, KINDS, Network, PatchSpec
 
 # -- mesh topology (vectorised) ---------------------------------------------------------------
@@ -206,7 +207,8 @@ def _relabel_pieces(labels: np.ndarray, tri: np.ndarray) -> tuple[np.ndarray, di
 # -- the initial network ----------------------------------------------------------------------
 
 
-def _kind(fit: tuple[str, dict] | None) -> str:
+def fit_kind(fit: tuple[str, dict] | None) -> str:
+    """The ``network.KINDS`` name of a Mode 1 fit value (``auto`` for none)."""
     if fit is None:
         return "auto"
     kind, params = fit
@@ -216,19 +218,23 @@ def _kind(fit: tuple[str, dict] | None) -> str:
 
 
 def from_segmentation(V, T, tol_mm: float, origin: str = "",
-                      cancel: Callable[[], None] | None = None) -> Network:  # fmt: skip
+                      cancel: Callable[[], None] | None = None,
+                      regions: list | None = None) -> Network:  # fmt: skip
     """Mode 1's automatic segmentation of the mesh as the initial network.
 
     The regions are ``recon.regions.find_regions`` exactly as a Mode 1 run at the target
     ``tol_mm`` finds them: fitted at the run's surface budget (``ErrorBudget.surface_share`` x
     ``tol_mm``, as ``ToleranceContext.surface_budget_mm``), with the facet cap of the mesh's
-    chord error (``facet_cap_mm`` of ``mesh.stl.sagitta_of``, as ``pipeline.mode1.facet_cap``).
-    Each region's spec is its accepted surface kind (a closed B-spline is a ``tube``; a region
-    without a surface is ``auto``); a region in several edge-connected pieces becomes one
-    region per piece, each with its kind. Continuity per neighbouring pair from the edge
-    classification of the mesh edges between them: only sharp edges ``G0``, no sharp edge
+    chord error (``recon.reconstruct.chord_cap`` of ``mesh.stl.mesh_sagitta``, as
+    ``pipeline.mode1.facet_cap``).
+    Every region's spec is ``auto``: an untouched region keeps Mode 1's choice and fit (the
+    session's fit cache is seeded with them, ``fit.seed_segmentation``); forcing a kind is the
+    user's edit. A region in several edge-connected pieces becomes one region per piece.
+    Continuity per neighbouring pair from the edge classification of the mesh edges between
+    them: only sharp edges ``G0``, no sharp edge
     (tangent, or smooth where the segmentation split a smooth group) ``G1``, both ``auto``.
-    ``cancel`` is called between the stages and may raise to stop."""
+    ``cancel`` is called between the stages and may raise to stop. ``regions``: a list that
+    receives Mode 1's ``Regions`` (its fits seed the session's fit cache)."""
     V = np.asarray(V, float)
     T = np.asarray(T, np.int64)
     if not tol_mm > 0:
@@ -236,11 +242,13 @@ def from_segmentation(V, T, tol_mm: float, origin: str = "",
     if V.ndim != 2 or V.shape[1] != 3 or T.ndim != 2 or T.shape[1] != 3 or len(T) == 0:
         raise ValueError("need vertices (n, 3) and a non-empty triangle array (m, 3)")
     reg = find_regions(V, T, fit_tol_mm=ErrorBudget().surface_share * float(tol_mm),
-                       facet_cap_mm=facet_cap_mm(sagitta_of(V, T)),
+                       facet_cap_mm=chord_cap(mesh_sagitta(V, T)),
                        cancel_check=cancel)  # fmt: skip
+    if regions is not None:
+        regions.append(reg)
     t = reg.table
     labels, origin_of = _relabel_pieces(reg.labels, t.tri)
-    specs = {r: PatchSpec(_kind(reg.fits.get(o))) for r, o in origin_of.items()}
+    specs: dict[int, PatchSpec] = {}  # every region Automatic: Mode 1's own choice and fit
     la, lb = labels[t.tri[:, 0]], labels[t.tri[:, 1]]
     cut = la != lb
     base = int(labels.max()) + 1
@@ -486,7 +494,7 @@ def set_continuity(net: Network, a: int, b: int, value: str) -> Network:
     return replace(net, continuity=cont)
 
 
-__all__ = ["add_corner", "adjacent_pairs", "assign_triangles", "boundary_vertices",
+__all__ = ["add_corner", "adjacent_pairs", "assign_triangles", "boundary_vertices", "fit_kind",
            "from_segmentation", "interior_edges", "junction_mask", "merge_regions",
            "move_corner", "pieces", "regions_at", "remove_corner", "set_continuity",
            "set_spec", "split_region"]  # fmt: skip

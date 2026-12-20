@@ -13,6 +13,7 @@ from reshape.retopo.edit import (
     _relabel_pieces,
     add_corner,
     assign_triangles,
+    fit_kind,
     from_segmentation,
     interior_edges,
     merge_regions,
@@ -78,10 +79,12 @@ def test_a_region_in_two_pieces_becomes_two_regions(box):
 
 def test_from_segmentation_of_a_box_is_six_planes_with_sharp_edges(make_box):
     V, T, _ = make_box(4)
-    net = from_segmentation(V, T, 0.10, origin="box")
+    found: list = []
+    net = from_segmentation(V, T, 0.10, origin="box", regions=found)
     assert check(net) == []
     assert len(net.regions()) == 6
-    assert {s.kind for s in net.specs.values()} == {"plane"}
+    assert {net.spec(r).kind for r in net.regions().tolist()} == {"auto"}  # Mode 1 decides
+    assert {fit_kind(f) for f in found[0].fits.values()} == {"plane"}
     assert len(net.continuity) == 12 and set(net.continuity.values()) == {"G0"}
     assert len(curves(net)) == 12 and len(junctions(net)) == 8
     assert net.tol_mm == 0.10 and net.origin == "box"

@@ -5248,5 +5248,11 @@ irrelevant there (uniform single spans with 79-2068 nodes; the exact energy chan
 must follow them. SimJEB 148 at 0.05 mm: faces 14 and 64 share edge 85 (16.9 mm, no node), whose
 interpolated displacement differs by up to 0.067 mm from the face nodes beside it; SimJEB 121
 face 6: edge 5 (41.6 mm, one node), up to 0.35 mm. Without the boundary rows the same faces fit to
-0.006 and 0.037 mm. A fix (sparse edges fitted to the nodes of their faces in a band along them)
-is in progress (branch t17-energy).
+0.006 and 0.037 mm. **Fixed** (d0a8077, merged): where an edge's own nodes and vertices leave a
+gap, the training nodes of its adjacent faces within one node spacing of it become edge data at
+their feet, carried by the gradient of the local affine field, weighted up from zero at one spacing
+from an own node to full at two (``morph.edges.band_samples``). Traced edges: 148 edge 85 0.067 ->
+0.007 mm, 121 edge 5 0.35 -> 0.056 mm. Full Mode 3 runs, Eq. 21 training: 148 at 0.05 mm 0.0569 ->
+0.0243 (local share 0.014 % -> 0; still failed by the STEP round trip of report 29), 148 at 0.10 mm
+0.0583 -> 0.0499, 121 at 0.10 mm 0.103 -> 0.064 (success with warnings -> success), 55 0.0418 ->
+0.0438 (within the target, verdict unchanged), 515, 22 and the VS2 B-spline solid identical.

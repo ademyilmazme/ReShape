@@ -1,5 +1,6 @@
-"""Edges between tangent surfaces (1.2): the contact curve of a plane and a fillet torus, edge
-points that zigzag along it, and a torus band made from its parameter range."""
+"""Edges between tangent surfaces (1.2): the contact curve of a plane and a fillet torus, the
+corner where a third surface crosses it, edge points that zigzag along it, and a torus band made
+from its parameter range."""
 
 from __future__ import annotations
 
@@ -39,6 +40,19 @@ def test_the_edge_of_a_plane_and_a_fillet_is_their_contact_circle(dz):
             p = on_surfaces(surfs, np.array([x0, 0.3, ZC + r]))
             radii.append(math.hypot(p[0], p[1]))
     assert max(abs(x - R) for x in radii) < 1e-4
+
+
+@pytest.mark.parametrize("dz", [0.0, -3e-4])  # touching, crossing
+def test_a_corner_of_a_fillet_its_plane_and_a_crossing_plane_is_on_the_contact(dz):
+    # three signed distances vanish along a valley across the contact; Gauss-Newton stopped
+    # anywhere in it (a corner 1.2 mm beside the contact of a refitted fillet, 8.9 deg along
+    # its edge): the corner is where the fillet is parallel to its plane, on the crossing plane
+    plane = Geom_Plane(gp_Pnt(0, 0, ZC + r + dz), gp_Dir(0, 0, -1))
+    cross = Geom_Plane(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0))  # y = 0
+    for x0 in np.linspace(10.6, 11.5, 7):
+        p = on_surfaces([_torus(), plane, cross], np.array([x0, 0.05, ZC + r - 0.01]))
+        assert abs(p[1]) < 1e-9, p
+        assert abs(p[0] - R) < 1e-3, p
 
 
 def test_edge_points_that_step_back_are_dropped():

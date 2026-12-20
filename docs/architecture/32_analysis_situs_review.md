@@ -1,5 +1,8 @@
 # 32. Analysis Situs review (2026-12-20)
 
+> Superseded in its comparisons by report 33 (a systematic audit of both libraries), whose
+> section 14 lists the corrections to this report; the ported changes of section 3 stand.
+
 The C++ of Analysis Situs (gitlab.com/ssv/AnalysisSitus, commit de65ddc) and its NURBS library
 Mobius (gitlab.com/ssv/Mobius) were read against ReShape's own implementations, together with
 Slyadnev and Turlapov, "To the Development of Open Source Software for the Reconstruction of CAD
@@ -11,7 +14,7 @@ or linked: what helped was reimplemented in Python on pythonocc, with no new dep
 
 | part | licence | use here |
 |---|---|---|
-| Analysis Situs core (`asiAlgo`, `asiEngine`, ...) | BSD-3 (S. Slyadnev) | ideas reimplemented, credited in the docstrings |
+| Analysis Situs core (`asiAlgo`, `asiEngine`, ...) | BSD-3 (S. Slyadnev), except files derived from OpenCascade code (canonical recognition among them: report 33, sections 2 and 14) | ideas reimplemented, credited in the docstrings |
 | Mobius (`deps/mobius/src`, except `core/occ`) | BSD-3 in every file header (no LICENSE file) | read only |
 | Mobius `core/occ` | LGPL 2.1 (code taken from OpenCascade) | not used |
 | `asiAlgo/appsurf/CTigl*` (Gordon surfaces, approximation with interpolation) | Apache-2.0 (DLR TiGL) | not used |

@@ -44,7 +44,7 @@ from OCC.Core.GeomAbs import (
     GeomAbs_SurfaceOfRevolution,
 )
 from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
-from OCC.Core.GeomConvert import GeomConvert_SurfToAnaSurf
+from OCC.Core.GeomConvert import GeomConvert_MinGap, GeomConvert_SurfToAnaSurf
 from OCC.Core.GeomLProp import GeomLProp_SLProps
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_FreeBounds
 from OCC.Core.ShapeBuild import ShapeBuild_ReShape
@@ -65,6 +65,9 @@ from .build import _solid_from_shell_shape
 from .edit_ops import finish
 from .guard import occ_guard
 from .shapes import ShapeHandle
+
+EXACT_FRACTION = 0.1  # as recon.fits: a fit this far inside the tolerance is the surface
+BETTER = 10.0  # as recon.fits: a richer surface wins when this many times closer
 
 FREEFORM = (GeomAbs_BSplineSurface, GeomAbs_BezierSurface, GeomAbs_SurfaceOfRevolution,
             GeomAbs_SurfaceOfExtrusion, GeomAbs_OffsetSurface, GeomAbs_OtherSurface)  # fmt: skip
@@ -114,7 +117,10 @@ def canonical_surface(handle: ShapeHandle, k: int, tol_mm: float, points=None):
     """``(surface, gap_mm)``: the analytic surface face ``k`` (0-based) lies on within ``tol_mm``
     (``GeomConvert_SurfToAnaSurf`` on the face's parameter box, else on the whole surface), or
     ``(None, None)``. The gap is OpenCascade's own measure of the conversion and the distance of
-    ``points`` (points of the face; default: sampled here) to the new surface."""
+    ``points`` (points of the face; default: sampled here) to the new surface. OpenCascade's
+    simplest surface is taken, unless it is not within ``EXACT_FRACTION`` of the tolerance and its
+    minimum-gap conversion is ``BETTER`` times closer (the rule of Mode 1's ``fits.choose``: a
+    large-radius band keeps its radius instead of becoming a plane; report 33, item 21)."""
     from .edit_surface import sample_faces, surface_distance
 
     with occ_guard("canonical_surface"):
@@ -135,7 +141,24 @@ def canonical_surface(handle: ShapeHandle, k: int, tol_mm: float, points=None):
             return None, None
         P = (sample_faces(handle, [k], max(0.1 * tol_mm, 1e-4), max_points=400)
              if points is None else np.asarray(points, float).reshape(-1, 3))  # fmt: skip
-        gap = max(float(conv.Gap()), float(surface_distance(out, P).max()) if len(P) else 0.0)
+
+        def gap_of(c, s):
+            return max(float(c.Gap()), float(surface_distance(s, P).max()) if len(P) else 0.0)
+
+        gap = gap_of(conv, out)
+        if gap > EXACT_FRACTION * tol_mm:  # not exact: does the minimum-gap type hold it closer?
+            for bounded in (True, False):
+                conv2 = GeomConvert_SurfToAnaSurf(surf)
+                conv2.SetConvType(GeomConvert_MinGap)
+                try:
+                    out2 = (conv2.ConvertToAnalytical(float(tol_mm), u0, u1, v0, v1) if bounded
+                            else conv2.ConvertToAnalytical(float(tol_mm)))  # fmt: skip
+                except RuntimeError:
+                    out2 = None
+                if out2 is not None:
+                    if gap_of(conv2, out2) * BETTER <= gap:
+                        out, gap = out2, gap_of(conv2, out2)
+                    break
         return (out, gap) if gap <= tol_mm else (None, None)
 
 

@@ -78,6 +78,24 @@ def test_simplify_turns_bspline_edges_on_analytic_faces_into_lines_and_circles()
     assert o.change_mm == pytest.approx(0.0, abs=1e-6)
 
 
+def test_a_large_radius_band_keeps_its_radius_instead_of_becoming_a_plane():
+    """A 20 mm wide band of a 600 mm cylinder (sagitta 0.083 mm) lies within 0.1 mm of a
+    plane; OpenCascade's simplest type is that plane, but its minimum-gap cylinder is exact."""
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    from reshape.kernel.edit_heal import canonical_surface
+
+    sector = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 600.0, 10.0,
+                                      20.0 / 600.0).Shape()  # fmt: skip
+    h = _h(BRepBuilderAPI_NurbsConvert(sector, True).Shape())
+    g = face_graph(h)
+    band = max(range(g.n_faces), key=lambda k: g.centre[k][0])  # the curved side, at x = R
+    surf, gap = canonical_surface(h, band, TOL)
+    assert surf.DynamicType().Name() == "Geom_CylindricalSurface"
+    assert gap < 1e-6
+
+
 def test_simplify_moves_bspline_faces_back_onto_planes_and_cylinders():
     h = _nurbs_block()
     assert set(face_graph(h).face_type) == {"bspline"}

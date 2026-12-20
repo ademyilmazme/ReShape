@@ -427,11 +427,18 @@ def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows:
     rc = gaun_rcond(n_rows + len(C) + len(G))
     lam = 1.0 / bnd_disc**2  # the boundary budget as the boundary's sigma
     steps = []
+    # the multiplier-independent rows are reduced once (data, then tangent rows) and so are the
+    # boundary rows; a rung stacks the two triangles: [R0; sqrt(lam) Rc] has the singular values
+    # and the least-squares solution of [Ad; Gd; sqrt(lam) C] (orthogonal invariance)
+    Rdata, QBdata = r_factor(Ad, Bd) if A.shape[0] else (np.zeros((0, n)), np.zeros((0, 3)))
+    R0, QB0 = Rdata, QBdata
+    if Gd.shape[0]:
+        R0, QB0 = r_factor(sp.vstack([sp.csr_array(Rdata), Gd], format="csr"),
+                           np.vstack([QBdata, gd]))  # fmt: skip
+    Rc, QBc = r_factor(sp.csr_array(C), dd) if len(C) else (np.zeros((0, n)), np.zeros((0, 3)))
     while True:
-        rows = [Ad, Gd, sp.csr_array(np.sqrt(lam) * C)]
-        rhs = [Bd, gd, np.sqrt(lam) * dd]
-        R, QB = r_factor(sp.vstack([r for r in rows if r.shape[0]], format="csr"),
-                         np.vstack([r for r in rhs if len(r)]))  # fmt: skip
+        s = np.sqrt(lam)
+        R, QB = r_factor(sp.csr_array(np.vstack([R0, s * Rc])), np.vstack([QB0, s * QBc]))
         dx, di = lstsq_tsvd(R, QB, rc)
         worst = float(np.linalg.norm(C @ dx - dd, axis=1).max()) if len(C) else 0.0
         steps.append((lam, dx, di, worst))
@@ -449,7 +456,6 @@ def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows:
         extra = {"boundary_infeasible": True, "multiplier_cap_score": score(steps[-1]),
                  "selected_score": score(best)}  # fmt: skip
         lam, dx, di, worst = best
-    Rdata, _ = r_factor(Ad, Bd) if A.shape[0] else (np.zeros((0, n)), None)
     return x0 + dx, {"n": n, "multiplier": lam, "rounds": len(steps), "boundary_max_mm": worst,
                      "rank": di["rank"], "cond": di["cond"], **extra,
                      "R": Rdata * fit_sigma}  # fmt: skip

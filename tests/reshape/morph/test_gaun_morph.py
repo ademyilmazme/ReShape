@@ -221,3 +221,27 @@ def test_an_unreachable_boundary_budget_does_not_sacrifice_the_data():
     assert data_cap > 0.05 >= data  # the cap left the fitting budget; the selection does not
     assert bnd_res <= bnd_cap + 1e-3  # for no worse boundary
     assert res[0.05][0] <= data + 1e-9  # the tighter target ends no worse
+
+
+def test_lsqi_reduces_the_multiplier_independent_rows_exactly():
+    """Each rung solves [A / sigma; sqrt(lam) C] from the data rows' triangle (factored once)
+    and the boundary rows' triangle: the solution is the stacked system's (TSVD, same cut)."""
+    import scipy.sparse as sp
+
+    from reshape.morph.solve import lstsq_tsvd
+
+    rng = np.random.default_rng(11)
+    n, m, c = 18, 400, 60
+    A = sp.random(m, n, density=0.3, random_state=3, format="csr")
+    C = rng.normal(size=(c, n))
+    x_true = rng.normal(size=(n, 3))
+    B = A @ x_true + 0.01 * rng.normal(size=(m, 3))
+    d = C @ x_true + 0.05 * rng.normal(size=(c, 3))
+    none = (np.zeros((0, n)), np.zeros((0, 3)))
+    sigma, bnd = 0.01, 0.002
+    x, info = lsqi(A, B, C, d, *none, prior=None, fit_sigma=sigma, bnd_disc=bnd, n_rows=m)
+    assert info["rounds"] > 2
+    s = np.sqrt(info["multiplier"])
+    M = np.vstack([A.toarray() / sigma, s * C])
+    ref, _ = lstsq_tsvd(M, np.vstack([B / sigma, s * d]), gaun_rcond(m + c))
+    assert np.abs(x - ref).max() < 1e-9

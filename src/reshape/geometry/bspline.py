@@ -27,14 +27,26 @@ from dataclasses import dataclass
 
 import numpy as np
 
+KNOT_EPS = 1e-14  # knot identity, relative to the knots' magnitude (``knot_tol``)
+
+
+def knot_tol(knots: np.ndarray) -> float:
+    """Two knot values closer than this are one knot: ``KNOT_EPS`` relative to the largest
+    knot magnitude (at least 1). Rounding scales with the magnitude, so an absolute tolerance
+    splits one knot of a face far from the parameter origin into two a few ulp apart."""
+    k = np.asarray(knots, float)
+    return KNOT_EPS * max(1.0, float(np.abs(k).max())) if k.size else KNOT_EPS
+
 
 def basis_ders(x: np.ndarray, knots: np.ndarray, p: int, nd: int) -> tuple[np.ndarray, np.ndarray]:
     """Non-zero basis functions and derivatives (Piegl-Tiller A2.3), vectorised over ``x``.
 
     Returns ``(span, ders)``; ``ders[k, a, i]`` is the k-th derivative of basis function
     ``span[i] - p + a`` at ``x[i]``. Parameters at the end of the domain use the last span.
+    Derivatives of order above ``p`` are zero (computed only up to ``p``).
     """
     x = np.asarray(x, dtype=np.float64)
+    nd_all, nd = nd, min(nd, p)
     m = len(x)
     span = np.clip(np.searchsorted(knots, x, side="right") - 1, p, len(knots) - p - 2)
     ndu = np.zeros((p + 1, p + 1, m))
@@ -51,7 +63,7 @@ def basis_ders(x: np.ndarray, knots: np.ndarray, p: int, nd: int) -> tuple[np.nd
             ndu[r, j] = saved + right[r + 1] * temp
             saved = left[j - r] * temp
         ndu[j, j] = saved
-    ders = np.zeros((nd + 1, p + 1, m))
+    ders = np.zeros((nd_all + 1, p + 1, m))
     ders[0] = ndu[:, p]
     a = np.zeros((2, p + 1, m))
     for r in range(p + 1):
@@ -234,9 +246,13 @@ def _from_homogeneous(pw: np.ndarray, uk, vk, p, q) -> Patch:
 
 
 def _insert_one(pw: np.ndarray, knots: np.ndarray, p: int, x: float):
-    """Boehm insertion of ``x`` along axis 0 of ``pw`` (n, ...). Returns (poles, knots)."""
+    """Boehm insertion of ``x`` along axis 0 of ``pw`` (n, ...). Returns (poles, knots). A value
+    within ``knot_tol`` of a knot is that knot (its multiplicity rises; no rounding-size span)."""
+    same = np.abs(knots - x) < knot_tol(knots)
+    if same.any():
+        x = float(knots[np.flatnonzero(same)[-1]])
     k = int(np.clip(np.searchsorted(knots, x, side="right") - 1, p, len(knots) - p - 2))
-    s = int(np.sum(np.abs(knots - x) < 1e-14))
+    s = int(same.sum())
     if s >= p:
         raise ValueError(f"knot {x} already has multiplicity {s} >= degree {p}")
     n = pw.shape[0]
@@ -314,7 +330,8 @@ def _reparam_axis0(pw: np.ndarray, knots: np.ndarray, p: int, p_new: int):
 
 
 def is_clamped(knots: np.ndarray, p: int) -> bool:
-    return bool(np.ptp(knots[: p + 1]) < 1e-14 and np.ptp(knots[-p - 1 :]) < 1e-14)
+    tol = knot_tol(knots)
+    return bool(np.ptp(knots[: p + 1]) < tol and np.ptp(knots[-p - 1 :]) < tol)
 
 
 def clamp_and_elevate(patch: Patch, min_degree: int = 0, min_degree_v: int | None = None) -> Patch:

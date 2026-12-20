@@ -34,7 +34,7 @@ from ..kernel import write_brep
 from ..kernel.facets import faceted_solid
 from ..mesh import TriangleIndex
 from ..mesh.stl import extent_issue, read_stl
-from ..recon.reconstruct import design_intent, reconstruct, solid_checks
+from ..recon.reconstruct import chord_cap, design_intent, reconstruct, solid_checks
 from ..reference.estimate import ShapeDeviation, sample_spacing, shape_measure
 from ..validation.roundtrip import check_step_roundtrip
 from ..validation.summary import ValidationSummary
@@ -65,7 +65,7 @@ def mesh_tolerance(stl, spec, config) -> ToleranceContext:
 
 def facet_cap(stl) -> float:
     """Bound of the chord error of the mesh's facets (``fits.facet_ok``)."""
-    return 2.0 * stl.sagitta_mm + 1e-4
+    return chord_cap(stl.sagitta_mm)
 
 
 def run_mode1(job: Job, ctx: RunContext) -> RunResult:

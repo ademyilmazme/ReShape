@@ -121,6 +121,14 @@ def _sagitta(m: trimesh.Trimesh) -> float:
     return float(np.percentile(s, 99.5)) if len(s) else 0.0
 
 
+def mesh_sagitta(vertices: np.ndarray, triangles: np.ndarray) -> float:
+    """``StlMesh.sagitta_mm`` of a mesh held as arrays (as ``read_stl`` returns them): the same
+    estimate for a mesh that is no longer a file (the Retopology workspace's network)."""
+    m = trimesh.Trimesh(np.asarray(vertices, float), np.asarray(triangles, np.int64),
+                        process=False)  # fmt: skip
+    return _sagitta(m)
+
+
 def read_stl(path: str | Path, unit_factor: float = 1.0) -> StlMesh:
     """Read an ASCII or binary STL (coordinates times ``unit_factor`` give mm)."""
     path = Path(path)
@@ -186,5 +194,6 @@ __all__ = [
     "extent_issue",
     "facet_sagitta",
     "feature_points",
+    "mesh_sagitta",
     "read_stl",
 ]

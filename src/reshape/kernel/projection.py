@@ -22,6 +22,7 @@ import numpy as np
 from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
+from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnCurve
 from OCC.Core.gp import gp_Pnt, gp_Pnt2d, gp_Vec
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Edge
 from OCC.Core.TopAbs import TopAbs_FORWARD, TopAbs_IN, TopAbs_ON, TopAbs_REVERSED
@@ -241,6 +242,47 @@ def edge_curve_deviation(handle: ShapeHandle, n_ctrl=(23, 47, 101, 257)) -> dict
     return out
 
 
+def _edge_sides(idx, e: int, n: int) -> list[tuple[np.ndarray, np.ndarray]] | None:
+    """The two sides of edge ``e`` (its two faces, or a seam's two sides of one face): per side
+    the points and outward unit normals of the face at ``n`` interior edge parameters,
+    evaluated through the pcurves (``None`` for an edge without two sides)."""
+    faces = idx.edge_faces[e]
+    if len(faces) == 1:
+        faces = (faces[0], faces[0])
+    if len(faces) != 2:
+        return None
+    edge = idx.edge(idx.edges[e])
+    sides = []
+    for s, f in enumerate(faces):
+        face = idx.face(idx.faces[f])
+        surf = BRep_Tool.Surface(face)
+        pcs, (a, b) = stored_pcurves(edge, face)
+        pc = pcs[min(s, len(pcs) - 1)] if faces[0] == faces[1] else pcs[0]
+        sign = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
+        t = a + (np.arange(n) + 0.5) / n * (b - a)
+        nn, pp = np.zeros((n, 3)), np.zeros((n, 3))
+        for i, x in enumerate(t):
+            uv = pc.Value(float(x))
+            p, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+            surf.D1(uv.X(), uv.Y(), p, du, dv)
+            c = du.Crossed(dv)
+            m = c.Magnitude()
+            nn[i] = sign * np.array(c.Coord()) / m if m > 1e-300 else np.nan
+            pp[i] = p.Coord()
+        sides.append((pp, nn))
+    return sides
+
+
+def _max_angle(n0: np.ndarray, n1: np.ndarray) -> float:
+    # atan2(|n0 x n1|, n0 . n1): well conditioned near 0 deg, where arccos turns the last-digit
+    # noise of the normals into 1e-6 deg differences between identical runs
+    sin = np.linalg.norm(np.cross(n0, n1), axis=1)
+    cos = np.einsum("ij,ij->i", n0, n1)
+    ok = np.isfinite(sin) & np.isfinite(cos)
+    ang = np.degrees(np.arctan2(sin[ok], cos[ok]))
+    return float(ang.max()) if ok.any() else float("nan")
+
+
 def normal_jump(handle: ShapeHandle, edges: list[int], n: int = 25) -> dict[int, float]:
     """Max angle (deg) between the outward normals of the two faces of each listed edge (or a
     seam's two sides) at ``n`` interior edge parameters, evaluated through the pcurves."""
@@ -248,38 +290,61 @@ def normal_jump(handle: ShapeHandle, edges: list[int], n: int = 25) -> dict[int,
     out: dict[int, float] = {}
     with occ_guard("normal_jump"):
         for e in edges:
-            faces = idx.edge_faces[e]
-            if len(faces) == 1:
-                faces = (faces[0], faces[0])
-            if len(faces) != 2:
-                continue
-            edge = idx.edge(idx.edges[e])
-            normals = []
-            for s, f in enumerate(faces):
-                face = idx.face(idx.faces[f])
-                surf = BRep_Tool.Surface(face)
-                pcs, (a, b) = stored_pcurves(edge, face)
-                pc = pcs[min(s, len(pcs) - 1)] if faces[0] == faces[1] else pcs[0]
-                sign = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
-                t = a + (np.arange(n) + 0.5) / n * (b - a)
-                nn = np.zeros((n, 3))
-                for i, x in enumerate(t):
-                    uv = pc.Value(float(x))
-                    p, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
-                    surf.D1(uv.X(), uv.Y(), p, du, dv)
-                    c = du.Crossed(dv)
-                    m = c.Magnitude()
-                    nn[i] = sign * np.array(c.Coord()) / m if m > 1e-300 else np.nan
-                normals.append(nn)
-            # atan2(|n0 x n1|, n0 . n1): well conditioned near 0 deg, where arccos turns the
-            # last-digit noise of the normals into 1e-6 deg differences between identical runs
-            sin = np.linalg.norm(np.cross(normals[0], normals[1]), axis=1)
-            cos = np.einsum("ij,ij->i", normals[0], normals[1])
-            ok = np.isfinite(sin) & np.isfinite(cos)
-            ang = np.degrees(np.arctan2(sin[ok], cos[ok]))
-            out[e] = float(ang.max()) if ok.any() else float("nan")
+            sides = _edge_sides(idx, e, n)
+            if sides is not None:
+                out[e] = _max_angle(sides[0][1], sides[1][1])
     return out
 
 
-__all__ = ["FaceProjector", "Projection", "edge_curve_deviation", "inside_faces",
-           "normal_jump", "surface_points"]  # fmt: skip
+def _to_curve(curve, first: float, last: float, P: np.ndarray) -> np.ndarray:
+    """Distance of each point to the curve on ``[first, last]`` (its nearest extremum or an
+    end)."""
+    ends = np.array([curve.Value(first).Coord(), curve.Value(last).Coord()])
+    out = np.linalg.norm(P[:, None, :] - ends[None], axis=2).min(axis=1)
+    for i, p in enumerate(P):
+        if not np.isfinite(p).all():
+            out[i] = np.nan
+            continue
+        pr = GeomAPI_ProjectPointOnCurve(gp_Pnt(*p), curve, first, last)
+        if pr.NbPoints():
+            out[i] = min(out[i], pr.LowerDistance())
+    return out
+
+
+def edge_continuity(handle: ShapeHandle, edges: list[int], n: int = 25) -> dict[int, dict]:
+    """Per listed edge with two sides, at ``n`` interior edge parameters through the pcurves
+    (exact there, nothing claimed between them):
+
+    - ``gap_mm``: how far apart the two faces' boundaries are (G0): the largest sum of the
+      distances of the two sides' points from the edge's 3D curve;
+    - ``parameter_mm``: the largest distance between a side's point and the 3D curve's point
+      at the same parameter (the same-parameter property every face's pcurve must keep within
+      the edge's tolerance; a mismatch along the curve is not a gap);
+    - ``angle_deg``: the largest angle between the faces' outward normals (G1, ``normal_jump``).
+    """
+    idx = handle.index
+    out: dict[int, dict] = {}
+    with occ_guard("edge_continuity"):
+        for e in edges:
+            sides = _edge_sides(idx, e, n)
+            if sides is None:
+                continue
+            curve, first, last = BRep_Tool.Curve(idx.edge(idx.edges[e]))
+            if curve is None:
+                continue
+            t = first + (np.arange(n) + 0.5) / n * (last - first)
+            C = np.array([curve.Value(float(x)).Coord() for x in t])
+            off = [_to_curve(curve, first, last, pp) for pp, _nn in sides]
+            par = np.concatenate([np.linalg.norm(pp - C, axis=1) for pp, _nn in sides])
+            gap = off[0] + off[1]
+
+            def top(x: np.ndarray) -> float:
+                return float(x[np.isfinite(x)].max()) if np.isfinite(x).any() else float("nan")
+
+            out[e] = {"gap_mm": top(gap), "parameter_mm": top(par),
+                      "angle_deg": _max_angle(sides[0][1], sides[1][1])}  # fmt: skip
+    return out
+
+
+__all__ = ["FaceProjector", "Projection", "edge_continuity", "edge_curve_deviation",
+           "inside_faces", "normal_jump", "surface_points"]  # fmt: skip

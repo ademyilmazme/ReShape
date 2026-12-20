@@ -69,55 +69,11 @@ def reconstruct(
                               for r, (k, g) in sorted(fits.items()) if k == BSPLINE],
     }  # fmt: skip
     if fits:  # regions without a fit stay faceted: a mixed solid
-        fits = dict(fits)
-        demoted: list[int] = []
-        while True:  # a region whose face cannot be built is demoted to facets, then retried
-            try:
-                handle, ainfo = arrangement_solid(V, T, labels, fits, tol_mm=fit_tol_mm,
-                                                  sew_tolerance_mm=sew_tol_mm,
-                                                  origin="mode1")  # fmt: skip
-                binfo = {**ainfo.get("labels", {}), "method": ainfo.get("method"),
-                         "arrangement_rejected": ainfo.get("arrangement_rejected")}  # fmt: skip
-            except (ValueError, RuntimeError, IndexError, ReShapeError) as exc:  # faceted
-                msg = exc.issue.message if isinstance(exc, ReShapeError) else str(exc)
-                handle, binfo = None, {"failed": f"{type(exc).__name__}: {msg}"}
-            r = binfo.get("failed_region")
-            if handle is not None or r is None or len(demoted) >= MAX_DEMOTED or len(fits) < 2:
-                break
-            demoted.append(int(r))
-            del fits[r]
-            free = [*free, r]
-        binfo["demoted_regions"] = demoted
+        handle, binfo, fits, free = checked_solid(V, T, labels, fits, free,
+                                                  fit_tol_mm=fit_tol_mm, sew_tol_mm=sew_tol_mm,
+                                                  facet_cap_mm=facet_cap_mm)  # fmt: skip
         info["analytic_build"] = binfo
         info["freeform_regions"] = len(free)
-        if handle is not None and not analyzer_report(handle).valid:
-            handle = None
-        if handle is not None:  # S3: one closed solid, a far point outside it (not inside out
-            # or folded through itself, which BRepCheck does not see)
-            so = solid_report(handle)
-            if not (so.n_solids == 1 and all(so.shells_closed) and so.far_point_outside):
-                binfo["failed"] = "the analytic solid is not one closed solid with its outside out"
-                handle = None
-        if handle is not None:
-            # a mixed solid has no facet allowance: its faceted part is the mesh itself, and a
-            # fitted face that needs the allowance makes it less accurate than the faceted
-            # solid it replaces (measured: ABC parts 0.13-0.38 mm from the true part)
-            bound = DEVIATION_TOLS * fit_tol_mm + (0.0 if free else (facet_cap_mm or 0.0))
-            dev = mesh_distance(handle, V, T, DEVIATION_SHARE * bound)
-            binfo["mesh_distance_mm"] = dev
-            if dev > bound:  # a face extends beyond what its region's points hold
-                binfo["failed"] = (f"the analytic solid is {dev:.3g} mm from the mesh "
-                                   f"(at most {bound:.3g} mm)")  # fmt: skip
-                handle = None
-        if handle is not None:  # and holds all of it: a face that misses a strip of its region
-            # is still within ``AREA_REL`` and on the mesh; the volumes differ by more than
-            # the mesh's area times the bound
-            dv, allow = volume_gap(handle, V, T), mesh_area(V, T) * bound
-            binfo["volume_gap_mm3"] = dv
-            if dv > allow:
-                binfo["failed"] = (f"the analytic solid's volume differs from the mesh's by "
-                                   f"{dv:.4g} mm^3 (at most {allow:.4g})")  # fmt: skip
-                handle = None
         if handle is not None and free:  # partial: not a complete CAD reconstruction
             t = V[T]
             area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
@@ -143,6 +99,80 @@ def reconstruct(
     handle = faceted_solid(V, T, origin="mode1")
     info["seconds"] = time.perf_counter() - t0
     return handle, info, None
+
+
+def checked_solid(
+    V: np.ndarray,
+    T: np.ndarray,
+    labels: np.ndarray,
+    fits: dict[int, tuple[str, dict]],
+    free: list[int],
+    *,
+    fit_tol_mm: float,
+    sew_tol_mm: float,
+    facet_cap_mm: float | None = None,
+    origin: str = "mode1",
+) -> tuple[ShapeHandle | None, dict[str, Any], dict[int, tuple[str, dict]], list[int]]:
+    """Mode 1's solid of fitted regions and its checks (also the Retopology workspace's, report
+    34): ``arrangement_solid`` with a region whose face cannot be built demoted to facets and
+    retried (at most ``MAX_DEMOTED``), then BRepCheck, S3 (one closed solid, outside out), the
+    distance of its faces from the mesh and the volume gap. Regions of ``labels`` in ``free``
+    (or without a fit) stay faceted. Returns ``(solid or None, build info, fits kept, free)``;
+    a rejected solid's reason is ``info["failed"]``."""
+    fits, free = dict(fits), list(free)
+    demoted: list[int] = []
+    while True:  # a region whose face cannot be built is demoted to facets, then retried
+        try:
+            handle, ainfo = arrangement_solid(V, T, labels, fits, tol_mm=fit_tol_mm,
+                                              sew_tolerance_mm=sew_tol_mm,
+                                              origin=origin)  # fmt: skip
+            binfo = {**ainfo.get("labels", {}), "method": ainfo.get("method"),
+                     "arrangement_rejected": ainfo.get("arrangement_rejected")}  # fmt: skip
+        except (ValueError, RuntimeError, IndexError, ReShapeError) as exc:  # faceted
+            msg = exc.issue.message if isinstance(exc, ReShapeError) else str(exc)
+            handle, binfo = None, {"failed": f"{type(exc).__name__}: {msg}"}
+        r = binfo.get("failed_region")
+        if handle is not None or r is None or len(demoted) >= MAX_DEMOTED or len(fits) < 2:
+            break
+        demoted.append(int(r))
+        del fits[r]
+        free = [*free, r]
+    binfo["demoted_regions"] = demoted
+    if handle is not None and not analyzer_report(handle).valid:
+        handle = None
+    if handle is not None:  # S3: one closed solid, a far point outside it (not inside out
+        # or folded through itself, which BRepCheck does not see)
+        so = solid_report(handle)
+        if not (so.n_solids == 1 and all(so.shells_closed) and so.far_point_outside):
+            binfo["failed"] = "the analytic solid is not one closed solid with its outside out"
+            handle = None
+    if handle is not None:
+        # a mixed solid has no facet allowance: its faceted part is the mesh itself, and a
+        # fitted face that needs the allowance makes it less accurate than the faceted
+        # solid it replaces (measured: ABC parts 0.13-0.38 mm from the true part)
+        bound = DEVIATION_TOLS * fit_tol_mm + (0.0 if free else (facet_cap_mm or 0.0))
+        dev = mesh_distance(handle, V, T, DEVIATION_SHARE * bound)
+        binfo["mesh_distance_mm"] = dev
+        if dev > bound:  # a face extends beyond what its region's points hold
+            binfo["failed"] = (f"the analytic solid is {dev:.3g} mm from the mesh "
+                               f"(at most {bound:.3g} mm)")  # fmt: skip
+            handle = None
+    if handle is not None:  # and holds all of it: a face that misses a strip of its region
+        # is still within ``AREA_REL`` and on the mesh; the volumes differ by more than
+        # the mesh's area times the bound
+        dv, allow = volume_gap(handle, V, T), mesh_area(V, T) * bound
+        binfo["volume_gap_mm3"] = dv
+        if dv > allow:
+            binfo["failed"] = (f"the analytic solid's volume differs from the mesh's by "
+                               f"{dv:.4g} mm^3 (at most {allow:.4g})")  # fmt: skip
+            handle = None
+    return handle, binfo, fits, free
+
+
+def chord_cap(sagitta_mm: float) -> float:
+    """Mode 1's bound of the chord error of a mesh's facets (``fits.facet_ok``'s ``cap``) from
+    its sagitta estimate (``mesh.stl``: ``StlMesh.sagitta_mm``, ``mesh_sagitta``)."""
+    return 2.0 * sagitta_mm + 1e-4
 
 
 MAX_DEMOTED = 8  # regions a mixed solid may leave faceted because their face failed
@@ -279,4 +309,5 @@ def solid_checks(handle: ShapeHandle, *, si_time_cap_s: float = 90.0) -> list[di
     return out
 
 
-__all__ = ["design_intent", "reconstruct", "solid_checks", "solid_distance"]
+__all__ = ["checked_solid", "chord_cap", "design_intent", "reconstruct", "solid_checks",
+           "solid_distance"]

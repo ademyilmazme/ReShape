@@ -60,6 +60,8 @@ class SegParams:
     freeform_fit: bool = True  # fit regions without an analytic surface as B-splines
     merge_across_groups: bool = True  # adjacent regions on one surface become one region
     split_max_regions: int = 8  # a cleaner analytic split than this beats a group B-spline
+    global_select: bool = False  # report 36: the network of least description length
+    select_work: float = 6000.0  # its own work budget (``workclock`` units)
 
 
 LOCAL_SAG_DEG = 60.0  # adjacencies up to this dihedral bound a facet's own chordal error
@@ -574,7 +576,15 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
     if params.freeform_fit and workclock.now() < deadline:  # pieces across groups
         labels, types, fits, n_absorbed = absorb_regions(ctx, table, labels, types, fits, params,
                                                          deadline, _freeform)  # fmt: skip
+    ginfo = None
+    if params.global_select:  # report 36: coordinated union refits, least description length
+        from .selection import select_network
+
+        until = workclock.now() + params.select_work
+        labels, types, fits, ginfo = select_network(ctx, table, labels, types, fits, params,
+                                                    sharp, until)  # fmt: skip
     info = {
+        "global_select": ginfo,
         "n_groups": int(n_groups),
         "n_groups_split": n_split,
         "n_groups_freeform": n_freeform_groups,

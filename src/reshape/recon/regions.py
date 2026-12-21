@@ -86,6 +86,7 @@ def find_regions(
     facet_cap_mm: float | None = None,
     cancel_check: Callable[[], None] | None = None,
     freeform: bool = True,
+    global_select: bool = False,
 ) -> Regions:
     cancel = cancel_check or (lambda: None)
     table = build_edge_table(V, T)
@@ -101,6 +102,7 @@ def find_regions(
             tau_mm=fit_tol_mm,
             facet_cap_mm=facet_cap_mm,
             freeform_fit=freeform,
+            global_select=global_select,
         ),  # fmt: skip
         sharp=edge_label == SHARP,
     )

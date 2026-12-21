@@ -30,7 +30,8 @@ from ..kernel import BRepDistance, ShapeHandle, analyzer_report, closure_report,
 from ..kernel.arrangement import arrangement_solid
 from ..kernel.build import analytic_solid, faceted_solid
 from ..kernel.sampling import area_samples
-from ..validation.selfint import CLEAR, INTERSECTING, restricted_check
+from ..validation.planar_si import absolute_s4
+from ..validation.selfint import CLEAR, INTERSECTING
 from .edges import INTERIOR, SHARP
 from .intent import infer_intent, sharp_shares, to_graph
 from .regions import find_regions
@@ -272,12 +273,10 @@ def solid_distance(a: ShapeHandle, b: ShapeHandle, spacing_mm: float) -> float:
     return float(max(d1.max(), d2.max()))
 
 
-MAX_S4_FACES = 2000  # above this the frozen rule cannot finish within its cap: not evaluated
-
-
 def solid_checks(handle: ShapeHandle, *, si_time_cap_s: float = 90.0) -> list[dict[str, Any]]:
     """S1-S4 of a solid without a reference: id, name, status (pass/fail/inconclusive), details.
-    S4 is ``inconclusive`` (not evaluated) above ``MAX_S4_FACES`` faces (faceted solids)."""
+    S4 (report 35): pairs of planar polygonal faces decided exactly, the other faces and pairs by
+    the frozen rule within ``si_time_cap_s`` (``validation.planar_si.absolute_s4``)."""
     out = []
     an = analyzer_report(handle)
     out.append({"id": "S1", "name": "kernel validity (BRepCheck)",
@@ -293,19 +292,11 @@ def solid_checks(handle: ShapeHandle, *, si_time_cap_s: float = 90.0) -> list[di
     one = so.n_solids == 1 and all(so.shells_closed) and so.far_point_outside
     out.append({"id": "S3", "name": "one solid", "status": "pass" if one else "fail",
                 "details": {"n_solids": so.n_solids, "n_shells": so.n_shells}})  # fmt: skip
-    n = len(handle.index.faces)
-    if n > MAX_S4_FACES:
-        out.append({"id": "S4", "name": "no self-interference (frozen rule, absolute)",
-                    "status": "inconclusive",
-                    "details": {"verdict": "inconclusive", "reasons": [
-                        f"not evaluated: {n} faces > {MAX_S4_FACES}"]}})  # fmt: skip
-        return out
-    pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
-    si = restricted_check(handle, list(range(n)), pairs, time_cap_s=si_time_cap_s)
+    si = absolute_s4(handle, time_cap_s=si_time_cap_s)
     st = {CLEAR: "pass", INTERSECTING: "fail"}.get(si["verdict"], "inconclusive")
-    out.append({"id": "S4", "name": "no self-interference (frozen rule, absolute)", "status": st,
-                "details": {k: si.get(k) for k in ("verdict", "level", "seconds", "reasons",
-                                                   "witnesses")}})  # fmt: skip
+    out.append({"id": "S4", "status": st, "details": si,
+                "name": "no self-interference (absolute: planar polygon pairs exact, the rest by "
+                        "the frozen rule)"})  # fmt: skip
     return out
 
 

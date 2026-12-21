@@ -5,8 +5,8 @@ finding with the faces or edges it concerns (for highlighting).
 - **closure**: free (open) and non-manifold edges (``kernel.checks.closure_report``);
 - **small faces** and **short edges** below the tolerance; the largest entity tolerance;
 - **self-intersection**: S4 as Mode 1 checks a solid without a reference
-  (``recon.reconstruct.solid_checks``: time-capped, not evaluated on faceted solids of more than
-  2 000 faces), on request;
+  (``recon.reconstruct.solid_checks``: planar polygonal faces decided exactly, the other faces
+  by the time-capped frozen rule, report 35), on request;
 - **deviation from the run's target mesh** (Modes 1 and 2), as Mode 1 measures it: the mesh
   vertices to the B-Rep exactly, area samples of the B-Rep to the mesh exactly, and the share of
   points above the tolerance.
@@ -101,8 +101,8 @@ def check_geometry(handle: ShapeHandle, tol_mm: float = 0.1, *, self_intersectio
     tol = tolerance_report(handle).max_mm
     add("entity_tolerance", "pass" if tol <= 0.25 * tol_mm else "warning" if tol <= tol_mm
         else "fail", f"largest entity tolerance {tol:.3g} mm")  # fmt: skip
-    if self_intersection:  # Mode 1's check of a solid without a reference: S4 time-capped,
-        # not evaluated above ``MAX_S4_FACES`` (a 5 000-face faceted vane took 3 GB in 3 minutes)
+    if self_intersection:  # Mode 1's check of a solid without a reference (report 35: planar
+        # faces exact; before, a 5 000-face faceted vane took 3 GB in 3 minutes in the frozen rule)
         s4 = next(c for c in solid_checks(handle) if c["id"] == "S4")
         why = "; ".join(_reason(r) for r in (s4["details"].get("reasons") or ())[:3])
         add("self_intersection", s4["status"],

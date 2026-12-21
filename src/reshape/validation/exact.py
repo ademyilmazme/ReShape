@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 
 from .facesep import face_stage
-from .hullsep import BAND_MIN_MM, CLEAR, hull_stage
+from .hullsep import BAND_MIN_MM, CLEAR, hull_stage, judged_pair_edges
 from .selfint import restricted_check
 from .witness import pair_witnesses
 
@@ -124,7 +124,8 @@ def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list
         done = set(hull["non_adjacent_cleared"]) | set(hull["adjacent_cleared"]) | ref
         open_pairs = [ij for ij in non + adj if ij not in done]
     t2 = time.perf_counter()
-    wit = pair_witnesses(result, geo, open_pairs, seeds, bands, rel.cache["adj"], p, res_tol,
+    wit = pair_witnesses(result, geo, open_pairs, seeds, bands,
+                         (judged_pair_edges(rel), rel.cache["adj"][1]), p, res_tol,
                          cancel)  # fmt: skip
     witnesses = list(wit["witnesses"])
     certified = {tuple(int(x) - 1 for x in w["pair"]) for w in witnesses} | set(wit["near"])

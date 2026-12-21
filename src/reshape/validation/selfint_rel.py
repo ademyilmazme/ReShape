@@ -48,7 +48,7 @@ from ..kernel import ShapeHandle, analyzer_report, entity_tolerances
 from ..kernel.facegeom import face_boxes, face_distance, face_is_plane
 from ..kernel.selfint import SIGeometry
 from .exact import exact_stages, hull_basis, hull_summary
-from .hullsep import HullSeparation
+from .hullsep import HullSeparation, judged_pair_edges
 from .localbound import LocalBounds
 from .motion import (
     CarriedSamples,
@@ -88,6 +88,23 @@ class RelativeS4:
     fallback_time_s: float = 150.0  # time cap of the restricted frozen-rule fallback
     cache: dict = field(default_factory=dict)
     carried: dict | None = None  # 1.1: S4 of an identical shape (STEP round trip), reused
+    # base edge -> edge of the judged shape, when their numbering differs (the STEP reader added
+    # degenerate edges at surface poles, report 35); faces and vertices keep the base order
+    edge_map: tuple[int, ...] | None = None
+
+    def judged_pair_edges(self) -> dict[tuple[int, int], list[int]]:
+        """Shared edges of each adjacent pair (the base adjacency), numbered on the judged shape."""
+        return judged_pair_edges(self)
+
+    def judged_tolerances(self, judged: ShapeHandle, tol: dict[str, float]) -> dict[str, float]:
+        """``tol`` of the judged shape keyed by the base's entity ids (what ``pair_eps`` reads)."""
+        if self.edge_map is None:
+            return tol
+        out = dict(tol)
+        jid = judged.index.edges
+        for e, bid in enumerate(self.base.index.edges):
+            out[bid] = tol[jid[self.edge_map[e]]]
+        return out
 
     def motion(self) -> FaceMotion:
         if "motion" not in self.cache:
@@ -103,13 +120,15 @@ class RelativeS4:
                                    fallback_time_s=60.0)  # fmt: skip
 
 
-def rebased(base: ShapeHandle, extra: np.ndarray, basis: tuple[str, ...], note: str) -> RelativeS4:
+def rebased(base: ShapeHandle, extra: np.ndarray, basis: tuple[str, ...], note: str,
+            edge_map: tuple[int, ...] | None = None) -> RelativeS4:  # fmt: skip
     """Context for a shape within ``extra`` of ``base`` (round trip of a similarity result)."""
     n = len(extra)
     m = FaceMotion(np.asarray(extra, float), tuple(basis), np.zeros(n),
                    {"note": note, "delta_max_mm": float(np.max(extra, initial=0.0))},
                    slack=np.asarray(extra, float))  # fmt: skip
-    return RelativeS4("morph", base, base, motion_fn=lambda: m, fallback_time_s=60.0)
+    return RelativeS4("morph", base, base, motion_fn=lambda: m, fallback_time_s=60.0,
+                      edge_map=edge_map)  # fmt: skip
 
 
 # -- reference side (cached) -------------------------------------------------------------------
@@ -196,6 +215,8 @@ def relative_check(
                    similarity_determinant=det,
                    how="similarity with positive determinant: injective, adds no contact",
                    seconds=time.perf_counter() - t0)  # fmt: skip
+        if rel.extra is None:
+            rel.cache["s4_out"] = out  # reused after an identical STEP round trip (report 35)
         return out
     try:
         cap = rel.fallback_time_s if fallback_time_s is None else fallback_time_s
@@ -266,7 +287,8 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
     res_tol = entity_tolerances(result)
     glob = 2.0 * (max(res_tol.values(), default=0.0) + max(ref["tol"].values(), default=0.0))
     M = M_fn()
-    adj_info, und_adj = adjacent_stage(rel, S, adjacent, d, L, p, M, PB, Lpts, LB, res_tol, glob,
+    adj_info, und_adj = adjacent_stage(rel, S, adjacent, d, L, p, M, PB, Lpts, LB,
+                                       rel.judged_tolerances(result, res_tol), glob,
                                        cancel)  # fmt: skip
     res_geo = _result_geo(result)
     face_info, und_faces, face_decided = face_stage_early(

@@ -10,7 +10,10 @@
 - ``surface_deviation``: per face, how far the surface of one shape lies from the same face's
   surface in another shape with the same entity order (STEP round trip): the maximum pole
   difference when both are B-splines with equal knots, degrees and weights (exact by the convex
-  hull property), else the maximum over a grid of the face's (u, v) box (sampled).
+  hull property), else the maximum over a grid of the face's (u, v) box (sampled);
+- ``face_pair_deviation``: two-sided distance between a face of one shape and a face of another
+  at the nodes of each face's own tessellation (exact point-to-face distances there; any
+  parametrisation: report 35, a torus re-imported as a surface of revolution).
 """
 
 from __future__ import annotations
@@ -20,7 +23,9 @@ from OCC.Core.Bnd import Bnd_Box
 from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCC.Core.BRepBndLib import brepbndlib
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_MakeVertex
 from OCC.Core.BRepExtrema import BRepExtrema_DistShapeShape
+from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
 from OCC.Core.BRepTools import breptools
 from OCC.Core.Extrema import Extrema_ExtFlag_MIN
 from OCC.Core.Geom import Geom_BSplineSurface
@@ -32,6 +37,9 @@ from OCC.Core.GeomAbs import (
     GeomAbs_Sphere,
     GeomAbs_Torus,
 )
+from OCC.Core.gp import gp_Pnt
+from OCC.Core.TopLoc import TopLoc_Location
+from OCC.Core.TopoDS import topods
 
 from .guard import occ_guard
 from .shapes import ShapeHandle
@@ -230,6 +238,43 @@ __all__ = [
     "face_boxes",
     "face_distance",
     "face_is_plane",
+    "face_pair_deviation",
     "face_uv_bounds",
     "surface_deviation",
 ]
+
+
+MAX_NODES = 1500  # tessellation nodes per face used by ``face_pair_deviation``
+
+
+def _nodes(face, deflection_mm: float) -> np.ndarray:
+    cp = topods.Face(BRepBuilderAPI_Copy(face, True, False).Shape())
+    BRepMesh_IncrementalMesh(cp, float(deflection_mm), False, 0.3, False)
+    loc = TopLoc_Location()
+    tri = BRep_Tool.Triangulation(cp, loc)
+    if tri is None:
+        return np.zeros((0, 3))
+    trsf = loc.Transformation()
+    P = np.array([tri.Node(i).Transformed(trsf).Coord() for i in range(1, tri.NbNodes() + 1)])
+    step = max(1, len(P) // MAX_NODES)
+    return P[::step]
+
+
+def face_pair_deviation(a: ShapeHandle, ka: int, b: ShapeHandle, kb: int,
+                        deflection_mm: float) -> float:  # fmt: skip
+    """Largest exact distance from the tessellation nodes of face ``ka`` of ``a`` to face ``kb``
+    of ``b`` and back (``inf`` if a face has no tessellation or a query fails)."""
+    fa, fb = a.index.face(a.index.faces[ka]), b.index.face(b.index.faces[kb])
+    worst = 0.0
+    with occ_guard("face_pair_deviation"):
+        for x, y in ((fa, fb), (fb, fa)):
+            P = _nodes(x, deflection_mm)
+            if not len(P):
+                return float("inf")
+            for p in P:
+                v = BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, p))).Vertex()
+                d = BRepExtrema_DistShapeShape(v, y, 1e-9, Extrema_ExtFlag_MIN)
+                if not d.IsDone() or d.NbSolution() == 0:
+                    return float("inf")
+                worst = max(worst, float(d.Value()))
+    return worst

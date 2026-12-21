@@ -266,7 +266,8 @@ def _canonical(sig, types) -> dict[str, Any]:
     }
 
 
-def _s5(h: ShapeHandle, ref: ShapeHandle, ordered: bool) -> CriterionResult:
+def _s5(h: ShapeHandle, ref: ShapeHandle, ordered: bool,
+        types: tuple[str, ...] | None = None) -> CriterionResult:  # fmt: skip
     a, b = topology_signature(h), topology_signature(ref)
     diffs = [
         name
@@ -277,7 +278,8 @@ def _s5(h: ShapeHandle, ref: ShapeHandle, ordered: bool) -> CriterionResult:
     details: dict[str, Any] = {"counts": a.counts, "reference_counts": b.counts,
                                "ordered_comparison": ordered, "differs_in": diffs}  # fmt: skip
     if not ordered:
-        ca, cb = _canonical(a, h.index.surface_types), _canonical(b, ref.index.surface_types)
+        ca = _canonical(a, types if types is not None else h.index.surface_types)
+        cb = _canonical(b, ref.index.surface_types)
         diffs = [k for k in ca if ca[k] != cb[k]]
         details["ids_in_same_order"] = not [
             name for name in ("edge_faces", "edge_vertices") if getattr(a, name) != getattr(b, name)
@@ -355,6 +357,7 @@ def evaluate_strict(
     si_params: SIParams | None = None,
     cancel_check: Callable[[], None] | None = None,
     s4_relative: RelativeS4 | None = None,
+    surface_types: tuple[str, ...] | None = None,
 ) -> StrictReport:
     """Evaluate the requested criteria of S1-S6 (each reported separately).
 
@@ -364,7 +367,9 @@ def evaluate_strict(
     ``MapShapes`` index; it is for shapes re-read from an exchange format, which may renumber
     entities. The default compares ids and adjacency by index. ``s4_relative`` switches S4 to
     the check relative to the reference (P5.1, ``validation.selfint_rel``); if one of its
-    premises fails, the absolute independent check runs.
+    premises fails, the absolute independent check runs. ``surface_types`` replaces
+    ``handle``'s face types in the order-independent S5 (the STEP round trip: a representation
+    the exchange changed, verified there).
     """
     exp = len(reference.index.solids) if expected_solids is None else expected_solids
     out = []
@@ -378,7 +383,7 @@ def evaluate_strict(
         elif cid == "S4":
             out.append(_s4(handle, si_params, cancel_check, s4_relative))
         elif cid == "S5":
-            out.append(_s5(handle, reference, ordered_topology))
+            out.append(_s5(handle, reference, ordered_topology, surface_types))
         elif cid == "S6":
             if tolerance is None:
                 raise ValueError("S6 needs a ToleranceContext")

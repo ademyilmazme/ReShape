@@ -405,6 +405,14 @@ def _boxes_meet(a, b, grow: float) -> bool:
     return bool(((alo <= bhi + grow) & (blo <= ahi + grow)).all())
 
 
+def judged_pair_edges(rel) -> dict[tuple[int, int], list[int]]:
+    """Shared edges of each adjacent pair of the base, numbered on the judged shape
+    (RelativeS4.edge_map: the STEP reader may add degenerate edges, report 35)."""
+    pair_edges = rel.cache["adj"][0]
+    m = getattr(rel, "edge_map", None)
+    return pair_edges if m is None else {ij: [m[e] for e in es] for ij, es in pair_edges.items()}
+
+
 def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d, hs=None) -> dict:
     """Exact hull separation (``hullsep``) of the undecided non-adjacent and adjacent pairs on
     the result; returns the decided pairs and a summary. Within ``HULL_WORK`` work units
@@ -421,6 +429,7 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d, hs=Non
     witness search."""
     t0 = time.perf_counter()
     pair_edges, pair_vertices = rel.cache["adj"]
+    res_edges = judged_pair_edges(rel)  # the same edges, numbered on the result
     hs = hs if hs is not None else HullSeparation(result)
     hb = rel.cache.setdefault("hull_base", HullSeparation(rel.base))
     out = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [], "budget_skipped": 0,
@@ -439,12 +448,12 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d, hs=Non
             band, binfo = None, {}
             if kind == "adjacent":
                 rho = (p.rho_h * max(S[i].h_cov, S[j].h_cov)) if S is not None else 1.0
-                band, binfo = _hull_band(result, res_tol, pair_edges.get((i, j), []), i, j,
+                band, binfo = _hull_band(result, res_tol, res_edges.get((i, j), []), i, j,
                                          p.clear_margin, rho)  # fmt: skip
             # the result's own shared vertices: the base adjacency holds reference positions,
             # which the morph moved
             v_res = shared_vertex_points(result, i, j) if pair_vertices.get((i, j)) else []
-            status, info = hs.pair(i, j, p.clear_margin, edges=pair_edges.get((i, j), []),
+            status, info = hs.pair(i, j, p.clear_margin, edges=res_edges.get((i, j), []),
                                    vertices=v_res, band=band,
                                    time_cap_s=min(HULL_PAIR_S, left), work_cap=cap)  # fmt: skip
             out["work"] += int(info.get("work", 0))
@@ -494,4 +503,5 @@ __all__ = [
     "UNDECIDED",
     "HullSeparation",
     "hull_stage",
+    "judged_pair_edges",
 ]

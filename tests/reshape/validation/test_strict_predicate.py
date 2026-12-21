@@ -183,3 +183,94 @@ def test_exchange_comparison_ignores_degenerate_edges_but_not_real_ones():
     assert degenerate_edges(pole) == 1 and degenerate_edges(base) == 0
     assert _canonical(pole, types) == _canonical(base, types)
     assert _canonical(real, types) != _canonical(base, types)
+
+
+def _sig(edges, faces=2, vertices=2):
+    """A topology signature: ``edges`` as (faces, flags, vertices) triples."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        counts={"faces": faces, "edges": len(edges), "vertices": vertices, "shells": 1,
+                "solids": 1},
+        edge_faces=tuple(e[0] for e in edges), edge_flags=tuple(e[1] for e in edges),
+        edge_vertices=tuple(e[2] for e in edges), face_wires=(1,) * faces,
+    )  # fmt: skip
+
+
+_E0 = ((0, 1), ((0, False, False), (1, False, False)), (0, 1))
+_E1 = ((0,), ((0, True, False), (0, True, False)), (0, 1))
+_POLE = ((1,), ((1, False, True),), (1,))
+
+
+def test_round_trip_edge_map_leaves_out_degenerate_edges_added_by_the_reader():
+    """Report 35: SimJEB re-imports gained 2-13 degenerate edges at B-spline poles; the other
+    edges keep their order, so the relative S4 can read the re-imported shape through a map."""
+    from reshape.validation.roundtrip import edge_map_without_degenerate as emap
+
+    a = _sig([_E0, _E1])
+    assert emap(a, _sig([_E0, _POLE, _E1])) == ((0, 2), (1,), "")
+    assert emap(_sig([_E0, _POLE, _E1]), _sig([_POLE, _E0, _POLE, _E1])) == ((1, 0, 3), (2,), "")
+    real = ((1,), ((1, False, False),), (1,))  # an extra edge with geometry: a topology change
+    assert emap(a, _sig([_E0, real, _E1]))[0] is None
+    assert emap(a, _sig([_E1, _E0, _POLE]))[0] is None  # order not reproduced
+    assert emap(a, _sig([_E0, _E1, _POLE], vertices=3))[0] is None
+
+
+def test_judged_shape_edges_are_read_through_the_edge_map(ref):
+    from reshape.validation.selfint_rel import RelativeS4
+
+    rel = RelativeS4("morph", ref, ref, edge_map=tuple(range(11, -1, -1)))
+    rel.cache["adj"] = ({(0, 1): [0, 2]}, {})
+    assert rel.judged_pair_edges() == {(0, 1): [11, 9]}
+    tol = {e: float(k) for k, e in enumerate(ref.index.edges)}
+    keyed = rel.judged_tolerances(ref, tol)
+    assert keyed[ref.index.edges[0]] == 11.0 and keyed[ref.index.edges[11]] == 0.0
+    plain = RelativeS4("morph", ref, ref)
+    plain.cache["adj"] = rel.cache["adj"]
+    assert plain.judged_pair_edges() == {(0, 1): [0, 2]}
+    assert plain.judged_tolerances(ref, tol) is tol
+
+
+@pytest.mark.parametrize(("scale", "carried"), [(1.0, True), (0.4, False)])
+def test_identical_round_trip_reuses_the_exact_similarity_verdict(scale, carried, tmp_path):
+    """Report 35: an exact similarity S4 (injective map) holds for the re-imported shape when it
+    is the same within 1e-7 mm and no tolerance grew; a scale below 0.5 does not keep the clear
+    margin's gap, so the check is recomputed instead (also clear here). A hemisphere: its STEP
+    round trip keeps the entity order (a box's renumbers the vertices)."""
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeSphere
+
+    from reshape.validation.selfint_rel import RelativeS4, relative_check
+
+    shape = BRepPrimAPI_MakeSphere(gp_Pnt(0, 0, 0), 5.0, 0.0, 0.5 * np.pi).Shape()
+    h = ShapeHandle.from_shape(shape, "t")
+    rel = RelativeS4("similarity", h, h, similarity=scale * np.eye(3))
+    assert relative_check(h, rel)["verdict"] == "clear"
+    rt = check_step_roundtrip(h, tmp_path / "r.step", s4_relative=rel)
+    s4 = next(c for c in rt.strict.criteria if c.id == "S4")
+    assert rt.s4_mode == "relative" and s4.status == "pass"
+    assert bool(s4.details["relative"].get("carried_over")) is carried
+
+
+def _spindle(R, r):
+    import math
+
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeTorus
+    from OCC.Core.gp import gp_Ax2, gp_Dir
+
+    ax = gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1))
+    shape = BRepPrimAPI_MakeTorus(ax, R, r, -math.pi / 3, math.pi / 3, math.pi / 2).Shape()
+    return ShapeHandle.from_shape(shape, "spindle")
+
+
+def test_a_torus_written_as_a_surface_of_revolution_is_the_same_face(tmp_path):
+    """Report 35 (SimJEB 446): STEP writes a self-intersecting torus (minor radius above the
+    major one) as a surface of revolution; S5 counts it unchanged only when the re-imported face
+    lies within 1e-6 mm of the in-memory one both ways, and lists it."""
+    from reshape.validation.roundtrip import _representation
+
+    h = _spindle(2.5, 2.6)
+    rt = check_step_roundtrip(h, tmp_path / "t.step")
+    assert rt.reimported.index.surface_types[0] == "revolution" and rt.passed
+    assert [c["in_memory"] for c in rt.to_dict()["representation_changed"]] == ["torus"]
+    other = check_step_roundtrip(_spindle(2.5, 2.7), tmp_path / "o.step").reimported
+    assert _representation(h, other) == (None, [])  # a different surface is not excused

@@ -326,6 +326,98 @@ target.
 8. **Face representation through STEP** (mechanism 8: 1 case; small). Find which face of
    `simjeb_446` changes type or wire on re-import.
 
+## Roadmap implementation (2026-12-21)
+
+Work on the roadmap above, in its order, each item checked on the cases it affects. The
+campaign tables above stay as measured; the effects below are from targeted reruns of the
+affected cases, from a clean export of the changed code.
+
+### Item 1: the STEP round trip keeps its S4 decision
+
+- **Degenerate edges.** The relative check now reads the re-imported shape through an edge map
+  (`RelativeS4.edge_map`). It is used when the STEP reader only added degenerate edges at
+  surface poles and every other edge keeps its order, faces, flags and vertices.
+  - The map is used everywhere the check reads the judged shape's edges: the hull band, the
+    hull separation of a pair, the pair tolerance and the witness search.
+  - Any other difference still falls back to the absolute check.
+- **Similarity carry-over.** The exact S4 verdict of a similarity result (an injective map) is
+  reused for its re-imported shape under the same identity conditions as a morph's:
+  - surfaces within 1e-7 mm (exact bound);
+  - no tolerance grown by more than 2.5e-4 mm;
+  - a scale that keeps a clear-margin gap above that change.
+
+  With degenerate edges added, the vertex tolerances and those of the added edges must not grow
+  either.
+- **Verified** on every case the round trip decided, rerun at 0.10 mm:
+
+| Case | Before | Now |
+|---|---|---|
+| Mode 2 `aerofoil_000` combined, `aerofoil_002` local bump | inconclusive | **success** |
+| Mode 2 `block_fillets_000` combined, `shaft_001` torsion, `disk_000` local bump (regression check) | success | success |
+| Mode 3 `simjeb_9`, `166`, `479`, `515`, `290` | inconclusive | **success** |
+| Mode 3 `simjeb_148` | failed (absolute check flagged a touching reference contact) | inconclusive (relative; hull pair cap) |
+| Mode 3 `simjeb_576` (regression check) | success | success |
+
+### Item 2: exact S4 for planar polygonal faces
+
+- **New code.** `kernel.polyfaces` triangulates each planar face bounded by straight edges
+  exactly. Its nodes are identified through the topology, never by coordinates.
+  `validation.planar_si` decides each pair of triangles of two faces in closed form:
+  - **no shared node:** the exact distance;
+  - **a shared edge:** the fold angle;
+  - **a shared vertex:** the angular gap between the two corner sectors.
+
+  Shared-boundary bands are limited to the frozen rule's own near band. Every contact is
+  verified on the B-Rep faces.
+- **Mode 1's S4** (`solid_checks`, also the repair workspace's check) now:
+  - decides polygonal pairs that way;
+  - sends the other faces and pairs to the frozen rule after an exact box test;
+  - no longer skips solids above 2000 faces; the limit now applies to non-planar faces.
+- **Verified** by re-running S4 alone on every delivered Mode 1 result of the campaign
+  (`result.brep`, the in-memory result; 104 cases):
+  - all 73 previous passes stay clear;
+  - of the 31 inconclusive, 23 are now clear (faceted 19 of 20, mixed 4 of 11);
+  - nothing is newly flagged as intersecting;
+  - S4 takes a median 1.5 s, at most 120 s (was 2.7 s, at most 157 s, for the whole
+    validation stage);
+  - `fe:simjeb:169` (50 000 faces, not evaluated before) is clear in 17 s.
+
+  With the recorded accuracy and checks of each case, Mode 1's 108 cases would read success 67
+  (was 55), inconclusive 8 (31) and not resolvable 23 (12). The 11 newly not resolvable are
+  faceted results of coarse meshes, now decided by the mesh floor instead of S4.
+- **The 8 still inconclusive:**
+  - frozen-rule pairs on fitted faces (ABC `2062`, `2316`, Fusion `109857` fine);
+  - near-contacts below the clear margin plus tolerances (ABC `2556` coarse, a mixed solid with
+    0.015 mm sewing tolerances; ABC `2562` coarse, facets 0.36 um apart);
+  - a sector gap whose band exceeds the cap (Fusion `133389` fine).
+
+### Item 8: a face type the STEP exchange changes for the same surface
+
+- **Cause.** SimJEB 446's face 157 is a torus whose minor radius exceeds the major one (2.546
+  vs 2.532 mm). STEP writes it as a surface of revolution, so S5 failed on the face type
+  although the geometry is identical.
+- **Change.** The round trip now gives S5 the in-memory type for such a face only when the
+  re-imported face lies within the round trip's 1e-6 mm limit both ways. That is checked with
+  exact point-to-face distances at the tessellation nodes of each face, because the two
+  parametrise the surface differently. The face is listed in the report
+  (`representation_changed`). The S5 comparison against a reference (Modes 2 and 3) is
+  unchanged.
+- **Verified.** SimJEB 446 went from failed to success (face deviation 9e-9 mm).
+
+### Items 3 and 4: findings, not yet changed
+
+- **Item 3, the two mixed → faceted regressions, bisected at 0.10 mm with the current
+  harness:**
+  - ABC 1349 coarse is faceted already at `5c5e069`, so it is not a code regression.
+  - ABC 2238 fine is mixed at `5c5e069` and faceted from `882099c` (R5, section-based fit of
+    closed freeform regions) on. The section fit takes a region whose mixed-solid assembly then
+    fails the area check.
+
+  Item 3's broader goal, fewer faceted fallbacks, is taken up by the segmentation work of
+  report 36.
+- **Item 4, chordal floor:** a curvature-based classification of chordal excess was written
+  and unit-tested but is not wired into Mode 1. It is kept out of the repository until it is.
+
 ## Limitations
 
 - **Wall times** compare only roughly with the previous runs: the machine load differed

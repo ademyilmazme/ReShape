@@ -14,6 +14,7 @@ from .meshgraph import EdgeTable
 
 LOCAL_SAG_DEG = 60.0  # adjacencies up to this dihedral bound a facet's own chordal error
 LOCAL_SAG_FACTOR = 2.0  # as the mesh's global estimate (``facet_cap_mm`` = 2 x sagitta)
+ISOTROPIC_SAG = 4.0  # chord errors of one surface's tessellation in two directions (steps 2 : 1)
 
 
 class MeshCtx:
@@ -35,6 +36,7 @@ class MeshCtx:
         d_perp = np.linalg.norm(d - (d * table.direction).sum(1, keepdims=True) * table.direction,
                                 axis=1)  # fmt: skip
         sag = np.where(table.alpha <= np.radians(LOCAL_SAG_DEG), d_perp * table.alpha / 8.0, 0.0)
+        self.edge_sag, self.tri_pairs = sag, t
         self.local_sag = np.zeros(self.m)
         np.maximum.at(self.local_sag, t[:, 0], sag)
         np.maximum.at(self.local_sag, t[:, 1], sag)
@@ -55,6 +57,23 @@ class MeshCtx:
         # analytic types keep the mesh's global cap: a larger one per facet lets a sphere
         # through a cone band's two circles pass for the cone (disk_000, 45 degree bands)
         return F.facet_ok(kind, g, self.V, self.T[tris], tau, cap=self.facet_cap)
+
+    def facets_exact(self, tris: np.ndarray, tau: float):
+        """``fits.choose``'s ``facets_exact`` for a region: the facet test with the exact band
+        (``fits.EXACT_FRACTION * tau``) in the place of the tolerance, and the chord error
+        bounded by ``ISOTROPIC_SAG`` times the region's own (the largest over its inner
+        edges): a tessellation that follows a strip's arc in 13 degree steps does not leave the
+        strip's width bulging twenty times farther (a plate's round edge as a sphere). ``None``
+        (no test) without the mesh's chord error (``facet_cap``)."""
+        if self.facet_cap is None:
+            return None
+        inside = np.zeros(self.m, bool)
+        inside[tris] = True
+        own = self.edge_sag[inside[self.tri_pairs[:, 0]] & inside[self.tri_pairs[:, 1]]]
+        cap = min(self.facet_cap, ISOTROPIC_SAG * float(own.max(initial=0.0)))
+        exact = F.EXACT_FRACTION * tau
+        return lambda f: bool(F.facet_ok(f.kind, f.params, self.V, self.T[tris], exact,
+                                         cap=cap).all())  # fmt: skip
 
     def neighbors(self, tris: np.ndarray) -> np.ndarray:
         if len(tris) == 0:

@@ -69,6 +69,7 @@ def _accepted(seg_fits: dict, types: dict, table: EdgeTable, labels: np.ndarray,
                     g.max_resid <= tol and ctx.facet_ok(g.kind, g.params, tris, tol).all()
                 ),
                 tol,
+                ctx.facets_exact(tris, tol),
             )
             if not ok or f is None:
                 free.append(r)

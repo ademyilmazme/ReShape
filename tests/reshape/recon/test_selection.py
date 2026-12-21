@@ -79,3 +79,53 @@ def test_a_genuine_tangent_fillet_keeps_its_boundary():
     new, types, _fits, info = _run(V, T, labels, {0: "plane", 1: "cylinder"})
     assert sorted(types.values()) == ["cylinder", "plane"]
     assert info["evidence"].get("supported_g1", 0) == 1
+
+
+def test_a_coarse_fillet_strip_is_the_rolling_ball_blend_of_its_identified_faces():
+    # floor (z = 0, x > 2), fillet of radius 2 with one inner row (two triangle rows), wall
+    # (x = 0, z > 2): the strip has no fit of its own; its neighbours leave its radius free
+    from reshape.recon.selection import _blends
+
+    r = 2.0
+    arc = np.linspace(1.5 * np.pi, np.pi, 3)
+    x = np.r_[10.0, 7.0, r + r * np.cos(arc), 0.0, 0.0]
+    z = np.r_[0.0, 0.0, r + r * np.sin(arc), 5.0, 9.0]
+    ys = np.linspace(0.0, 12.0, 5)
+    V = np.array([(a, y, b) for a, b in zip(x, z, strict=True) for y in ys])
+    _, T = _sheet(lambda q: q, np.arange(len(x), dtype=float), ys)
+    row = np.arange(len(T)) // (2 * (len(ys) - 1))
+    labels = np.where(row < 2, 0, np.where(row < 4, 1, 2)).astype(np.int64)
+    ctx = _Ctx(build_edge_table(V, T), None)
+    types, fits = {0: "plane", 1: FREEFORM, 2: "plane"}, {1: None}
+    for k in (0, 2):
+        tris = np.flatnonzero(labels == k)
+        _, P, FN, TC, VN = ctx.region_data(tris)
+        fits[k] = F.fit_type("plane", P, FN, TC, VN, ctx.weights(tris))
+    n = _blends(ctx, labels, types, fits, {0, 2}, {(0, 1): 1.0, (1, 2): 1.0},
+                SegParams(tau_mm=TAU))  # fmt: skip
+    assert n == 1
+    assert types[1] == "cylinder"
+    assert abs(fits[1].params["R"] - r) < 1e-6
+    # without identified neighbours on both sides there is no hypothesis
+    types2, fits2 = {0: "plane", 1: FREEFORM, 2: "plane"}, {**fits, 1: None}
+    assert _blends(ctx, labels, types2, fits2, {0}, {(0, 1): 1.0, (1, 2): 1.0},
+                   SegParams(tau_mm=TAU)) == 0  # fmt: skip
+
+
+def test_the_two_halves_of_a_wrapped_spline_still_name_each_other_after_the_selection():
+    from types import SimpleNamespace
+
+    V, T = _sheet(lambda x: 0.0 * x, np.linspace(0.0, 10.0, 9), np.linspace(0.0, 10.0, 9))
+    labels = np.where(V[T].mean(axis=1)[:, 0] > 5.0, 9, 5).astype(np.int64)
+    surf = SimpleNamespace(edf=16.0, poles=np.zeros((4, 4, 3)))
+    fits = {r: F.Fit("bspline", {"surface": surf, "split": {"u": 0.5, "twin": t, "side": s}},
+                     0.01, 0.01) for r, t, s in ((5, 9, -1), (9, 5, 1))}  # fmt: skip
+    table = build_edge_table(V, T)
+    new, _types, out, info = select_network(
+        _Ctx(table, None), table, labels, {5: "bspline", 9: "bspline"}, fits,
+        SegParams(tau_mm=TAU), np.zeros(len(table.edges), bool), workclock.now() + 2000.0,
+    )  # fmt: skip
+    assert not info["changed"]
+    a, b = (int(new[labels == r][0]) for r in (5, 9))
+    assert out[a].params["split"]["twin"] == b
+    assert out[b].params["split"]["twin"] == a

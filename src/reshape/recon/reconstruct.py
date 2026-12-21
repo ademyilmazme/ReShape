@@ -32,9 +32,11 @@ from ..kernel.build import analytic_solid, faceted_solid
 from ..kernel.sampling import area_samples
 from ..validation.planar_si import absolute_s4
 from ..validation.selfint import CLEAR, INTERSECTING
+from .boundary import network_curves
 from .edges import INTERIOR, SHARP
 from .intent import infer_intent, sharp_shares, to_graph
 from .regions import find_regions
+from .repair import Repair
 from .segment import BSPLINE
 
 
@@ -47,14 +49,53 @@ def reconstruct(
     facet_cap_mm: float | None = None,
     cancel_check: Callable[[], None] | None = None,
     freeform: bool = True,
+    global_select: bool = False,
+    absorb_failed: bool = False,
 ) -> tuple[ShapeHandle, dict[str, Any], dict[str, Any] | None]:
     """The reconstructed solid, what was done (level ``analytic``, ``analytic_freeform`` or
     ``faceted``) and, for an analytic solid, its model (mesh, labels, fits, sharp-boundary
-    shares) for Design Intent. ``freeform=False``: no B-spline fits (Phase 7 behaviour)."""
+    shares) for Design Intent. ``freeform=False``: no B-spline fits (Phase 7 behaviour).
+    ``global_select``, ``absorb_failed``: report 36 (network selection; assembly feedback)."""
     cancel = cancel_check or (lambda: None)
     t0 = time.perf_counter()
-    reg = find_regions(V, T, fit_tol_mm=fit_tol_mm, facet_cap_mm=facet_cap_mm,
-                       cancel_check=cancel, freeform=freeform)  # fmt: skip
+
+    def network(select: bool):
+        reg = find_regions(V, T, fit_tol_mm=fit_tol_mm, facet_cap_mm=facet_cap_mm,
+                           cancel_check=cancel, freeform=freeform,
+                           global_select=select)  # fmt: skip
+        out = _assembled(V, T, reg, fit_tol_mm=fit_tol_mm, sew_tol_mm=sew_tol_mm,
+                         facet_cap_mm=facet_cap_mm, absorb_failed=absorb_failed)  # fmt: skip
+        return reg, out
+
+    reg, (handle, info, model) = network(global_select)
+    changed = bool((reg.seg.get("global_select") or {}).get("changed"))
+    if changed and _rank(info) < COMPLETE:  # report 36, priority 7: the other network
+        _reg, (h2, info2, model2) = network(False)
+        ranks = {"selected": _rank(info), "sequential": _rank(info2)}
+        if ranks["sequential"] > ranks["selected"]:
+            handle, info, model = h2, info2, model2
+        info["alternative_network"] = {"ranks": ranks, "used": "selected"
+                                       if info is not info2 else "sequential"}  # fmt: skip
+    if handle is None:
+        handle = faceted_solid(V, T, origin="mode1")
+    info["seconds"] = time.perf_counter() - t0
+    return handle, info, model
+
+
+COMPLETE = 2.0  # rank of a solid whose every face is a fitted surface
+
+
+def _rank(info: dict[str, Any]) -> float:
+    """How complete a reconstruction is: ``COMPLETE`` (every region fitted), else the fitted
+    share of the area of a mixed solid (below 1), else 0 (faceted)."""
+    if info["level"] in ("analytic", "analytic_freeform"):
+        return COMPLETE
+    return float(info.get("fitted_area_share", 0.0)) if info["level"] == "mixed" else 0.0
+
+
+def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_mm: float,
+               facet_cap_mm: float | None, absorb_failed: bool):  # fmt: skip
+    """The solid of one network of regions: ``(solid or None (faceted), info, model)``."""
     table, edge_label, labels, seg = reg.table, reg.edge_label, reg.labels, reg.seg
     types, fits, free, maxres = reg.types, reg.fits, reg.free, reg.max_residual
     cut = edge_label != INTERIOR
@@ -69,22 +110,25 @@ def reconstruct(
         "freeform_surfaces": [{"region": r, **g["surface"].to_dict()}
                               for r, (k, g) in sorted(fits.items()) if k == BSPLINE],
     }  # fmt: skip
+    repair = (Repair(table, edge_label == SHARP, fit_tol_mm, facet_cap_mm) if absorb_failed
+              else None)  # fmt: skip
     if fits:  # regions without a fit stay faceted: a mixed solid
         handle, binfo, fits, free = checked_solid(V, T, labels, fits, free,
                                                   fit_tol_mm=fit_tol_mm, sew_tol_mm=sew_tol_mm,
-                                                  facet_cap_mm=facet_cap_mm)  # fmt: skip
+                                                  facet_cap_mm=facet_cap_mm,
+                                                  repair=repair)  # fmt: skip
+        labels = labels if repair is None or repair.labels is None else repair.labels
         info["analytic_build"] = binfo
         info["freeform_regions"] = len(free)
+        info["freeform_faces"] = sum(k == BSPLINE for k, _g in fits.values())
         if handle is not None and free:  # partial: not a complete CAD reconstruction
             t = V[T]
             area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
-            info.update(level="mixed", seconds=time.perf_counter() - t0,
-                        fitted_area_share=float(area[np.isin(labels, list(fits))].sum()
-                                                / area.sum()))  # fmt: skip
+            info.update(level="mixed", fitted_area_share=float(
+                area[np.isin(labels, list(fits))].sum() / area.sum()))  # fmt: skip
             return handle, info, None
         if handle is not None:
-            level = "analytic_freeform" if info["freeform_faces"] else "analytic"
-            info.update(level=level, seconds=time.perf_counter() - t0)
+            info["level"] = "analytic_freeform" if info["freeform_faces"] else "analytic"
             model = {"V": V, "T": T, "labels": labels, "fits": fits,
                      "tri_normals": table.tri_normal,
                      "sharp_share": sharp_shares(table, edge_label == SHARP,
@@ -97,9 +141,7 @@ def reconstruct(
     elif free:
         failed = f"{len(free)} region(s) without a surface fit; the mixed solid: {failed}"
     info["fallback_reason"] = failed
-    handle = faceted_solid(V, T, origin="mode1")
-    info["seconds"] = time.perf_counter() - t0
-    return handle, info, None
+    return None, info, None
 
 
 def checked_solid(
@@ -113,16 +155,27 @@ def checked_solid(
     sew_tol_mm: float,
     facet_cap_mm: float | None = None,
     origin: str = "mode1",
+    repair: Repair | None = None,
 ) -> tuple[ShapeHandle | None, dict[str, Any], dict[int, tuple[str, dict]], list[int]]:
     """Mode 1's solid of fitted regions and its checks (also the Retopology workspace's, report
     34): ``arrangement_solid`` with a region whose face cannot be built demoted to facets and
     retried (at most ``MAX_DEMOTED``), then BRepCheck, S3 (one closed solid, outside out), the
     distance of its faces from the mesh and the volume gap. Regions of ``labels`` in ``free``
     (or without a fit) stay faceted. Returns ``(solid or None, build info, fits kept, free)``;
-    a rejected solid's reason is ``info["failed"]``."""
+    a rejected solid's reason is ``info["failed"]``.
+
+    Report 36, priority 7 (``repair``, Mode 1): a region whose face cannot be built is first
+    given to the neighbours whose surfaces hold it (``repair.dissolve``), else an analytic one
+    takes a B-spline of its own within the tolerance (a cone's sector at its apex has no
+    regular trimming on the cone, a patch through the same points has one), and only then is
+    demoted. Every failure is classified (``failure_class``) in ``info["assembly_feedback"]``
+    with the curves of its region that no surface pair can close (``boundary``: proven). The
+    Retopology workspace keeps its regions as drawn."""
     fits, free = dict(fits), list(free)
+    labels = np.asarray(labels).copy()
     demoted: list[int] = []
-    while True:  # a region whose face cannot be built is demoted to facets, then retried
+    feedback: list[dict[str, Any]] = []
+    while True:  # a region whose face cannot be built is changed or demoted, then retried
         try:
             handle, ainfo = arrangement_solid(V, T, labels, fits, tol_mm=fit_tol_mm,
                                               sew_tolerance_mm=sew_tol_mm,
@@ -135,10 +188,34 @@ def checked_solid(
         r = binfo.get("failed_region")
         if handle is not None or r is None or len(demoted) >= MAX_DEMOTED or len(fits) < 2:
             break
-        demoted.append(int(r))
+        r = int(r)
+        kind, why = fits[r][0], str(binfo.get("failed", ""))
+        note = {"region": r, "kind": kind, "reason": why[:160]}
+        if repair is not None:
+            apart = [c.regions for c in network_curves(V, T, labels, fits, delta_mm=fit_tol_mm,
+                                                       only=r) if c.status == "incompatible"]
+            note.update(failure=failure_class(why, bool(apart)), incompatible_with=[
+                a + b - r for a, b in apart])  # fmt: skip
+        feedback.append(note)
+        new = None if repair is None else repair.dissolve(V, T, labels, fits, r)
+        if new is not None:
+            note["action"] = f"dissolved into {np.unique(new[labels == r]).tolist()}"
+            labels = new
+            del fits[r]
+            continue
+        g = None if repair is None or kind == BSPLINE else repair.refit(labels, r)
+        if g is not None:
+            note["action"] = "B-spline"
+            fits[r] = g
+            continue
+        note["action"] = "demoted"
+        demoted.append(r)
         del fits[r]
         free = [*free, r]
+    if repair is not None:
+        repair.labels = labels
     binfo["demoted_regions"] = demoted
+    binfo["assembly_feedback"] = feedback
     if handle is not None and not analyzer_report(handle).valid:
         handle = None
     if handle is not None:  # S3: one closed solid, a far point outside it (not inside out
@@ -168,6 +245,17 @@ def checked_solid(
                                f"{dv:.4g} mm^3 (at most {allow:.4g})")  # fmt: skip
             handle = None
     return handle, binfo, fits, free
+
+
+def failure_class(msg: str, proven: bool = False) -> str:
+    """``incompatible``: proven, two of the network's surfaces have no common curve where the
+    region needs its edge (``boundary.no_common_point``); ``numerical``: OpenCascade raised
+    while building, no evidence about the surfaces; ``unresolved``: what was built is not the
+    region (a wire, a face's area), and nothing shows that no such face exists."""
+    if proven:
+        return "incompatible"
+    numerical = "Error" in msg or "Standard_" in msg or msg.startswith("edges of")
+    return "numerical" if numerical else "unresolved"
 
 
 def chord_cap(sagitta_mm: float) -> float:

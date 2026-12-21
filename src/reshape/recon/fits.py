@@ -307,21 +307,36 @@ def fit_type(kind, P, FN, TC, VN, W=None, init=None, refine=True):
     return _finish(kind, f.params, P)
 
 
-def choose(types, fit_of, accepted, tau: float):
+def choose(types, fit_of, accepted, tau: float, facets_exact=None):
     """The simplest type of ``types`` whose fit (``fit_of(kind)``) is ``accepted``, unless a
     richer type's accepted fit is ``BETTER`` times closer and the simplest is not within
-    ``EXACT_FRACTION * tau``; else the best-fitting rejected one. Returns (fit, accepted)."""
+    ``EXACT_FRACTION * tau``; else the best-fitting rejected one. Returns (fit, accepted).
+
+    ``facets_exact(fit)`` (``meshctx.MeshCtx.facets_exact``; report 36, priority 4): a fit
+    exact at the vertices must leave the facets no farther from the surface than the mesh's own
+    chord error, or a richer type that is exact in both respects is the surface. Vertices on
+    two circles do not tell a cylinder from the sphere through them; the facets between them
+    do (Fusion 117695: the holes of a 0.27 mm plate were spheres 0.045 mm off their facets)."""
     best = None
     for i, kind in enumerate(types):
         f = fit_of(kind)
         if f is None:
             continue
         if accepted(f):
-            if f.max_resid > EXACT_FRACTION * tau:
+            exact = f.max_resid <= EXACT_FRACTION * tau
+            loose = None  # closer at the vertices, but not on the facets between them
+            if not exact or (facets_exact is not None and not facets_exact(f)):
+                need = EXACT_FRACTION * tau if exact else f.max_resid / BETTER
                 for richer in types[i + 1 :]:
                     g = fit_of(richer)
-                    if g is not None and g.max_resid * BETTER <= f.max_resid and accepted(g):
+                    if g is None or g.max_resid > need or not accepted(g):
+                        continue
+                    if (facets_exact is None or g.max_resid > EXACT_FRACTION * tau
+                            or facets_exact(g)):  # fmt: skip
                         return g, True
+                    loose = loose or g
+            if loose is not None and not exact:
+                return loose, True
             return f, True
         if best is None or f.rms < best.rms:
             best = f

@@ -190,18 +190,27 @@ def test_mislabelled_boundary_triangles_do_not_change_the_topology():
     assert lab is None or len(lab.index.faces) != 6 or len(lab.index.vertices) != 8
 
 
-@pytest.mark.parametrize(("op", "centre"), [(BRepAlgoAPI_Cut, (10.0, 0.0, 10.0)),
-                                        (BRepAlgoAPI_Fuse, (0.0, 0.0, 10.0))])  # fmt: skip
-def test_a_spherical_dimple_or_bump_on_an_edge_the_label_assembly_cannot_build(op, centre):
-    # the sphere's face from the region boundary has the wrong area (its seam crosses the
-    # region): the label assembly gives up; the arrangement's sphere face is a cell boundary
+@pytest.mark.parametrize(("op", "centre", "labels_build"),
+                         [(BRepAlgoAPI_Cut, (10.0, 0.0, 10.0), True),
+                          (BRepAlgoAPI_Fuse, (0.0, 0.0, 10.0), False)])  # fmt: skip
+def test_a_spherical_dimple_or_bump_on_an_edge(op, centre, labels_build):
+    # the dimple's face crossed the pole of the sphere's fixed z axis; with the poles away from
+    # the region and the side of its wires taken by the signed area it is the true face. Of the
+    # bump (7/8 of a ball) every axis has a pole in or on the region: the label assembly gives
+    # up. The arrangement's sphere face is a cell boundary in both
     box = BRepPrimAPI_MakeBox(20.0, 20.0, 10.0).Shape()
     shape = op(box, BRepPrimAPI_MakeSphere(gp_Pnt(*centre), 3.0).Shape()).Shape()
     truth, V, T, labels, fits = _case(shape)
     assert "sphere" in {k for k, _ in fits.values()}
     lab, linfo = analytic_solid(V, T, labels, fits, sew_tolerance_mm=1e-4)
-    assert lab is None
-    assert "area is not the region's" in linfo["failed"]
+    if labels_build:
+        assert lab is not None, linfo
+        _assert_closed_valid(lab)
+        assert len(lab.index.faces) == len(truth.index.faces)
+        assert _deviation(lab, truth) < 1e-3
+    else:
+        assert lab is None
+        assert "area is not the region's" in linfo["failed"]
     h, info = arrangement_solid(V, T, labels, fits, tol_mm=TOL, sew_tolerance_mm=1e-4)
     assert info["method"] == "arrangement", info
     _assert_closed_valid(h)

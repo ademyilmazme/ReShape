@@ -1,0 +1,98 @@
+"""Coordinated changes of a surface network (report 36, priorities 2 and 7): a region given up
+to its neighbours, and an analytic surface replaced by a B-spline.
+
+``dissolve`` relocates boundaries: a region that is no surface of its own (a sliver across two
+faces, cut off by a coarse tessellation) goes, triangle by triangle, to the neighbouring
+surfaces that hold it, growing in from the boundary; each triangle passes the production
+acceptance on its new surface (its vertices within the tolerance, its facet consistent), the
+closest surface first. All of the region goes, or nothing changes.
+
+``Repair`` is what ``reconstruct.checked_solid`` asks when OpenCascade cannot build a region's
+face: dissolve the region, else give it a B-spline of its own; it keeps the labels as changed.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from . import fits as F
+
+BSPLINE = "bspline"
+MAX_REFITS = 24  # analytic regions given a B-spline in one assembly
+
+
+def _holds(V, T, kind: str, g: dict, tris: np.ndarray, tau: float, cap) -> np.ndarray:
+    """Per triangle: its largest vertex distance from the surface, ``inf`` when refused."""
+    d = np.abs(F.residuals(kind, g, V[T[tris]].reshape(-1, 3))).reshape(-1, 3).max(axis=1)
+    ok = d <= tau
+    if ok.any():
+        ok[ok] = F.facet_ok(kind, g, V, T[tris[ok]], tau, cap=cap)
+    return np.where(ok, d, np.inf)
+
+
+def dissolve(V: np.ndarray, T: np.ndarray, pairs: np.ndarray, labels: np.ndarray, surfaces: dict,
+             r: int, tau: float, cap: float | None) -> np.ndarray | None:  # fmt: skip
+    """``labels`` with region ``r`` given to its neighbours (see the module notes), ``None`` when
+    they do not hold all of it. ``pairs``: the two triangles of each inner edge; ``surfaces``:
+    ``{region: (kind, params)}``, the regions that may grow."""
+    tris = np.flatnonzero(labels == r)
+    at = np.full(len(T), -1)
+    at[tris] = np.arange(len(tris))
+    a, b = pairs[:, 0], pairs[:, 1]
+    near = np.concatenate([pairs[at[a] >= 0], pairs[at[b] >= 0][:, ::-1]])  # (of r, across)
+    dist: dict[int, np.ndarray] = {}
+    out = labels.copy()
+    left = np.ones(len(tris), bool)
+    while left.any():
+        i, q = at[near[:, 0]], out[near[:, 1]]
+        front = left[i] & (q != r)
+        best = np.full(len(tris), np.inf)
+        to = np.full(len(tris), -1)
+        for s in np.unique(q[front]).tolist():
+            if s not in surfaces:
+                continue
+            if s not in dist:
+                dist[s] = _holds(V, T, *surfaces[s], tris, tau, cap)
+            k = i[front & (q == s)]
+            k = k[dist[s][k] < best[k]]
+            best[k], to[k] = dist[s][k], s
+        moved = to >= 0
+        if not moved.any():
+            return None
+        out[tris[moved]] = to[moved]
+        left &= ~moved
+    return out
+
+
+class Repair:
+    """The changes of a network that ``checked_solid`` may make (Mode 1); ``labels`` holds the
+    network as changed."""
+
+    def __init__(self, table: Any, sharp: np.ndarray, tau: float, cap: float | None) -> None:
+        self.table, self.sharp, self.tau, self.cap = table, sharp, tau, cap
+        self.labels: np.ndarray | None = None
+        self.n_refits = 0
+
+    def dissolve(self, V, T, labels: np.ndarray, fits: dict, r: int) -> np.ndarray | None:
+        surfaces = {q: f for q, f in fits.items() if q != r}
+        return dissolve(V, T, self.table.tri, labels, surfaces, r, self.tau, self.cap)
+
+    def refit(self, labels: np.ndarray, r: int) -> tuple[str, dict] | None:
+        """The production B-spline of region ``r`` (``groupspline.freeform_fit``: within the
+        tolerance, facets consistent), not a wrapped one; at most ``MAX_REFITS``."""
+        from .groupspline import freeform_fit
+        from .segment import SegParams, _Ctx
+
+        if self.n_refits >= MAX_REFITS:
+            return None
+        self.n_refits += 1
+        inside, tri = labels == r, self.table.tri
+        ce = np.flatnonzero(self.sharp & inside[tri[:, 0]] & inside[tri[:, 1]])
+        ff = freeform_fit(_Ctx(self.table, self.cap), self.table, np.flatnonzero(inside), ce,
+                          SegParams(tau_mm=self.tau, facet_cap_mm=self.cap))  # fmt: skip
+        return None if ff is None or ff[1].split_u is not None else (BSPLINE, ff[0].params)
+
+
+__all__ = ["Repair", "dissolve"]

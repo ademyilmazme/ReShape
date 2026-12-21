@@ -38,6 +38,7 @@ from .absorb import absorb_parts, absorb_regions, leftover_splines
 from .groupspline import freeform_fit as _freeform
 from .groupspline import freeform_regions as _freeform_regions
 from .groupspline import tube_fit as _tube
+from .meshctx import MeshCtx as _Ctx
 from .meshgraph import EdgeTable
 from .partition import refine as refine_partition
 
@@ -64,76 +65,6 @@ class SegParams:
     select_work: float = 6000.0  # its own work budget (``workclock`` units)
 
 
-LOCAL_SAG_DEG = 60.0  # adjacencies up to this dihedral bound a facet's own chordal error
-LOCAL_SAG_FACTOR = 2.0  # as the mesh's global estimate (``facet_cap_mm`` = 2 x sagitta)
-
-
-class _Ctx:
-    def __init__(self, table: EdgeTable, facet_cap: float | None = None):
-        self.V, self.T = table.vertices, table.triangles
-        self.facet_cap = facet_cap
-        self.m = len(self.T)
-        self.fn = table.tri_normal
-        self.area = table.tri_area
-        self.cen = self.V[self.T].mean(axis=1)
-        t = table.tri
-        rows = np.concatenate([t[:, 0], t[:, 1]])
-        cols = np.concatenate([t[:, 1], t[:, 0]])
-        self.adj = sp.csr_matrix((np.ones(len(rows)), (rows, cols)), shape=(self.m, self.m))
-        # per facet: how far the surface it stands for may bulge from it, from its own smooth
-        # adjacencies (``d_perp * angle / 8``, as ``mesh.stl``'s estimate, whose 15 degree limit
-        # leaves out the tightly curved strips of a coarse tessellation: an aerofoil's edges)
-        d = self.cen[t[:, 1]] - self.cen[t[:, 0]]
-        d_perp = np.linalg.norm(d - (d * table.direction).sum(1, keepdims=True) * table.direction,
-                                axis=1)  # fmt: skip
-        sag = np.where(table.alpha <= np.radians(LOCAL_SAG_DEG), d_perp * table.alpha / 8.0, 0.0)
-        self.local_sag = np.zeros(self.m)
-        np.maximum.at(self.local_sag, t[:, 0], sag)
-        np.maximum.at(self.local_sag, t[:, 1], sag)
-
-    def cap(self, tris: np.ndarray) -> np.ndarray | None:
-        """Per triangle of ``tris``: the bound of the facet test's sag term (``None``: none)."""
-        if self.facet_cap is None:
-            return None
-        return np.maximum(self.facet_cap, LOCAL_SAG_FACTOR * self.local_sag[tris])
-
-    def facet_ok(self, kind: str, g: dict, tris: np.ndarray, tau: float) -> np.ndarray:
-        """``fits.facet_ok`` of the triangles ``tris``. A B-spline's sag allowance is each
-        facet's own chordal bound (``cap``): its own curvature, where the fit is too smooth,
-        would narrow the allowance it is judged by."""
-        if kind == BSPLINE and self.facet_cap is not None:
-            lim = self.cap(tris) + tau
-            return F.facet_distance(kind, g, self.V, self.T[tris], accept_mm=lim) <= lim
-        # analytic types keep the mesh's global cap: a larger one per facet lets a sphere
-        # through a cone band's two circles pass for the cone (disk_000, 45 degree bands)
-        return F.facet_ok(kind, g, self.V, self.T[tris], tau, cap=self.facet_cap)
-
-    def neighbors(self, tris: np.ndarray) -> np.ndarray:
-        if len(tris) == 0:
-            return tris
-        sub = self.adj[tris]
-        return np.unique(sub.indices)
-
-    def weights(self, tris: np.ndarray) -> np.ndarray:
-        """Per vertex of ``region_data`` (its order): a third of the area of its triangles in
-        ``tris`` (the share of the surface it samples)."""
-        vi, inv = np.unique(self.T[tris], return_inverse=True)
-        return np.bincount(inv.reshape(-1), weights=np.repeat(self.area[tris] / 3.0, 3),
-                           minlength=len(vi))  # fmt: skip
-
-    def region_data(self, tris: np.ndarray):
-        vi = np.unique(self.T[tris])
-        P = self.V[vi]
-        FN = self.fn[tris]
-        TC = self.cen[tris]
-        w = self.area[tris][:, None] * FN
-        vn = np.zeros((len(self.V), 3))
-        for k in range(3):
-            np.add.at(vn, self.T[tris][:, k], w)
-        VN = vn[vi]
-        nr = np.linalg.norm(VN, axis=1, keepdims=True)
-        VN = np.divide(VN, nr, out=np.zeros_like(VN), where=nr > 0)
-        return vi, P, FN, TC, VN
 
 
 def _tri_resid_ok(ctx: _Ctx, tris: np.ndarray, fit: F.Fit, tau: float, facet: bool) -> np.ndarray:
@@ -158,7 +89,7 @@ def _simplest(ctx: _Ctx, tris: np.ndarray, params: SegParams):
 
     W = ctx.weights(tris)
     return F.choose(tuple(params.type_order), lambda k: F.fit_type(k, P, FN, TC, VN, W), accepted,
-                    tau)  # fmt: skip
+                    tau, ctx.facets_exact(tris, tau))  # fmt: skip
 
 
 def _grow(ctx, seed_tris, group_mask, assigned, fit, tau, params):
@@ -436,7 +367,8 @@ def _merge_across(ctx: _Ctx, table: EdgeTable, labels, types, fits, params: SegP
             f, ok = F.choose(F.TYPE_ORDER,
                              lambda k, P=P, FN=FN, TC=TC, VN=VN, W=W: F.fit_type(k, P, FN, TC, VN,
                                                                                   W),
-                             accepted, params.tau_mm)  # fmt: skip
+                             accepted, params.tau_mm,
+                             ctx.facets_exact(tris, params.tau_mm))  # fmt: skip
             if not ok:
                 continue
         parent[rj] = ri
@@ -553,6 +485,14 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
             types[nxt] = kind
             fits[nxt] = fit
             nxt += 1
+    ginfo = None
+    if params.global_select:  # report 36: splits, coordinated union refits, least description
+        # length; before the merge and reassignment passes, which then clean up its pieces
+        from .selection import select_network
+
+        until = workclock.now() + params.select_work
+        labels, types, fits, ginfo = select_network(ctx, table, labels, types, fits, params,
+                                                    sharp, until)  # fmt: skip
     n_merged = n_moved = 0
     tried: set = set()
     for rnd in range(2 if params.merge_across_groups else 0):
@@ -576,13 +516,6 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
     if params.freeform_fit and workclock.now() < deadline:  # pieces across groups
         labels, types, fits, n_absorbed = absorb_regions(ctx, table, labels, types, fits, params,
                                                          deadline, _freeform)  # fmt: skip
-    ginfo = None
-    if params.global_select:  # report 36: coordinated union refits, least description length
-        from .selection import select_network
-
-        until = workclock.now() + params.select_work
-        labels, types, fits, ginfo = select_network(ctx, table, labels, types, fits, params,
-                                                    sharp, until)  # fmt: skip
     info = {
         "global_select": ginfo,
         "n_groups": int(n_groups),

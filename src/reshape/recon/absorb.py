@@ -53,7 +53,7 @@ def _fit_union(ctx, table, tris: np.ndarray, params: Any, freeform_fit):
     W = ctx.weights(tris)
     f, ok = F.choose(F.TYPE_ORDER, lambda k: F.fit_type(k, P, FN, TC, VN, W),
                      lambda g: _accept(ctx, g, tris, params.tau_mm, params.facet_check),
-                     params.tau_mm)  # fmt: skip
+                     params.tau_mm, ctx.facets_exact(tris, params.tau_mm))  # fmt: skip
     if ok:
         return f
     if params.freeform_fit and freeform_fit is not None:

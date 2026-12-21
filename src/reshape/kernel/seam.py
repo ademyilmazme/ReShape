@@ -10,15 +10,70 @@ tolerance.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
+POLE_CLEAR_DEG = 20.0  # z is kept while its poles are this far from the region
+POLE_NEAR_DEG = 5.0  # below this no axis clears the region: the pole goes to its middle
+POLE_DIRECTIONS = 256  # directions tried over the half sphere (a Fibonacci spiral)
 
-def surface_axis(kind: str, g: dict) -> tuple[np.ndarray, np.ndarray] | None:
-    """Origin and axis of a periodic primitive (its seam turns about the axis)."""
+
+def sphere_axis(center: np.ndarray, pts) -> np.ndarray:
+    """Polar axis of a sphere face, its poles away from the region. At a pole u is undefined,
+    and a wire through or next to one makes a face of the wrong area (ABC 302: a 2.54 mm ball
+    whose region crossed the pole of the fixed z axis; Fusion 117695: a ball cut on two
+    opposite sides, a zone, whose axis is the one through the two cuts).
+
+    z when its poles are ``POLE_CLEAR_DEG`` from every point of the region; else, of the
+    region's principal axes, its mean direction and a spiral over the half sphere, the axis
+    whose nearest pole is farthest from the region. A region that no axis clears by
+    ``POLE_NEAR_DEG`` (a hemisphere: every axis has a pole in it or on its rim) gets a pole in
+    its middle, as far from its rim as can be; a whole sphere keeps z."""
+    z = np.array([0.0, 0.0, 1.0])
+    q = np.asarray(pts, float).reshape(-1, 3) - np.asarray(center, float)
+    nq = np.linalg.norm(q, axis=1)
+    keep = nq > 1e-12
+    q = q[keep] / nq[keep, None]
+    if not len(q) or np.abs(q @ z).max() <= math.cos(math.radians(POLE_CLEAR_DEG)):
+        return z
+    mean = q.mean(axis=0)
+    size = float(np.linalg.norm(mean))
+    k = np.arange(POLE_DIRECTIONS) + 0.5
+    h = k / POLE_DIRECTIONS
+    t = np.pi * (1.0 + math.sqrt(5.0)) * k
+    r = np.sqrt(1.0 - h * h)
+    cand = np.concatenate([
+        z[None],
+        np.linalg.eigh(q.T @ q)[1].T,
+        mean[None] / size if size > 1e-9 else z[None],
+        np.column_stack([r * np.cos(t), r * np.sin(t), h]),
+    ])  # fmt: skip
+    near = np.abs(q @ cand.T).max(axis=0)  # cosine of each axis's nearest pole's angle
+    b = int(np.argmin(near))
+    if near[b] <= math.cos(math.radians(POLE_NEAR_DEG)):
+        # a principal axis nearly as clear as the best is the region's own (a zone's rims are
+        # then circles of constant latitude)
+        own = near[1:4]
+        a = 1 + int(np.argmin(own))
+        return cand[a] if own.min() <= 0.5 * (near[b] + 1.0) else cand[b]
+    if size < 0.05:
+        return z
+    mean /= size
+    return z if abs(float(mean @ z)) > math.cos(math.radians(1.0)) else mean
+
+
+def surface_axis(kind: str, g: dict, P=None) -> tuple[np.ndarray, np.ndarray] | None:
+    """Origin and axis of a periodic primitive (its seam turns about the axis); a sphere's
+    polar axis is ``g["axis"]`` when given (its rims', ``buildface.rim_axis``), else it depends
+    on its region's points ``P`` (``sphere_axis``; z without them)."""
     if kind == "cylinder":
         return np.asarray(g["p0"], float), np.asarray(g["a"], float)
     if kind == "sphere":
-        return np.asarray(g["c"], float), np.array([0.0, 0.0, 1.0])
+        c = np.asarray(g["c"], float)
+        if g.get("axis") is not None:
+            return c, np.asarray(g["axis"], float)
+        return c, (sphere_axis(c, P) if P is not None else np.array([0.0, 0.0, 1.0]))
     if kind == "torus":
         return np.asarray(g["c"], float), np.asarray(g["a"], float)
     if kind == "cone":

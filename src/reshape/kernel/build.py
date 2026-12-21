@@ -59,7 +59,16 @@ from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import TopoDS_Shell, topods
 
-from .buildface import AREA_REL, _closed_bspline, face_area, pick_face, triangle_area
+from .buildface import (
+    AREA_REL,
+    _closed_bspline,
+    changed_face,
+    face_area,
+    pick_face,
+    region_points,
+    rim_axis,
+    triangle_area,
+)
 from .facets import Facets, faceted_solid
 from .guard import occ_guard
 from .seam import open_seam, seam_direction, surface_axis
@@ -72,7 +81,15 @@ def _pnt(p) -> gp_Pnt:
     return gp_Pnt(float(p[0]), float(p[1]), float(p[2]))
 
 
-def _solid_from_shell_shape(sewn) -> Any:
+def _faces_of(shape) -> list:
+    out, ex = [], TopExp_Explorer(shape, TopAbs_FACE)
+    while ex.More():
+        out.append(topods.Face(ex.Current()))
+        ex.Next()
+    return out
+
+
+def _solid_from_shell_shape(sewn, fitted: list | None = None) -> Any:
     ex = TopExp_Explorer(sewn, TopAbs_SHELL)
     if ex.More():
         shell = topods.Shell(ex.Current())
@@ -91,17 +108,21 @@ def _solid_from_shell_shape(sewn) -> Any:
     # first without reorienting the wires of faces: each face's side was chosen by its area
     # (``buildface``), and on a closed surface (a sphere band) ShapeFix's reorientation makes a
     # face the complement of its region; when that leaves the solid invalid (a hole wire of a
-    # planar face the wrong way round), the full fix (the caller checks the areas)
+    # planar face the wrong way round), the full fix. The first valid solid that keeps the
+    # area of every one of the ``fitted`` faces, else the first valid one (the caller checks)
     out = None
     for reorient in (False, True):
         fix = ShapeFix_Shape(mk.Solid())
         if not reorient:
             fix.FixFaceTool().SetFixOrientationMode(0)
         fix.Perform()
-        out = fix.Shape()
-        if BRepCheck_Analyzer(out).IsValid():
-            break
-    return out
+        solid = fix.Shape()
+        valid = BRepCheck_Analyzer(solid).IsValid()
+        if valid and changed_face(fitted or [], _faces_of(solid)) is None:
+            return solid
+        if out is None or not out[1]:
+            out = (solid, valid)
+    return out[0]
 
 
 # -- analytic surfaces ---------------------------------------------------------------------------
@@ -180,9 +201,10 @@ def make_surface(kind: str, g: dict, P: np.ndarray, xdir: np.ndarray | None = No
     if kind == "cylinder":
         return Geom_CylindricalSurface(_ax3(g["p0"], g["a"], xdir), float(g["R"]))
     if kind == "sphere":
-        return Geom_SphericalSurface(_ax3(g["c"], (0.0, 0.0, 1.0), xdir), float(g["R"]))
+        axis = surface_axis("sphere", g, P)[1]  # the poles away from the region
+        return Geom_SphericalSurface(_ax3(g["c"], axis, xdir), float(g["R"]))
     if kind == "torus":
-        if 0.0 < float(g["R"]) < float(g["r"]):
+        if abs(float(g["R"])) < float(g["r"]):  # a negative R: the lemon inside the spindle
             return _spindle_torus(g, xdir)
         ax = _ax3(g["c"], g["a"], xdir)
         return Geom_ToroidalSurface(ax, float(g["R"]), float(g["r"]))
@@ -256,6 +278,15 @@ def _segments(loop: list[tuple[int, int, int]]) -> list[tuple[list[int], int]]:
         chain = [loop[i % len(loop)][0] for i in idx] + [loop[i1 % len(loop)][0]]
         segs.append((chain, nbs[i0]))
     return segs
+
+
+def _rim_axis(g: dict, V: np.ndarray, loops) -> np.ndarray | None:
+    """Polar axis of a sphere region whose every loop is one closed edge on a circle
+    (``buildface.rim_axis``), else ``None``."""
+    segs = [_segments(loop) for loop in loops]
+    if not segs or any(len(s) != 1 for s in segs):
+        return None
+    return rim_axis(np.asarray(g["c"], float), [V[s[0][0][:-1]] for s in segs])
 
 
 def _split_chains(V, loops, fits):
@@ -392,8 +423,11 @@ def analytic_solid(
     face or the solid cannot be built. Regions of ``labels`` not in ``fits`` are faceted."""
     info: dict[str, Any] = {"n_regions": len(fits)}
     with occ_guard("analytic_solid"):
-        surf = {r: make_surface(k, g, V[np.unique(T[labels == r])]) for r, (k, g) in fits.items()}
+        pts_of = {r: region_points(k, V, T[labels == r]) for r, (k, _g) in fits.items()}
         loops = {r: _loops(T, labels, r) for r in fits}
+        fits = {r: (k, {**g, "axis": _rim_axis(g, V, loops[r])}) if k == "sphere" else (k, g)
+                for r, (k, g) in fits.items()}  # fmt: skip
+        surf = {r: make_surface(k, g, pts_of[r]) for r, (k, g) in fits.items()}
         corner_regions: dict[int, set[int]] = {}
         for r, ls in loops.items():
             for loop in ls:
@@ -422,7 +456,7 @@ def analytic_solid(
         # sewing tolerance; sewing then makes it a degenerated edge, which a STEP file cannot
         # hold (the round trip loses it). Same geometry, other parametrisation.
         for r, (k, g) in fits.items():
-            ax = surface_axis(k, g)
+            ax = surface_axis(k, g, pts_of[r])
             if ax is None:
                 continue
             xdir = open_seam(ax[0], ax[1], V, T[labels == r])
@@ -430,7 +464,7 @@ def analytic_solid(
             if xdir is None and pts:
                 xdir = seam_direction(ax[0], ax[1], pts)
             if xdir is not None:
-                surf[r] = make_surface(k, g, V[np.unique(T[labels == r])], xdir)
+                surf[r] = make_surface(k, g, pts_of[r], xdir)
         edges: dict[tuple, Any] = {}
 
         def edge(chain: list[int], a: int, b: int):
@@ -516,7 +550,8 @@ def analytic_solid(
             _q, n_s = _project(surf[r], t.mean(axis=0))
             inward = bool(n_s @ np.cross(t[1] - t[0], t[2] - t[0]) < 0)
             mesh_area = triangle_area(V, T[tri])
-            face = pick_face(surf[r], wires, inward, mesh_area, inside=t.mean(axis=0))
+            face = pick_face(surf[r], wires, inward, mesh_area, inside=t.mean(axis=0),
+                             region=(V, T[tri]))  # fmt: skip
             if face is None:
                 return None, {**info, "failed": f"face of region {r}: area is not the region's",
                               "failed_region": r}  # fmt: skip
@@ -530,7 +565,7 @@ def analytic_solid(
         for f in faces:
             sew.Add(f)
         sew.Perform()
-        solid = _solid_from_shell_shape(sew.SewedShape())
+        solid = _solid_from_shell_shape(sew.SewedShape(), faces[:n_fitted])
         if solid is None:
             return None, {**info, "failed": "no closed shell after sewing"}
         built = ShapeHandle.from_shape(solid, origin)
@@ -539,6 +574,11 @@ def analytic_solid(
         if len(built.index.faces) != len(faces) or built.index.counts.get("shells") != 1:
             return None, {**info, "failed": f"sewing kept {len(built.index.faces)} of "
                                             f"{len(faces)} faces in one shell"}  # fmt: skip
+        i = changed_face(faces[:n_fitted], [built.index.face(e) for e in built.index.faces])
+        if i is not None:  # one face per fitted region, in the order of sorted(fits)
+            r = sorted(fits)[i]
+            return None, {**info, "failed": f"face of region {r}: its area changed in the solid",
+                          "failed_region": r}  # fmt: skip
         want = sum(face_area(f) for f in faces)
         got = sum(face_area(built.index.face(e)) for e in built.index.faces)
         if abs(got - want) > AREA_REL * want:

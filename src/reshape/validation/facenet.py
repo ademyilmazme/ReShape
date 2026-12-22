@@ -43,6 +43,9 @@ from ..kernel.bezier import FacePatches
 
 ANGLE_EPS = 1e-9  # radians (or sines), floating-point margin of the cone conditions
 WRAP_REL = 1e-9  # closed seam, pole: control points equal to this fraction of the face size
+# ... and a seam closed up to the smallest tolerance an edge has: the seam edge leaves that open.
+# The curves of a bore's two rims may end 1e-8 mm apart, and the face then overlaps by as much
+SEAM_MM = 1e-7
 ZERO_REL = 1e-13  # a coefficient this much smaller than its patch's largest is zero
 
 
@@ -138,8 +141,9 @@ class FaceNet:
         self.tol = WRAP_REL * (float(np.linalg.norm(flat.max(0) - flat.min(0))) or 1.0)
         first, last = X[self.at[0]][:, 0], X[self.at[-1]][:, -1]  # (nj, q, 3): sides u = 0, 1
         low, high = X[self.at[:, 0]][:, :, 0], X[self.at[:, -1]][:, :, -1]  # sides v = 0, 1
-        self.wu = self.ni > 1 and bool(np.abs(first - last).max() <= self.tol)
-        self.wv = self.nj > 1 and bool(np.abs(low - high).max() <= self.tol)
+        seam = max(self.tol, SEAM_MM)
+        self.wu = self.ni > 1 and bool(np.abs(first - last).max() <= seam)
+        self.wv = self.nj > 1 and bool(np.abs(low - high).max() <= seam)
         self.poles = [self._pole(side) for side in (first, last, low, high)]
         self.apexes = [p for p in self.poles if p is not None]
 

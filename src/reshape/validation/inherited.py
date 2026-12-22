@@ -62,11 +62,8 @@ def cells_of(net: FaceNet, g: np.ndarray) -> _Cells:
 
 
 def _apart(a: _Cells, b: _Cells, need: np.ndarray) -> np.ndarray:
-    out = np.zeros(len(a), bool)
-    for cm in np.unique(need):
-        k = np.flatnonzero(need == cm)
-        out[k] = separation(a, b, k, k, float(cm))[0]
-    return out
+    k = np.arange(len(a))
+    return separation(a, b, k, k, need)[0]
 
 
 class SameCells:

@@ -11,11 +11,14 @@ import numpy as np
 import pytest
 import trimesh
 from OCC.Core.BRep import BRep_Builder
-from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeSolid
+from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
-from OCC.Core.TopAbs import TopAbs_FACE
+from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import TopoDS_Shell, topods
 
@@ -23,6 +26,7 @@ from reshape.kernel import ShapeHandle, inject_fault
 from reshape.kernel.facets import faceted_solid
 from reshape.kernel.polyfaces import polygon_faces
 from reshape.recon.reconstruct import solid_checks
+from reshape.validation import exact
 from reshape.validation.planar_si import (
     absolute_s4,
     fold_angle,
@@ -31,6 +35,7 @@ from reshape.validation.planar_si import (
     sector_gaps,
     tri_tri_distance,
 )
+from reshape.validation.selfint import restricted_check
 
 FAULT = RuntimeError("OpenCASCADE Error [Standard_Failure]: forced by the test")
 
@@ -130,13 +135,50 @@ def test_walls_closer_than_the_clear_margin_are_inconclusive_never_clear():
     assert r["verdict"] == "inconclusive" and "apart" in str(r["reasons"])
 
 
-def test_curved_faces_and_their_pairs_stay_with_the_frozen_rule():
+def test_curved_faces_and_their_pairs_are_decided_by_the_exact_stages():
     hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(5, 4, -1), gp_Dir(0, 0, 1)), 2.0, 8.0).Shape()
     h = ShapeHandle.from_shape(BRepAlgoAPI_Cut(_box(), hole).Shape(), "holed")
     r = absolute_s4(h)
     # the four sides; the top and bottom carry the hole's circles, the hole is a cylinder
     assert r["verdict"] == "clear" and r["planar_faces"] == 4
-    assert r["sampled"]["n_faces"] == len(h.index.faces) - 4 and r["sampled"]["verdict"] == "clear"
+    stages = r["exact_stages"]
+    assert stages["faces"] == len(h.index.faces) - 4 and stages["verdict"] == "clear"
+    assert r["sampled"] is None  # the frozen rule had nothing left to estimate
+
+
+def test_the_frozen_rule_is_asked_only_about_what_may_be_estimated(monkeypatch):
+    hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(5, 4, -1), gp_Dir(0, 0, 1)), 2.0, 8.0).Shape()
+    h = ShapeHandle.from_shape(BRepAlgoAPI_Cut(_box(), hole).Shape(), "holed")
+    real = exact.settle
+
+    def judged(left, n_open):
+        def settle(*a):
+            return {**real(*a), "verdict": "inconclusive", "open": n_open, "left": left}
+
+        monkeypatch.setattr(exact, "settle", settle)
+        return absolute_s4(h)
+
+    bore = h.index.surface_types.index("cylinder")
+    r = judged([("face", bore)], 1)  # a single face: the rule finds it clear
+    assert r["verdict"] == "clear" and r["sampled"]["n_faces_checked"] == 1
+    r = judged([("face", bore)], 2)  # beside it a pair with a shared edge: no estimate decides
+    assert r["verdict"] == "inconclusive" and r["sampled"] is None
+
+
+def test_planar_walls_closer_than_their_edges_tolerances_are_decided_by_the_exact_stages():
+    # walls 0.05 mm apart whose edges have a tolerance of 0.03 mm (ABC 2556, Fusion 133389)
+    shape = _slot(0.05)
+    ex = TopExp_Explorer(shape, TopAbs_EDGE)
+    while ex.More():
+        BRep_Builder().UpdateEdge(topods.Edge(ex.Current()), 0.03)
+        ex.Next()
+    h = ShapeHandle.from_shape(shape, "test")
+    alone = planar_check(h, polygon_faces(h))
+    assert alone["verdict"] == "inconclusive" and alone["open_pairs"]
+    r = absolute_s4(h)
+    assert r["verdict"] == "clear", r["reasons"]
+    assert r["planar"]["verdict"] == "inconclusive"  # what the triangles alone say stays on record
+    assert r["exact_stages"]["pairs"] == len(alone["open_pairs"]) and r["sampled"] is None
 
 
 def test_a_faceted_solid_above_2000_faces_is_now_checked():
@@ -176,3 +218,29 @@ def test_a_sharp_valid_fold_is_clear_and_a_sliver_beyond_the_band_is_not():
     assert sharp["verdict"] == "clear" and sharp["planar"]["band_cap_mm"] > 0.19
     sliver = absolute_s4(_wedge(1e-4))
     assert sliver["verdict"] == "inconclusive" and "band cap" in str(sliver["reasons"])
+
+
+def test_a_rounded_plate_under_a_sharp_block_is_clear():
+    # a fillet and a flat side part with a common tangent at the corner where they meet: the
+    # sampled rule leaves them open
+    plate = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 40.0, 30.0, 3.0).Shape()
+    fillet = BRepFilletAPI_MakeFillet(plate)
+    ex = TopExp_Explorer(plate, TopAbs_EDGE)
+    seen = []
+    while ex.More():
+        e = topods.Edge(ex.Current())
+        c = BRepAdaptor_Curve(e)
+        up = abs(c.Value(c.FirstParameter()).Z() - c.Value(c.LastParameter()).Z()) > 1.0
+        if up and not any(e.IsSame(x) for x in seen):
+            fillet.Add(6.0, e)
+            seen.append(e)
+        ex.Next()
+    block = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 3), 40.0, 30.0, 5.0).Shape()
+    one = ShapeUpgrade_UnifySameDomain(BRepAlgoAPI_Fuse(fillet.Shape(), block).Shape())
+    one.Build()
+    h = ShapeHandle.from_shape(one.Shape(), "plate")
+    n = len(h.index.faces)
+    pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
+    assert restricted_check(h, range(n), pairs)["verdict"] == "inconclusive"
+    r = absolute_s4(h)
+    assert r["verdict"] == r["exact_stages"]["verdict"] == "clear" and r["sampled"] is None

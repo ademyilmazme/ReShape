@@ -315,14 +315,17 @@ installation, or `UGII_BASE_DIR`). Every run has a hard timeout (300 s for the f
 
 - It performs no FEM, thermal or structural analysis.
 - In Mode 2 the tangential part of the motion is not observable.
-- Mode 1 fits planes, spheres, cylinders, cones, tori and freeform B-spline faces; regions it
-  cannot assemble (narrow fillet tori broken into small patches, closed ring bands) keep the
-  faceted fallback, which is reported.
+- Mode 1 fits planes, spheres, cylinders, cones, tori and freeform B-spline faces. Regions without
+  a surface, or whose face cannot be built, stay faceted (a mixed solid), or the whole solid does;
+  the report says which regions and why.
+- S4 stays `inconclusive` where two faces meet within the tolerance of a third face's edge, beside a
+  corner. The report names the edge, its tolerance and the place.
 - Design Intent records holes, fillets and circular hole patterns; the parametric history adds
   extrude/revolve bases, pockets and fillet edges, but no chamfers, drafts or freeform
   features (they stay in the base).
 - The CATIA adapter was not run (no CATIA installation); the NX adapter (import and feature
   tree) was verified with NX 2506.
 
-Measured results and open limitations: [Phase 5 report](architecture/21_phase5_report.md),
-[Phases 6–11](architecture/22_phases_6_to_11.md) and [release 1.1](architecture/24_v1_1_report.md).
+Measured results and open limitations: [release benchmark](architecture/35_release_benchmark.md),
+[Mode 1 segmentation](architecture/36_global_segmentation.md) and
+[self-intersection check](architecture/37_certified_s4.md).

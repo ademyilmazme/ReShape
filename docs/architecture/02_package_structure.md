@@ -74,6 +74,31 @@ Inside a package, modules follow the stages of the methodology, e.g.
 past about 600 lines or two responsibilities is split. No module named `utils` or `helpers`:
 shared code moves to the package that owns the concept.
 
+### 2.2 Modules of the two redesigned parts (reports 36 and 37)
+
+**Mode 1, `recon`:**
+
+| Step | Modules |
+|---|---|
+| mesh context, edges, creases | `meshgraph`, `meshctx`, `edges`, `creases` |
+| exact faces before any grouping | `exactsplit`, `slices` |
+| groups, growth and splitting, merging | `segment`, `absorb`, `partition`, `groupspline` |
+| fits | `fits`, `identify`; freeform: `freeform`, `bsurface`, `tube`, `sections`, `seamhold` |
+| boundary evidence, selected network | `evidence`, `selection` |
+| regions and their network of curves | `regions`, `network`, `topology`, `boundary` |
+| assembly with feedback | `reconstruct`, `repair`; in `kernel`: `arrangement`, `build`, `buildface`, `edgecurve`, `seam`, `borders`, `tangency` |
+
+**S4, `validation`:** one engine, the subdivision of Bezier cells in `hullsep`.
+
+| Step | Modules |
+|---|---|
+| relative check and its bounds of the motion | `selfint_rel`, `relstages`, `motion`, `localbound`, `cellmotion` |
+| exact stages, in order | `exact`: `facesep`, `facenet` (within a face), `hullsep`, `hullcells`, `curvedsep` (pairs) |
+| shared boundaries, trimming, contacts of the reference | `sharedband`, `trimdomain`, `inherited`; in `kernel`: `bezier`, `curvehull` |
+| common points and their proof | `meeting`, `witness` |
+| absolute check, shapes without a reference (Mode 1) | `planar_si` (planar pairs), `exact.settle` (all others), `selfint` (sampled, for what these leave open) |
+| after STEP | `roundtrip` |
+
 ## 3. Dependency rules
 
 ```mermaid

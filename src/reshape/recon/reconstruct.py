@@ -403,8 +403,8 @@ def solid_distance(a: ShapeHandle, b: ShapeHandle, spacing_mm: float) -> float:
 
 def solid_checks(handle: ShapeHandle, *, si_time_cap_s: float = 90.0) -> list[dict[str, Any]]:
     """S1-S4 of a solid without a reference: id, name, status (pass/fail/inconclusive), details.
-    S4 (report 35): pairs of planar polygonal faces decided exactly, the other faces and pairs by
-    the frozen rule within ``si_time_cap_s`` (``validation.planar_si.absolute_s4``)."""
+    S4: exact (reports 35, 37); the frozen sampled rule, within ``si_time_cap_s``, only for what
+    that leaves open (``validation.planar_si.absolute_s4``)."""
     out = []
     an = analyzer_report(handle)
     out.append({"id": "S1", "name": "kernel validity (BRepCheck)",
@@ -423,8 +423,8 @@ def solid_checks(handle: ShapeHandle, *, si_time_cap_s: float = 90.0) -> list[di
     si = absolute_s4(handle, time_cap_s=si_time_cap_s)
     st = {CLEAR: "pass", INTERSECTING: "fail"}.get(si["verdict"], "inconclusive")
     out.append({"id": "S4", "status": st, "details": si,
-                "name": "no self-interference (absolute: planar polygon pairs exact, the rest by "
-                        "the frozen rule)"})  # fmt: skip
+                "name": "no self-interference (absolute: exact stages; what they leave open by "
+                        "the frozen sampled rule)"})  # fmt: skip
     return out
 
 

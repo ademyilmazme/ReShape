@@ -64,6 +64,8 @@ from ..kernel import (
     write_step,
 )
 from ..kernel.facegeom import face_pair_deviation, surface_deviation, trim_deviation
+from .exact import settle
+from .hullsep import CLEAR
 from .motion import ESTIMATED
 from .selfint import SIParams
 from .selfint_rel import RelativeS4, rebased
@@ -181,7 +183,9 @@ def _carry_rule(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4, tol: di
     pairs closer than that are images of reference contacts (D2), so its scale must keep a
     ``clear_margin`` gap above the allowed change. The trimming curves have to be the same as
     well (``TRIM_CARRY_MM``, beside a shared edge the faces are only shown to be ``TOUCH_MM``
-    apart): the reader computes most of them anew, up to an edge's tolerance away (report 37)."""
+    apart): the reader computes most of them anew, up to an edge's tolerance away (report 37).
+    Pairs that open from a corner by less than that (``sharedband.opening``) are not covered by
+    this: they have to be clear on ``back`` by themselves (``exact.settle``)."""
     if rel.kind == "similarity":
         scale = abs(float(np.linalg.det(np.asarray(rel.similarity, float)))) ** (1.0 / 3.0)
         if not scale * SIParams().clear_margin > 2.0 * (CARRY_MM + TOL_GROWTH_MM):
@@ -202,7 +206,11 @@ def _carry_rule(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4, tol: di
                    for y in added for v in sig.edge_vertices[y]):  # fmt: skip
             return False
     try:
-        return bool(trim_deviation(result, back, emap).max(initial=0.0) <= TRIM_CARRY_MM)
+        if not trim_deviation(result, back, emap).max(initial=0.0) <= TRIM_CARRY_MM:
+            return False
+        opened = (rel.cache["s4_out"].get("hull") or {}).get("opened", [])
+        return not opened or settle(back, [], [(i - 1, j - 1) for i, j in opened], SIParams(),
+                                    lambda: None)["verdict"] == CLEAR  # fmt: skip
     except KernelError:
         return False
 

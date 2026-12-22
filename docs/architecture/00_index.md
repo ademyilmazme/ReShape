@@ -33,6 +33,15 @@ reported in [19](19_phase4_report.md).
 | [20 Phase 5 log](20_phase5_log.md) | per-increment record of P5.0–P5.2: S4 relative to the reference, update robustness on real parts | Phase 5 |
 | [21 Phase 5 report](21_phase5_report.md) | real FE fields (SimJEB): final runs, acceptance, limitations | Phase 5 completion report |
 | [22 Phases 6–11](22_phases_6_to_11.md) | Mode 2, Mode 1 As-Is and Design Intent, GUI, CAD adapters, release: built, validated, limits | Phases 6–11 |
+| [23](23_v1_1_plan.md), [24](24_v1_1_report.md) | plan after 1.0; what 1.1 changed and measured | 1.1 |
+| [25](25_s4_faces_and_gui.md), [26](26_industrial_nasa.md) | within-face S4, GUI rework; NASA EEE parts as targets | 1.2, 1.3 |
+| [27](27_redesign_feasibility.md), [28](28_redesign_round2.md) | reconstruction redesign: feasibility and second round, the 0.10 mm default, determinism | 1.4 |
+| [29](29_mode3_gaun_s4_r3.md) | Mode 3 on Gaun et al. (2014), acceptance policy | 1.4 |
+| [31](31_cad_repair_workspace.md), [34](34_retopology_workspace.md) | CAD repair workspace; Retopology workspace | 1.4 |
+| [32](32_analysis_situs_review.md), [33](33_analysis_situs_audit.md) | Analysis Situs and Mobius: review and source audit | 1.4 |
+| [35 Release benchmark](35_release_benchmark.md) | all modes at 0.10 mm, roadmap | 1.4 |
+| [36 Global segmentation](36_global_segmentation.md) | Mode 1: boundary evidence, exact faces, selected networks, assembly feedback | after 1.4 |
+| [37 Certified S4](37_certified_s4.md) | self-intersection: derivations, one engine, what is proven and what is estimated; comparison with report 35 | after 1.4 |
 
 Feasibility probes (isolated research code, `research/prototypes/`):
 

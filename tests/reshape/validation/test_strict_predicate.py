@@ -251,6 +251,36 @@ def test_identical_round_trip_reuses_the_exact_similarity_verdict(scale, carried
     assert bool(s4.details["relative"].get("carried_over")) is carried
 
 
+@pytest.mark.parametrize("verdict", ["clear", "inconclusive"])
+def test_pairs_opening_from_a_corner_are_judged_again_after_the_round_trip(
+        verdict, tmp_path, monkeypatch):  # fmt: skip
+    """Report 37: a pair cleared by less than the touch distance beside a corner is not covered
+    by the allowed change of the surfaces. It has to be clear on the re-imported shape by itself,
+    otherwise nothing is reused."""
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeSphere
+
+    from reshape.validation import roundtrip
+    from reshape.validation.selfint_rel import RelativeS4, relative_check
+
+    shape = BRepPrimAPI_MakeSphere(gp_Pnt(0, 0, 0), 5.0, 0.0, 0.5 * np.pi).Shape()
+    h = ShapeHandle.from_shape(shape, "t")
+    rel = RelativeS4("similarity", h, h, similarity=np.eye(3))
+    assert relative_check(h, rel)["verdict"] == "clear"
+    rel.cache["s4_out"]["hull"] = {"opened": [[1, 2]]}
+    seen, settle = [], roundtrip.settle
+
+    def judged(shape, faces, pairs, p, cancel):
+        r = settle(shape, faces, pairs, p, cancel)
+        seen.append((pairs, r["verdict"]))
+        return {**r, "verdict": verdict}
+
+    monkeypatch.setattr(roundtrip, "settle", judged)
+    rt = check_step_roundtrip(h, tmp_path / "r.step", s4_relative=rel)
+    s4 = next(c for c in rt.strict.criteria if c.id == "S4")
+    assert seen == [([(0, 1)], "clear")]
+    assert bool(s4.details["relative"].get("carried_over")) is (verdict == "clear")
+
+
 def _spindle(R, r):
     import math
 

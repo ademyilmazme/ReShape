@@ -3,14 +3,19 @@ pairs (``hullsep``, 1.1), and their report sections.
 
 1.5 (``exact_stages``): they run *before* the sampled frozen-rule fallback, on everything the
 earlier stages left undecided, followed by the witness search (``witness``) on the pairs they
-leave open; the fallback only sees what is still open."""
+leave open; the fallback only sees what is still open.
+
+``settle`` runs the same stages without a reference (Mode 1, report 37)."""
 
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
+from ..kernel import entity_tolerances
+from ..kernel.selfint import SIGeometry
 from .facesep import face_stage
-from .hullsep import CLEAR, hull_stage, judged_pair_edges
+from .hullsep import CLEAR, HullSeparation, hull_stage, judged_pair_edges
 from .selfint import restricted_check
 from .sharedband import TIGHT_MM, TOUCH_MM
 from .witness import pair_witnesses
@@ -126,6 +131,50 @@ def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, contacts: list, a
     }  # fmt: skip
 
 
+NEAR_MM = 1.0  # at most: the part beside a shared boundary where faces need only be apart
+
+
+def settle(shape, faces, pairs, p, cancel) -> dict:
+    """The exact stages on ``faces`` and face ``pairs`` (0-based) of a shape that has no
+    reference: nothing is inherited, every near-contact counts. Verdict: ``intersecting`` with
+    a witness, ``clear`` when every component is shown to be clear, else ``inconclusive``.
+    ``undecided``: the pairs left open. ``left``: the open components the sampled rule may still be
+    asked about, that is no pair with a shared boundary and none with a certified near-contact."""
+    t0 = time.perf_counter()
+    cm, geo, res_tol = p.clear_margin, SIGeometry(shape), entity_tolerances(shape)
+    adj = geo.adjacency()
+    nothing = frozenset(range(geo.n_faces))  # no face has a counterpart elsewhere
+    face = face_stage(shape, shape, faces, cm, cancel, nothing)
+    beside = {ij for ij in pairs if ij in adj[0] or ij in adj[1]}
+    near = SimpleNamespace(h_cov=min(p.h_rel * geo.diag, NEAR_MM / p.rho_h))
+    rel = SimpleNamespace(base=shape, cache={"adj": adj}, loose=nothing)
+    hs = HullSeparation(shape)
+    hull = hull_stage(shape, rel, dict.fromkeys(nothing, near), sorted(set(pairs) - beside),
+                      sorted(beside), p, cancel, res_tol, hs)  # fmt: skip
+    seeds, bands = hull.pop("seeds"), hull.pop("bands")
+    done = set(hull["non_adjacent_cleared"]) | set(hull["adjacent_cleared"])
+    open_pairs = [ij for ij in sorted(pairs) if ij not in done]
+    wit = pair_witnesses(shape, geo, open_pairs, seeds, bands, adj, p, res_tol, cancel,
+                         patches=hs.patches)  # fmt: skip
+    why = {tuple(x - 1 for x in o["faces"]): o.get("why", "open") for o in hull["open"]}
+    why |= {ij: f"common point within the tolerance ({w['edge_tolerance_mm']:.2g} mm) of "
+                f"edge {w['edge']} of face {w['face']}" for ij, w in wit["at_edges"].items()}
+    why |= {ij: "points inside both faces closer than the clear margin" for ij in wit["near"]}
+    reasons = [{"pair": [i + 1, j + 1], "how": why.get((i, j), "work budget spent")}
+               for i, j in open_pairs]  # fmt: skip
+    reasons += [{"face": o["face"], "how": f"cones: {o.get('why', 'open')}"} for o in face["open"]]
+    verdict = (INTERSECTING if wit["witnesses"]
+               else CLEAR if not open_pairs and len(face["cleared"]) == len(faces)
+               else INCONCLUSIVE)  # fmt: skip
+    known = beside | set(wit["near"]) | set(wit["at_edges"])
+    left = [("face", o["face"] - 1) for o in face["open"]]
+    left += [("pair", *ij) for ij in open_pairs if ij not in known]
+    return {"verdict": verdict, "witnesses": wit["witnesses"][:5], "reasons": reasons[:20],
+            "faces": len(faces), "pairs": len(pairs), "open": len(reasons), "left": left,
+            "undecided": open_pairs, "work": hull["work"] + face["work"],
+            "seconds": time.perf_counter() - t0}  # fmt: skip
+
+
 def hull_basis(hull: dict) -> dict:
     """Basis counts: non-adjacent pairs, adjacent pairs and faces decided by the exact stages."""
     faces = hull.get("faces") or {}
@@ -146,6 +195,8 @@ def hull_summary(hull: dict) -> dict:
         "adjacent_cleared": len(hull["adjacent_cleared"]),
         "reference_contacts": len(hull["reference_contacts"]),
         "apart_below_margin": [[i + 1, j + 1] for i, j in hull.get("apart_below_margin", [])],
+        # cleared, but closer than TOUCH_MM somewhere beside a corner (``sharedband.opening``)
+        "opened": [[i + 1, j + 1] for i, j in hull.get("opened", [])],
         "budget_skipped": hull["budget_skipped"],
         "work": hull.get("work", 0),
         "work_budget": hull.get("work_budget"),
@@ -166,4 +217,4 @@ def _faces_summary(faces: dict | None) -> dict | None:
             "budget_skipped": faces["budget_skipped"], "seconds": faces["seconds"]}  # fmt: skip
 
 
-__all__ = ["exact_stages", "hull_basis", "hull_summary"]
+__all__ = ["exact_stages", "hull_basis", "hull_summary", "settle"]

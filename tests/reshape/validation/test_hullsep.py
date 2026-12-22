@@ -25,6 +25,14 @@ from reshape.kernel import ShapeHandle
 from reshape.kernel.bezier import edge_wedge_deg, face_patches
 from reshape.kernel.selfint import SIGeometry
 from reshape.validation.hullsep import CLEAR, UNDECIDED, HullSeparation, hull_stage
+from reshape.validation.sharedband import (
+    OPENS_MM,
+    TIGHT_MM,
+    TOUCH_MM,
+    Boundary,
+    band_sag,
+    opening,
+)
 
 
 def _handle(shape) -> ShapeHandle:
@@ -235,6 +243,39 @@ def test_faces_leaving_a_corner_in_one_direction_are_decided_by_not_touching():
     st, info = HullSeparation(h).pair(0, 1, 1e-3, vertices=corner, band=0.1)
     assert st == CLEAR, info
     assert info["near_apart"] > 0
+
+
+def _beside_corner(gap, **kw):
+    """The strips judged with the whole corner line as what they share and the narrowest band."""
+    hs, line = HullSeparation(_strips(gap)), np.array([[0.0, -0.5, 0.0], [0.0, 0.5, 0.0]])
+    hs.boundary = lambda _e, _v, band, near: Boundary([line], band_sag(band), band, near)
+    return hs.pair(0, 1, 1e-3, band=TIGHT_MM, near=1.0, **kw)
+
+
+def test_tangent_edges_at_a_corner_are_decided_down_to_the_tolerance_band():
+    # a fillet of 6 mm that ends on a flat face: closer than the touch distance (1e-5 mm) up to
+    # 0.011 mm from their corner, far beyond the band of its tolerance (ABC 2238)
+    st, info = _beside_corner(lambda x: x * x / 12.0)
+    assert st == CLEAR, info
+    assert info["work"] < 100_000
+    assert info["opens"] > 0  # listed: the STEP round trip judges such a pair again
+
+
+@pytest.mark.parametrize("gap", [
+    lambda x: 5.0 * x**2 * (0.02 - x),  # through the other strip 0.02 mm from the corner
+    lambda x: 5.0 * x**2 * (0.002 - x),
+    lambda x: 100.0 * x**2 * (x - 0.02) ** 2,  # touches it there
+    lambda x: 100.0 * x**2 * (x - 0.002) ** 2,
+    lambda x: 1e-4 * x**2,  # opens, but by less than is asked
+])  # fmt: skip
+def test_strips_that_meet_again_close_to_their_corner_are_not_clear(gap):
+    st, info = _beside_corner(gap, work_cap=100_000)
+    assert st == UNDECIDED, info
+
+
+def test_the_distance_asked_for_opens_from_the_shared_boundary():
+    r = np.array([TIGHT_MM, 0.5 * OPENS_MM, OPENS_MM, 1.0])
+    assert opening(r) == pytest.approx([1e-9, 0.25 * TOUCH_MM, TOUCH_MM, TOUCH_MM])
 
 
 def test_faces_that_touch_again_beside_their_corner_stay_undecided():

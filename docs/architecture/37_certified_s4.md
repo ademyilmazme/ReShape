@@ -3,8 +3,8 @@
 This report reviews the research proposal "Certified self-intersection validation of deformed
 trimmed NURBS solids" before any of it is implemented. Baseline: report 35.
 
-Status (2026-12-22): sections 5 to 9 describe what is implemented (S4-A to S4-D, the witnesses of
-S4-F and the scheduling part of S4-H). Section 10 lists what is not.
+Status (2026-12-22): sections 5 to 14 describe what is implemented, section 15 the results, and
+section 16 what is not proven or not done.
 
 ## 1. Claims about the code, checked
 
@@ -98,12 +98,16 @@ removed again: they took 20-250 ms each, applied only where a chart exists, and 
 subdivision had a boundary band of the right width (section 6) they decided no pair that it did
 not.
 
+Mode 1 has no reference and used to judge its curved faces by the sampled rule alone. It now asks the
+same stages first (`exact.settle`): nothing is inherited there, and every near-contact counts. The
+sampled rule is asked only when all that is left open is a single face or a pair without a
+shared boundary and without a near-contact found. Section 14 has what this showed.
+
 ## 5. Correctness and evidence (S4-A)
 
 - Separate shared edges are separate polylines (`sharedband.Boundary`).
-- A face pair or face with a contact on the reference stays under examination. A contact found on
-  the result is inherited only if the same material points (same face parameters) were within
-  the clear margin on the reference (`witness.reference_gap`).
+- A face pair or face with a contact on the reference stays under examination. What the result may
+  inherit from it is decided cell by cell (section 10).
 - An additive error `a` in a Lipschitz bound leaves points closer than `a / (1 - L)` unproven. The
   face counts as `exact` only when that is below the touch distance (1e-5 mm), else as
   `estimated`.
@@ -117,7 +121,7 @@ Two faces that share an edge meet there, so three distances from it matter:
 | Part | Width | What is required |
 |---|---|---|
 | tolerance band | `(eps + 1e-5) / sin(alpha / 2)`, at least 5e-4 mm; `eps` twice the edges' tolerance, `alpha` the smallest angle between the faces | nothing: the B-Rep leaves the positions undefined there |
-| near part | about 1 mm (the relative check's own near band) | the faces do not touch (more than 1e-5 mm apart) |
+| near part | about 1 mm (the relative check's own near band) | the faces do not touch: more than 1e-5 mm apart, within `r` < 0.05 mm of the boundary more than `1e-5 (r / 0.05)^2` mm |
 | elsewhere | | the clear margin (1e-3 mm) |
 
 **No pass by exclusion.** Until 1.4 everything within 0.05 mm of a shared edge and 0.1 mm of a shared
@@ -125,10 +129,24 @@ vertex was passed. That band passes nothing now. A pair not decided with the tol
 open. Two strips that cross again 0.02 mm from their edge used to be clear and are now reported
 (`test_hullcells`).
 
+**Opening from a corner.** Two edges that are tangent where they leave a common corner part as
+`r^2 / 2R`: a fillet of radius 6 mm that ends on a flat face is closer than 1e-5 mm to it up to
+0.011 mm from the corner. No fixed distance holds there, however exact the model is. The distance
+asked for therefore opens with `r^2`, for radii up to 125 mm. At the rim of the narrowest band it is
+1e-9 mm, still a positive distance that the hulls have to show: faces that cross or touch
+0.002 or 0.02 mm from the corner stay undecided (`test_hullsep`). Before this rule, two exact
+39-face solids of ABC 2238 were `inconclusive` for their fillets.
+
 **One cell is enough.** Let every point of cell `A` lie within `band - 1e-5` of the boundary. A point of
 the other cell that touches a point of `A` is then within `band`, so every contact of the two cells
 is one at the boundary. Requiring both cells inside, as before, costs `L / r` cells on a face whose
 parameter lines do not follow the edge.
+
+**Passing and stopping are complements.** A cell within `band - 1e-5` of the boundary is passed. A common
+point stops the subdivision only if no cell inside the band can hold it, that is beyond
+`band - 1e-5 - sag`. Between the two rules there used to be a gap of twice the sag, where a contact
+was neither passed nor reported and the whole work budget was used up (SimJEB 9: a contact
+0.0104 mm from the edge, band 0.0113 mm).
 
 **The boundary itself is proven.** OpenCascade's `GCPnts_QuasiUniformDeflection` leaves up to 117 times
 the requested sag. The polylines now come from the control points of the edge's Bezier pieces
@@ -218,30 +236,180 @@ tolerance of a third face's edge (SimJEB 192 F35/F36, 345 F52/F112 and F67/F128:
 degrees). The model does not say whether that point belongs to the face. Such a pair is neither
 clear nor a witness: it stays `inconclusive`, and the report names the edge and its tolerance.
 
-## 9. Results so far
+## 9. Thin walls and the signed gap (S4-E)
 
-The five pairs that report 35 left open, each on its saved result, are clear: 518 F123/F134,
-459 F14/F93, 417 F16/F41, 345 F32/F137 and 268 F79/F104.
+**A separating quadric instead of a height difference.** The proposal compares the heights of two sheets
+over a common plane. That needs a one-to-one projection of both and its inverse. Two cells can be
+told apart without either. For `f(x) = x' M x + b.x + c` and a rational Bezier cell `S = X / w`,
 
-Within-face test, all faces of the saved results:
+    w^2 f(S) = X' M X + w b.X + c w^2
 
-| Case | Faces | Open before | Open now | Time |
+is a polynomial with known Bernstein coefficients, and those of `w^2` are positive. So `f` on the cell
+lies between the least and the largest ratio of the two. If `f <= p` on `A`, `f >= q` on `B` and `q > p`,
+the cells are at least `(q - p) / L` apart, `L` being the largest `|grad f|` on the hull of both. The
+gradient is affine, so it is largest at a control point. `f` comes from a least-squares fit and is
+only a proposal: what is shown rests on the coefficients (`validation/curvedsep.py`).
+
+Two sheets `z = a x^2` and `z = a x^2 + g` need planar cells of size `sqrt(g / a)`. One quadric separates
+them whatever their size.
+
+| Wall | Margin | Work, planes only | Work with quadrics |
+|---|---|---|---|
+| free sheet, 0.003 mm thick | 0.001 mm | 50 000 | 10 000 |
+| cylinder shell R = 5, 0.003 mm | 0.001 mm | – | below 500 |
+| cylinder shell R = 5, 0.0001 mm | 0.00001 mm | open after 100 000 | below 2 000 |
+
+A wall thinner than the margin, or crossed, is never passed (`test_curvedsep`).
+
+**Collapse.** Whether a wall is turned inside out is not a question of distance: S3 checks that each
+solid is closed with its outside out. The inequality `|r + d| >= mu |r|` compares a distance on the
+reference with the difference of the displacements. The relative check already uses it in the
+form `|d(x) - d(y)| <= delta`, `|r| - delta >= margin`, per pair of Bezier cells
+(`validation/localbound.py`). The proposal's version multiplies both sides out in one Bernstein
+basis of four parameters. It is sharper only where the displacement varies strongly within a
+cell and the wall is thin, and those pairs are decided on the result itself by the quadrics. It
+was not implemented.
+
+## 10. Contacts of the reference (S4-G)
+
+A morph keeps the parameters of every face, so a cell of a result face, a rectangle in (u, v), is the
+same piece of material on the reference. A pair of open cells is an inherited near-contact only if
+
+- both cells are smaller than 0.01 mm,
+- the same two cells of the reference are not separated by the distance asked of them, and
+- for adjacent faces, both lie beyond the band of the shared boundary there too.
+
+Everything else stays open. Until now one box around *all* open cells was compared with the reference,
+so one inherited contact excused every other contact of the same two faces. The proposal's
+connected contact components and their continuation from the reference to the result are not
+needed for this: the cells carry the correspondence themselves. Compared cell by cell,
+inherited contacts also need 40 to 60 times less work.
+
+Face indices are never enough. Where the parameters of a re-imported face are not shown to name the
+same points, the face is *loose*: it inherits nothing, and a contact on it is no witness against
+the morph either (`test_inherited`).
+
+## 11. The STEP file (S4-G, S4-H)
+
+The verdict of the result is reused for the re-imported shape only if all of this holds:
+
+- same topology (degenerate edges added by the reader are mapped),
+- every surface within 1e-7 mm, by an exact bound,
+- no edge tolerance grown by more than a quarter of the clear margin, and
+- every trimming curve within a quarter of the touch distance (2.5e-6 mm, compared at points).
+
+Pairs that part from a corner by less than 1e-5 mm (section 6) are not covered by these limits. They have to
+be clear on the re-imported shape by themselves.
+
+The last condition is new. The STEP reader computes most trimming curves anew, up to 0.02 mm away from
+the written ones. Beside a shared edge the faces are only shown not to touch, which does not
+survive such a shift. Otherwise the re-imported shape is examined itself.
+
+## 12. Work (S4-H)
+
+- **Two passes.** Every pair first gets 100 000 work units, and only what is still open gets more, up to
+  3 million per pair and 15 million per check. Before, a few hopeless pairs used up the budget of
+  the rest: SimJEB 55 had 48 open pairs and now has 4.
+- **No clock decides.** Budgets count separation tests and cells. The wall clock is a backstop that the
+  report names when it is reached.
+- **Exact stages before sampling.** The sampled rule and the search for contacts on the reference are
+  asked only about what the exact stages leave open. That search used to take up to half of the
+  time, mostly for pairs that turned out clear.
+- **Cells much thinner than the distance asked** (a quarter of it) are halved along their longest side:
+  cutting them across the axis gains nothing.
+- **Faces:** the depth of the recursion is counted per rectangle, not for the whole face.
+- **All adjacent pairs exactly?** Pairs that the sampled wedge test decides are reported as `estimated`.
+  Deciding all of them exactly costs about 0.2 s per pair, about two minutes on a part like SimJEB
+  417. That is not the default, and the report keeps the two kinds apart.
+
+## 13. Adversarial tests
+
+| Asked for | Test | Result |
+|---|---|---|
+| arbitrarily small positive gaps | bowl, sphere at its pole, cylinder at its seam, 1.02e-3 to 1e-9 mm above a plane | clear above the margin, else never clear |
+| tangential contacts | the same at gap 0; contact along a whole line | never clear, never "proved" |
+| tangential crossings | cubic with a common tangent plane; saddle | never clear |
+| small intersection loops | loops of radius 1e-4 and 0.01 mm; a self-crossing loop of 0.01 mm in a 50 mm face | never clear |
+| shared-edge local folds | strips that cross again 0.02 mm from their edge | not passed |
+| shared-vertex intersections | strips that touch or cross again 0.2, 0.02 and 0.002 mm from their corner | undecided |
+| disconnected shared boundaries | cell midway between two shared edges | not at the boundary |
+| new intersection on faces already in contact | contact kept at one place, crossing added at another | found |
+| periodic seams and collapsed poles | full cylinders, spheres, a pinch inside a face | clear; the pinch undecided |
+| trimmed boundaries | loop wholly inside a hole; the hole 0.2 mm smaller; a sickle 0.03 mm wide | clear; intersecting; intersecting |
+| STEP reparameterisation | faces without correspondence | nothing inherited, no witness |
+
+They are in `test_s4_adversarial`, `test_inherited`, `test_hullsep`, `test_hullcells`, `test_facesep`,
+`test_meeting` and `test_curvedsep` under `tests/reshape/validation`.
+
+## 14. What the exact check found in Mode 1
+
+The solids of the Report 36 benchmark with curved faces (73) were judged again by the exact stages.
+
+| Sampled rule | Exact stages | Solids |
+|---|---|---|
+| clear | clear | 56 |
+| clear | not clear | 12 |
+| inconclusive | clear | 2 |
+| inconclusive | not clear | 3 |
+
+**Edges that were not where their tolerance said.** Mode 1 builds an edge as a spline through the mesh
+vertices, each moved onto both surfaces. It was exact there and unchecked in between. Where the mesh is
+coarse for the radius, it left the surfaces: on the NASA vanes the rim of the flat ends ran up to
+0.031 mm off the aerofoil at the leading and trailing edges, with a stored tolerance of 0.0016 mm.
+OpenCascade measures that at a few points only, so BRepCheck passed it. The aerofoil and the end
+face then cross beside their edge, outside its tolerance. The sampled rule did not see it.
+
+`kernel/edgecurve.py` now measures the curve between its points and adds points, each moved onto both
+surfaces, until it stays within 1e-4 mm of them.
+
+| Vane | Rim off the aerofoil, before | Now | Exact check, before | Now |
 |---|---|---|---|---|
-| 248 | 56 | 4 | 0 | 2 s |
-| 459 | 118 | 0 | 0 | 4 s |
-| 345 | 419 | 0 | 0 | 10 s |
-| 275 | 381 | 6 | 1 | 18 s |
+| HPT vane 1, coarse | 0.0314 mm | 0.0001 mm | intersecting | clear |
+| HPT vane 1, medium | 0.0029 mm | 0.0001 mm | inconclusive | clear |
+| HPT vane 2, coarse | 0.0171 mm | 0.0001 mm | intersecting | clear |
 
-The open face of 275 (F340) has an edge that really curls back within 0.003 mm.
+No tolerance is raised for this. Two kinds of edges keep the mesh vertices as their only points:
 
-SimJEB 248 and 183, `inconclusive` in report 35, now succeed end to end. 473 fails, as it should:
-its faces cross.
+- *Shallow crossings.* An error `e` of a fit moves the intersection of two surfaces that cross at an angle
+  `a` by `e / sin(a)`. Followed exactly, the edges between the two sides of the synthetic aerofoil
+  (15 to 50 degrees) moved from 0.07 to 0.19 mm off the true part. Below 60 degrees where one
+  surface is a B-spline, or 30 degrees between analytic surfaces, an edge keeps to the mesh
+  vertices. Its tolerance band is wider by the same factor (section 6).
+- *Faces that fail BRepCheck with exact edges.* Where two edges leave a corner in nearly one direction
+  and the four surfaces miss each other there by a micron or two, exact edges can cross within
+  that micron (ABC 2238). The solid is then built again with the plain edges of these faces.
 
-## 10. Not done, and limits
+**Planar pairs left open.** Two plane polygons closer than the clear margin and the tolerances of their
+edges together were undecided. The exact stages know where the faces end and decide most of
+them (ABC 2556, Fusion 133389).
 
-- Rounding is bounded explicitly in section 8 only. The separation tests use margins (1e-5 mm and
-  more) that exceed the rounding error of their few hundred operations at part sizes of metres by
-  several orders of magnitude, but they are not evaluated with interval arithmetic.
-- Certificates hold for the Bezier form that OpenCascade extracts from the B-Rep, within its edge
-  tolerances.
-- S4-E, S4-G and the reuse of certificates for the STEP file (S4-H) follow.
+**Bores that close.** The trimming curves of a bore's two rims may end 7e-9 rad apart. Such a face
+overlaps itself by 3e-8 mm at its seam, less than the smallest tolerance an edge has (1e-7 mm). It was
+taken for an open sheet that touches itself, which cost 43 000 work units and stayed undecided. It
+now counts as closed and takes 17.
+
+## 15. Results
+
+@@RESULTS@@
+
+## 16. What is not proven, and limits
+
+- **Narrow wedges are the leading cause of `inconclusive`.** Beside a corner, a third face can be narrower
+  than an edge's tolerance. Its two neighbours then have a common point within that tolerance. On
+  the reference the same two faces are apart, by 0.00006 to 0.011 mm. Measured on 17 such places
+  of six parts (SimJEB 9, 192, 268, 345, 417, 459), the gap on the reference is smaller than the
+  reference's own tolerance there in 13, so the reference file does not decide them either. On
+  the result the faces do meet (16 to within rounding, one to 2e-7 mm), so none of the 17 is
+  passed. A remedy belongs in the morph, not in the check: hold the gap of such faces while fitting.
+- **Rounding.** Interval arithmetic is used only to prove crossings (section 8). The separation tests are
+  ordinary floating point against margins of 1e-5 mm and more, close to a corner down to 1e-9 mm. At
+  coordinates of 1 m, a few hundred operations are off by about 1e-11 mm. That is an estimate of
+  the error, not an enclosure.
+- **Tangential contacts** are never proved, by their nature; they are reported as numerical. An exact
+  algebraic fallback was not added: it could prove a contact of the stored coefficients, which
+  are rounded themselves.
+- **Trimming curves after STEP** are compared at points, not bounded.
+- **Extracted form.** Certificates hold for the Bezier form that OpenCascade extracts from the B-Rep,
+  within its edge tolerances.
+- **SimJEB 275, face 340:** an edge that really curls back within 0.003 mm on a sliver 0.02 to 0.1 mm
+  wide. It stays open.

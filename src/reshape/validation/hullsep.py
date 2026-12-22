@@ -20,7 +20,8 @@ below its sample spacing (thin walls of real parts). This module decides those p
   sampled pcurve polygon (even-odd rule) or a polygon segment, grown by its measured sag
   (twice the midpoint deviation from the pcurve), meets that rectangle (Liang-Barsky);
 - for **adjacent** faces, patches near what the faces share need only be apart (by more than
-  ``TOUCH_MM``), not by the margin: no clearance can hold where two faces meet, and one that
+  ``TOUCH_MM``, less close to a corner: ``sharedband.opening``), not by the margin: no
+  clearance can hold where two faces meet, and one that
   would be a contact is not separable at all (report 37). Near is the relative check's own near
   band (``rho``: inside it the wedge decides, not the margin), at least ``NEAR_BANDS`` bands;
 - a pair of patches of adjacent faces of which one lies within ``band`` of the shared edges and
@@ -61,6 +62,7 @@ from .sharedband import (
     Boundary,
     band_sag,
     hull_band,
+    opening,
     tight_band,
 )
 from .trimdomain import _crossings, _inside, domain_state  # noqa: F401
@@ -105,7 +107,7 @@ def _candidates(A: _Cells, B: _Cells, cm: float) -> tuple[np.ndarray, np.ndarray
 def _meeting(A: _Cells, B: _Cells, fa, fb, ia, ib, cm: float, boundary: Boundary | None,
              known=None) -> dict | None:  # fmt: skip
     """Two computed points of the two faces (``meeting``), from the smallest open pairs, that are
-    closer than the faces have to be there: ``cm``, or ``TOUCH_MM`` near what they share. Both are
+    closer than the faces have to be there: ``cm``, or ``opening`` near what they share. Both are
     beyond the band of that, and in their trimmed faces or on their trimming curves (``inside``:
     which). No subdivision separates the pair then: the cells that hold the points are never
     dropped, and never that far apart. Not one that is as close on the reference (``known``)."""
@@ -113,7 +115,8 @@ def _meeting(A: _Cells, B: _Cells, fa, fb, ia, ib, cm: float, boundary: Boundary
     ia, ib = ia[pick], ib[pick]
     x, pts, dist = common_points(A.P[ia], B.P[ib])
     d = np.full(len(ia), np.inf) if boundary is None else boundary.distance(pts)
-    need = cm if boundary is None else np.where(d > boundary.reach + boundary.sag, cm, TOUCH_MM)
+    need = cm if boundary is None else np.where(
+        d > boundary.reach + boundary.sag, cm, opening(np.maximum(d - boundary.sag, 0.0)))
     ok, inside = dist < need * (1.0 - 1e-6), np.ones(len(ia), bool)
     if boundary is not None:
         ok &= boundary.beyond(d)
@@ -159,7 +162,7 @@ def _refine(
     ia, ib = _candidates(A, B, cm)
     info: dict = {"rounds": 0, "pairs_tested": 0, "work": 0, "extra_closed": 0}
     if boundary is not None:
-        info.update(near_apart=0, banded=0)
+        info.update(near_apart=0, opens=0, banded=0)
     sides, quadrics = None, curvedsep.Quadrics()
     for rnd in range(MAX_ROUNDS + 1):
         if len(ia):
@@ -176,9 +179,12 @@ def _refine(
                 sides = boundary.beside(A), boundary.beside(B)
                 # beside what two faces share no clearance can hold; there they must not touch
                 near = np.flatnonzero(keep & sides[0].near[ia] & sides[1].near[ib])
-                need[near] = TOUCH_MM
-                apart = _separated(A, B, ia[near], ib[near], TOUCH_MM)
+                need[near] = opening(np.minimum(sides[0].radius[ia[near]],
+                                                sides[1].radius[ib[near]]))  # fmt: skip
+                apart = _separated(A, B, ia[near], ib[near], need[near])
                 info["near_apart"] += int(apart.sum())
+                less = near[apart][need[near[apart]] < TOUCH_MM]
+                info["opens"] += int((~_separated(A, B, ia[less], ib[less], TOUCH_MM)).sum())
                 keep[near[apart]] = False
                 band = keep & boundary.holds(*sides, ia, ib, cm)
                 info["banded"] += int(band.sum())
@@ -190,6 +196,8 @@ def _refine(
                 rest = np.flatnonzero(keep)
                 bent = quadrics.apart(A.P, B.P, ia[rest], ib[rest], need[rest])
                 keep[rest[bent]] = False
+                if boundary is not None:
+                    info["opens"] += int((need[rest[bent]] < TOUCH_MM).sum())
                 info["work"] += curvedsep.WORK * len(rest)
                 info["quadrics"] = quadrics.settled
             ia, ib, axis, need = ia[keep], ib[keep], axis[keep], need[keep]
@@ -356,7 +364,8 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, hs=None) 
 
     Adjacent pairs are tested with the band their shared edges' own tolerances leave undefined
     (``sharedband.tight_band``). A pair that is open with it is not clear: no wider band passes it
-    (S4-C).
+    (S4-C). ``out["opened"]``: pairs that are clear, but part from a corner so slowly that they
+    are less than ``TOUCH_MM`` apart beside it.
 
     A pair left open is subdivided again with its open cells compared with the same cells of the
     base (``inherited``): when those that are as close there are all that is open, the
@@ -398,8 +407,8 @@ class _Stage:
         self.loose = getattr(rel, "loose", frozenset())
         self.out = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [],
                     "budget_skipped": 0, "apart_below_margin": [], "band_max_mm": 0.0,
-                    "reference_contacts": [], "work": 0, "work_budget": HULL_WORK, "seeds": {},
-                    "bands": {}}  # fmt: skip
+                    "opened": [], "reference_contacts": [], "work": 0, "work_budget": HULL_WORK,
+                    "seeds": {}, "bands": {}}  # fmt: skip
 
     def _pair(self, i: int, j: int, cm: float, most: int, seconds: float, **kw):
         cap = max(min(most, HULL_WORK - self.out["work"]), 0)
@@ -438,6 +447,8 @@ class _Stage:
             info["reference"] = "correspondence with the reference not established"
         if status == CLEAR:
             out["band_max_mm"] = max(out["band_max_mm"], band or 0.0)
+            if info.get("opens"):
+                out["opened"].append(n)
             if same is None or not same.count:
                 out[f"{kind}_cleared"].append(n)
             else:

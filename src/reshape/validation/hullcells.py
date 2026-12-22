@@ -113,12 +113,15 @@ def _children(P: np.ndarray, rect: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return kids, r.reshape(-1, 4)
 
 
-def separation(A: _Cells, B: _Cells, ia: np.ndarray, ib: np.ndarray, cm: float):
-    """Per cell pair: are the control-point hulls at least ``cm`` apart along one of the axes
-    (module doc), and the axis that shows the largest gap of those tried."""
+def separation(A: _Cells, B: _Cells, ia: np.ndarray, ib: np.ndarray, cm):
+    """Per cell pair: are the control-point hulls at least ``cm`` (one distance, or one per pair)
+    apart along one of the axes (module doc), and the axis that shows the largest gap of those
+    tried."""
     out, axis = np.empty(len(ia), bool), np.empty((len(ia), 3))
+    every = np.broadcast_to(np.asarray(cm, float), len(ia))
     for s0 in range(0, len(ia), PAIR_CHUNK):
         a, b = ia[s0 : s0 + PAIR_CHUNK], ib[s0 : s0 + PAIR_CHUNK]
+        cm = every[s0 : s0 + PAIR_CHUNK]
         g3 = np.maximum(A.lo[a] - B.hi[b], B.lo[b] - A.hi[a])
         k = g3.argmax(1)
         best, ax = g3[np.arange(len(a)), k], np.eye(3)[k]
@@ -141,12 +144,12 @@ def separation(A: _Cells, B: _Cells, ia: np.ndarray, ib: np.ndarray, cm: float):
             g = np.maximum(qb.min(1) - qa.max(1), qa.min(1) - qb.max(1))
             up = (g > best[rest]) & (np.abs(n).sum(1) > 0)
             best[rest[up]], ax[rest[up]] = g[up], n[up]
-            rest = rest[best[rest] < cm]
+            rest = rest[best[rest] < cm[rest]]
         out[s0 : s0 + PAIR_CHUNK], axis[s0 : s0 + PAIR_CHUNK] = best >= cm, ax
     return out, axis
 
 
-def _separated(A: _Cells, B: _Cells, ia: np.ndarray, ib: np.ndarray, cm: float) -> np.ndarray:
+def _separated(A: _Cells, B: _Cells, ia: np.ndarray, ib: np.ndarray, cm) -> np.ndarray:
     return separation(A, B, ia, ib, cm)[0]
 
 

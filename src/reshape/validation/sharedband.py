@@ -9,7 +9,8 @@ distances around the shared edges and vertices matter:
   clear margin. Until report 37 everything inside it was passed. It passes nothing now; between
   the two bands a computed contact counts as a witness only where the crossing is proved;
 - the **near part** (``Beside.near``): where a gap below the clear margin is the faces' meeting,
-  not a wall too thin. There they must be apart by more than ``TOUCH_MM``.
+  not a wall too thin. There they must be apart by more than ``TOUCH_MM``, and close to the shared
+  boundary by the amount ``opening`` asks for.
 """
 
 from __future__ import annotations
@@ -41,6 +42,10 @@ SEGMENT_MM = 0.02  # shortest segments the shared boundary is cut into
 # far apart) and nothing more: what is clear beyond it is proven up to the B-Rep's tolerance
 TIGHT_MM = 5e-4  # smallest such band
 TOUCH_MM = 1e-5
+# Two edges that are tangent where they leave a common corner part as r^2 / 2R (a fillet ending on
+# a flat face, R = 6 mm: below TOUCH_MM up to 0.011 mm from the corner). No fixed distance holds
+# there. Nearer than this to the boundary the gap has to open with r^2, for radii up to 125 mm
+OPENS_MM = 0.05
 # sag of the polylines, a share of the band. What lies less than two of it from the band's rim is
 # neither attributed nor beyond (SimJEB 9: a contact 0.0104 mm from the edge, band 0.0113)
 SAG_SHARE = 64.0
@@ -48,9 +53,18 @@ SAG_MIN_MM = 2e-5
 ALIGNED = 0.2  # a cell's lines follow the boundary when they cross it by less than this share
 
 
+def opening(r: np.ndarray) -> np.ndarray:
+    """How far apart two faces have to be at the distance ``r`` from what they share: ``TOUCH_MM``,
+    and ``TOUCH_MM (r / OPENS_MM)^2`` nearer than ``OPENS_MM``. The rim of the narrowest band
+    (``TIGHT_MM``) asks for 1e-9 mm, a hundred times the rounding error of a cell a metre from
+    the origin. Always positive: two faces that meet beside the boundary are never shown apart."""
+    return TOUCH_MM * np.minimum(1.0, (np.asarray(r) / OPENS_MM) ** 2)
+
+
 class Beside(NamedTuple):
     """Cells beside a shared boundary (``Boundary.beside``)."""
 
+    radius: np.ndarray  # (n,) every point of the cell is within it of the boundary
     in_band: np.ndarray  # (n,) every point of the cell within ``band - TOUCH_MM`` of the boundary
     near: np.ndarray  # (n,) ... within ``reach``
     across: np.ndarray  # (n, 2) extent across the boundary of the net's lines in u and in v
@@ -161,7 +175,7 @@ class Boundary:
         r = r - np.clip(w, 0.0, 1.0)[..., None] * (q - p)[:, None]
         radius = np.linalg.norm(r, axis=2).max(1) + h + self.sag
         follows = (across <= ALIGNED * np.maximum(c.side, 1e-300)).any(1)
-        return Beside(radius <= self.band - TOUCH_MM, radius <= self.reach, across, follows,
+        return Beside(radius, radius <= self.band - TOUCH_MM, radius <= self.reach, across, follows,
                       d <= across.max(1))  # fmt: skip
 
 
@@ -206,11 +220,13 @@ __all__ = [
     "BAND_MIN_MM",
     "BAND_SAG_ROOM",
     "NEAR_BANDS",
+    "OPENS_MM",
     "TOUCH_MM",
     "VERTEX_BAND_MM",
     "Beside",
     "Boundary",
     "band_sag",
     "hull_band",
+    "opening",
     "tight_band",
 ]

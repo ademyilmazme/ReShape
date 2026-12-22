@@ -17,7 +17,7 @@ evaluates and reports each item separately.
 | S1 | topologically and geometrically valid | `BRepCheck_Analyzer.IsValid()`; per-entity statuses reported on failure |
 | S2 | closed: no free edges, no unexpected non-manifold edges | `ShapeAnalysis_FreeBounds`; edge–face incidence counts from `TopExp.MapShapesAndAncestors` |
 | S3 | one solid per input body, its shells closed and correctly oriented | solid/shell counts; volume > 0 (`BRepGProp`); a point far outside classified as outside (`BRepClass3d_SolidClassifier`) |
-| S4 | no self-interference | `BOPAlgo_ArgumentAnalyzer` with self-interference mode. `BOPAlgo_CheckerSI.HasErrors()` did not report the cases the analyser found (probe). See §8 for false positives on closed spline faces. |
+| S4 | no self-interference | `BOPAlgo_ArgumentAnalyzer` with self-interference mode. `BOPAlgo_CheckerSI.HasErrors()` did not report the cases the analyser found (probe). See §8 for false positives on closed spline faces. **Replaced since 1.1:** Modes 2 and 3 judge S4 relative to the reference on the faces' Bezier cells ([37](37_certified_s4.md)); Mode 1 has an absolute check. |
 | S5 | expected topology | Modes 2/3: face/edge/vertex/shell counts and ids equal to the reference. Mode 1: equal to the topology graph that was built. |
 | S6 | entity tolerances within budget | max edge/vertex/face tolerance ≤ the shares of [07 §3](07_tolerance_strategy.md) |
 | S7 | accurate | deviation against the mode's reference within the target, with a resolvable verdict ([09](09_validation_and_measurement.md)) |

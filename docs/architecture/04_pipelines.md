@@ -60,6 +60,18 @@ flowchart TD
     N --> O
 ```
 
+**As built (report [36](36_global_segmentation.md)).** The diagram shows the Phase 3 design. The production
+path differs in four points:
+
+1. The exact analytic faces of the mesh are found on the whole mesh, before any grouping. Smooth groups
+   are formed of what is left.
+2. The assembly returns every region whose face cannot be built, with the reason and whether an
+   incompatibility is proven. Such a region is dissolved into its neighbours, given a B-spline, or
+   left faceted, and the assembly runs again.
+3. If no complete solid results, a second network of regions is selected from the same groups by
+   description length and assembled as well. The more complete solid is kept.
+4. A solid is accepted only if it is valid, closed, within the bound of the mesh and holds its volume.
+
 ### 2.1 Changes from the Phase 1 methodology (Phase 2 evidence)
 
 | Stage | Phase 1 plan ([11](../research/11_proposed_reconstruction_methodology.md)) | Architecture | Evidence |

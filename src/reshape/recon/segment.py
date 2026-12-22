@@ -1,25 +1,20 @@
-"""E3 baseline: cut at classified edges, then region growing with simplest-type analytic fits.
+"""The segmentation of a mesh: regions with one surface each. Stages:
 
-No B-Rep is built. Stages:
- 1. cut edges (predicted sharp, optionally tangent; or the oracle sharp + tangent edges);
- 2. smooth groups = connected triangle components over uncut edges;
- 3. whole-group fit with the simplest of plane, sphere, cylinder, cone, torus whose maximum
-    vertex distance is within tau; accepted groups are final regions;
- 4. otherwise sequential seeded region growing inside the group (grow while all three vertices of
-    a triangle are within tau of the model; refit the same type on the grown region; repeat),
-    then merging of adjacent regions of the same type that a joint fit accepts;
- 5. leftovers become ``freeform`` regions.
+ 1. the exact analytic faces of the whole mesh (``exactsplit``);
+ 2. smooth groups of what they leave: triangles connected over uncut edges (``cut``: sharp and
+    tangent ones), each fitted whole with the simplest of plane, sphere, cylinder, cone, torus
+    whose vertices are within tau; otherwise split by seeded region growing (``_split_group``),
+    leftovers ``freeform`` (``group_regions``);
+ 3. over all groups: optionally the network of least description length (``selection``), then
+    merging, boundary triangles to the surfaces they lie on, small pieces (``join_groups``).
 
-Freeform (B-spline) regions: a group without an analytic fit is also fitted as one B-spline
-surface (``recon.freeform``: vertex distance within tau and facet-consistent, like an analytic
-fit). It is used when the analytic split of the group is not clean (a leftover without a fit,
-or more than ``split_max_regions`` regions: analytic patches approximating a freeform
-surface); a clean split keeps its analytic regions. Leftovers of a split without a group
-B-spline are fitted one by one. A group that wraps around a crease (a blade cut at its
-trailing edge) becomes two B-spline regions on one surface, split along an iso-parameter line
-(``split`` in their parameters: the twin region and the line). A tube that no crease opens
-(an airfoil whose trailing edge fades) is one region on a surface closed round it
-(``recon.tube``), unless its analytic split is all primitives.
+Freeform regions: a group without an analytic fit is also fitted as one B-spline surface (within
+tau and facet-consistent as well). It is used when the group's analytic split is not clean: a
+leftover without a fit, or more than ``split_max_regions`` regions (patches approximating a
+freeform surface). Leftovers of a split are fitted one by one. A group that wraps around a crease
+(a blade cut at its trailing edge) becomes two regions on one surface, split along an
+iso-parameter line (``split``: the twin region and the line); a tube that no crease opens is one
+region on a surface closed round it (``recon.tube``), unless its split is all primitives.
 """
 
 from __future__ import annotations
@@ -439,11 +434,24 @@ def _cover(ctx, table, parts, params, deadline):
     return absorb_parts(ctx, table, parts, params, deadline, _freeform)
 
 
-def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, seed: int = 0,
-            sharp: np.ndarray | None = None):  # fmt: skip
-    """Segment the mesh; returns (labels per triangle, {label: type}, info). ``sharp`` (per
-    edge, default ``cut``) marks the creases along which a wrapped region is cut open."""
-    params = params or SegParams()
+@dataclass(frozen=True, slots=True)
+class Groups:
+    """``group_regions``: the regions within the groups; ``work_left`` of the budget."""
+
+    ctx: _Ctx
+    labels: np.ndarray
+    types: dict[int, str]
+    fits: dict[int, Any]  # the fit each region was accepted with (None: freeform)
+    info: dict[str, Any]
+    work_left: float
+    seconds: float
+
+
+def group_regions(table: EdgeTable, cut: np.ndarray, params: SegParams, seed: int = 0,
+                  sharp: np.ndarray | None = None) -> Groups:  # fmt: skip
+    """The mesh's exact faces and the regions of the smooth groups they leave (``cut``: per
+    edge, it separates two groups). ``sharp`` (per edge, default ``cut``) marks the creases along
+    which a wrapped region is cut open."""
     t0 = time.perf_counter()
     deadline = workclock.now() + params.work_budget
     ctx = _Ctx(table, params.facet_cap_mm)
@@ -535,6 +543,19 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
                 types[nxt] = kind
                 fits[nxt] = fit
                 nxt += 1
+    info = {"n_groups": int(n_groups), "n_groups_split": n_split, "n_exact_faces": len(known),
+            "n_groups_freeform": n_freeform_groups, "timed_out": timed_out}  # fmt: skip
+    return Groups(ctx, labels, types, fits, info, deadline - workclock.now(),
+                  time.perf_counter() - t0)  # fmt: skip
+
+
+def join_groups(groups: Groups, table: EdgeTable, params: SegParams, sharp: np.ndarray):
+    """The segmentation from the regions of its groups (left as they are): ``(labels per
+    triangle, {label: type}, info)``."""
+    t0 = time.perf_counter()
+    deadline = workclock.now() + groups.work_left
+    ctx, labels = groups.ctx, groups.labels.copy()
+    types, fits = dict(groups.types), dict(groups.fits)
     ginfo = None
     if params.global_select:  # report 36: splits, coordinated union refits, least description
         # length; before the merge and reassignment passes, which then clean up its pieces
@@ -567,17 +588,13 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
         labels, types, fits, n_absorbed = absorb_regions(ctx, table, labels, types, fits, params,
                                                          deadline, _freeform)  # fmt: skip
     info = {
+        **groups.info,
         "global_select": ginfo,
-        "n_groups": int(n_groups),
-        "n_groups_split": n_split,
-        "n_exact_faces": len(known),
-        "n_groups_freeform": n_freeform_groups,
         "n_merged_across_groups": n_merged,
         "n_triangles_reassigned": n_moved,
         "n_regions_absorbed": n_absorbed,
         "n_regions": len(types),
-        "timed_out": timed_out,
-        "seconds": time.perf_counter() - t0,
+        "seconds": groups.seconds + time.perf_counter() - t0,
         "fits": fits,
     }
     return labels, types, info

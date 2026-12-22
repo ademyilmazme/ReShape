@@ -219,6 +219,30 @@ def on_surfaces(surfs, p0: np.ndarray, iterations: int = 30) -> np.ndarray:
     return _settle(surfs, p, iterations)
 
 
+class Moved:
+    """``on_surfaces`` kept over the attempts to build one network: an attempt changes a few
+    regions, and the points on the others' surfaces are the same. A surface is known by the
+    parameters it was made from (``fits``: region -> (kind, parameters); the objects are held,
+    so that no other gets their identity)."""
+
+    def __init__(self) -> None:
+        self._held: dict[int, object] = {}
+        self._points: dict[tuple, np.ndarray] = {}
+        self._name: dict[int, int] = {}
+
+    def network(self, fits: dict[int, tuple[str, dict]]) -> None:
+        """The regions' surfaces of the attempt that begins."""
+        self._held.update((id(g), g) for _k, g in fits.values())
+        self._name = {r: id(g) for r, (_k, g) in fits.items()}
+
+    def __call__(self, surf: dict[int, object], regions, p: np.ndarray) -> np.ndarray:
+        """``on_surfaces([surf[r] for r in regions], p)``."""
+        key = (tuple(self._name[r] for r in regions), np.asarray(p, float).tobytes())
+        if key not in self._points:
+            self._points[key] = on_surfaces([surf[r] for r in regions], p)
+        return self._points[key].copy()
+
+
 def _settle(surfs, p0: np.ndarray, iterations: int) -> np.ndarray:
     """Gauss-Newton of ``on_surfaces``."""
     p = np.asarray(p0, float).copy()

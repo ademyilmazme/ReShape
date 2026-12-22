@@ -21,14 +21,15 @@ from . import fits as F
 from .creases import confirm_creases
 from .edges import INTERIOR, SHARP, TANGENT, classify_ta
 from .meshgraph import EdgeTable, build_edge_table
-from .segment import BSPLINE, FREEFORM, SegParams, _Ctx, segment
+from .segment import BSPLINE, FREEFORM, Groups, SegParams, _Ctx, group_regions, join_groups
 
 
 @dataclass(frozen=True, slots=True)
 class Regions:
     """``labels``: region per triangle; ``types``: the segmentation's type per region;
     ``fits``: the accepted surface per region (``(kind, params)``); ``free``: regions without
-    one; ``errors``: per fitted region, the largest and RMS distance of its vertices (mm)."""
+    one; ``errors``: per fitted region, the largest and RMS distance of its vertices (mm);
+    ``groups``: the regions within the groups, before those of all were joined."""
 
     table: EdgeTable
     edge_label: np.ndarray
@@ -38,6 +39,7 @@ class Regions:
     fits: dict[int, tuple[str, dict]]
     free: list[int]
     errors: dict[int, tuple[float, float]]
+    groups: Groups
 
     @property
     def max_residual(self) -> dict[str, float]:
@@ -59,7 +61,7 @@ def _accepted(seg_fits: dict, types: dict, table: EdgeTable, labels: np.ndarray,
             free.append(r)
             continue
         tris = np.flatnonzero(labels == r)
-        if not ctx.facet_ok(f.kind, f.params, tris, tol).all():
+        if not ctx.holds(f, tris, tol):
             _, P, FN, TC, VN = ctx.region_data(tris)
             W = ctx.weights(tris)
             f, ok = F.choose(
@@ -87,30 +89,30 @@ def find_regions(
     facet_cap_mm: float | None = None,
     cancel_check: Callable[[], None] | None = None,
     freeform: bool = True,
-    global_select: bool = False,
+    select_from: Regions | None = None,
 ) -> Regions:
+    """The regions of the segmentation; with ``select_from`` (its result on this mesh, with the
+    same options), the network of least description length made from the same groups."""
     cancel = cancel_check or (lambda: None)
-    table = build_edge_table(V, T)
-    # sharp edges below 60 degrees that one smooth surface holds within the tolerance are not
-    # creases (``creases``: the facets of a coarse or anisotropic freeform tessellation)
-    edge_label = confirm_creases(table, np.asarray(classify_ta(table)), fit_tol_mm)
-    cut = edge_label != INTERIOR  # sharp and tangent boundaries both separate regions
-    cancel()
-    labels, types, seg = segment(
-        table,
-        cut,
-        SegParams(
-            tau_mm=fit_tol_mm,
-            facet_cap_mm=facet_cap_mm,
-            freeform_fit=freeform,
-            global_select=global_select,
-        ),  # fmt: skip
-        sharp=edge_label == SHARP,
-    )
+    params = SegParams(tau_mm=fit_tol_mm, facet_cap_mm=facet_cap_mm, freeform_fit=freeform,
+                       global_select=select_from is not None)  # fmt: skip
+    if select_from is None:
+        table = build_edge_table(V, T)
+        # sharp edges below 60 degrees that one smooth surface holds within the tolerance are
+        # not creases (``creases``: the facets of a coarse or anisotropic freeform tessellation)
+        edge_label = confirm_creases(table, np.asarray(classify_ta(table)), fit_tol_mm)
+        cancel()
+        # sharp and tangent boundaries both separate regions
+        groups = group_regions(table, edge_label != INTERIOR, params,
+                               sharp=edge_label == SHARP)  # fmt: skip
+        cancel()
+    else:
+        table, edge_label, groups = select_from.table, select_from.edge_label, select_from.groups
+    labels, types, seg = join_groups(groups, table, params, edge_label == SHARP)
     cancel()
     fits, free, errors = _accepted(seg.pop("fits"), types, table, labels, fit_tol_mm,
                                    facet_cap_mm)  # fmt: skip
-    return Regions(table, edge_label, labels, types, seg, fits, free, errors)
+    return Regions(table, edge_label, labels, types, seg, fits, free, errors, groups)
 
 
 def region_rows(regions: Regions) -> list[dict[str, Any]]:

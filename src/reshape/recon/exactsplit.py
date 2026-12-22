@@ -35,9 +35,16 @@ written with few digits) is searched at the exact band instead, for faces of
 ``ROUNDED_EXCESS``: four lines of an extruded wave are within that band of a cylinder nearly
 anywhere, and fifty vertices of a twisted tube within a quarter of it of a torus.
 
+**Rows.** On a finely meshed torus one row of facets between two arcs is exactly a cylinder, and the
+next row is off it by a jump: with a cylinder of one row the rows beside it are tried as a
+torus (``with_next_rows``; Fusion 116576 has twelve, none was found). The rows
+, one row of facets each, are given back (``slices``).
+
 **Planes** come last. The axial strips of a finely meshed cylinder, or of an extruded blade, are
 planar facets too; one is a face of the part when most of its rim is against exact curved faces
-or creases (``PLANE_RIM``), not against more strips at a slight angle.
+or creases (``PLANE_RIM``), not against more strips at a slight angle, and it is not one of a
+``series`` of ``CHAIN`` or more facets of like size. Such series between creases are also where
+the seeds missed a curved face (the wall of a slot): each is searched once more (``missed``).
 """
 
 from __future__ import annotations
@@ -54,6 +61,8 @@ from scipy.sparse.csgraph import connected_components
 from . import fits as F
 from . import workclock
 from .identify import DOF
+from .meshctx import DOUBLY_CURVED, INNER
+from .slices import CHAIN, CIRCLES, arcs, next_row, swept_rows, torus_circles
 
 COPLANAR_RAD = math.radians(0.05)  # triangles of one planar facet (STL rounding)
 MIN_FACETS = 3  # planar facets of a curved face: more than any three lines hold
@@ -64,7 +73,6 @@ PLANES_JUDGED = 12  # planar facets that tell the mesh's precision
 QUIET = 0.25  # of the band: a face's residual is the mesh's rounding, far below it
 QUADRIC_POINTS = 12  # vertices of a patch that are tested against all quadrics at once
 QUADRIC_BANDS = 5.0  # bands of leeway of that first-order test
-INNER = 2  # vertices inside a doubly curved face
 JUMP = 10.0  # bands: how far the facets beyond a face's rim are off its surface
 REGROWN = 6  # times a region is grown on: with a richer type once its residual fills the band,
 # with its better fit (a torus from twelve facets is a thousandth off) until nothing is added
@@ -75,6 +83,7 @@ IDLE_ROUNDS = 3  # rounds without a face that end a pass over a large mesh,
 IDLE_SMALL = 15  # ... over one of at most SMALL triangles (a small torus is found only from a
 SMALL = 4000  # seed in its middle, a few of its facets away from every other face)
 PLANE_RIM = 0.6  # share of a planar face's rim against curved faces or creases
+LIKE = 4.0  # areas of two strips of one series, at most
 CREASE_DEG = 15.0  # facets meeting at this or more are not neighbours on a fine strip
 
 
@@ -121,6 +130,7 @@ class _Search:
         self.mask = np.zeros(ctx.m, bool)
         self.mask[tris] = True
         self.assigned = np.zeros(ctx.m, bool)
+        self.swept = np.zeros(ctx.m, bool)  # of a row given back: its strips are no planes
         self.facet = np.full(ctx.m, -1)
         self.facet[tris] = facet_ids(ctx, table, tris)
         self.facet_size = np.bincount(self.facet[tris])
@@ -128,7 +138,6 @@ class _Search:
         i, j = table.tri.T
         w = np.r_[self.length, self.length]
         self.shared = sp.csr_matrix((w, (np.r_[i, j], np.r_[j, i])), shape=(ctx.m, ctx.m))
-        self.valence = np.bincount(ctx.T.ravel(), minlength=len(ctx.V))
         self.faces: list[tuple[np.ndarray, str, F.Fit]] = []
 
     def take(self, reg: np.ndarray, fit) -> None:
@@ -151,6 +160,22 @@ class _Search:
                     heapq.heappush(heap, (-w, q))
         return np.array(patch)
 
+    def smooth_patch(self, seed: int, size: int) -> np.ndarray:
+        """The ``size`` triangles reached from ``seed`` across the smoothest edges, none across a
+        crease: along the strips of a wall lower than they are wide, whose nearest triangles
+        and longest edges belong to the planes above and below it."""
+        patch, seen, heap = [], {int(seed)}, [(0.0, int(seed))]
+        g = self.turn
+        while heap and len(patch) < size:
+            t = heapq.heappop(heap)[1]
+            patch.append(t)
+            a, b = g.indptr[t], g.indptr[t + 1]
+            for q, w in zip(g.indices[a:b].tolist(), g.data[a:b].tolist(), strict=True):
+                if q not in seen and self.mask[q] and not self.assigned[q]:
+                    seen.add(q)
+                    heapq.heappush(heap, (w, q))
+        return np.array(patch)
+
     def whole_facets(self, reg: np.ndarray) -> np.ndarray:
         """``reg`` without the triangles of planar facets it holds in part."""
         ids, n = np.unique(self.facet[reg], return_counts=True)
@@ -167,13 +192,27 @@ class _Search:
         d = np.abs(F.residuals(fit.kind, fit.params, P)).reshape(-1, 3).max(axis=1)
         return float(np.median(d)) >= JUMP * tau
 
-    def inner_vertices(self, reg: np.ndarray) -> int:
-        """Vertices with all of their triangles in ``reg``."""
-        v, n = np.unique(self.ctx.T[reg], return_counts=True)
-        return int((n == self.valence[v]).sum())
+    def one_row(self, reg: np.ndarray, kind: str) -> bool:
+        return kind in ("cylinder", "cone") and not self.ctx.inner_vertices(reg)
+
+    def undetermined(self, reg: np.ndarray, fit, tau: float) -> bool:
+        """A torus of three circles or fewer: one passes through any three."""
+        P = self.ctx.V[np.unique(self.ctx.T[reg])]
+        return fit.kind == "torus" and torus_circles(fit.params, P, JUMP * tau) < CIRCLES
+
+    def with_next_rows(self, reg: np.ndarray, fit) -> np.ndarray:
+        """A cylinder or cone of one row of facets, with the rows across its two arcs (``reg``
+        itself when it is none, or a crease or a face found already is there)."""
+        if not self.one_row(reg, fit.kind):
+            return reg
+        inside = np.zeros(self.ctx.m, bool)
+        inside[reg] = True
+        rim = arcs(self.table, inside, np.asarray(fit.params["a"], float))
+        rim = rim[self.table.alpha[rim] < math.radians(CREASE_DEG)]
+        return np.r_[reg, next_row(self.table, inside, rim, self.mask & ~self.assigned)]
 
     def supported(self, reg: np.ndarray, fit, excess: int, tau: float) -> bool:
-        if fit.kind in ("sphere", "torus") and self.inner_vertices(reg) < INNER:
+        if fit.kind in DOUBLY_CURVED and self.ctx.inner_vertices(reg) < INNER:
             return False
         return (self.ends(reg, fit, tau)
                 and len(np.unique(self.ctx.T[reg])) >= DOF[fit.kind] + excess
@@ -181,35 +220,56 @@ class _Search:
                 and fit.max_resid <= QUIET * tau
                 and bool(self.ctx.facets_exact(reg, self.params.tau_mm)(fit)))  # fmt: skip
 
-    def curved(self, seed: int, size: int, excess: int, tau: float):
-        """The curved face through triangle ``seed``: ``(triangles, fit)`` or ``None``."""
-        from .segment import _grow, _seed_patch, _simplest
+    def curved(self, seed: int, size: int, excess: int, tau: float, smooth: bool = False):
+        """The curved face through triangle ``seed``: ``(triangles, fit)`` or ``None``.
+        ``smooth``: from its ``smooth_patch`` only."""
+        from .segment import _seed_patch
 
-        ctx, mask, assigned = self.ctx, self.mask, self.assigned
+        ctx = self.ctx
         p = dataclasses.replace(self.params, tau_mm=tau, refine=FIT_EVALS)
         torus = dataclasses.replace(p, type_order=("torus",))
-        for patch in (_seed_patch(ctx, seed, mask, assigned, size), self.strip_patch(seed, size)):
+        row = dataclasses.replace(p, type_order=("cylinder", "cone"))
+        patches = ((self.smooth_patch(seed, size),) if smooth else
+                   (_seed_patch(ctx, seed, self.mask, self.assigned, size),
+                    self.strip_patch(seed, size)))  # fmt: skip
+        for patch in patches:
             quadric = on_quadric(ctx.V[np.unique(ctx.T[patch])], tau)
-            fit, ok = _simplest(ctx, patch, p if quadric else torus)
-            if not ok or fit.kind == "plane":
-                continue
-            reg, fit = _grow(ctx, patch, mask, assigned, fit, tau, p)
-            for _ in range(REGROWN):
-                n = len(reg)
-                if fit.max_resid > QUIET * tau:  # a few facets of a dense torus are a cylinder's
-                    fit, ok = _simplest(ctx, reg, dataclasses.replace(p, tau_mm=QUIET * tau))
-                    if not ok or fit.kind == "plane":
-                        ok = False
-                        break
-                    n = -1
-                reg, fit = _grow(ctx, reg, mask, assigned, fit, tau, p)
-                if len(reg) == n:
-                    break
-            if ok:
-                reg = self.whole_facets(reg)
-                if len(reg) and self.supported(reg, fit, excess, tau):
-                    return reg, fit
+            got = self.grown(patch, p if quadric else torus, tau)
+            if (got is not None and quadric and got[1].kind in DOUBLY_CURVED
+                    and ctx.inner_vertices(got[0]) < INNER):  # fmt: skip
+                # a flat ring is exactly on a sphere as well, which comes first (the simplest)
+                got = self.grown(patch, row, tau)
+            if got is not None:
+                reg = self.whole_facets(got[0])
+                if len(reg) and self.supported(reg, got[1], excess, tau):
+                    return reg, got[1]
         return None
+
+    def grown(self, patch: np.ndarray, p, tau: float):
+        """The region grown from ``patch`` with the types ``p`` allows and its fit, or ``None``."""
+        from .segment import _grow, _simplest
+
+        ctx, mask, assigned = self.ctx, self.mask, self.assigned
+        fit, ok = _simplest(ctx, patch, p)
+        if not ok or fit.kind == "plane":
+            return None
+        reg, fit = _grow(ctx, patch, mask, assigned, fit, tau, p)
+        wide = self.with_next_rows(reg, fit)
+        if len(wide) > len(reg):  # one row of a torus is exactly a cylinder
+            f, whole = _simplest(ctx, wide, dataclasses.replace(p, type_order=("torus",)))
+            if whole and f.max_resid <= QUIET * tau and not self.undetermined(wide, f, tau):
+                reg, fit = _grow(ctx, wide, mask, assigned, f, tau, p)
+        for _ in range(REGROWN):
+            n = len(reg)
+            if fit.max_resid > QUIET * tau:  # a few facets of a dense torus are a cylinder's
+                fit, ok = _simplest(ctx, reg, dataclasses.replace(p, tau_mm=QUIET * tau))
+                if not ok or fit.kind == "plane":
+                    return None
+                n = -1
+            reg, fit = _grow(ctx, reg, mask, assigned, fit, tau, p)
+            if len(reg) == n:
+                break
+        return reg, fit
 
     def curved_faces(self, tau: float, excess: int, size: int, rng, deadline) -> None:
         from .segment import _pick_seeds
@@ -238,6 +298,28 @@ class _Search:
                 else:
                     tried[reg] = False
 
+    def give_back_slices(self, tau: float) -> None:
+        """Rows of swept surfaces are no faces (``slices``)."""
+        from .segment import _simplest
+
+        ctx = self.ctx
+        p = dataclasses.replace(self.params, refine=FIT_EVALS, type_order=("cylinder", "cone"))
+
+        def axis_of(tris: np.ndarray) -> np.ndarray | None:
+            if len(np.unique(ctx.T[tris])) <= DOF["cone"]:
+                return None
+            fit, ok = _simplest(ctx, tris, p)
+            return np.asarray(fit.params["a"], float) if ok else None
+
+        rows = {k: (reg, np.asarray(fit.params["a"], float))
+                for k, (reg, kind, fit) in enumerate(self.faces)
+                if self.one_row(reg, kind) or self.undetermined(reg, fit, tau)}  # fmt: skip
+        gone = swept_rows(ctx.V, ctx.T, self.table, rows, self.mask & ~self.assigned, axis_of)
+        for k in gone:
+            self.assigned[self.faces[k][0]] = False
+            self.swept[self.faces[k][0]] = True
+        self.faces = [f for k, f in enumerate(self.faces) if k not in gone]
+
     def precision(self) -> float:
         """How exactly the mesh's vertices lie on its surfaces: the median, over its larger
         planar facets, of their distance from their plane (0: none to tell, a mesh without
@@ -251,10 +333,11 @@ class _Search:
                 out.append(f.max_resid)
         return float(np.median(out)) if out else 0.0
 
-    def planes(self) -> None:
-        """The planar facets left that are faces of the part (module notes)."""
-        tri, ctx = self.table.tri, self.ctx
-        left = self.mask & ~self.assigned
+    def strips(self) -> np.ndarray:
+        """The planar facets left whose rim is mostly against curved faces or creases
+        (``PLANE_RIM``): planar faces, or the strips of a curved one."""
+        tri = self.table.tri
+        left = self.mask & ~self.assigned & ~self.swept
         steep = self.table.alpha >= math.radians(CREASE_DEG)
         rim, held = np.zeros(len(self.facet_size)), np.zeros(len(self.facet_size))
         for a, b in ((tri[:, 0], tri[:, 1]), (tri[:, 1], tri[:, 0])):
@@ -262,12 +345,51 @@ class _Search:
             np.add.at(rim, self.facet[a[e]], self.length[e])
             e &= steep | self.assigned[b]
             np.add.at(held, self.facet[a[e]], self.length[e])
+        return np.flatnonzero((held >= PLANE_RIM * rim) & (rim > 0))
+
+    def series(self, among: np.ndarray) -> np.ndarray:
+        """Per planar facet: a label of the facets of like size it turns into without a crease,
+        one after another, of those of the triangles ``among``."""
+        n = len(self.facet_size)
+        a, b = self.table.tri.T
+        area = np.bincount(self.facet[self.mask], weights=self.ctx.area[self.mask], minlength=n)
+        i, j = self.facet[a], self.facet[b]
+        e = among[a] & among[b] & (i != j) & (self.table.alpha < math.radians(CREASE_DEG))
+        i, j = i[e], j[e]
+        like = np.maximum(area[i], area[j]) <= LIKE * np.minimum(area[i], area[j])
+        g = sp.coo_matrix((np.ones(int(like.sum())), (i[like], j[like])), shape=(n, n))
+        return connected_components(g, directed=False)[1]
+
+    def missed(self, tau: float, deadline) -> None:
+        """Curved faces that no seed fell on: their strips are a series of planar facets between
+        creases or other faces. A seed in the middle of each, one at its start."""
+        ids = self.strips()
+        label = self.series(np.isin(self.facet, ids))[ids]
+        e = self.table.alpha < math.radians(CREASE_DEG)
+        (i, j), w = self.table.tri[e].T, self.table.alpha[e] + 1e-9  # (0: no entry)
+        self.turn = sp.csr_matrix((np.r_[w, w], (np.r_[i, j], np.r_[j, i])),
+                                  shape=(self.ctx.m, self.ctx.m))  # fmt: skip
+        for k in np.flatnonzero(np.bincount(label) >= MIN_FACETS):
+            row = ids[label == k]
+            for f in (row[len(row) // 2], row[0]):
+                seed = int(np.flatnonzero(self.facet == f)[0])
+                if self.assigned[seed] or workclock.now() >= deadline:
+                    continue
+                got = self.curved(seed, SEED_SIZES[1], EXCESS[1], tau, smooth=True)
+                if got is not None:
+                    self.take(*got)
+
+    def planes(self) -> None:
+        """The planar facets left that are faces of the part (module notes)."""
+        ctx = self.ctx
+        label = self.series(self.mask & ~self.assigned)
+        of = np.bincount(label)[label]
         order = np.argsort(self.facet, kind="stable")
         bounds = np.searchsorted(self.facet[order], np.arange(len(self.facet_size) + 1))
         band = QUIET * F.EXACT_FRACTION * self.params.tau_mm
-        for k in np.flatnonzero((held >= PLANE_RIM * rim) & (rim > 0)):
+        for k in self.strips():
             reg = np.sort(order[bounds[k] : bounds[k + 1]])
-            if len(np.unique(ctx.T[reg])) <= DOF["plane"]:
+            if of[k] >= CHAIN or len(np.unique(ctx.T[reg])) <= DOF["plane"]:
                 continue
             _, P, FN, TC, VN = ctx.region_data(reg)
             f = F.fit_type("plane", P, FN, TC, VN, ctx.weights(reg))
@@ -285,11 +407,15 @@ def exact_faces(ctx, table, tris: np.ndarray, params, deadline):
     s = _Search(ctx, table, tris, params)
     rng = np.random.default_rng(0)
     fine, coarse = (level * params.tau_mm for level in LEVELS)
-    if s.precision() <= fine:
+    exact = s.precision() <= fine
+    if exact:
         for excess, size in zip(EXCESS, SEED_SIZES, strict=True):
             s.curved_faces(fine, excess, size, rng, deadline)
     else:  # nodes written with few digits
         s.curved_faces(coarse, ROUNDED_EXCESS, SEED_SIZES[0], rng, deadline)
+    s.give_back_slices(fine if exact else coarse)
+    if exact:
+        s.missed(fine, deadline)
     s.planes()
     faces = s.faces
     if len(faces) > 1:

@@ -51,6 +51,7 @@ from .arrangement_surfaces import BOX_MARGIN, make_surfaces, same_surface
 from .build import analytic_solid
 from .guard import occ_guard
 from .shapes import ShapeHandle
+from .tangency import Moved
 from .tessellate import tessellate
 
 ANALYTIC = ("plane", "cylinder", "cone", "sphere", "torus")
@@ -329,10 +330,12 @@ def arrangement_solid(
     sew_tolerance_mm: float,
     origin: str = "arrangement",
     fallback: bool = True,
+    moved: Moved | None = None,
 ) -> tuple[ShapeHandle | None, dict[str, Any]]:
     """Solid of the regions ``labels`` with surfaces ``fits`` (module notes; the hybrid
     contract). ``tol_mm``: the fit tolerance (largest accepted residual of a region's points);
-    ``sew_tolerance_mm``: the label assembly's sewing tolerance."""
+    ``sew_tolerance_mm``: the label assembly's sewing tolerance; ``moved``: its points of
+    earlier attempts."""
     V, T, labels = np.asarray(V, float), np.asarray(T), np.asarray(labels)
     t0 = time.perf_counter()
     info: dict[str, Any] = {"method": None}
@@ -357,7 +360,7 @@ def arrangement_solid(
         info["seconds"] = time.perf_counter() - t0
         return None, info
     handle, linfo = analytic_solid(V, T, labels, fits, sew_tolerance_mm=sew_tolerance_mm,
-                                   origin=origin)  # fmt: skip
+                                   origin=origin, moved=moved)  # fmt: skip
     info.update(labels=linfo, method="labels" if handle is not None else None,
                 seconds=time.perf_counter() - t0)  # fmt: skip
     return handle, info

@@ -74,7 +74,7 @@ from .facets import Facets, faceted_solid
 from .guard import occ_guard
 from .seam import open_seam, seam_direction, surface_axis
 from .shapes import ShapeHandle
-from .tangency import on_surfaces, ordered_points
+from .tangency import Moved, on_surfaces, ordered_points
 from .tangency import project_point as _project
 
 
@@ -361,10 +361,16 @@ def analytic_solid(
     *,
     sew_tolerance_mm: float,
     origin: str = "analytic",
+    moved: Moved | None = None,
 ) -> tuple[ShapeHandle | None, dict[str, Any]]:
     """Analytic B-Rep from a segmented mesh (see the module notes); ``(None, info)`` when a
-    face or the solid cannot be built. Regions of ``labels`` not in ``fits`` are faceted."""
+    face or the solid cannot be built. Regions of ``labels`` not in ``fits`` are faceted. Every
+    region is tried before giving up: ``info["failed_regions"]`` has each one whose face cannot
+    be built (the first is ``failed_region``). ``moved``: the points of earlier attempts."""
     info: dict[str, Any] = {"n_regions": len(fits)}
+    moved = Moved() if moved is None else moved
+    moved.network(fits)
+    bad: dict[int, str] = {}
     with occ_guard("analytic_solid"):
         pts_of = {r: region_points(k, V, T[labels == r]) for r, (k, _g) in fits.items()}
         borders = region_borders(T, labels)
@@ -390,8 +396,8 @@ def analytic_solid(
                 others = [surf[r] for r in sorted(regs - set(pair))]
                 p = _iso_corner(fs, u_s, others, V[v])
             else:
-                fitted = [surf[r] for r in sorted(regs) if r in surf]
-                p = on_surfaces(fitted, V[v]) if fitted else V[v]
+                fitted = [r for r in sorted(regs) if r in surf]
+                p = moved(surf, fitted, V[v]) if fitted else V[v]
             vpos[v] = p
             vtx[v] = BRepBuilderAPI_MakeVertex(_pnt(p)).Vertex()
             facets.vertex(v, p, vtx[v])
@@ -422,7 +428,7 @@ def analytic_solid(
             if free and not {key[0], key[-1]} & iso_corner.keys():
                 raws.insert(0, _densified(raws[0]))  # and the vertices alone if that fails
             while key not in edges:
-                pts = np.array([on_surfaces([surf[a], surf[b]], p) for p in raws.pop(0)])
+                pts = np.array([moved(surf, (a, b), p) for p in raws.pop(0)])
                 pts = _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos)
                 v0, v1 = vtx[key[0]], vtx[key[-1]]
                 closed = key[0] == key[-1]
@@ -467,7 +473,7 @@ def analytic_solid(
                     mw.Add(topods.Edge(edge(chain, r, nb)))
                     continue
                 for v in chain[1:-1]:  # on the fitted surface, then shared with the facets
-                    facets.vertex(int(v), on_surfaces([surf[r]], V[v]))
+                    facets.vertex(int(v), moved(surf, (r,), V[v]))
                 for e in facets.polyline(chain):
                     mw.Add(topods.Edge(e))
             return mw
@@ -478,11 +484,14 @@ def analytic_solid(
                 try:  # a failure here is this region's (its caller may leave it faceted)
                     mw = region_wire(r, loop)
                 except (ValueError, RuntimeError, IndexError) as exc:
-                    return None, {**info, "failed": f"edges of region {r}: {exc}",
-                                  "failed_region": r}  # fmt: skip
+                    bad[r] = f"edges of region {r}: {exc}"
+                    break
                 if not mw.IsDone():
-                    return None, {**info, "failed": f"wire of region {r}", "failed_region": r}
+                    bad[r] = f"wire of region {r}"
+                    break
                 wires.append(mw.Wire())
+            if r in bad:
+                continue
             # the wires follow the mesh (material on the left of the outward normal); on a
             # concave region the surface's own normal points inward, so the wires are reversed
             # for the surface (else the face would be the complement of the region) and the
@@ -494,12 +503,17 @@ def analytic_solid(
             _q, n_s = _project(surf[r], t.mean(axis=0))
             inward = bool(n_s @ np.cross(t[1] - t[0], t[2] - t[0]) < 0)
             mesh_area = triangle_area(V, T[tri])
-            face = pick_face(surf[r], wires, inward, mesh_area, inside=t.mean(axis=0),
-                             region=(V, T[tri]))  # fmt: skip
+            try:
+                face = pick_face(surf[r], wires, inward, mesh_area, inside=t.mean(axis=0),
+                                 region=(V, T[tri]))  # fmt: skip
+            except (ValueError, RuntimeError, IndexError) as exc:  # OpenCascade raised
+                face, bad[r] = None, f"face of region {r}: {type(exc).__name__}: {exc}"
             if face is None:
-                return None, {**info, "failed": f"face of region {r}: area is not the region's",
-                              "failed_region": r}  # fmt: skip
+                bad.setdefault(r, f"face of region {r}: area is not the region's")
             faces.append(face)
+        if bad:
+            r = min(bad)
+            return None, {**info, "failed": bad[r], "failed_region": r, "failed_regions": bad}
         n_fitted = len(faces)
         for a, b, c in T[~np.isin(labels, list(fits))]:
             f = facets.face(int(a), int(b), int(c))

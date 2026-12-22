@@ -203,6 +203,25 @@ so a plane needs 60 % of its rim against curved faces or creases. A mesh whose o
 facets are not flat to the band (nodes written with few digits) is searched at the wider exact
 band, for faces with 40 excess vertices only.
 
+**Rows (`recon.slices`).** A surface swept along a curve is meshed in rows, and a row between two
+arcs is exactly a cylinder or a cone. Fusion 116576, a part of 42 faces, was given 215
+cylinders this way. A row is a face when it ends at its two arcs: at a crease, at another
+face, or beside rows of a quarter of its length or less. It is a slice when it carries on over
+both arcs into rows whose axis has turned; slices are given back. Rows about one axis are
+given back in chains of five or more, because a tapered shaft is a cylinder, a cone and a
+cylinder. A torus passes through any three circles about its axis, so it needs four.
+
+**Flat rings.** A ring of facets between two circles lies exactly on a sphere too, and the sphere,
+the simpler type, was tried first and then refused for want of inner vertices. Such patches
+are now fitted as a cylinder or cone. The low walls that no seed fell on show as a series of
+planar strips between creases, and each series is searched once more.
+
+**Coarse spheres and tori.** The estimate of a facet's chord error from the angles across its edges
+is made for strips. For equilateral facets of side `c` on a doubly curved surface it gives
+`c² κ / 24`, while the facet's centre is `c² κ / 6` off, four times as much. The test allowed
+twice, so it refused correct facets of coarse spheres. Exact spheres and tori with inner
+vertices are now judged with the derived factor.
+
 Regions against true faces, and the area share of each region's main true face:
 
 | Case (0.10 mm) | True faces | Report 35 | Now | Purity |
@@ -240,8 +259,14 @@ When a region's face cannot be built, `checked_solid` tries, in this order: give
 triangle by triangle, to the neighbours whose surfaces hold it (`dissolve`); a B-spline of its
 own, its facets held to their own chord error; facets.
 
+An attempt reports every region it cannot build, not only the first, and all of them that do not
+touch one another are changed before the next attempt. The points already moved onto the
+unchanged surfaces are kept (`tangency.Moved`). On Fusion 116576 this took 4 attempts instead
+of 11 and about a tenth of the projections.
+
 **Two networks (`reconstruct`).** The segmentation's network is assembled first. Only when it does
-not become a complete solid is the selected network (section 2.2) built as well, and the more
+not become a complete solid is the selected network (section 2.2) built as well, from the
+regions within the same groups (`segment.group_regions`, `join_groups`), and the more
 complete solid is kept. The selection costs as much time again and seldom changes a solid that
 is already complete (section 4.4).
 
@@ -251,8 +276,10 @@ is already complete (section 4.4).
 |---|---|
 | `recon/evidence.py` | boundary chains (`boundary_chains`), station fits, chain verdicts (`chain_evidence`) |
 | `recon/selection.py` | candidates, coordinated merges, description length, MILP partition (`select_network`) |
-| `recon/segment.py` | `SegParams.global_select` runs the selection at the end of `segment` (its own work budget, `select_work`) |
-| `recon/regions.py` | `find_regions(..., global_select=...)` |
+| `recon/segment.py` | `group_regions`, then `join_groups`, which runs the selection first when `SegParams.global_select` is set (its own work budget, `select_work`) |
+| `recon/slices.py` | rows of swept surfaces |
+| `recon/network.py` | the curves and corners of a network of regions, shared with the Retopology workspace |
+| `recon/regions.py` | `find_regions(..., select_from=...)`: the selected network from the first one's groups |
 | `recon/exactsplit.py` | the exact faces of a mesh, before any grouping (production) |
 | `recon/identify.py` | blocked prediction, rolling-ball blends |
 | `recon/boundary.py` | trimming curves against mesh boundaries, proven incompatibility |
@@ -264,6 +291,10 @@ Tests:
   the region boundary.
 - `tests/reshape/recon/test_selection.py`: an artificial split and a leftover rejoined, a
   tangent fillet kept.
+- `tests/reshape/recon/test_slices.py`: pipes, turned profiles, tapered shafts, flat rings, coarse
+  balls, an arc that borders two rows.
+- `tests/reshape/kernel/test_attempts.py`: all failing regions reported at once, projections kept
+  between attempts.
 
 ## 4. Results
 
@@ -369,3 +400,73 @@ it completed. Each case ran in its own process with a limit of 700 s.
 
 This compares development versions on selected cases; it is not a benchmark. The consolidated
 Mode 1 run is section 4.5.
+
+### 4.5 Consolidated Mode 1 benchmark
+
+All 114 cases of Report 35's Mode 1 set at 0.10 mm (fit tolerance 0.05 mm), one process per case,
+900 s limit (`benchmarks/manifests/redesign/r36_mode1.jsonl`). A solid is *complete* when every
+region is a fitted surface. *Not resolvable* means a valid solid whose target lies below what
+the mesh can show.
+
+| | Report 35 | Now |
+|---|---|---|
+| Complete CAD solids | 70 | 89 |
+| of these: success or warnings | 57 | 65 |
+| of these: analytic faces only | 59 | 78 |
+| Mixed (part of the faces are facets) | 13 | 4 |
+| Faceted | 22 | 8 |
+| No result (time limit or error) | 9 | 13 |
+| Status success / warnings | 55 / 4 | 66 / 2 |
+| Status not resolvable | 12 | 25 |
+| Status inconclusive | 32 | 6 |
+| Status failed | 2 | 2 |
+| Total time | 13 828 s | 17 447 s |
+| Time, cases finished in both | 4 883 s | 5 747 s |
+| Peak memory | 4 421 MB | 660 MB |
+
+| Group | Cases | Complete, Report 35 → now | with success |
+|---|---|---|---|
+| Synthetic | 36 | 31 → 32 | 22 → 22 |
+| ABC | 32 | 13 → 25 | 9 → 14 |
+| Fusion | 32 | 22 → 28 | 22 → 25 |
+| NASA vanes | 8 | 4 → 4 | 4 → 4 |
+| FE surface meshes | 6 | 0 → 0 | 0 → 0 |
+
+- **Accuracy.** Over the cases complete in both, the median of the largest true error fell from
+  0.0038 mm to below 0.0001 mm. No case got worse by more than 0.02 mm, and no success is over
+  0.1 mm.
+- **Fragmentation.** The cases complete in both have 719 faces, as before; the originals have 733.
+- **Lost.** Fusion 116576 fine: a success in 91 s before (one B-spline and a plane for its 42
+  faces), over the time limit now. Two more cases ran into the limit that were not complete
+  solids before (ABC 2562 fine, SimJEB 169), and one crashed (synthetic cover plate, noisy).
+- **Won, but not faithful.** The coarse ball `prim_sph_torus:0` counts as complete with six cones
+  and two spheres; it is one sphere.
+- **FE surface meshes** remain without complete solids. The transitions between their faces are
+  still not identified as surfaces (section 4.2).
+
+### 4.6 After the benchmark
+
+The benchmark pointed at the changes of sections 2.4 (rows, flat rings, coarse spheres) and 2.5
+(all failing regions at once, the second network from the first one's groups). The crash is fixed as well.
+The table compares single runs of the affected cases:
+
+| Case | Original faces | Report 35 | Benchmark (4.5) | Now |
+|---|---|---|---|---|
+| ABC 2562 fine | 81 | faceted, inconclusive, 155 s | over the limit | faceted, success, 399 s |
+| SimJEB 169 | 183 | faceted, inconclusive, 443 s | over the limit | faceted, success, 515 s |
+| Fusion 116576 fine | 42 | 2 faces, success, 91 s | over the limit | faceted, success, 411 s |
+| cover plate, noisy | 32 | faceted, inconclusive, 155 s | crash | mixed (30 of 32 regions), inconclusive, 177 s |
+| ball `prim_sph_torus:0` coarse | 1 | faceted | 8 faces | 1 face, 11 s |
+| Fusion 124815 fine | 18 | faceted, inconclusive | 18 faces | 18 faces, 30 s |
+
+Eight more cases that the benchmark had complete (ABC 920, 2238 and 2556; Fusion 109857, 117695
+and 133712; the synthetic bracket; the NASA vane `hpt_vane1`) keep their faces.
+
+**Fusion 116576 remains the one complete solid that is lost.** The part is an embossed sheet of
+20 by 17 mm whose relief is 0.14 mm high. Its solid in report 35 was one height-field B-spline of
+79 by 31 spans over the whole relief: within 0.10 mm, but with none of the part's features. The
+new network finds the relief's cylinders and tori. What lies between them (61 % of the area, 27
+boundaries) has no single surface within the tolerance (0.114 mm where 0.05 mm is allowed), so no
+complete solid follows.
+
+The all-mode comparison of Report 37 repeats the whole set with these changes.

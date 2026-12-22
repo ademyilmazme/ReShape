@@ -30,6 +30,7 @@ from ..kernel import BRepDistance, ShapeHandle, analyzer_report, closure_report,
 from ..kernel.arrangement import arrangement_solid
 from ..kernel.build import analytic_solid, faceted_solid
 from ..kernel.sampling import area_samples
+from ..kernel.tangency import Moved
 from ..validation.planar_si import absolute_s4
 from ..validation.selfint import CLEAR, INTERSECTING
 from .boundary import network_curves
@@ -61,18 +62,18 @@ def reconstruct(
     cancel = cancel_check or (lambda: None)
     t0 = time.perf_counter()
 
-    def network(selected: bool):
+    def network(first=None):  # the second starts from the first one's groups
         reg = find_regions(V, T, fit_tol_mm=fit_tol_mm, facet_cap_mm=facet_cap_mm,
                            cancel_check=cancel, freeform=freeform,
-                           global_select=selected)  # fmt: skip
+                           select_from=first)  # fmt: skip
         out = _assembled(V, T, reg, fit_tol_mm=fit_tol_mm, sew_tol_mm=sew_tol_mm,
                          facet_cap_mm=facet_cap_mm, freeform=freeform)  # fmt: skip
         return reg, out
 
-    _reg, (handle, info, model) = network(False)
+    first, (handle, info, model) = network()
     if select and freeform and _rank(info) < COMPLETE:
         cancel()
-        reg, (h2, info2, model2) = network(True)
+        reg, (h2, info2, model2) = network(first)
         ranks = {"segmentation": _rank(info), "selection": _rank(info2)}
         better = (reg.seg.get("global_select") or {}).get("changed") and _rank(info2) > _rank(info)
         if better:
@@ -166,6 +167,9 @@ def checked_solid(
     (or without a fit) stay faceted. Returns ``(solid or None, build info, fits kept, free)``;
     a rejected solid's reason is ``info["failed"]``.
 
+    An attempt reports every region whose face cannot be built, and all of them that do not
+    touch one another are changed before the next (a neighbour's failure may be the same one).
+
     Report 36, priority 7 (``repair``, Mode 1): a region whose face cannot be built is first
     given to the neighbours whose surfaces hold it (``repair.dissolve``), else an analytic one
     takes a B-spline of its own within the tolerance (a cone's sector at its apex has no
@@ -177,11 +181,40 @@ def checked_solid(
     labels = np.asarray(labels).copy()
     demoted: list[int] = []
     feedback: list[dict[str, Any]] = []
-    while True:  # a region whose face cannot be built is changed or demoted, then retried
+    moved = Moved()
+
+    def change(r: int, why: str) -> None:
+        """Dissolve, refit or demote region ``r``."""
+        nonlocal labels, free
+        kind = fits[r][0]
+        note = {"region": r, "kind": kind, "reason": why[:160]}
+        feedback.append(note)
+        if repair is not None:
+            apart = [c.regions for c in network_curves(V, T, labels, fits, delta_mm=fit_tol_mm,
+                                                       only=r) if c.status == "incompatible"]
+            note.update(failure=failure_class(why, bool(apart)), incompatible_with=[
+                a + b - r for a, b in apart])  # fmt: skip
+        new = None if repair is None else repair.dissolve(V, T, labels, fits, r)
+        if new is not None:
+            note["action"] = f"dissolved into {np.unique(new[labels == r]).tolist()}"
+            labels = new
+            del fits[r]
+            return
+        g = None if repair is None or kind == BSPLINE else repair.refit(labels, r)
+        if g is not None:
+            note["action"] = "B-spline"
+            fits[r] = g
+            return
+        note["action"] = "demoted"
+        demoted.append(r)
+        del fits[r]
+        free = [*free, r]
+
+    while True:  # the regions whose faces cannot be built are changed, then all is retried
         try:
             handle, ainfo = arrangement_solid(V, T, labels, fits, tol_mm=fit_tol_mm,
                                               sew_tolerance_mm=sew_tol_mm,
-                                              origin=origin)  # fmt: skip
+                                              origin=origin, moved=moved)  # fmt: skip
             binfo = {**ainfo.get("labels", {}), "method": ainfo.get("method"),
                      "arrangement_rejected": ainfo.get("arrangement_rejected")}  # fmt: skip
         except (ValueError, RuntimeError, IndexError, ReShapeError) as exc:  # faceted
@@ -190,35 +223,20 @@ def checked_solid(
         r = binfo.get("failed_region")
         if handle is not None or r is None or len(demoted) >= MAX_DEMOTED or len(fits) < 2:
             break
-        r = int(r)
-        kind, why = fits[r][0], str(binfo.get("failed", ""))
-        note = {"region": r, "kind": kind, "reason": why[:160]}
-        if repair is not None:
-            apart = [c.regions for c in network_curves(V, T, labels, fits, delta_mm=fit_tol_mm,
-                                                       only=r) if c.status == "incompatible"]
-            note.update(failure=failure_class(why, bool(apart)), incompatible_with=[
-                a + b - r for a, b in apart])  # fmt: skip
-        feedback.append(note)
-        new = None if repair is None else repair.dissolve(V, T, labels, fits, r)
-        if new is not None:
-            note["action"] = f"dissolved into {np.unique(new[labels == r]).tolist()}"
-            labels = new
-            del fits[r]
-            continue
-        g = None if repair is None or kind == BSPLINE else repair.refit(labels, r)
-        if g is not None:
-            note["action"] = "B-spline"
-            fits[r] = g
-            continue
-        note["action"] = "demoted"
-        demoted.append(r)
-        del fits[r]
-        free = [*free, r]
+        beside = neighbour_regions(T, labels)
+        settled: set[int] = set()  # the regions a change of this attempt touched
+        failing = binfo.get("failed_regions") or {int(r): binfo.get("failed", "")}
+        for q, why in failing.items():
+            if q in settled or len(demoted) >= MAX_DEMOTED or len(fits) < 2:
+                continue
+            settled |= {q} | beside.get(q, set())
+            change(q, str(why))
     if repair is not None:
         repair.labels = labels
     binfo["demoted_regions"] = demoted
     binfo["assembly_feedback"] = feedback
     if handle is not None and not analyzer_report(handle).valid:
+        binfo["failed"] = "the analytic solid is not valid (BRepCheck)"
         handle = None
     if handle is not None:  # S3: one closed solid, a far point outside it (not inside out
         # or folded through itself, which BRepCheck does not see)
@@ -253,6 +271,20 @@ def checked_solid(
                                f"{dv:.4g} mm^3 (at most {allow:.4g})")  # fmt: skip
             handle = None
     return handle, binfo, fits, free
+
+
+def neighbour_regions(T: np.ndarray, labels: np.ndarray) -> dict[int, set[int]]:
+    """The regions across the edges of each region."""
+    e = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+    lab = np.tile(labels, 3)
+    order = np.lexsort(e.T)
+    e, lab = e[order], lab[order]
+    same = (e[1:] == e[:-1]).all(axis=1) & (lab[1:] != lab[:-1])
+    out: dict[int, set[int]] = {}
+    for a, b in np.unique(np.column_stack([lab[1:][same], lab[:-1][same]]), axis=0).tolist():
+        out.setdefault(a, set()).add(b)
+        out.setdefault(b, set()).add(a)
+    return out
 
 
 def failure_class(msg: str, proven: bool = False) -> str:

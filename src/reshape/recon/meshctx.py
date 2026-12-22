@@ -15,6 +15,13 @@ from .meshgraph import EdgeTable
 LOCAL_SAG_DEG = 60.0  # adjacencies up to this dihedral bound a facet's own chordal error
 LOCAL_SAG_FACTOR = 2.0  # as the mesh's global estimate (``facet_cap_mm`` = 2 x sagitta)
 ISOTROPIC_SAG = 4.0  # chord errors of one surface's tessellation in two directions (steps 2 : 1)
+# of a facet on a doubly curved surface: an equilateral one of side c is c^2 kappa / 6 off at its
+# centre, the estimate from its edges (the angle across c / sqrt(3)) is c^2 kappa / 24: 4 times;
+# half as much again for one larger than its neighbours
+ROUND_SAG = 6.0
+DOUBLY_CURVED = ("sphere", "torus")
+INNER = 2  # vertices inside a region that show both curvatures: a strip between two circles is
+# exactly on a sphere, whatever it was cut from
 
 
 class MeshCtx:
@@ -37,6 +44,9 @@ class MeshCtx:
                                 axis=1)  # fmt: skip
         sag = np.where(table.alpha <= np.radians(LOCAL_SAG_DEG), d_perp * table.alpha / 8.0, 0.0)
         self.edge_sag, self.tri_pairs = sag, t
+        self.valence = np.bincount(self.T.ravel(), minlength=len(self.V))
+        shared = np.bincount(table.edges.ravel(), minlength=len(self.V))
+        self.valence[shared < self.valence] = -1  # on an open border: inside no region
         self.local_cap = False
         self.local_sag = np.zeros(self.m)
         np.maximum.at(self.local_sag, t[:, 0], sag)
@@ -59,6 +69,8 @@ class MeshCtx:
         # through a cone band's two circles pass for the cone (disk_000, 45 degree bands);
         # ``local_cap``: a caller that asks for more than two circles (``exactsplit``)
         cap = self.cap(tris) if self.local_cap else self.facet_cap
+        if self.local_cap and cap is not None and kind in DOUBLY_CURVED:
+            cap = np.maximum(cap, ROUND_SAG * self.local_sag[tris])
         return F.facet_ok(kind, g, self.V, self.T[tris], tau, cap=cap, exact=self.local_cap)
 
     def holds_locally(self, f, tris: np.ndarray, tau: float) -> bool:
@@ -75,17 +87,38 @@ class MeshCtx:
         (``fits.EXACT_FRACTION * tau``) in the place of the tolerance, and the chord error
         bounded by ``ISOTROPIC_SAG`` times the region's own (the largest over its inner
         edges): a tessellation that follows a strip's arc in 13 degree steps does not leave the
-        strip's width bulging twenty times farther (a plate's round edge as a sphere). ``None``
-        (no test) without the mesh's chord error (``facet_cap``)."""
+        strip's width bulging twenty times farther (a plate's round edge as a sphere); also by
+        the mesh's, except for a sphere or torus with vertices inside (``INNER``). ``None`` (no
+        test) without the mesh's chord error (``facet_cap``)."""
         if self.facet_cap is None:
             return None
         inside = np.zeros(self.m, bool)
         inside[tris] = True
         own = self.edge_sag[inside[self.tri_pairs[:, 0]] & inside[self.tri_pairs[:, 1]]]
-        cap = min(self.facet_cap, ISOTROPIC_SAG * float(own.max(initial=0.0)))
+        wide = ISOTROPIC_SAG * float(own.max(initial=0.0))
+        both = self.inner_vertices(tris) >= INNER  # curvatures are shown
+        round_ = ROUND_SAG / ISOTROPIC_SAG * wide if both else min(self.facet_cap, wide)
         exact = F.EXACT_FRACTION * tau
-        return lambda f: bool(F.facet_ok(f.kind, f.params, self.V, self.T[tris], exact,
-                                         cap=cap, exact=True).all())  # fmt: skip
+
+        def test(f) -> bool:
+            cap = round_ if f.kind in DOUBLY_CURVED else min(self.facet_cap, wide)
+            return bool(F.facet_ok(f.kind, f.params, self.V, self.T[tris], exact, cap=cap,
+                                   exact=True).all())  # fmt: skip
+
+        return test
+
+    def inner_vertices(self, tris: np.ndarray) -> int:
+        """Vertices with all of their triangles in ``tris``."""
+        v, n = np.unique(self.T[tris], return_counts=True)
+        return int((n == self.valence[v]).sum())
+
+    def holds(self, f, tris: np.ndarray, tau: float) -> bool:
+        """The facet test of a region's accepted fit: at the tolerance, or, for an exact one, at
+        the exact band (``facets_exact``)."""
+        if self.facet_ok(f.kind, f.params, tris, tau).all():
+            return True
+        test = self.facets_exact(tris, tau)
+        return test is not None and f.max_resid <= F.EXACT_FRACTION * tau and test(f)
 
     def neighbors(self, tris: np.ndarray) -> np.ndarray:
         if len(tris) == 0:

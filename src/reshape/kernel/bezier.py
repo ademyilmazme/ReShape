@@ -48,6 +48,7 @@ PARAM_SAMPLES = 33  # per direction, measuring the conversion's parametrisation 
 PARAM_SAFETY = 1.5
 CLOSE_GAP_REL = 1e-3  # largest gap between consecutive pcurves closed, of the (u, v) ranges
 COVER_TOL_REL = 1e-4  # pcurve overshoot of the patch cover accepted, of the (u, v) span
+ARC_ERROR = 1e-9  # radians or mm: rounding of the closed form of a rational arc's angle
 PARAM_DEGENERATE_REL = 1e-4  # a parameter direction this much slower than its fastest collapses
 
 
@@ -68,6 +69,30 @@ class FacePatches:
     bounds: tuple[float, float, float, float]
     perr: np.ndarray  # (n, 2): bound of the error of a rectangle's (u, v) position
     tsag: np.ndarray  # (m,): distance of each trimming segment from its pcurve
+    # per direction: the ends of the arcs that were converted one by one, where the parameter
+    # is an angle and each arc one rational Bezier piece (``None``: the parameter is linear)
+    arcs: tuple[np.ndarray | None, np.ndarray | None] = (None, None)
+
+    def native(self, rect: np.ndarray) -> np.ndarray:
+        """Rectangles in the face's own parameters. Subdivision halves a rational arc at the
+        middle of its Bezier parameter ``t``, which is not the middle of the angle: the point
+        of the arc of opening ``2 h`` at ``t`` is at the angle ``2 atan(t sin h / (1 - t + t cos
+        h))`` (its half-angle form ``(1 - t) + t e^{ih}``, squared). Exact, where the linear
+        map was off by up to ``perr`` and kept cells outside the face (SimJEB 417, 0.06 mm)."""
+        if self.arcs[0] is None and self.arcs[1] is None:
+            return rect
+        out = np.array(rect, float)
+        for c, ends in ((0, self.arcs[0]), (2, self.arcs[1])):
+            if ends is None:
+                continue
+            mid = 0.5 * (rect[:, c] + rect[:, c + 1])
+            k = np.clip(np.searchsorted(ends, mid, side="right") - 1, 0, len(ends) - 2)
+            a, w = ends[k], ends[k + 1] - ends[k]
+            for col in (c, c + 1):
+                t = np.clip((rect[:, col] - a) / w, 0.0, 1.0)
+                h = 0.5 * w
+                out[:, col] = a + 2.0 * np.arctan2(t * np.sin(h), 1.0 - t + t * np.cos(h))
+        return out
 
 
 def _bspline_over_bounds(surface, u0: float, u1: float, v0: float, v1: float):
@@ -200,6 +225,10 @@ def _pieces(lo: float, hi: float, periodic: bool) -> list[tuple[float, float]]:
     return list(zip(t[:-1], t[1:], strict=True))
 
 
+def _ends(pieces: list[tuple[float, float]]) -> np.ndarray:
+    return np.array([pieces[0][0], *(b for _a, b in pieces)])
+
+
 def _bezier(bs, k: int, max_patches: int) -> tuple[np.ndarray, np.ndarray]:
     conv = GeomConvert_BSplineSurfaceToBezierSurface(bs)
     nu, nv = conv.NbUPatches(), conv.NbVPatches()
@@ -240,6 +269,7 @@ def face_patches(handle: ShapeHandle, k: int, max_patches: int = 40000) -> FaceP
             bspline = Geom_BSplineSurface.DownCast(surface) is not None
         except TypeError:  # pythonocc raises on a type mismatch
             bspline = False
+        arcs: tuple[np.ndarray | None, np.ndarray | None] = (None, None)
         if bspline:
             c, r = _bezier(_bspline_over_bounds(surface, u0, u1, v0, v1), k, max_patches)
             parts = [(c, r, np.zeros((len(r), 2)))]
@@ -253,16 +283,24 @@ def face_patches(handle: ShapeHandle, k: int, max_patches: int = 40000) -> FaceP
             # a sphere's v ends at the poles; a STEP re-import gave v1 = pi/2 + 1e-13, which the
             # conversion rejects (SimJEB 446 round trip, face 305): the range is the surface's
             w0, w1 = (max(v0, -0.5 * math.pi), min(v1, 0.5 * math.pi)) if sphere else (v0, v1)
-            for a0, a1 in _pieces(u0, u1, surface.IsUPeriodic()):
-                for b0, b1 in _pieces(w0, w1, v_angle):
+            pu, pv = _pieces(u0, u1, surface.IsUPeriodic()), _pieces(w0, w1, v_angle)
+            exact = surface.IsKind("Geom_ElementarySurface")
+            for a0, a1 in pu:
+                for b0, b1 in pv:
                     bs = _bspline_over_bounds(surface, a0, a1, b0, b1)
                     if bs is None:
                         raise _fail(k, "no B-spline form")
                     c, r = _bezier(bs, k, max_patches)
                     # the conversion may shift a periodic range by whole periods: map the
                     # piece's knot range back onto the piece (a0, a1) x (b0, b1)
+                    one = len(c) == 1  # each arc one Bezier piece: its angle is known
+                    exact = exact and one
                     err = _param_error(surface, bs, (a0, a1, b0, b1))
                     parts.append((c, _remap(r, (a0, a1, b0, b1)), np.tile(err, (len(r), 1))))
+            if exact:
+                arcs = (_ends(pu) if surface.IsUPeriodic() else None,
+                        _ends(pv) if v_angle else None)  # fmt: skip
+                parts = [(c, r, np.full_like(e, ARC_ERROR)) for c, r, e in parts]
         shapes = {p[0].shape[1:] for p in parts}
         if len(shapes) != 1:
             raise _fail(k, "mixed patch degrees")
@@ -287,7 +325,7 @@ def face_patches(handle: ShapeHandle, k: int, max_patches: int = 40000) -> FaceP
         )
         if not covered or not len(trim):
             trim, tsag = np.zeros((0, 2, 2)), np.zeros(0)
-    return FacePatches(ctrl, rect, trim, (u0, u1, v0, v1), perr, tsag)
+    return FacePatches(ctrl, rect, trim, (u0, u1, v0, v1), perr, tsag, arcs)
 
 
 def _param_error(surface, bs, piece) -> tuple[float, float]:

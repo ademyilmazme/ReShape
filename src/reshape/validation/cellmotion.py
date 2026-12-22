@@ -52,8 +52,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial import cKDTree
 
+from ..geometry.bernstein import product
 from ..geometry.bspline import Patch
-from .facesep import _product
 from .hullsep import _children, _in_domain
 
 ROW_REL = 1e-9  # a collapsed row: control points within this fraction of the face size
@@ -218,7 +218,7 @@ def _hodo(P4: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     a, b = P4.shape[1], P4.shape[2]
     Xu, wu = (a - 1) * (X[:, 1:] - X[:, :-1]), (a - 1) * (w[:, 1:] - w[:, :-1])
     Xv, wv = (b - 1) * (X[:, :, 1:] - X[:, :, :-1]), (b - 1) * (w[:, :, 1:] - w[:, :, :-1])
-    return _product(Xu, w) - _product(X, wu), _product(Xv, w) - _product(X, wv)
+    return product(Xu, w) - product(X, wu), product(Xv, w) - product(X, wv)
 
 
 def _divide(C: np.ndarray, axis: int, at_end: bool) -> np.ndarray:

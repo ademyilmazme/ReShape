@@ -77,10 +77,31 @@ class _Edges:
         return True
 
 
-def pair_witnesses(result, geo, pairs, seeds: dict, bands: dict, adj, p, res_tol, cancel) -> dict:
+def reference_gap(geo, ref_geo, i: int, x, j: int, y) -> float | None:
+    """Distance on the reference between the material points that a contact of the result joins:
+    ``x`` on face ``i`` and ``y`` on face ``j``, taken at the same parameters (the morph keeps
+    every face's parametrisation). ``None`` when a point is not interior or cannot be
+    evaluated. A contact is inherited only when these points touched already (S4-A): the same
+    two faces may touch in one place of the reference and be driven through each other in
+    another."""
+    if ref_geo is None:
+        return None
+    try:
+        a, b = geo.foot_uv(i, x), geo.foot_uv(j, y)
+        if a is None or b is None:
+            return None
+        return float(np.linalg.norm(ref_geo.value(i, *a) - ref_geo.value(j, *b)))
+    except KernelError:
+        return None
+
+
+def pair_witnesses(result, geo, pairs, seeds: dict, bands: dict, adj, p, res_tol, cancel,
+                   ref_geo=None) -> dict:  # fmt: skip
     """Search open pairs ``(i, j)`` from their ``seeds``; returns ``{"witnesses", "near",
-    "searched", "feet"}`` (``near``: certified near-contacts by pair)."""
-    out: dict = {"witnesses": [], "near": {}, "searched": 0, "feet": 0, "skipped": 0}
+    "searched", "feet", "inherited"}`` (``near``: certified near-contacts by pair;
+    ``inherited``: contacts whose material points touch on the reference as well)."""
+    out: dict = {"witnesses": [], "near": {}, "searched": 0, "feet": 0, "skipped": 0,
+                 "inherited": []}  # fmt: skip
     if geo is None:
         return out
     edges = _Edges(result, res_tol)
@@ -109,8 +130,10 @@ def pair_witnesses(result, geo, pairs, seeds: dict, bands: dict, adj, p, res_tol
                 "faces meet inside both faces, beyond the band of their shared boundary "
                 "(alternating exact projections, both feet interior)"
             )
-            out["witnesses"].append({**rec, "how": how, "witness": (0.5 * (x + y)).tolist(),
-                                     "margin": dist})  # fmt: skip
+            was = reference_gap(geo, ref_geo, i, x, j, y)
+            kind = "inherited" if was is not None and was < p.clear_margin else "witnesses"
+            out[kind].append({**rec, "how": how, "witness": (0.5 * (x + y)).tolist(),
+                              "margin": dist, "reference_gap_mm": was})  # fmt: skip
         else:
             out["near"][(i, j)] = rec
     return out
@@ -166,4 +189,4 @@ def _search(geo, edges, i, j, seeds, bound, band, p, out):
     return best
 
 
-__all__ = ["pair_witnesses"]
+__all__ = ["pair_witnesses", "reference_gap"]

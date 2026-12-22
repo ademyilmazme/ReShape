@@ -277,6 +277,16 @@ class SIGeometry:
             q = np.array(d.PointOnShape2(1).Coord())
             return float(d.Value()), q, int(d.SupportTypeShape2(1)) == 2  # BRepExtrema_IsInFace
 
+    def foot_uv(self, k: int, p: np.ndarray) -> tuple[float, float] | None:
+        """The parameters of ``foot`` on face ``k``, when it is interior."""
+        with occ_guard("selfint_exact_distance"):
+            v = BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, p))).Vertex()
+            d = BRepExtrema_DistShapeShape(v, self.faces[k], 1e-7, Extrema_ExtFlag_MIN)
+            if not d.IsDone() or d.NbSolution() == 0 or int(d.SupportTypeShape2(1)) != 2:
+                return None
+            u, w = d.ParOnFaceS2(1)[-2:]
+            return float(u), float(w)
+
     def value(self, k: int, u: float, v: float) -> np.ndarray:
         return np.array(self.ad[k].Value(float(u), float(v)).Coord())
 

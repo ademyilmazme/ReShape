@@ -108,7 +108,7 @@ def _in_domain(rect: np.ndarray, perr: np.ndarray, fp: FacePatches) -> np.ndarra
     inside the sampled trimming boundary and no boundary segment (grown by its sag) meets it."""
     if not len(fp.trim) or not len(rect):
         return np.ones(len(rect), bool)
-    r = rect + np.stack([-perr[:, 0], perr[:, 0], -perr[:, 1], perr[:, 1]], 1)
+    r = fp.native(rect) + np.stack([-perr[:, 0], perr[:, 0], -perr[:, 1], perr[:, 1]], 1)
     um, vm = 0.5 * (r[:, 0] + r[:, 1]), 0.5 * (r[:, 2] + r[:, 3])
     pts = np.concatenate(
         [

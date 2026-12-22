@@ -36,6 +36,10 @@ class _NoTrim:
     trim = np.zeros((0, 2, 2))
     tsag = np.zeros(0)
 
+    @staticmethod
+    def native(rect: np.ndarray) -> np.ndarray:
+        return rect
+
 
 class LocalBounds:
     """Exact local bounds of one motion (see the module doc); ``trim(k)`` gives the result

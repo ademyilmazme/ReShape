@@ -1,0 +1,45 @@
+"""Bernstein polynomials of tensor-product Bezier patches: products and the derivative
+numerators of rational patches (used by the exact S4 stages)."""
+
+from __future__ import annotations
+
+from math import comb
+
+import numpy as np
+
+
+def product(F: np.ndarray, G: np.ndarray) -> np.ndarray:
+    """Bernstein coefficients of the product of ``F`` ``(N, m+1, n+1, ...)`` and the scalar
+    ``G`` ``(N, p+1, q+1)`` (tensor-product polynomials of degree (m, n) and (p, q))."""
+    m, n = F.shape[1] - 1, F.shape[2] - 1
+    p, q = G.shape[1] - 1, G.shape[2] - 1
+    bu = np.array([comb(m, i) for i in range(m + 1)], float)
+    bv = np.array([comb(n, j) for j in range(n + 1)], float)
+    cu = np.array([comb(p, r) for r in range(p + 1)], float)
+    cv = np.array([comb(q, s) for s in range(q + 1)], float)
+    extra = F.shape[3:]
+    Fs = F * (bu[:, None] * bv[None, :]).reshape(1, m + 1, n + 1, *([1] * len(extra)))
+    Gs = G * (cu[:, None] * cv[None, :])[None]
+    H = np.zeros((F.shape[0], m + p + 1, n + q + 1, *extra))
+    Gx = Gs.reshape(*Gs.shape, *([1] * len(extra)))
+    for i in range(m + 1):
+        for j in range(n + 1):
+            H[:, i : i + p + 1, j : j + q + 1] += Fs[:, i : i + 1, j : j + 1] * Gx
+    du = np.array([comb(m + p, k) for k in range(m + p + 1)], float)
+    dv = np.array([comb(n + q, k) for k in range(n + q + 1)], float)
+    return H / (du[:, None] * dv[None, :]).reshape(1, m + p + 1, n + q + 1, *([1] * len(extra)))
+
+
+def hodographs(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Coefficients ``(N, K, 3)`` spanning the directions of ``S_u`` and of ``S_v`` of rational
+    Bezier patches ``P`` ``(N, a, b, 4)`` (homogeneous: ``w x, w y, w z, w``)."""
+    X, w = P[..., :3], P[..., 3]
+    a, b = P.shape[1], P.shape[2]
+    Xu, wu = (a - 1) * (X[:, 1:] - X[:, :-1]), (a - 1) * (w[:, 1:] - w[:, :-1])
+    Xv, wv = (b - 1) * (X[:, :, 1:] - X[:, :, :-1]), (b - 1) * (w[:, :, 1:] - w[:, :, :-1])
+    Au = product(Xu, w) - product(X, wu)
+    Av = product(Xv, w) - product(X, wv)
+    return Au.reshape(len(P), -1, 3), Av.reshape(len(P), -1, 3)
+
+
+__all__ = ["hodographs", "product"]

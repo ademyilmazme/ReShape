@@ -205,3 +205,86 @@ def test_separate_shared_edges_have_no_boundary_between_them():
     assert b.in_band(patch(0.0, 2.0), first).all()  # on the first edge
     assert b.in_band(patch(9.99, 2.0), first).all()  # on the second
     assert not b.in_band(patch(5.0, 5.0), first).any()  # on the segment that is no edge
+
+
+def _strips(gap):
+    """Two flat strips leaving one corner along x: B's distance from A at ``x`` is ``gap(x)``
+    (two bicubic-in-x Bezier patches, 1 mm wide)."""
+    from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCC.Core.Geom import Geom_BezierSurface
+    from OCC.Core.TColgp import TColgp_Array2OfPnt
+
+    comp, bld = TopoDS_Compound(), BRep_Builder()
+    bld.MakeCompound(comp)
+    t = np.linspace(0.0, 1.0, 5)
+    B = np.array([[math.comb(4, i) * x**i * (1 - x) ** (4 - i) for i in range(5)] for x in t])
+    for side, z in ((-1.0, np.zeros(5)), (1.0, np.linalg.solve(B, [gap(x) for x in t]))):
+        P = TColgp_Array2OfPnt(1, 5, 1, 2)
+        for i in range(5):
+            for j, y in enumerate((-0.5, 0.5)):
+                P.SetValue(i + 1, j + 1, gp_Pnt(float(t[i]), y, float(z[i]) if side > 0 else 0.0))
+        bld.Add(comp, BRepBuilderAPI_MakeFace(Geom_BezierSurface(P), 1e-7).Face())
+    return ShapeHandle.from_shape(comp, "strips")
+
+
+def test_faces_leaving_a_corner_in_one_direction_are_decided_by_not_touching():
+    # the gap grows as the square of the distance from the shared corner line and is below the
+    # clear margin until 0.1 mm: neither inside the band nor separable by the margin (SimJEB
+    # 345, 459). They do not touch: clear
+    corner = [np.array([0.0, y, 0.0]) for y in np.linspace(-0.5, 0.5, 21)]
+    h = _strips(lambda x: 0.1 * x * x)
+    st, info = HullSeparation(h).pair(0, 1, 1e-3, vertices=corner, band=0.1)
+    assert st == CLEAR, info
+    assert info["near_apart"] > 0
+
+
+def test_faces_that_touch_again_beside_their_corner_stay_undecided():
+    # the same corner, but the second strip dips back to the first one at x = 0.2 (inside the
+    # zone where no clearance is asked) and through it
+    corner = [np.array([0.0, y, 0.0]) for y in np.linspace(-0.5, 0.5, 21)]
+    for low in (0.0, -2e-4):
+        h = _strips(lambda x, low=low: 0.4 * x * (x - 0.2) ** 2 + low * x * (1 - x) * 6.0)
+        st, info = HullSeparation(h).pair(0, 1, 1e-3, vertices=corner, band=0.1,
+                                          work_cap=200_000)  # fmt: skip
+        assert st == UNDECIDED, (low, info)
+
+
+def test_the_angles_of_a_halved_rational_arc_are_exact():
+    # a cylinder's patches are rational in u: their halves end at the closed form's angles
+    from OCC.Core.BRep import BRep_Tool
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+
+    from reshape.validation.hullsep import _children
+
+    h = ShapeHandle.from_shape(BRepPrimAPI_MakeCylinder(10.0, 4.0).Shape(), "c")
+    k = h.index.surface_types.index("cylinder")
+    fp = face_patches(h, k)
+    P, rect = fp.ctrl, fp.rect
+    for _ in range(3):
+        P, rect = _children(P, rect)
+    s = BRep_Tool.Surface(h.index.face(h.index.faces[k]))
+    worst = 0.0
+    for net, r in zip(P, fp.native(rect), strict=True):
+        for i, u in ((0, r[0]), (-1, r[1])):
+            for j, v in ((0, r[2]), (-1, r[3])):
+                x = net[i, j, :3] / net[i, j, 3]
+                worst = max(worst, float(np.linalg.norm(
+                    x - np.array(s.Value(float(u), float(v)).Coord()))))  # fmt: skip
+    assert worst < 1e-9
+
+
+def test_a_contact_is_inherited_only_where_the_same_points_touched():
+    # two crossing strips: the reference touches at one place; the result touches there and at a
+    # second place. The faces are the same two, the second contact is new
+    from reshape.validation.witness import reference_gap
+
+    def lens(a, b):  # B's height over A: zero at x = a and at x = b
+        return lambda x: 4.0 * (x - a) ** 2 * (x - b) ** 2
+
+    before, after = _strips(lambda x: 4.0 * (x - 0.25) ** 2 * 0.3), _strips(lens(0.25, 0.75))
+    geo, ref = SIGeometry(after), SIGeometry(before)
+    for x, inherited in ((0.25, True), (0.75, False)):
+        p = np.array([x, 0.1, 0.0])
+        gap = reference_gap(geo, ref, 0, p, 1, p)
+        assert gap is not None
+        assert (gap < 1e-3) == inherited, (x, gap)

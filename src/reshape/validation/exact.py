@@ -90,14 +90,18 @@ def hull_after_fallback(
 
 def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list, adj_info: dict,
                  und_pairs, und_adj, und_faces, fallback_time_s: float, hs=None,
-                 geo=None) -> tuple[str, dict]:  # fmt: skip
+                 geo=None, base_geo=None,
+                 ref_touching=frozenset()) -> tuple[str, dict]:  # fmt: skip
     """The exact stages first (1.5): ``facesep`` for the undecided faces, ``hull_stage`` for
     the undecided pairs (both with the reference attribution of D2: ``contacts``), the witness
     search on the pairs left open, then the sampled frozen rule (``restricted_check``) on what
     is still open: its witnesses count, its ``clear`` counts for non-adjacent pairs and faces
     (estimated) but never for adjacent pairs (it attributes contacts near a shared edge to the
-    edge: 1.2) nor for pairs with a certified near-contact. Verdict: ``intersecting`` with a
-    witness, ``clear`` when nothing is open, else ``inconclusive``."""
+    edge: 1.2) nor for pairs with a certified near-contact. ``ref_touching``: components
+    (``("face", k)``, ``("pair", i, j)``) with a contact on the reference: judged by region like
+    the others, but not by the fallback, whose witness could not be told from that contact
+    (``base_geo``: the base's geometry, ``witness.reference_gap``). Verdict: ``intersecting``
+    with a witness, ``clear`` when nothing is open, else ``inconclusive``."""
     t0 = time.perf_counter()
     cm = p.clear_margin
     hull = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [], "faces": None,
@@ -126,12 +130,14 @@ def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list
     t2 = time.perf_counter()
     wit = pair_witnesses(result, geo, open_pairs, seeds, bands,
                          (judged_pair_edges(rel), rel.cache["adj"][1]), p, res_tol,
-                         cancel)  # fmt: skip
+                         cancel, base_geo)  # fmt: skip
     witnesses = list(wit["witnesses"])
     certified = {tuple(int(x) - 1 for x in w["pair"]) for w in witnesses} | set(wit["near"])
     t3 = time.perf_counter()
-    fb_faces = [] if witnesses else open_faces
-    fb_pairs = [] if witnesses else [ij for ij in open_pairs if ij not in certified]
+    certified |= {tuple(int(x) - 1 for x in w["pair"]) for w in wit["inherited"]}
+    fb_faces = [] if witnesses else [k for k in open_faces if ("face", k) not in ref_touching]
+    fb_pairs = [] if witnesses else [ij for ij in open_pairs if ij not in certified
+                                     and ("pair", *ij) not in ref_touching]  # fmt: skip
     fb: dict = {"verdict": CLEAR, "witnesses": [], "reasons": [], "n_faces_checked": 0,
                 "n_pairs_checked": 0, "skipped": bool(witnesses)}  # fmt: skip
     if fb_faces or fb_pairs:
@@ -179,6 +185,10 @@ def hull_basis(hull: dict) -> dict:
     faces = hull.get("faces") or {}
     return {"exact_hull": len(hull["non_adjacent_cleared"]),
             "hull_band": len(hull["adjacent_cleared"]),
+            # of those, how many needed the band of the shared boundary (not proven apart
+            # there), and how many the not-touching rule beside it (report 37)
+            "hull_band_used": hull.get("adjacent_banded", 0),
+            "hull_near_apart": hull.get("adjacent_near", 0),
             "exact_cones": len(faces.get("cleared", []))}  # fmt: skip
 
 
@@ -192,6 +202,7 @@ def hull_summary(hull: dict) -> dict:
         "non_adjacent_cleared": len(hull["non_adjacent_cleared"]),
         "adjacent_cleared": len(hull["adjacent_cleared"]),
         "reference_contacts": len(hull["reference_contacts"]),
+        "apart_below_margin": [[i + 1, j + 1] for i, j in hull.get("apart_below_margin", [])],
         "budget_skipped": hull["budget_skipped"],
         "work": hull.get("work", 0),
         "work_budget": hull.get("work_budget"),

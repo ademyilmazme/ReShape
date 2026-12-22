@@ -19,7 +19,11 @@ below its sample spacing (thin walls of real parts). This module decides those p
   the centre of its (u, v) rectangle, grown by the bound of its position error, is inside the
   sampled pcurve polygon (even-odd rule) or a polygon segment, grown by its measured sag
   (twice the midpoint deviation from the pcurve), meets that rectangle (Liang-Barsky);
-- for **adjacent** faces, a pair of patches that both lie within ``band`` of the shared edges or
+- for **adjacent** faces, patches near what the faces share need only be apart (by more than
+  ``TOUCH_MM``), not by the margin: no clearance can hold where two faces meet, and one that
+  would be a contact is not separable at all (report 37). Near is the relative check's own near
+  band (``rho``: inside it the wedge decides, not the margin), at least ``NEAR_BANDS`` bands;
+- a pair of patches of adjacent faces that both lie within ``band`` of the shared edges or
   vertices is attributed to the shared boundary (``band`` at least ``(eps + clear_margin) /
   BAND_SAG_ROOM``, so that a patch beyond it is separable: 1.2): for each such patch, the
   distance of its closest control point to the boundary polyline plus its control-point box
@@ -51,6 +55,7 @@ from ..kernel.bezier import (
     face_patches,
     shared_vertex_points,
 )
+from .adjcert import Adjacency, certified_pairs
 from .trimdomain import _crossings, _in_domain, _inside, _segments_hit  # noqa: F401
 
 CLEAR, UNDECIDED = "clear", "undecided"
@@ -75,6 +80,12 @@ HULL_BACKSTOP_S = 300.0  # wall-clock guard of the stage (reported as such, not 
 HULL_BUDGET_S = HULL_BACKSTOP_S  # 1.2 name, kept for callers
 HULL_PAIR_S = 60.0  # wall-clock guard per pair
 VERTEX_BAND_MM = 0.1  # band of a pair that shares only vertices (no wedge to measure)
+# within this many bands of what two faces share, a gap below the clear margin is their meeting
+# there, not a wall too thin (two edges leaving a corner in one direction part only as the
+# square of the distance: SimJEB 345, 459): the faces must be apart by more than TOUCH_MM
+# (the distance at which the frozen rule calls two faces touching)
+NEAR_BANDS = 4.0
+TOUCH_MM = 1e-5
 HULL_REF_PATCH_MM = 0.01  # base patches refined below this and still open: a reference contact
 
 
@@ -146,7 +157,8 @@ class _Boundary:
     separate shared edges had a straight segment between them, and an intersection along it
     was attributed to the shared boundary (S4-A)."""
 
-    def __init__(self, polys: list[np.ndarray], sag: float, band: float) -> None:
+    def __init__(self, polys: list[np.ndarray], sag: float, band: float,
+                 reach: float = 0.0) -> None:  # fmt: skip
         spacing = band / 8.0
         dense = []
         for pts in polys:
@@ -156,6 +168,13 @@ class _Boundary:
                 dense.append(a + np.linspace(0.0, 1.0, n + 1)[1:, None] * (b - a))
         self.tree = cKDTree(np.vstack(dense))
         self.sag, self.band = sag, band
+        self.reach = max(NEAR_BANDS * band, reach)
+
+    def near(self, c: _Cells, idx: np.ndarray) -> np.ndarray:
+        """Per entry of ``idx``: a patch wholly within ``reach`` of the boundary."""
+        u, inv = np.unique(idx, return_inverse=True)
+        d = self.tree.query(c.ctr[u])[0] + c.diag[u]
+        return (d <= self.reach)[inv]
 
     def in_band(self, c: _Cells, idx: np.ndarray) -> np.ndarray:
         """Per entry of ``idx``: every point of that patch within ``band`` of the boundary (see
@@ -232,6 +251,7 @@ def _refine(
     deadline: float,
     work_cap: float = math.inf,
     extra=None,
+    cert=None,
 ) -> tuple[str, dict]:
     """Subdivide the larger patch of every open pair until all pairs are decided, within
     ``work_cap`` work units (separation tests + 4 per child patch; ``info["work"]``). 1.5:
@@ -240,6 +260,8 @@ def _refine(
     rectangle centres in each face's (u, v)) for the witness search."""
     ia, ib = _candidates(A, B, cm)
     info: dict = {"rounds": 0, "pairs_tested": 0, "work": 0, "extra_closed": 0}
+    if boundary is not None:
+        info.update(certified=0, near_apart=0, banded=0, width_mm=0.0)
     for rnd in range(MAX_ROUNDS + 1):
         if len(ia):
             sep = _separated(A, B, ia, ib, cm)
@@ -251,8 +273,19 @@ def _refine(
                 sep[rest[more]] = True
                 info["extra_closed"] += int(more.sum())
             keep = ~sep
+            if cert is not None and keep.any():  # S4-C: only their shared edge in common
+                ok = certified_pairs(cert, fa, fb, A, B, ia, ib, np.flatnonzero(keep), info)
+                keep[ok] = False
             if boundary is not None and keep.any():
-                keep &= ~(boundary.in_band(A, ia) & boundary.in_band(B, ib))
+                # beside what two faces share no clearance can hold; there they must not touch
+                near = np.flatnonzero(keep & boundary.near(A, ia) & boundary.near(B, ib))
+                apart = _separated(A, B, ia[near], ib[near], TOUCH_MM)
+                info["near_apart"] += int(apart.sum())
+                keep[near[apart]] = False
+            if boundary is not None and keep.any():
+                band = keep & boundary.in_band(A, ia) & boundary.in_band(B, ib)
+                info["banded"] += int(band.sum())
+                keep &= ~band
             ia, ib = ia[keep], ib[keep]
         info["rounds"] = rnd
         if not len(ia):
@@ -279,7 +312,7 @@ def _refine(
             pts = np.concatenate([A.ctr[ia], B.ctr[ib]])
             info["open_box_mm"] = [pts.min(0).round(4).tolist(), pts.max(0).round(4).tolist()]
             pick = np.unique(np.linspace(0, len(ia) - 1, min(len(ia), 12)).astype(int))
-            ra, rb = A.rect[ia[pick]], B.rect[ib[pick]]
+            ra, rb = fa.native(A.rect[ia[pick]]), fb.native(B.rect[ib[pick]])
             seeds = np.column_stack([ra[:, 0] + ra[:, 1], ra[:, 2] + ra[:, 3],
                                      rb[:, 0] + rb[:, 1], rb[:, 2] + rb[:, 3]])  # fmt: skip
             info["seeds"] = (0.5 * seeds).tolist()
@@ -328,6 +361,7 @@ class HullSeparation:
         self.result = result
         self._faces: dict[int, tuple[FacePatches, _Cells] | None] = {}
         self._edges: dict[tuple[int, float], np.ndarray] = {}
+        self._tol: dict | None = None
 
     def _face(self, k: int):
         if k not in self._faces:
@@ -338,6 +372,19 @@ class HullSeparation:
             except KernelError, ValueError:
                 self._faces[k] = None
         return self._faces[k]
+
+    def _certificate(self, i: int, j: int, edges, vertices):
+        """``adjcert.Adjacency.certify`` of the pair, or ``None`` where it does not apply."""
+        from ..kernel.checks import entity_tolerances
+
+        if self._tol is None:
+            self._tol = entity_tolerances(self.result)
+        ids = self.result.index.edges
+        try:
+            return Adjacency(self.result, i, j, edges, vertices,
+                             lambda e: self._tol.get(ids[e], 0.0)).certify  # fmt: skip
+        except (KernelError, ValueError, RuntimeError):
+            return None
 
     def _edge(self, e: int, sag: float) -> np.ndarray:
         key = (e, sag)
@@ -354,11 +401,14 @@ class HullSeparation:
         edges=(),
         vertices=(),
         band: float | None = None,
+        near: float = 0.0,
+        certify: bool = False,
         time_cap_s: float = 5.0,
         work_cap: float = math.inf,
     ) -> tuple[str, dict]:
         """``clear`` or ``undecided`` for faces ``i`` and ``j`` of the result. Adjacent pairs
-        pass their shared edge indices and vertex points and the band width. ``work_cap``:
+        pass their shared edge indices and vertex points, the band width and ``near``, the
+        distance within which they need only be apart (at least ``NEAR_BANDS`` bands). ``work_cap``:
         deterministic budget of the subdivision; ``time_cap_s``: wall-clock guard."""
         fi, fj = self._face(i), self._face(j)
         if fi is None or fj is None:
@@ -370,10 +420,12 @@ class HullSeparation:
             pts += [np.asarray(v, float).reshape(1, 3) for v in vertices]
             if not pts:
                 return UNDECIDED, {"why": "adjacent pair without a shared boundary"}
-            boundary = _Boundary(pts, sag, band)
+            boundary = _Boundary(pts, sag, band, near)
+        cert = self._certificate(i, j, edges, vertices) if certify and boundary else None
         try:
             status, info = _refine(fi[1], fj[1], fi[0], fj[0], cm, boundary,
-                                   time.perf_counter() + time_cap_s, work_cap)  # fmt: skip
+                                   time.perf_counter() + time_cap_s, work_cap,
+                                   cert=cert)  # fmt: skip
         except (ValueError, FloatingPointError) as exc:
             return UNDECIDED, {"why": f"subdivision failed: {exc}"}
         if band is not None:
@@ -438,6 +490,7 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d, hs=Non
     hs = hs if hs is not None else HullSeparation(result)
     hb = rel.cache.setdefault("hull_base", HullSeparation(rel.base))
     out = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [], "budget_skipped": 0,
+           "adjacent_banded": 0, "adjacent_near": 0, "apart_below_margin": [],
            "reference_contacts": [], "work": 0, "work_budget": HULL_WORK, "seeds": {},
            "bands": {}}  # fmt: skip
     for kind, pairs in (("non_adjacent", und_pairs), ("adjacent", und_adj)):
@@ -450,7 +503,7 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d, hs=Non
                 out["backstop_reached"] = out.get("backstop_reached", False) or left <= 0
                 continue
             cap = min(HULL_PAIR_WORK, work_left)
-            band, binfo = None, {}
+            band, binfo, rho = None, {}, 0.0
             if kind == "adjacent":
                 rho = (p.rho_h * max(S[i].h_cov, S[j].h_cov)) if S is not None else 1.0
                 band, binfo = _hull_band(result, res_tol, res_edges.get((i, j), []), i, j,
@@ -459,18 +512,31 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d, hs=Non
             # which the morph moved
             v_res = shared_vertex_points(result, i, j) if pair_vertices.get((i, j)) else []
             status, info = hs.pair(i, j, p.clear_margin, edges=res_edges.get((i, j), []),
-                                   vertices=v_res, band=band,
+                                   vertices=v_res, band=band, near=rho,
                                    time_cap_s=min(HULL_PAIR_S, left), work_cap=cap)  # fmt: skip
             out["work"] += int(info.get("work", 0))
             if status == CLEAR:
                 out[f"{kind}_cleared"].append((i, j))
+                if kind == "adjacent":  # S4-A: what cleared it (report 37)
+                    out["adjacent_banded"] += info.get("banded", 0) > 0
+                    out["adjacent_near"] += info.get("near_apart", 0) > 0
                 continue
             out["bands"][(i, j)] = band
+            if kind == "non_adjacent":  # S4-A: two questions, do they meet and are they apart
+                # enough. Apart by less than the margin is no pass, but no contact either
+                left_work = max(min(HULL_PAIR_WORK, HULL_WORK - out["work"]), 0)
+                st, apart = hs.pair(i, j, TOUCH_MM, work_cap=left_work,
+                                    time_cap_s=min(HULL_PAIR_S, max(left, 1.0)))  # fmt: skip
+                out["work"] += int(apart.get("work", 0))
+                if st == CLEAR:
+                    info["why"] = (f"apart by more than {TOUCH_MM:g} mm but by less than the "
+                                   f"clear margin of {p.clear_margin:g} mm")  # fmt: skip
+                    out["apart_below_margin"].append((i, j))
             if "seeds" in info:
                 out["seeds"][(i, j)] = info.pop("seeds")
             if "open_box_mm" in info:  # the same region open on the reference: its contact
                 bst, binf = hb.pair(i, j, p.clear_margin, edges=pair_edges.get((i, j), []),
-                                    vertices=pair_vertices.get((i, j), []), band=band,
+                                    vertices=pair_vertices.get((i, j), []), band=band, near=rho,
                                     time_cap_s=min(HULL_PAIR_S, max(left, 1.0)),
                                     work_cap=min(HULL_PAIR_WORK,
                                                  max(HULL_WORK - out["work"], 0)))  # fmt: skip

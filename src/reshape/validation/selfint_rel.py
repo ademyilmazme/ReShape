@@ -164,6 +164,14 @@ def _ref_samples(rel: RelativeS4, p: SIParams) -> dict | None:
     return c["samples"]
 
 
+def _base_geo(rel: RelativeS4) -> SIGeometry | None:
+    """Geometry of the base (the result's parametrisation on the reference), cached."""
+    c = rel.cache
+    if "base_geo" not in c:
+        c["base_geo"] = _result_geo(rel.base)
+    return c["base_geo"]
+
+
 def _ref_geo(rel: RelativeS4) -> SIGeometry | None:
     """Exact geometry of the input reference (analytic face types), cached."""
     c = rel.cache
@@ -295,7 +303,11 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
         rel, S, L, p, ref["plane"], M, LB, res_geo, _ref_geo(rel), cancel
     )
     # reference contacts of adjacent pairs and faces: the frozen rule on the base finds a
-    # verified witness (touching away from the shared boundary); excluded like the others
+    # verified witness (touching away from the shared boundary). Reported, and the component
+    # stays under examination (S4-A): the exact stages attribute an open region to the
+    # reference only where the reference is open too, so the same faces driven through each
+    # other elsewhere are found
+    touching: set[tuple] = set()
     ref_c = ref_components(rel, und_faces, und_adj, p, cancel)
     ids = rel.base.index.faces
     for key, (status, margin, how) in sorted(ref_c.items()):
@@ -304,18 +316,15 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
         i, j = (key[1], key[1]) if key[0] == "face" else key[1:]
         contacts.append({"pair": [ids[i], ids[j]], "faces": [i + 1, j + 1], "adjacent": True,
                          "d_ref_mm": float(margin or 0.0), "how": how})  # fmt: skip
-        if key[0] == "face":
-            und_faces.remove(i)
-            face_info["reference_contacts"] = face_info.get("reference_contacts", 0) + 1
-        else:
-            und_adj.remove((i, j))
-            adj_info["reference_contacts"] = adj_info.get("reference_contacts", 0) + 1
+        info = face_info if key[0] == "face" else adj_info
+        info["reference_contacts"] = info.get("reference_contacts", 0) + 1
+        touching.add(key)
     adj_info["undecided"] = len(und_adj)
     face_info["undecided"] = len(und_faces)
     t5 = time.perf_counter()
     verdict, ex = exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts,
                                adj_info, und_pairs, und_adj, und_faces, fallback_time_s, hs,
-                               res_geo)  # fmt: skip
+                               res_geo, _base_geo(rel), touching)  # fmt: skip
     t6 = time.perf_counter()
     hull, fb = ex["hull"], ex["fallback"]
     est = {"non_adjacent": sorted(ij for ij, b in na_decided.items() if b == "estimated"),

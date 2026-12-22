@@ -308,6 +308,7 @@ def nonadjacent_stage(rel, ref, motion, S, PB, LB, M_fn, br, bb, nbr, p, cancel,
             contacts.append({"pair": [rel.base.index.faces[i], rel.base.index.faces[j]],
                              "faces": [i + 1, j + 1], "d_ref_mm": dr,
                              "delta_pair_mm": bnd})  # fmt: skip
+            und.append((i, j))  # and examined further, by region (S4-A)
             continue
         if both and dr - bnd < cm <= dr:
             bnd = PB.bound(i, j, rigid=True)
@@ -390,8 +391,12 @@ def face_stage_early(rel, S, L, p, plane, M, LB, res_geo, ref_geo, cancel):
         if ref_geo is not None and LB is not None and ref_geo.analytic_embedded(k):
             ex = exact_lip(LB, k, p.clear_margin)
             if ex is not None and ex[0] < 1.0:
-                info["exact_relative"] += 1
-                decided[k] = "exact"
+                # an additive error leaves points closer than add / (1 - L) unproven, and a fold
+                # that small would be missed. Below the touch distance the rule itself tells
+                # no two points apart; above it the bound is an estimate (S4-A)
+                exact = ex[1] <= p.touch * (1.0 - ex[0])
+                info["exact_relative" if exact else "estimated"] += 1
+                decided[k] = "exact" if exact else "estimated"
                 continue
         if S is None:
             ok, why = False, "no base samples"

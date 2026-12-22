@@ -206,14 +206,13 @@ def test_an_unreachable_boundary_budget_does_not_sacrifice_the_data():
     buv = np.c_[t, 0.05 + 0.9 * t]  # a trimming curve across the patch
     d = field(buv) + 0.015 * np.sin(10 * np.pi * t)[:, None] * np.array([0.0, 0.0, 1.0])
     A, C, U = design(patch, uv), design(patch, buv).toarray(), field(uv)
-    none = (np.zeros((0, 9)), np.zeros((0, 3)))
     res = {}
     for target in (0.10, 0.05):
         fit, bnd = 0.5 * target, 0.125 * target
         kw = dict(prior=None, fit_sigma=0.5 * fit, bnd_disc=bnd, n_rows=len(uv),
                   S=second_differences(3, 3))  # fmt: skip
-        x, info = lsqi(A, U, C, d, *none, **kw, fit_lim=fit, n_fit=len(uv))
-        x_cap, _ = lsqi(A, U, C, d, *none, **kw)  # the lexicographic limit
+        x, info = lsqi(A, U, C, d, **kw, fit_lim=fit, n_fit=len(uv))
+        x_cap, _ = lsqi(A, U, C, d, **kw)  # the lexicographic limit
         res[target] = [float(np.linalg.norm(M @ y - V, axis=1).max())
                        for y in (x, x_cap) for M, V in ((A, U), (C, d))]  # fmt: skip
         assert info["boundary_infeasible"]
@@ -237,9 +236,8 @@ def test_lsqi_reduces_the_multiplier_independent_rows_exactly():
     x_true = rng.normal(size=(n, 3))
     B = A @ x_true + 0.01 * rng.normal(size=(m, 3))
     d = C @ x_true + 0.05 * rng.normal(size=(c, 3))
-    none = (np.zeros((0, n)), np.zeros((0, 3)))
     sigma, bnd = 0.01, 0.002
-    x, info = lsqi(A, B, C, d, *none, prior=None, fit_sigma=sigma, bnd_disc=bnd, n_rows=m)
+    x, info = lsqi(A, B, C, d, prior=None, fit_sigma=sigma, bnd_disc=bnd, n_rows=m)
     assert info["rounds"] > 2
     s = np.sqrt(info["multiplier"])
     M = np.vstack([A.toarray() / sigma, s * C])
@@ -314,3 +312,62 @@ def test_face_node_displacements_are_carried_to_the_edge_by_the_gradient():
     tb, Ub, _, _ = band_samples(ec.curve, ec.a, ec.b, np.zeros(0), P, Up,
                                 grad=lambda Q: np.broadcast_to(G, (len(Q), 3, 3)))
     assert np.abs(Ub - field(ec.curve.evaluate(tb))).max() < 1e-12
+
+
+def test_a_large_net_is_solved_sparsely_with_the_same_result(monkeypatch):
+    """The sparse normal equations against the dense factorisation on 20 x 20 poles, with a hole
+    in the data and a trimming curve inside the face."""
+    import reshape.morph.solve as solve
+    from reshape.geometry.bspline import Patch
+    from reshape.geometry.nets import design, second_differences
+
+    n = 20
+    x = np.linspace(0, 50, n)
+    poles = np.stack([*np.meshgrid(x, x, indexing="ij"), np.zeros((n, n))], axis=-1)
+    knots = np.r_[[0.0] * 3, np.linspace(0, 1, n - 2), [1.0] * 3]
+    patch = Patch(poles, np.ones((n, n)), knots, knots, 3, 3)
+    uv = np.random.default_rng(0).uniform(size=(1500, 2))
+    uv = uv[~((uv[:, 0] > 0.6) & (uv[:, 1] > 0.6))]
+    t = np.linspace(0, 2 * np.pi, 201)
+    rim = np.c_[0.4 + 0.2 * np.cos(t), 0.5 + 0.2 * np.sin(t)]
+
+    def field(q):
+        return 0.2 * np.c_[np.sin(5 * q[:, 0]), q[:, 1] ** 2, np.cos(4 * q[:, 0] * q[:, 1])]
+
+    def run():
+        return solve.lsqi(design(patch, uv), field(uv), design(patch, rim).toarray(), field(rim),
+                          prior=np.zeros((n * n, 3)), fit_sigma=0.025, bnd_disc=1e-3,
+                          n_rows=len(uv), S=second_differences(n, n))  # fmt: skip
+
+    dense, info = run()
+    monkeypatch.setattr(solve, "LARGE", 1)
+    sparse, info_s = run()
+    assert info["multiplier"] == info_s["multiplier"]
+    assert info["boundary_max_mm"] <= 1e-3
+    assert np.abs(sparse - dense).max() < 1e-5  # mm
+
+
+def test_the_field_of_the_nodes_and_its_gradient_agree_with_one_fit_per_point():
+    """All points at once against a least-squares fit per point, neighbours along a line (fewer
+    directions, more neighbours) included."""
+    from reshape.morph.solve import CLAMP_FLOOR_MM, local_affine_field
+
+    rng = np.random.default_rng(7)
+    line = np.c_[np.linspace(0, 30, 60), np.full(60, 40.0), np.zeros(60)]
+    P = np.vstack([rng.uniform(0, 20, (300, 3)), line])
+    V = 0.05 * np.c_[np.sin(P[:, 0] / 5), P[:, 1] / 20, np.cos(P[:, 2] / 7)]
+    f = local_affine_field(P, V)
+    Q = np.vstack([rng.uniform(0, 20, (40, 3)), line[::7] + [0.0, 0.05, 0.0]])
+    for q, val, jac in zip(Q, f(Q), f.gradient(Q), strict=True):
+        near = np.argsort(np.linalg.norm(P - q, axis=1))[:16]
+        d = P[near] - P[near].mean(axis=0)
+        s = np.linalg.svd(d, compute_uv=False)
+        if s[1] < 1e-3 * s[0]:
+            near = np.argsort(np.linalg.norm(P - q, axis=1))[:64]
+            d = P[near] - P[near].mean(axis=0)
+        g = np.linalg.lstsq(d, V[near] - V[near].mean(axis=0), rcond=1e-3)[0]
+        lo, hi = V[near].min(axis=0), V[near].max(axis=0)
+        w = np.maximum(hi - lo, CLAMP_FLOOR_MM)
+        want = np.clip(V[near].mean(axis=0) + (q - P[near].mean(axis=0)) @ g, lo - w, hi + w)
+        assert np.abs(val - want).max() < 1e-12
+        assert np.abs(jac - g.T).max() < 1e-12

@@ -26,6 +26,7 @@ from ..core.tolerance import (
     ToleranceContext,
 )
 from ..kernel import ShapeHandle, bounding_box, max_entity_tolerance, read_step
+from ..kernel.preflight import join_open_edges
 from ..morph.nodal_io import NodalField, read_nodal_file
 from ..morph.nodal_report import NodalValidationReport
 from ..morph.validate import validate_nodal
@@ -66,8 +67,19 @@ class _State:
 def _stage_import(job: Job, ctx: RunContext, state: _State) -> None:
     imported = read_step(job.reference)
     state.inputs.append(imported.source)
-    state.reference = imported.handle
     ctx.diagnostics.extend(imported.issues)
+    state.reference, joined = join_open_edges(imported.handle)
+    if joined["joined"]:
+        ctx.diagnostics.add(Issue("REFERENCE.EDGES_JOINED", Severity.INFO, "import",
+                                  f"{len(joined['joined'])} shared edge(s) stored twice in the "
+                                  "reference were joined (the same curve within "
+                                  f"{max(p['distance_mm'] for p in joined['joined']):.2g} mm)",
+                                  tuple(e for p in joined["joined"] for e in p["edges"])[:20]))
+    elif joined["open_edges"]:
+        ctx.diagnostics.add(Issue("REFERENCE.OPEN_SHELL", Severity.WARNING, "import",
+                                  f"{joined['open_edges']} edge(s) of the reference bound one face "
+                                  "only: its shell is open and no result can be a solid",
+                                  tuple(joined["left_open"][:20])))
     state.reference_info = {
         "file": imported.source.name,
         "source_unit": imported.source_unit,
@@ -76,6 +88,7 @@ def _stage_import(job: Job, ctx: RunContext, state: _State) -> None:
         "n_roots": imported.n_roots,
         "counts": imported.handle.index.counts,
         "surface_types": imported.handle.index.surface_type_counts(),
+        "open_edges": joined,
     }
 
 

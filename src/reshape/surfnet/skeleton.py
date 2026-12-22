@@ -238,7 +238,7 @@ class Clearance:
     of its vertices, on the reference geometry. Next to a shared vertex only a cusp counts: edges
     that part at an angle are told apart by the angle."""
 
-    __slots__ = ("_poly", "edges", "of_face", "of_vertex", "vertices")
+    __slots__ = ("_boxes", "_poly", "edges", "of_face", "of_vertex", "vertices")
 
     def __init__(self, edges: Mapping[int, EdgeInput], vertices: np.ndarray) -> None:
         self.edges, self.vertices = edges, vertices
@@ -250,6 +250,7 @@ class Clearance:
             for v in {x.v0, x.v1}:
                 self.of_vertex.setdefault(v, []).append(e)
         self._poly: dict[int, tuple[cKDTree, np.ndarray]] = {}
+        self._boxes: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 
     def _polyline(self, e: int) -> tuple[cKDTree, np.ndarray]:
         if e not in self._poly:
@@ -259,6 +260,12 @@ class Clearance:
             Q = x.reference.evaluate(graded(x.a, x.b, N_POLYLINE, length, 1e-3))
             self._poly[e] = (cKDTree(Q), Q)
         return self._poly[e]
+
+    def _box(self, e: int) -> tuple[np.ndarray, np.ndarray]:
+        if e not in self._boxes:
+            Q = self._polyline(e)[1]
+            self._boxes[e] = Q.min(axis=0), Q.max(axis=0)
+        return self._boxes[e]
 
     def lengths(self) -> dict[int, float]:
         """Length of every edge (reference)."""
@@ -270,13 +277,19 @@ class Clearance:
         near = {q for k in set(x.faces) for q in self.of_face[k]}
         return (near | {q for v in (x.v0, x.v1) for q in self.of_vertex[v]}) - {e}
 
-    def gap(self, e: int, t: np.ndarray) -> np.ndarray:
+    def gap(self, e: int, t: np.ndarray, reach_mm: float = np.inf) -> np.ndarray:
+        """Distances to the nearest such edge; one farther than ``reach_mm`` counts as infinite."""
         x = self.edges[e]
         P = x.reference.evaluate(t)
         out = np.full(len(P), np.inf)
+        lo, hi = P.min(axis=0) - reach_mm, P.max(axis=0) + reach_mm
         for q in self.neighbours(e):
             y = self.edges[q]
+            a, b = self._box(q)
+            if np.any(a > hi) or np.any(b < lo):
+                continue
             d = _to_polyline(P, *self._polyline(q))
+            d = np.where(d <= reach_mm, d, np.inf)
             shared = {x.v0, x.v1} & {y.v0, y.v1}
             if shared:
                 r = np.min([np.linalg.norm(P - self.vertices[v], axis=1) for v in shared], axis=0)
@@ -286,7 +299,9 @@ class Clearance:
 
     def budget(self, e: int, t: np.ndarray, limit_mm: float) -> np.ndarray:
         """How far a face may stay from edge ``e`` at ``t`` (module docstring)."""
-        return np.clip(CLEARANCE_SHARE * self.gap(e, t), MIN_BUDGET_MM, limit_mm)
+        return np.clip(
+            CLEARANCE_SHARE * self.gap(e, t, limit_mm / CLEARANCE_SHARE), MIN_BUDGET_MM, limit_mm
+        )
 
 
 # -- the solved curves ---------------------------------------------------------------------------

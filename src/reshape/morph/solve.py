@@ -29,6 +29,7 @@ from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
 
 from ..geometry.bspline import Patch, greville
 from ..geometry.nets import POLE_TIE_MM, design, pole_ties, second_differences, tie_matrix
+from .large import LARGE, damped_lsq
 
 RCOND = 1e-8  # fallback TSVD cut (rows unknown); the data stage uses ``gaun_rcond``
 FLT_EPSILON = 2.0**-23  # single-precision machine epsilon (C ``FLT_EPSILON``), Gaun Eq. 20
@@ -130,47 +131,44 @@ def local_affine_field(P: np.ndarray, V: np.ndarray, k: int = 16) -> Callable:
     k = int(min(k, len(P)))
     k_wide = int(min(4 * k, len(P)))
 
+    def fits(Q: np.ndarray, near: np.ndarray):
+        """Per point the fit over its neighbours ``near`` (m, n): ``(their displacements, their
+        centroid, mean displacement, dV_k / dx_j at [m, j, k], collinear)``."""
+        c = P[near].mean(axis=1)  # centred: the intercept never mixes with the gradient
+        d = P[near] - c[:, None]
+        scale = np.maximum(np.abs(d).max(axis=(1, 2)), 1e-12)[:, None, None]
+        Vn = V[near]
+        vm = Vn.mean(axis=1)
+        W, s, Zt = np.linalg.svd(d / scale, full_matrices=False)
+        inv = np.where(s > 1e-3 * s[:, :1], 1.0 / np.maximum(s, 1e-300), 0.0)
+        g = np.swapaxes(Zt, 1, 2) @ (inv[:, :, None] * (np.swapaxes(W, 1, 2) @ (Vn - vm[:, None])))
+        flat = s[:, 1] < 1e-3 * s[:, 0] if s.shape[1] > 1 else np.ones(len(Q), bool)
+        return Vn, c, vm, g / scale, flat
+
+    def local(Q: np.ndarray, use: Callable) -> np.ndarray:
+        """``use(Q, fits)`` over the ``k`` nearest points, ``k_wide`` where they are collinear."""
+        fit = fits(Q, np.asarray(tree.query(Q, k=k)[1]).reshape(len(Q), k))
+        out, flat = use(Q, fit), fit[4]
+        if flat.any() and k_wide > k:  # neighbours along an edge
+            wide = np.asarray(tree.query(Q[flat], k=k_wide)[1]).reshape(-1, k_wide)
+            out[flat] = use(Q[flat], fits(Q[flat], wide))
+        return out
+
+    def value(Q: np.ndarray, fit) -> np.ndarray:
+        Vn, c, vm, g, _ = fit
+        lo, hi = Vn.min(axis=1), Vn.max(axis=1)
+        w = np.maximum(hi - lo, CLAMP_FLOOR_MM)
+        return np.clip(vm + np.einsum("mj,mjk->mk", Q - c, g), lo - w, hi + w)
+
     def f(Q: np.ndarray) -> np.ndarray:
         Q = np.asarray(Q, float).reshape(-1, 3)
-        if not len(Q):
-            return np.zeros((0, 3))
-        _, nb = tree.query(Q, k=k)
-        nb = np.asarray(nb).reshape(len(Q), k)
-        out = np.empty((len(Q), 3))
-        for i, q in enumerate(Q):
-            idx = nb[i]
-            sv = np.linalg.svd(P[idx] - P[idx].mean(axis=0), compute_uv=False)
-            if sv[1] < 1e-3 * sv[0] and k_wide > k:  # collinear neighbours (along an edge)
-                idx = np.asarray(tree.query(q, k=k_wide)[1]).ravel()
-            c = P[idx].mean(axis=0)  # centred: the intercept never mixes with the gradient
-            d = P[idx] - c
-            scale = max(float(np.abs(d).max()), 1e-12)
-            Vn = V[idx]
-            g = np.linalg.lstsq(d / scale, Vn - Vn.mean(axis=0), rcond=1e-3)[0]
-            val = Vn.mean(axis=0) + ((q - c) / scale) @ g
-            lo, hi = Vn.min(axis=0), Vn.max(axis=0)
-            w = np.maximum(hi - lo, CLAMP_FLOOR_MM)
-            out[i] = np.clip(val, lo - w, hi + w)
-        return out
+        return local(Q, value) if len(Q) else np.zeros((0, 3))
 
     def gradient(Q: np.ndarray) -> np.ndarray:
         """Jacobian ``dV/dx`` (m, 3, 3) of the same local fits at ``Q``."""
         Q = np.asarray(Q, float).reshape(-1, 3)
-        out = np.zeros((len(Q), 3, 3))
-        if not len(Q):
-            return out
-        _, nb = tree.query(Q, k=k)
-        nb = np.asarray(nb).reshape(len(Q), k)
-        for i, q in enumerate(Q):
-            idx = nb[i]
-            sv = np.linalg.svd(P[idx] - P[idx].mean(axis=0), compute_uv=False)
-            if sv[1] < 1e-3 * sv[0] and k_wide > k:
-                idx = np.asarray(tree.query(q, k=k_wide)[1]).ravel()
-            d = P[idx] - P[idx].mean(axis=0)
-            scale = max(float(np.abs(d).max()), 1e-12)
-            g = np.linalg.lstsq(d / scale, V[idx] - V[idx].mean(axis=0), rcond=1e-3)[0]
-            out[i] = g.T / scale
-        return out
+        return (local(Q, lambda _, fit: np.swapaxes(fit[3], 1, 2).copy()) if len(Q)
+                else np.zeros((0, 3, 3)))  # fmt: skip
 
     f.gradient = gradient  # type: ignore[attr-defined]
     return f
@@ -339,13 +337,13 @@ def lexlsq(levels, R: np.ndarray, QB: np.ndarray, *, cols1: np.ndarray | None = 
     return x0 + x, info
 
 
-def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows: int,
+def lsqi(A, B, C, d, *, prior, fit_sigma: float, bnd_disc: float, n_rows: int,
          lam_max: float = 1e12, S=None, fit_lim: float | None = None,
          n_fit: int = 0) -> tuple[np.ndarray, dict[str, Any]]:
     """Least squares with an inequality constraint (Golub and Van Loan, LSQI) for a trimmed
-    face: the data ``A x ~ B`` (and the tangent rows ``G x ~ dg``, residuals as angles) fitted
+    face: the data ``A x ~ B`` fitted
     subject to every boundary collocation point ``|C x - d|_j <= bnd_disc``. Solved through the
-    Lagrangian: ``min |A x - B|^2 / sigma^2 + |G x - dg|^2 + lam |C x - d|^2`` with the
+    Lagrangian: ``min |A x - B|^2 / sigma^2 + lam |C x - d|^2`` with the
     multiplier ``lam`` raised (x10) until the constraint holds, up to ``lam_max`` (the
     lexicographic limit: boundary first). An untrimmed boundary whose pole row the boundary
     determines is met exactly in that limit (Gaun Eq. 38); on a trimming curve the boundary
@@ -378,24 +376,25 @@ def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows:
         B = np.vstack([B, S @ x0])
     Ad = sp.csr_array(A) / fit_sigma
     Bd = (B - A @ x0) / fit_sigma
-    Gd, gd = sp.csr_array(G), dg - (G @ x0 if len(G) else np.zeros((0, 3)))
     dd = d - (C @ x0 if len(C) else np.zeros((0, 3)))
-    rc = gaun_rcond(n_rows + len(C) + len(G))
+    rc = gaun_rcond(n_rows + len(C))
     lam = 1.0 / bnd_disc**2  # the boundary budget as the boundary's sigma
     steps = []
-    # the multiplier-independent rows are reduced once (data, then tangent rows) and so are the
-    # boundary rows; a rung stacks the two triangles: [R0; sqrt(lam) Rc] has the singular values
-    # and the least-squares solution of [Ad; Gd; sqrt(lam) C] (orthogonal invariance)
-    Rdata, QBdata = r_factor(Ad, Bd) if A.shape[0] else (np.zeros((0, n)), np.zeros((0, 3)))
-    R0, QB0 = Rdata, QBdata
-    if Gd.shape[0]:
-        R0, QB0 = r_factor(sp.vstack([sp.csr_array(Rdata), Gd], format="csr"),
-                           np.vstack([QBdata, gd]))  # fmt: skip
-    Rc, QBc = r_factor(sp.csr_array(C), dd) if len(C) else (np.zeros((0, n)), np.zeros((0, 3)))
+    # the multiplier-independent rows are reduced once and so are the boundary rows; a rung stacks
+    # the two triangles: [R0; sqrt(lam) Rc] has the singular values and the least-squares solution
+    # of [Ad; sqrt(lam) C] (orthogonal invariance)
+    # (a large net keeps its sparse rows: ``morph.large``)
+    big, Cs = n >= LARGE, sp.csr_array(C)
+    none = np.zeros((0, n)), np.zeros((0, 3))
+    R0, QB0 = (Ad, Bd) if big else r_factor(Ad, Bd) if A.shape[0] else none
+    Rc, QBc = r_factor(Cs, dd) if len(C) and not big else none
     while True:
         s = np.sqrt(lam)
-        R, QB = r_factor(sp.csr_array(np.vstack([R0, s * Rc])), np.vstack([QB0, s * QBc]))
-        dx, di = lstsq_tsvd(R, QB, rc)
+        if big:
+            dx, di = damped_lsq([(R0, QB0), (s * Cs, s * dd)], rc), {"rank": n, "cond": 1.0 / rc}
+        else:
+            R, QB = r_factor(sp.csr_array(np.vstack([R0, s * Rc])), np.vstack([QB0, s * QBc]))
+            dx, di = lstsq_tsvd(R, QB, rc)
         worst = float(np.linalg.norm(C @ dx - dd, axis=1).max()) if len(C) else 0.0
         steps.append((lam, dx, di, worst))
         if worst <= bnd_disc or lam >= lam_max:
@@ -414,7 +413,7 @@ def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows:
         lam, dx, di, worst = best
     return x0 + dx, {"n": n, "multiplier": lam, "rounds": len(steps), "boundary_max_mm": worst,
                      "rank": di["rank"], "cond": di["cond"], **extra,
-                     "R": Rdata * fit_sigma}  # fmt: skip
+                     "R": R0 * fit_sigma}  # fmt: skip
 
 def pole_prior(points: np.ndarray, red: np.ndarray, ambient) -> np.ndarray | None:
     """Prior pole displacements: the local affine field of the training nodes at the poles'

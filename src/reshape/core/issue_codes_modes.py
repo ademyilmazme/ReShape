@@ -59,3 +59,21 @@ _register(
     "an edge or vertex needs a tolerance above its share of the target (still within it)",
     "The solid is valid and within the target; the gap is reported.",
 )
+_register(
+    "REFERENCE.EDGES_JOINED",
+    "the reference stores a shared edge twice; the two were joined before the run",
+    "Both edges are the same curve within their own tolerances; no tolerance was raised. The "
+    "result has one edge less than the file.",
+)
+_register(
+    "REFERENCE.OPEN_SHELL",
+    "the reference is not closed: some edges bound one face only",
+    "A surface model cannot give a solid (S2, S3). Close the listed edges in the CAD system, or "
+    "use the Repair workspace.",
+)
+_register(
+    "MORPH.NETWORK_INCONSISTENT",
+    "some faces cannot follow their shared edges and vertices within the network's budgets",
+    "The report section 'network_consistency' names the first stage and the faces; the entity "
+    "tolerances state what is left (S6 judges them).",
+)

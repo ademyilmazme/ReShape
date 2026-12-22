@@ -55,7 +55,9 @@ ACTIVATIONS = 4  # rounds of constraint generation on one net
 MAX_STEPS = 24  # refinement steps of one face
 GROWTH = 6.0  # a face gets at most this many times its poles ...
 POLES_FLOOR = 400  # ... or this many, whichever is larger
-POLES_CAP = 1200  # and never more than this
+POLES_PER_EDGE = 8.0  # ... or this many per edge use: every hole of a plate needs its own knots
+POLES_CAP = 2400  # and never more than this
+SPARSE_POLES = 200  # nets from this size on keep their equations sparse
 POLISH_ROUNDS = 40  # weight updates on a net that is close, before poles are added
 CLOSE = 3.0  # a net is close when its worst point is within this many budgets
 DATA_SLACK = 1.5  # tolerances (half the target): a correction within it is still accurate
@@ -155,7 +157,7 @@ class _Problem:
         """The bounded correction on one net. The points between the equations are measured too;
         one that leaves its budget becomes an equation (constraint generation)."""
         T = tie_matrix(pole_ties(patch))
-        D = (design(patch, self.uv) @ T).toarray()
+        D = _rows(design(patch, self.uv) @ T)
         metric, x0 = self.metric(nominal, patch, T)
         r = self.r - D @ x0
         use = ~self.check
@@ -172,8 +174,13 @@ class _Problem:
 
     def bound(self, patch: Patch) -> tuple[float, int]:
         """``(reach, rank)`` of the boundary equations on this net."""
-        C = (design(patch, self.uv) @ tie_matrix(pole_ties(patch))).toarray()
+        C = _rows(design(patch, self.uv) @ tie_matrix(pole_ties(patch)))
         return reach(C, self.r, self.eps), rank(C, self.eps)
+
+
+def _rows(D):
+    """Dense rows for a small net, sparse ones from ``SPARSE_POLES`` on."""
+    return D.tocsr() if D.shape[1] >= SPARSE_POLES else D.toarray()
 
 
 def _span_width_mm(patch: Patch, axis: int, knots: np.ndarray) -> np.ndarray:
@@ -252,7 +259,8 @@ def conform(
     if v0.max() <= INSIDE and not folded:
         info.update(violation_after=float(v0.max()), gap_after_mm=r0, poles_after=predicted.n_poles)
         return Conformed(nominal, predicted, Status.WITHIN, info)
-    limit = min(max(int(GROWTH * predicted.n_poles), POLES_FLOOR), POLES_CAP)
+    wanted = max(GROWTH * predicted.n_poles, POLES_FLOOR, POLES_PER_EDGE * len(traces))
+    limit = min(int(wanted), POLES_CAP)
     limit = max(limit, predicted.n_poles)
     cur = prob.solve(clamped(nominal), clamped(predicted))
     if cur.worst > INSIDE:  # the prediction's own net does not suffice: say whether it could

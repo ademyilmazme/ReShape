@@ -204,6 +204,7 @@ class NurbsModel:
     g1_edges: frozenset[int]  # 0-based edge indices whose regularity is >= G1
     repaired_pcurves: Mapping[str, Mapping[str, float]] = MappingProxyType({})  # edge id -> info
     restored_pcurves: tuple[str, ...] = ()  # "edge/face" ids given back the reference pcurve
+    joined_sides: tuple[str, ...] = ()  # ... of degenerate edges fitted to their neighbours' ends
 
     def face(self, k: int):
         return self.handle.index.face(self.handle.index.faces[k])
@@ -262,10 +263,15 @@ def nurbs_convert(reference: ShapeHandle) -> NurbsModel:
         conv = ShapeHandle.from_shape(op.Shape(), f"nurbs:{reference.origin}",
                                       prefix=reference.index.prefix)  # fmt: skip
     _verify_order(conv, reference)
-    from .pcurves import repair_pcurves, restore_bspline_pcurves  # needs this module
+    from .pcurves import (  # needs this module
+        join_collapsed_sides,
+        repair_pcurves,
+        restore_bspline_pcurves,
+    )
 
     restored = restore_bspline_pcurves(conv, reference)
     repaired = repair_pcurves(conv, reference)
+    joined = join_collapsed_sides(conv)
     patches, periods, signs = [], [], []
     with occ_guard("nurbs_read"):
         for k in range(len(conv.index.faces)):
@@ -281,7 +287,7 @@ def nurbs_convert(reference: ShapeHandle) -> NurbsModel:
             periods.append(per)
             signs.append(-1.0 if face.Orientation() == TopAbs_REVERSED else 1.0)
     return NurbsModel(conv, tuple(patches), tuple(periods), tuple(signs), _g1_edges(reference),
-                      repaired, tuple(restored))  # fmt: skip
+                      repaired, tuple(restored), tuple(joined))  # fmt: skip
 
 
 def pcurve_uv(model: NurbsModel, e: int, k: int, t: np.ndarray) -> list[np.ndarray]:

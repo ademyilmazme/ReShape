@@ -56,3 +56,27 @@ def test_a_reachable_target_has_a_bound_below_one_and_rank_counts_the_effective_
     assert rank(C, np.ones(30)) == 4
     assert rank(np.c_[C, C[:, :2]], np.ones(30)) == 4  # two poles that act like two others
     assert rank(np.zeros((30, 4)), np.ones(30)) == 0
+
+
+def test_sparse_equations_give_the_same_correction_bound_and_rank():
+    """A tensor net solved from its nonzeros: the correction agrees far below any distance."""
+    from scipy.sparse import csr_matrix
+
+    rng = np.random.default_rng(4)
+    t = rng.uniform(0, 1, (900, 2))
+    # local rows: hat functions on a 13 x 13 grid
+    g = np.linspace(0, 1, 13)
+    hat = [np.maximum(0.0, 1.0 - np.abs(t[:, [i]] - g[None]) * 12) for i in (0, 1)]
+    C = np.einsum("pi,pj->pij", *hat).reshape(900, -1)
+    r = np.c_[np.sin(3 * t[:, 0]), t[:, 1] ** 2, t.prod(1)] * 0.05
+    eps = np.where(t[:, 0] < 0.1, 1e-4, 5e-3)
+    gram = Metric(1e-2 * np.eye(169))
+    dense, sparse = bounded_fit(C, r, eps, gram), bounded_fit(csr_matrix(C), r, eps, gram)
+    assert dense.rounds == sparse.rounds
+    assert np.abs(dense.x - sparse.x).max() < 1e-8
+    # a net that cannot reach the points: both bounds say so and agree
+    far = np.c_[np.sin(60 * t[:, 0]), t[:, 1], t[:, 0]] * 0.05
+    bounds = [reach(A, far, np.full(900, 1e-3)) for A in (C, csr_matrix(C))]
+    assert bounds[0] > 1.0
+    assert abs(bounds[0] - bounds[1]) < 1e-6 * bounds[0]
+    assert rank(csr_matrix(C), eps) == rank(C, eps) >= 165  # a corner cell may hold no point

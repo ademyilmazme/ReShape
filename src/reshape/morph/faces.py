@@ -59,6 +59,7 @@ from ..geometry.bspline import (
     project_points,
 )
 from ..geometry.nets import clamped, knot_cells
+from .large import LARGE, damped_lsq
 from .solve import (
     artificial_samples,
     boundary_poles,
@@ -73,9 +74,9 @@ from .solve import (
 
 MIN_DEGREE = 3
 MAX_SPANS = 64  # refinement bound per parameter direction
+TANGENT_WEIGHT = 1e3  # of the tangent condition against the data on a large net ...
+TANGENT_RCOND = 1e-5  # ... and the cut of that solve
 DISC = 0.5  # data stage: RMS within half the fitting budget (discrepancy principle)
-G1_TOL = 0.5 * np.radians(0.5)  # tangent angle budget: half the G1 threshold of the input
-G1_IN_SOLVE = False  # measured: local affine gradients mislead at curved fillets (report 29)
 DEGENERATE = 1e-3  # |Su x Sv| below this share of |Su||Sv|: no tangent plane (pole, apex)
 
 
@@ -91,8 +92,6 @@ class Boundary:
     g1: bool = False
     other: int | None = None  # face across the edge (None: seam, degenerate or free edge)
     other_kept: bool = False
-    w: np.ndarray | None = None  # (M, 2) across-edge direction in (u, v) (G1 boundaries)
-    dtarget: np.ndarray | None = None  # (M, 3) derivative of the displacement along w
 
     @property
     def colloc(self) -> slice:
@@ -110,7 +109,7 @@ class FaceMorph:
     disp: np.ndarray  # (nu, nv, 3)
     info: dict[str, Any] = field(default_factory=dict)
     boundaries: tuple[Boundary, ...] = ()
-    data_r: np.ndarray | None = None  # R factor of the data rows (G1 correction)
+    data_r: Any = None  # R factor of the data rows, or the sparse rows of a large net (G1)
     red: np.ndarray | None = None
 
     @property
@@ -181,24 +180,7 @@ def _solve(patch: Patch, uv, U, boundaries, ambient, fit_lim, bnd_lim) -> _Solve
     gv = np.clip(greville(patch.vknots, patch.q), *patch.v_range)
     g = np.array(np.meshgrid(gu, gv, indexing="ij")).reshape(2, -1).T
     prior = pole_prior(patch.evaluate(g[:, 0], g[:, 1]), red, ambient)
-    G = np.zeros((0, T.shape[1]))
-    dg = np.zeros((0, 3))
-    gb = [b for b in bnds if b.dtarget is not None] if G1_IN_SOLVE else []
-    if gb:  # tangent continuity across nominally G1 edges, as an angle within G1_TOL
-        rows, tgt = [], []
-        for b in gb:
-            buv, bw = b.uv[b.colloc], b.w[b.colloc]
-            r, cols, (_, ru, rv) = patch.design_coo(buv[:, 0], buv[:, 1], deriv=1)
-            kk = (patch.p + 1) * (patch.q + 1)
-            vals = np.repeat(bw[:, 0], kk) * ru + np.repeat(bw[:, 1], kk) * rv
-            _, su, sv = patch.derivatives(buv[:, 0], buv[:, 1])
-            scale = 1.0 / np.maximum(np.linalg.norm(su * bw[:, :1] + sv * bw[:, 1:], axis=1)
-                                     * G1_TOL, 1e-300)  # residual as an angle  # fmt: skip
-            m = sp.csr_array((vals, (r, cols)), shape=(len(buv), patch.n_poles)) @ T
-            rows.append(sp.diags(scale) @ m)
-            tgt.append(b.dtarget[b.colloc] * scale[:, None])
-        G, dg = sp.vstack(rows).toarray(), np.vstack(tgt)
-    x, sinfo = lsqi(A, Bv, C, d, G, dg, prior=prior, fit_sigma=DISC * fit_lim,
+    x, sinfo = lsqi(A, Bv, C, d, prior=prior, fit_sigma=DISC * fit_lim,
                     bnd_disc=bnd_lim, n_rows=len(uv_all),
                     S=second_differences(patch.nu, patch.nv) @ T, fit_lim=fit_lim,
                     n_fit=len(uv))  # fmt: skip
@@ -370,8 +352,16 @@ def g1_correct(
         R = fm.data_r if fm.data_r is not None else np.zeros((0, T.shape[1]))
         # Gaun Eqs. 73-75: the edge control points stay, the poles next to them take the
         # tangent condition (here: every pole that is not an edge control point)
-        x, _ = lexlsq([(C0, np.zeros((len(C0), 3))), (C1, np.vstack(d1))], R,
-                      np.zeros((R.shape[0], 3)), cols1=boundary_poles(patch, fm.red, C0))  # fmt: skip
+        fixed = boundary_poles(patch, fm.red, C0)
+        if C0.shape[1] >= LARGE:
+            x = np.zeros((C0.shape[1], 3))
+            inner = [(sp.csr_array(M)[:, ~fixed], v) for M, v in (
+                (TANGENT_WEIGHT * C1, TANGENT_WEIGHT * np.vstack(d1)),
+                (R, np.zeros((R.shape[0], 3))))]  # fmt: skip
+            x[~fixed] = damped_lsq(inner, TANGENT_RCOND)
+        else:
+            x, _ = lexlsq([(C0, np.zeros((len(C0), 3))), (C1, np.vstack(d1))], R,
+                          np.zeros((R.shape[0], 3)), cols1=fixed)  # fmt: skip
         move = (T @ x).reshape(fm.disp.shape)
         worst = float(np.linalg.norm(move, axis=-1).max()) if move.size else 0.0
         if not np.isfinite(worst) or worst > move_lim_mm:

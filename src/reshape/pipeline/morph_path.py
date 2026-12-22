@@ -21,12 +21,14 @@ from ..core.issues import Issue, Severity
 from ..core.tolerance import ToleranceContext
 from ..kernel import ShapeHandle, shape_to_bytes
 from ..kernel.analytic import AnalyticFaceError
+from ..kernel.consistency import shape_stage
 from ..kernel.convert import nurbs_convert
 from ..kernel.update import invalid_faces, update_geometry
 from ..morph.associate import analytic_slip, associate, node_targets
 from ..morph.nodal_io import NodalField
 from ..morph.plan import EDGE_SHARE, kept, plan_faces, revert
 from ..morph.transfer import run_transfer
+from ..surfnet.diagnose import Stage, fitting_stages, origin
 from ..validation import morph_consistency
 from ..validation.morph_accuracy import measure_morph_accuracy
 from ..validation.motion import morph_motion
@@ -85,6 +87,39 @@ def _update_round(model, tr, plans, tc, rounds):
     return up, bad, why
 
 
+def _report_consistency(
+    ctx: RunContext, out: PathOutcome, stages: list[Stage], ids: tuple[str, ...]
+) -> None:
+    """The consistency of every stage into the report, and the faces the network left open."""
+    out.sections["network_consistency"] = {
+        "note": "what was measured at each stage of the surface network; a finding is resolved "
+                "when a later step took care of it",
+        "stages": [s.to_dict() for s in stages],
+        "first_unresolved": origin(stages),
+    }  # fmt: skip
+    left = [f for s in stages if s.name == "correction" for f in s.open()]
+    if left:
+        worst = max(f.measured_mm or 0.0 for f in left)
+        ctx.diagnostics.add(Issue("MORPH.NETWORK_INCONSISTENT", Severity.INFO, "morph",
+                                  f"{len(left)} face(s) cannot follow their shared edges within "
+                                  f"the network's budgets (up to {worst:.3g} mm; "
+                                  f"{left[0].detail})",
+                                  tuple(ids[int(f.entity[1:]) - 1] for f in left[:20]),
+                                  worst, unit="mm"))  # fmt: skip
+
+
+def _entities(criterion: dict[str, Any]) -> set[str]:
+    """The faces, edges and vertices an open criterion of the strict predicate names."""
+    details = criterion.get("details", {})
+    names = [x for key in ("entity_statuses", "free_edges", "non_manifold_edges")
+             for x in details.get(key, ())]  # fmt: skip
+    names += [*details.get("worst_entities", {}).values(), details.get("excess_worst_entity", "")]
+    out = {n.rpartition(":")[2] for n in names if n}
+    for r in details.get("relative", {}).get("reasons", ()):
+        out |= {f"F{k}" for k in (*r.get("pair", ()), *([r["face"]] if "face" in r else ()))}
+    return out
+
+
 def run_morph_path(
     reference: ShapeHandle,
     field_: NodalField,
@@ -104,6 +139,7 @@ def run_morph_path(
     ctx.report("convert", 0.55, "converting a copy of the reference to B-splines")
     with recorder.stage("convert"):
         model = nurbs_convert(reference)
+        stages = [shape_stage("reference", reference), shape_stage("converted", model.handle)]
 
     cancel.check("associate")
     ctx.report("associate", 0.58, "associating nodes with faces (exact projection)")
@@ -165,6 +201,8 @@ def run_morph_path(
         rounds[-1]["reasons"] = {ids[k]: why[k] for k in sorted(bad)}
     result = up.handle
     analytic = kept(plans)
+    stages += [*fitting_stages(tr.info["network"]), shape_stage("realized", result)]
+    _report_consistency(ctx, out, stages, ids)
     if tr.info["n_artificial_samples"]:
         ctx.diagnostics.add(Issue("MORPH.ARTIFICIAL_SAMPLES", Severity.INFO, "morph",
                                   f"{tr.info['n_artificial_samples']} artificial sample(s) in knot "
@@ -236,8 +274,13 @@ def run_morph_path(
         motion_fn=lambda: morph_motion(model.handle, model.patches, tr.nominal, tr.morphed,
                                        analytic, result, periods=model.periods),
     )  # fmt: skip
-    return conclude(result, reference, tc, ctx, recorder, layout, out,
-                    measure_override or measure, extra, s4_relative=s4_rel)  # fmt: skip
+    out = conclude(result, reference, tc, ctx, recorder, layout, out,
+                   measure_override or measure, extra, s4_relative=s4_rel)  # fmt: skip
+    found = {c["id"]: origin(stages, who)
+             for c in out.sections.get("strict_validation", {}).get("criteria", ())
+             if c["status"] != "pass" and (who := _entities(c))}  # fmt: skip
+    out.sections["network_consistency"]["origin_of_open_criteria"] = found
+    return out
 
 
 __all__ = ["run_morph_path"]

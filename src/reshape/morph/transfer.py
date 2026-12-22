@@ -112,9 +112,8 @@ class TransferResult:
 class _Boundaries:
     """Boundary equations of a face for a given net (``faces.Boundary``), pcurves cached."""
 
-    def __init__(self, model, curves, edges, d_v, keep, grad=None):
+    def __init__(self, model, curves, edges, d_v, keep):
         self.model, self.curves, self.edges, self.d_v, self.keep = model, curves, edges, d_v, keep
-        self.grad = grad  # gradient of the local affine field (tangent continuity)
         self.idx = model.handle.index
         self._uv: dict[tuple[int, int, int], list[np.ndarray]] = {}
 
@@ -126,8 +125,12 @@ class _Boundaries:
 
     def extent(self, k: int) -> np.ndarray:
         """(u_lo, u_hi, v_lo, v_hi) of every pcurve of face ``k`` (probe samples)."""
-        uv = [x for e, faces in enumerate(self.idx.edge_faces) if k in faces and e in self.curves
-              for x in self.uv(e, k, np.linspace(self.curves[e].a, self.curves[e].b, N_PROBE))]
+        uv = [
+            x
+            for e, faces in enumerate(self.idx.edge_faces)
+            if k in faces and e in self.curves
+            for x in self.uv(e, k, np.linspace(self.curves[e].a, self.curves[e].b, N_PROBE))
+        ]
         if not uv:
             return np.array([np.inf, -np.inf, np.inf, -np.inf])
         a = np.vstack(uv)
@@ -161,19 +164,7 @@ class _Boundaries:
                     S = patch.evaluate(uv[:, 0], uv[:, 1])
                     target = primitive_project(af.kind, af.refit, S + delta) - S
                 g1 = e in self.model.g1_edges and other is not None
-                w = dtarget = None
-                if g1 and self.grad is not None:
-                    # tangent continuity: across the edge the displacement changes as the field
-                    # does (its gradient from the nodes applied to this face's cross tangent);
-                    # both faces of a G1 edge get the same 3D gradient, so their tangent planes
-                    # stay in agreement to first order
-                    duv = np.gradient(uv, axis=0)
-                    w = np.c_[-duv[:, 1], duv[:, 0]]
-                    w /= np.maximum(np.linalg.norm(w, axis=1, keepdims=True), 1e-300)
-                    S, Su, Sv = patch.derivatives(uv[:, 0], uv[:, 1])
-                    tw = Su * w[:, :1] + Sv * w[:, 1:]
-                    dtarget = np.einsum("mij,mj->mi", self.grad(S), tw)
-                out.append(Boundary(e, t, uv, target, g1, other, kept_other, w, dtarget))
+                out.append(Boundary(e, t, uv, target, g1, other, kept_other))
         return out
 
 
@@ -266,8 +257,7 @@ def run_transfer(
     network = MorphNetwork(model, curves, edges, d_v, assoc, U, target_mm)
     skeleton, plans, net_rounds = network.skeleton(plans)
     keep = kept(plans)
-    bounds = _Boundaries(model, curves, edges, d_v, keep,
-                         getattr(ambient, "gradient", None))  # fmt: skip
+    bounds = _Boundaries(model, curves, edges, d_v, keep)
     faces: dict[int, FaceMorph] = {}
     reuse: set[int] = set()
     if previous is not None:

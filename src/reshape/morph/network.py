@@ -193,7 +193,8 @@ class MorphNetwork:
                 out[k] = f"it misses edge {e + 1} by {r:.3g} times what a cusp there leaves"
         return out
 
-    def _traces(self, sk: Skeleton, k: int) -> list[Trace]:
+    def _traces(self, sk: Skeleton, k: int, at: dict[int, tuple]) -> list[Trace]:
+        """The edge uses of face ``k``; ``at`` keeps what the two faces of an edge share."""
         out = []
         for e in self.of_face.get(k, ()):
             ec = self.curves[e]
@@ -204,10 +205,12 @@ class MorphNetwork:
                 out += [Trace(e, uv, target, eps, check)
                         for uv in pcurve_uv(self.model, e, k, t)]  # fmt: skip
                 continue
-            t = graded(ec.a, ec.b, N_TRACE, self.length[e])
-            t = np.sort(np.r_[t, 0.5 * (t[1:] + t[:-1])])
+            if e not in at:
+                t = graded(ec.a, ec.b, N_TRACE, self.length[e])
+                t = np.sort(np.r_[t, 0.5 * (t[1:] + t[:-1])])
+                at[e] = t, sk.points(e, t), sk.budget(e, t), ec.curve.evaluate(t)
+            t, target, eps, C0 = at[e]
             check = np.arange(len(t)) % 2 == 1  # the midpoints
-            target, eps, C0 = sk.points(e, t), sk.budget(e, t), ec.curve.evaluate(t)
             for uv in pcurve_uv(self.model, e, k, t):
                 # the reference face may miss its own edge: that much stays allowed
                 own = self.model.patches[k].evaluate(uv[:, 0], uv[:, 1]) - C0
@@ -228,6 +231,7 @@ class MorphNetwork:
         first two on the same nets. The faces were fitted to their nodes within ``fit_lim_mm``."""
         keep = kept(plans)
         nom, mor = list(nominal), list(morphed)
+        at: dict[int, tuple] = {}
         status: dict[str, int] = {}
         faces: dict[int, dict[str, Any]] = {}
         for k in range(len(nom)):
@@ -239,7 +243,7 @@ class MorphNetwork:
             uv = self.assoc.uv[rows]
             moved = mor[k].evaluate(uv[:, 0], uv[:, 1]) - nom[k].evaluate(uv[:, 0], uv[:, 1])
             data = Data(uv, self.U[self.assoc.node[rows]] - moved, fit_lim_mm)
-            c = conform(nom[k], mor[k], self._traces(sk, k), data)
+            c = conform(nom[k], mor[k], self._traces(sk, k, at), data)
             nom[k], mor[k] = c.nominal, c.solved
             status[str(c.status)] = status.get(str(c.status), 0) + 1
             if c.status != Status.WITHIN:

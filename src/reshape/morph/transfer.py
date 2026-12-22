@@ -26,7 +26,7 @@ from typing import Any
 import numpy as np
 
 from ..core.config import Mode3Options
-from ..geometry.bspline import Patch, extend_domain
+from ..geometry.bspline import Patch, extend_domain, without_end_slivers
 from ..geometry.primitives import primitive_normal, primitive_project
 from ..kernel import vertex_positions
 from ..kernel.convert import NurbsModel, edge_curves, pcurve_uv
@@ -37,6 +37,10 @@ from .plan import EDGE_SHARE, KEEP, MORPH, FacePlan, kept, revert
 from .solve import local_affine_field
 
 N_PROBE = 129  # pcurve probe samples for the collocation count
+# an end span this narrow gets no poles of its own: a boundary residual within its budget
+# (0.0125 mm at 0.10 mm) would tilt a strip of 0.25 mm by 3 degrees and one of microns by 90
+END_SLIVER_MM = 0.25
+END_SLIVER_TOL_MM = 1e-6  # and only if the surface stays the same to this bound
 
 
 def training_field(model: NurbsModel, assoc: Association, U: np.ndarray):
@@ -167,8 +171,14 @@ class _Boundaries:
 def _covering(model: NurbsModel, k: int, bounds: _Boundaries) -> Patch:
     """Face ``k``'s patch on a box that contains its trimming curves (exact extension, non-
     periodic directions): a pcurve outside the box is evaluated by extrapolation, where the
-    displacement of a refined boundary span grows without bound (SimJEB 248: 2.3e5 mm)."""
+    displacement of a refined boundary span grows without bound (SimJEB 248: 2.3e5 mm). End
+    spans narrower than ``END_SLIVER_MM`` give way to their neighbour's polynomial."""
     patch = model.patches[k]
+    axes = "".join(a for a, per in zip("uv", model.periods[k], strict=True) if not per)
+    full = clamped(patch)
+    slim, _ = without_end_slivers(full, axes, END_SLIVER_MM, END_SLIVER_TOL_MM)
+    if slim.n_poles < full.n_poles:
+        patch = slim
     lo_u, hi_u, lo_v, hi_v = bounds.extent(k)
     (u0, u1), (v0, v1) = patch.u_range, patch.v_range
     per_u, per_v = model.periods[k]
@@ -257,6 +267,8 @@ def run_transfer(
                   "(shared boundaries first, data second), symmetric G1 correction; fixed "
                   "(u, v) and weights; refinement only on measured error",
         "parameters": {"fit_budget_mm": fit_lim, "boundary_budget_mm": bnd_lim,
+                       "end_sliver_mm": END_SLIVER_MM,
+                       "end_sliver_change_max_mm": END_SLIVER_TOL_MM,
                        "max_refinement_rounds": rounds},
         "n_faces": n_faces,
         "face_plans": {KEEP: len(keep), MORPH: n_faces - len(keep)},

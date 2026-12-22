@@ -328,6 +328,14 @@ def far_point_of(handle: ShapeHandle) -> np.ndarray:
     return box.hi + max(box.diagonal, 1.0)
 
 
+def face_vertices(handle: ShapeHandle, k: int) -> tuple[int, ...]:
+    """0-based vertex indices (``vertex_positions`` order) of face ``k`` (0-based)."""
+    with occ_guard("face_vertices"):
+        all_, own = _map(handle.shape, TopAbs_VERTEX), _map(handle.index.face(
+            handle.index.faces[k]), TopAbs_VERTEX)  # fmt: skip
+        return tuple(sorted(all_.FindIndex(own.FindKey(i)) - 1 for i in range(1, own.Size() + 1)))
+
+
 def vertex_positions(handle: ShapeHandle) -> np.ndarray:
     """Vertex coordinates (n, 3) in ``TopExp.MapShapes`` order (the ``TopologyIndex`` order)."""
     with occ_guard("vertex_positions"):

@@ -24,7 +24,8 @@ import time
 import numpy as np
 
 from .cellmotion import FaceCells, FaceLipschitz, cell_delta, cell_of, dq_boxes, face_cells
-from .hullsep import _Cells, _refine
+from .hullcells import _Cells
+from .hullsep import _refine
 from .motion import EXACT, FaceMotion
 
 PAIR_WORK = 20_000  # work units of one cell branch and bound

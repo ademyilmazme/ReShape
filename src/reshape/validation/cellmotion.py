@@ -54,7 +54,8 @@ from scipy.spatial import cKDTree
 
 from ..geometry.bernstein import product
 from ..geometry.bspline import Patch
-from .hullsep import _children, _in_domain
+from .hullcells import _children
+from .trimdomain import _in_domain
 
 ROW_REL = 1e-9  # a collapsed row: control points within this fraction of the face size
 SNAP_MM = 1e-6  # ... or within this distance (snapped; the additive error is reported)

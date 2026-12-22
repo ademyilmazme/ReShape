@@ -8,13 +8,10 @@ exact knot insertion). Each patch lies in the convex hull of its control points 
 weight is positive (convex hull property of rational Bezier patches); the caller checks the
 weights. The face location is applied (``BRep_Tool.Surface`` with one argument).
 
-The trimmed domain is described by the face's pcurves sampled in (u, v) (``trim_segments``):
-the caller keeps a patch when a point of its (u, v) rectangle lies inside the sampled boundary
-(even-odd rule) or a boundary segment passes near it. The sampling is an approximation of the
-trimming curves; it only decides which patches are examined, never a distance.
-
-``edge_polyline`` samples an edge's 3D curve with a deflection bound (``GCPnts``): every point of
-the curve lies within ``sag`` of the polyline.
+The trimmed domain is described by polylines of the face's pcurves in (u, v) with a bound of
+the pcurves' distance from them (``curvehull``): the caller keeps a patch when a point of its
+(u, v) rectangle lies inside the polygon (even-odd rule) or a segment, grown by its bound, meets
+it. It only decides which patches are examined, never a distance.
 """
 
 from __future__ import annotations
@@ -26,7 +23,7 @@ import numpy as np
 from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepTools import BRepTools_WireExplorer, breptools
-from OCC.Core.GCPnts import GCPnts_AbscissaPoint, GCPnts_QuasiUniformDeflection
+from OCC.Core.GCPnts import GCPnts_AbscissaPoint
 from OCC.Core.Geom import Geom_BSplineSurface, Geom_RectangularTrimmedSurface
 from OCC.Core.GeomConvert import GeomConvert_BSplineSurfaceToBezierSurface, geomconvert
 from OCC.Core.gp import gp_Pnt, gp_Vec
@@ -37,12 +34,15 @@ from OCC.Core.TopoDS import topods
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
 from ..core.errors import KernelError
+from .curvehull import pcurve_chords
 from .guard import _kernel_error, occ_guard
 from .shapes import ShapeHandle
 
-PCURVE_SAMPLES = 96  # per edge to start with, uniform in the pcurve's parameter
-PCURVE_MAX_SAMPLES = 6144
-TRIM_SAG_REL = 2e-5  # target midpoint deviation of the trimming polygon, of the (u, v) ranges
+PCURVE_SAMPLES = 768  # of a pcurve without a Bezier form, uniform in its parameter
+TRIM_SAG_REL = 2e-5  # largest distance of the trimming polygon, of the (u, v) ranges
+# ... and in mm: the domain test grows the polygon by its sag, so two faces that continue each
+# other overlap by as much, which must stay well below ``sharedband.TIGHT_MM``
+TRIM_SAG_MM = 5e-5
 PIECE = 0.125 * math.pi  # largest periodic piece converted at once (positive weights)
 PARAM_SAMPLES = 33  # per direction, measuring the conversion's parametrisation error
 PARAM_SAFETY = 1.5
@@ -112,26 +112,34 @@ def _bspline_over_bounds(surface, u0: float, u1: float, v0: float, v1: float):
     return geomconvert.SurfaceToBSplineSurface(trimmed)
 
 
-def _sampled_pcurve(c2d, f: float, last: float, scale: np.ndarray):
-    """Polyline of a pcurve refined until its midpoint deviation, in (u, v) normalised by the
-    face's ranges, is below ``TRIM_SAG_REL``; the measured sag in (u, v) units per segment."""
-    n = PCURVE_SAMPLES
-    while True:
-        t = np.linspace(f, last, n)
-        pts = np.array([c2d.Value(float(x)).Coord() for x in t])
-        mid = np.array([c2d.Value(float(x)).Coord() for x in 0.5 * (t[:-1] + t[1:])])
-        a, b = pts[:-1], pts[1:]
-        ab = b - a
-        L2 = np.maximum((ab * ab).sum(1), 1e-300)
-        w = np.clip(((mid - a) * ab).sum(1) / L2, 0.0, 1.0)
-        off = mid - (a + w[:, None] * ab)
-        if np.abs(off / scale).max() <= TRIM_SAG_REL or n >= PCURVE_MAX_SAMPLES:
-            # the largest deviation of a smooth arc is near its middle: twice the midpoint one
-            return a, b, 2.0 * np.linalg.norm(off, axis=1)
-        n *= 4
+def _sampled_pcurve(c2d, f: float, last: float, tol: np.ndarray):
+    """Segments ``a -> b`` of a pcurve within ``tol`` (per direction) and, per segment, how far
+    the pcurve may lie from it, in (u, v) units: a bound (``curvehull``), or the measured
+    midpoint deviation, doubled, of a pcurve that has no Bezier form with positive weights."""
+    try:
+        return pcurve_chords(c2d, f, last, tol)
+    except (ValueError, RuntimeError):
+        t = np.linspace(f, last, 2 * PCURVE_SAMPLES + 1)
+        x = np.array([[q.X(), q.Y()] for q in (c2d.Value(float(s)) for s in t)])
+        a, b = x[:-2:2], x[2::2]
+        return a, b, 2.0 * np.linalg.norm(x[1::2] - 0.5 * (a + b), axis=1)
 
 
-def _wire_polygons(face, scale: np.ndarray) -> tuple[list, list] | None:
+def _trim_tolerance(surface, bounds) -> np.ndarray:
+    """``TRIM_SAG_MM`` in units of u and of v (by the fastest parameter speed of a grid of
+    points), at most ``TRIM_SAG_REL`` of the ranges."""
+    u0, u1, v0, v1 = bounds
+    p, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+    speed = np.zeros(2)
+    for u in np.linspace(u0, u1, 7):
+        for v in np.linspace(v0, v1, 7):
+            surface.D1(float(u), float(v), p, du, dv)
+            speed = np.maximum(speed, (du.Magnitude(), dv.Magnitude()))
+    rel = TRIM_SAG_REL * np.array([max(u1 - u0, 1e-12), max(v1 - v0, 1e-12)])
+    return np.minimum(rel, TRIM_SAG_MM / np.maximum(speed, 1e-12))
+
+
+def _wire_polygons(face, scale: np.ndarray, tol: np.ndarray) -> tuple[list, list] | None:
     """Sampled pcurves wire by wire in traversal order (``BRepTools_WireExplorer``), each wire
     closed in the parameter plane (R7): consecutive pcurves of a valid wire meet at their vertex
     only within its tolerance, and a STEP re-import leaves such gaps (SimJEB 515, face 78: the
@@ -158,7 +166,7 @@ def _wire_polygons(face, scale: np.ndarray) -> tuple[list, list] | None:
             c2d, f, last = BRep_Tool.CurveOnSurface(edge, face)
             if c2d is None:
                 return None
-            a, b, sag = _sampled_pcurve(c2d, f, last, scale)
+            a, b, sag = _sampled_pcurve(c2d, f, last, tol)
             if edge.Orientation() == TopAbs_REVERSED:
                 a, b, sag = b[::-1], a[::-1], sag[::-1]
             segs.append(np.stack([a, b], axis=1))
@@ -184,8 +192,9 @@ def _wire_polygons(face, scale: np.ndarray) -> tuple[list, list] | None:
 def _trim_segments(face, bounds) -> tuple[np.ndarray, np.ndarray]:
     u0, u1, v0, v1 = bounds
     scale = np.array([max(u1 - u0, 1e-12), max(v1 - v0, 1e-12)])
+    tol = _trim_tolerance(BRep_Tool.Surface(face), bounds)
     try:
-        closed = _wire_polygons(face, scale)
+        closed = _wire_polygons(face, scale, tol)
     except RuntimeError:
         closed = None
     if closed is not None and closed[0]:
@@ -201,7 +210,7 @@ def _trim_segments(face, bounds) -> tuple[np.ndarray, np.ndarray]:
             continue
         if c2d is None:
             continue
-        a, b, sag = _sampled_pcurve(c2d, f, last, scale)
+        a, b, sag = _sampled_pcurve(c2d, f, last, tol)
         segs.append(np.stack([a, b], axis=1))
         sags.append(sag)
     if not segs:
@@ -385,18 +394,6 @@ def _remap(rect: np.ndarray, target: tuple[float, float, float, float]) -> np.nd
     return out
 
 
-def edge_polyline(handle: ShapeHandle, e: int, sag: float) -> np.ndarray:
-    """Points of edge ``e`` such that the curve lies within ``sag`` of the polyline."""
-    idx = handle.index
-    with occ_guard("edge_polyline"):
-        curve = BRepAdaptor_Curve(idx.edge(idx.edges[e]))
-        a = GCPnts_QuasiUniformDeflection(curve, max(sag, 1e-7))
-        if not a.IsDone() or a.NbPoints() < 2:
-            t = np.linspace(curve.FirstParameter(), curve.LastParameter(), 200)
-            return np.array([curve.Value(float(x)).Coord() for x in t])
-        return np.array([a.Value(i).Coord() for i in range(1, a.NbPoints() + 1)])
-
-
 def _normals_on_edge(face, edge, t: np.ndarray) -> np.ndarray:
     c2d, _f, _l = BRep_Tool.CurveOnSurface(edge, face)
     surf = BRep_Tool.Surface(face)
@@ -482,7 +479,6 @@ def sharp_edge_samples(
 
 __all__ = [
     "FacePatches",
-    "edge_polyline",
     "edge_wedge_deg",
     "face_patches",
     "shared_vertex_points",

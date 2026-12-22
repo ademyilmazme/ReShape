@@ -106,27 +106,22 @@ def _segments_hit(r: np.ndarray, seg: np.ndarray, grow: np.ndarray) -> np.ndarra
 def _in_domain(rect: np.ndarray, perr: np.ndarray, fp: FacePatches) -> np.ndarray:
     """Conservative: False only when the rectangle, grown by its position error, has no point
     inside the sampled trimming boundary and no boundary segment (grown by its sag) meets it."""
+    return domain_state(rect, perr, fp)[0]
+
+
+def domain_state(rect: np.ndarray, perr: np.ndarray, fp: FacePatches):
+    """``_in_domain`` and, per rectangle, whether no boundary segment meets it: it lies wholly
+    inside then, and so does every part of it."""
     if not len(fp.trim) or not len(rect):
-        return np.ones(len(rect), bool)
+        return np.ones(len(rect), bool), np.ones(len(rect), bool)
     r = fp.native(rect) + np.stack([-perr[:, 0], perr[:, 0], -perr[:, 1], perr[:, 1]], 1)
-    um, vm = 0.5 * (r[:, 0] + r[:, 1]), 0.5 * (r[:, 2] + r[:, 3])
-    pts = np.concatenate(
-        [
-            np.stack(c, 1)
-            for c in (
-                (r[:, 0], r[:, 2]),
-                (r[:, 0], r[:, 3]),
-                (r[:, 1], r[:, 2]),
-                (r[:, 1], r[:, 3]),
-                (um, vm),
-            )
-        ]
-    )
-    keep = _inside(pts, fp.trim).reshape(5, -1).any(0)
+    keep = _segments_hit(r, fp.trim, fp.tsag + 1e-12)
+    free = np.zeros(len(r), bool)
     rest = np.flatnonzero(~keep)
-    if len(rest):
-        keep[rest] = _segments_hit(r[rest], fp.trim, fp.tsag + 1e-12)
-    return keep
+    if len(rest):  # the boundary does not pass through: wholly inside or wholly outside
+        mid = np.stack([r[rest, 0] + r[rest, 1], r[rest, 2] + r[rest, 3]], 1)
+        free[rest] = _inside(0.5 * mid, fp.trim)
+    return keep | free, free
 
 
-__all__ = ["_crossings", "_in_domain", "_inside", "_segments_hit"]
+__all__ = ["_crossings", "_in_domain", "_inside", "_segments_hit", "domain_state"]

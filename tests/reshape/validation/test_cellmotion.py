@@ -314,5 +314,5 @@ def test_witness_edge_distances_use_segments_not_vertices():
                                           0.5 * sum(geo.bounds(k)[2:])]]))[0][0, 2] - 2.0) < 1e-9
     )  # fmt: skip
     edges = _Edges(h, {})
-    assert not edges.clear_of_edges(top, np.array([5.0, 5e-5, 2.0]))  # by the edge's middle
-    assert edges.clear_of_edges(top, np.array([5.0, 5.0, 2.0]))
+    assert edges.beside(top, np.array([5.0, 5e-5, 2.0])) is not None  # by the edge's middle
+    assert edges.beside(top, np.array([5.0, 5.0, 2.0])) is None

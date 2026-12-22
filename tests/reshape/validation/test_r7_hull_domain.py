@@ -98,11 +98,17 @@ def test_the_hull_subdivision_stops_at_its_work_cap_deterministically():
     a = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10, 10, 1).Shape()
     h = _handle(a)
     hs = HullSeparation(h)
-    runs = [hs.pair(0, 0, 1e-3, time_cap_s=600.0, work_cap=20_000) for _ in range(2)]
+    cap = {"time_cap_s": 600.0, "work_cap": 20_000}
+    runs = [hs.pair(0, 0, 1e-3, meet=False, **cap) for _ in range(2)]
     assert all(st == UNDECIDED for st, _ in runs)
     assert runs[0][1]["why"] == "work cap"
     assert runs[0][1] == runs[1][1]
     assert runs[0][1]["work"] <= 20_000
+    # by default a common point ends it sooner, with the same verdict (report 37, S4-H)
+    status, info = hs.pair(0, 0, 1e-3, **cap)
+    assert status == UNDECIDED
+    assert info["meeting"]["distance_mm"] < 1e-7
+    assert info["work"] < runs[0][1]["work"]
     # with no work cap the separable pair of two opposite faces still clears
     i, j = 4, 5  # the box's z = 0 and z = 1 faces
     status, info = hs.pair(i, j, 1e-3, work_cap=1_000_000)

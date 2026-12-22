@@ -10,12 +10,18 @@ trimmed faces near the seed (to an intersection point where they cross).
 A pair of points ``x`` on face i and ``y`` on face j is **verified** when both feet are
 *inside* their faces (not on an edge), each lies farther from its face's own edges than their
 tolerance plus the polyline sag, and, for adjacent faces, both lie beyond the band of the shared
-boundary (``hull_stage``'s band plus its sag). Then:
+boundary (``hull_stage``'s: what the edges' tolerances leave undefined, plus its sag). Then:
 
 - ``|x - y| <= touch``: a **witness** (the frozen rule's: two far points of the shape coincide):
   the verdict is ``intersecting``;
 - ``touch < |x - y| < clear_margin``: a **certified near-contact**: the pair cannot be
   ``clear`` (it stays ``inconclusive``, with the points as evidence; the fallback is not asked).
+
+A witness is a computed one: its two points are within ``touch`` of each other. Where the two
+surfaces cross there, that is proved as well (``meeting.proved_crossing``), and the record says
+which it is (``evidence``); a tangential contact stays numerical. Close beside a shared boundary
+(within ``sharedband.hull_band``) two faces are near each other by construction: there only a
+proved crossing is a witness, and a numerical one is a near-contact.
 
 Nothing here clears a pair. Work: at most ``MAX_FEET`` distance queries per check.
 """
@@ -25,7 +31,9 @@ from __future__ import annotations
 import numpy as np
 
 from ..core.errors import KernelError
-from ..kernel.bezier import edge_polyline, shared_vertex_points
+from ..kernel.bezier import shared_vertex_points
+from ..kernel.curvehull import edge_polyline
+from .meeting import crossing_at
 
 MAX_SEEDS = 6  # seeds per pair
 ITERS = 25  # alternating projections per seed
@@ -55,26 +63,32 @@ class _Edges:
 
     def __init__(self, handle, tol: dict) -> None:
         self.h, self.tol = handle, tol
-        self._poly: dict[int, np.ndarray] = {}
+        self._poly: dict[int, np.ndarray | None] = {}
         self.face_edges: dict[int, list[int]] = {}
         for e, fs in enumerate(handle.index.edge_faces):
             for f in set(fs):
                 self.face_edges.setdefault(f, []).append(e)
 
-    def poly(self, e: int) -> np.ndarray:
+    def poly(self, e: int) -> np.ndarray | None:
         if e not in self._poly:
-            self._poly[e] = edge_polyline(self.h, e, SAG_MM)
+            try:
+                self._poly[e] = edge_polyline(self.h, e, SAG_MM)
+            except ValueError:  # no Bezier form: nothing is known to be clear of it
+                self._poly[e] = None
         return self._poly[e]
 
-    def clear_of_edges(self, k: int, x: np.ndarray) -> bool:
-        """Is ``x`` farther from every edge of face k than the edge's tolerance + sag?"""
+    def beside(self, k: int, x: np.ndarray) -> int | None:
+        """The first edge of face ``k`` within whose tolerance (+ sag) ``x`` lies (``None``: it is
+        clear of all of them)."""
         ids = self.h.index.edges
         for e in self.face_edges.get(k, []):
             if self.h.index.flags[(e, k)].degenerate:
                 continue
-            if polyline_distance([self.poly(e)], x) <= self.tol.get(ids[e], 0.0) + SAG_MM:
-                return False
-        return True
+            poly = self.poly(e)
+            if poly is None or (polyline_distance([poly], x)
+                                <= self.tol.get(ids[e], 0.0) + SAG_MM):  # fmt: skip
+                return e
+        return None
 
 
 def reference_gap(geo, ref_geo, i: int, x, j: int, y) -> float | None:
@@ -95,13 +109,26 @@ def reference_gap(geo, ref_geo, i: int, x, j: int, y) -> float | None:
         return None
 
 
+def _proof(patches, geo, i: int, x, j: int, y) -> dict | None:
+    """``meeting.crossing_at`` at a witness (``patches``: face index -> ``FacePatches``)."""
+    if patches is None:
+        return None
+    try:
+        a, b, fa, fb = geo.foot_uv(i, x), geo.foot_uv(j, y), patches(i), patches(j)
+        return None if None in (a, b, fa, fb) else crossing_at(fa, a, fb, b)
+    except (KernelError, ValueError):
+        return None
+
+
 def pair_witnesses(result, geo, pairs, seeds: dict, bands: dict, adj, p, res_tol, cancel,
-                   ref_geo=None) -> dict:  # fmt: skip
+                   ref_geo=None, patches=None) -> dict:  # fmt: skip
     """Search open pairs ``(i, j)`` from their ``seeds``; returns ``{"witnesses", "near",
     "searched", "feet", "inherited"}`` (``near``: certified near-contacts by pair;
-    ``inherited``: contacts whose material points touch on the reference as well)."""
+    ``inherited``: contacts whose material points touch on the reference as well; ``at_edges``: a
+    common point within the tolerance of one of the faces' own edges, where the model leaves it
+    open whether the point belongs to the face: neither a witness nor clear)."""
     out: dict = {"witnesses": [], "near": {}, "searched": 0, "feet": 0, "skipped": 0,
-                 "inherited": []}  # fmt: skip
+                 "inherited": [], "at_edges": {}}  # fmt: skip
     if geo is None:
         return out
     edges = _Edges(result, res_tol)
@@ -113,10 +140,10 @@ def pair_witnesses(result, geo, pairs, seeds: dict, bands: dict, adj, p, res_tol
             out["skipped"] += 1
             continue
         out["searched"] += 1
-        band = bands.get((i, j))
+        band, wide = bands.get((i, j)) or (None, None)
         bound = None
         if band is not None:
-            pts = [edges.poly(e) for e in pair_edges.get((i, j), [])]
+            pts = [q for q in map(edges.poly, pair_edges.get((i, j), [])) if q is not None]
             pts += [np.asarray(v, float).reshape(1, 3) for v in shared_vertex_points(result, i, j)]
             bound = pts or None
         res = _search(geo, edges, i, j, sd[:MAX_SEEDS], bound, band, p, out)
@@ -125,7 +152,8 @@ def pair_witnesses(result, geo, pairs, seeds: dict, bands: dict, adj, p, res_tol
         dist, x, y, rb = res
         rec = {"pair": [i + 1, j + 1], "distance_mm": dist, "points": [x.tolist(), y.tolist()],
                "boundary_distance_mm": rb, "band_mm": band}  # fmt: skip
-        if dist <= p.touch:
+        proof = _proof(patches, geo, i, x, j, y) if dist <= p.touch else None
+        if dist <= p.touch and (proof or rb is None or rb > wide):
             how = (
                 "faces meet inside both faces, beyond the band of their shared boundary "
                 "(alternating exact projections, both feet interior)"
@@ -133,7 +161,9 @@ def pair_witnesses(result, geo, pairs, seeds: dict, bands: dict, adj, p, res_tol
             was = reference_gap(geo, ref_geo, i, x, j, y)
             kind = "inherited" if was is not None and was < p.clear_margin else "witnesses"
             out[kind].append({**rec, "how": how, "witness": (0.5 * (x + y)).tolist(),
-                              "margin": dist, "reference_gap_mm": was})  # fmt: skip
+                              "margin": dist, "reference_gap_mm": was,
+                              "evidence": "proved crossing (Krawczyk)" if proof else "numerical",
+                              **({"crossing": proof} if proof else {})})  # fmt: skip
         else:
             out["near"][(i, j)] = rec
     return out
@@ -180,7 +210,16 @@ def _search(geo, edges, i, j, seeds, bound, band, p, out):
             rb = min(polyline_distance(bound, x), polyline_distance(bound, y))
             if not rb > band + band / 10.0:
                 continue
-        if not (edges.clear_of_edges(i, x) and edges.clear_of_edges(j, y)):
+        at = [(k, e) for k, e in ((i, edges.beside(i, x)), (j, edges.beside(j, y)))
+              if e is not None]  # fmt: skip
+        if at:
+            if dist <= p.touch and (i, j) not in out["at_edges"]:
+                k, e = at[0]
+                out["at_edges"][(i, j)] = {
+                    "pair": [i + 1, j + 1], "distance_mm": dist, "witness": x.tolist(),
+                    "face": k + 1, "edge": e + 1,
+                    "edge_tolerance_mm": float(edges.tol.get(edges.h.index.edges[e], 0.0)),
+                    "boundary_distance_mm": rb}  # fmt: skip
             continue
         if best is None or dist < best[0]:
             best = (dist, x, y, rb)

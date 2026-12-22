@@ -1,6 +1,6 @@
-"""Exact within-face S4 (1.2): tangent cones of the Bezier hodographs and hull separation of
-non-touching cells. Clean, trimmed and closed faces clear; a self-crossing face and a pole never
-do."""
+"""Exact within-face S4 (1.2; report 37, S4-D): tangent cones of the Bezier hodographs over
+parameter rectangles and hull separation of the others. Clean, trimmed and closed faces, poles
+and creases clear; a self-crossing, folded or pinched face never does."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCC.Core.BRepPrimAPI import (
     BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCone,
     BRepPrimAPI_MakeCylinder,
     BRepPrimAPI_MakeSphere,
 )
@@ -21,10 +22,10 @@ from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCC.Core.TColgp import TColgp_Array2OfPnt
 from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
 
+from reshape.geometry.bernstein import hodographs
 from reshape.kernel import ShapeHandle
-from reshape.kernel.bezier import face_patches
 from reshape.validation.exact import hull_after_fallback
-from reshape.validation.facesep import cones, face_injective, hodographs
+from reshape.validation.facesep import cones, face_injective
 from reshape.validation.hullsep import CLEAR, UNDECIDED
 
 CM = 1e-3
@@ -119,27 +120,121 @@ def test_a_clean_bezier_face_is_clear():
     assert status == CLEAR, info
 
 
-def test_a_face_within_the_margin_of_itself_is_undecided_without_building_its_pairs(monkeypatch):
-    # SimJEB 9 (1.2): 32207 cells of a small face within 0.065 mm of each other gave 1.3e8 cell
-    # pairs (8 GB); the pairs are counted first and a face above the cap stays undecided
-    import reshape.validation.facesep as fs
-
-    monkeypatch.setattr(fs, "MAX_FACE_PAIRS", 10)
-    h = _handle(BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 5, 10).Shape())
-    k = _face_of_type(h, "cylinder")
-    status, info = face_injective(h, k, 100.0)  # a margin larger than the face
-    assert status == UNDECIDED
-    assert info["candidate_pairs"] > 10
-    assert "cap" in info["why"]
+def test_faces_with_poles_are_clear():
+    # the parametrisation degenerates at a pole: one-to-one but for the side that is one point
+    for shape, kind in ((BRepPrimAPI_MakeSphere(5).Shape(), "sphere"),
+                        (BRepPrimAPI_MakeCone(5, 0, 7).Shape(), "cone")):  # fmt: skip
+        h = _handle(shape)
+        status, info = face_injective(h, _face_of_type(h, kind), CM)
+        assert status == CLEAR, info
+        assert info["poles"] == (2 if kind == "sphere" else 1)
 
 
-def test_a_pole_is_not_cleared():
-    # the sphere's parametrisation degenerates at its poles: the cone test cannot pass there
-    h = _handle(BRepPrimAPI_MakeSphere(5).Shape())
-    k = _face_of_type(h, "sphere")
-    assert face_patches(h, k).ctrl.shape[0] > 0
-    status, _ = face_injective(h, k, CM)
-    assert status == UNDECIDED
+def _surface_face(poles: np.ndarray, uk, um, vk, vm) -> ShapeHandle:
+    """The untrimmed face of a polynomial B-spline surface, poles ``(n, m, 3)``."""
+    arr = TColgp_Array2OfPnt(1, poles.shape[0], 1, poles.shape[1])
+    for i, row in enumerate(poles, start=1):
+        for j, x in enumerate(row, start=1):
+            arr.SetValue(i, j, gp_Pnt(*map(float, x)))
+
+    def knots(k, m):
+        a, b = TColStd_Array1OfReal(1, len(k)), TColStd_Array1OfInteger(1, len(k))
+        for i, (x, n) in enumerate(zip(k, m, strict=True), start=1):
+            a.SetValue(i, float(x))
+            b.SetValue(i, int(n))
+        return a, b
+
+    (uk, um), (vk, vm) = knots(uk, um), knots(vk, vm)
+    n, m = poles.shape[0], poles.shape[1]
+    du = sum(um.Value(i) for i in range(1, um.Length() + 1)) - n - 1
+    dv = sum(vm.Value(i) for i in range(1, vm.Length() + 1)) - m - 1
+    return _handle(BRepBuilderAPI_MakeFace(
+        Geom_BSplineSurface(arr, uk, vk, um, vm, du, dv), 1e-7).Face())  # fmt: skip
+
+
+def test_a_pinch_inside_the_face_is_no_pole():
+    # two triangles tip to tip: the row v = 1/2 is one point, reached from both sides
+    x = np.array([[0.0, 0.0], [10.0, 0.0]])
+    rows = [x, np.full((2, 2), 5.0), x + [0.0, 10.0]]
+    poles = np.array([[[*rows[j][i], 0.0] for j in range(3)] for i in range(2)])
+    h = _surface_face(poles, [0, 1], [2, 2], [0, 0.5, 1], [2, 1, 2])
+    assert face_injective(h, 0, CM)[0] == UNDECIDED
+
+
+def test_a_very_small_loop_in_a_large_face_is_found():
+    # a cubic loop of 0.01 mm at the end of a 50 mm sheet
+    loop = 2e-3 * np.array([(0, 0), (6, 4), (-3, 4), (3, 0)], float)
+    line = np.stack([np.linspace(-50, 0, 4), np.zeros(4)], 1)
+    xy = np.concatenate([line, loop[1:]])
+    poles = np.array([[[x, y, z] for z in (0.0, 20.0)] for x, y in xy])
+    h = _surface_face(poles, [0, 1, 2], [4, 3, 4], [0, 1], [2, 2])
+    status, info = face_injective(h, 0, CM)
+    assert status == UNDECIDED, info
+    assert abs(info["open_box_mm"][0][0]) < 0.05
+
+
+def test_a_fold_back_onto_itself_is_never_clear():
+    # the sheet runs forward, back and forward again in its own plane
+    h = _bezier_face([(0, 0), (6, 0), (-3, 0), (3, 0)])
+    assert face_injective(h, 0, CM)[0] == UNDECIDED
+
+
+@pytest.mark.parametrize(("gap", "expected"), [(0.02, CLEAR), (4e-4, UNDECIDED)])
+def test_a_hairpin_is_judged_by_the_margin(gap, expected):
+    # two walls of 20 mm joined by a half turn: distinct points everywhere, ``gap`` apart.
+    # Within the margin of itself everywhere, a face once had 1.3e8 cell pairs (SimJEB 9, 8 GB):
+    # one place that cannot be shown is enough to stop
+    turn = [(20, 0), (20 + 4 / 3 * gap, 0), (20 + 4 / 3 * gap, gap), (20, gap)]
+    xy = [(0, 0), (7, 0), (14, 0), *turn, (14, gap), (7, gap), (0, gap)]
+    poles = np.array([[[x, y, z] for z in (0.0, 5.0)] for x, y in xy])
+    h = _surface_face(poles, [0, 1, 2, 3], [4, 3, 3, 4], [0, 1], [2, 2])
+    status, info = face_injective(h, 0, CM)
+    assert status == expected, info
+    assert info["work"] < 20_000
+
+
+def test_a_crease_is_not_a_fold():
+    # a roof of 60 degrees: the tangent turns by 120 at the ridge, no two points coincide
+    ridge = [(0, 0), (5, 8.66), (10, 0)]
+    poles = np.array([[[x, y, z] for z in (0.0, 40.0)] for x, y in ridge])
+    h = _surface_face(poles, [0, 1, 2], [2, 1, 2], [0, 1], [2, 2])
+    status, info = face_injective(h, 0, CM)
+    assert status == CLEAR, info
+
+
+def test_slanted_parameter_lines_are_clear():
+    # u and v lines cross at 8 degrees while the u direction turns by 50 about the v line
+    t = np.linspace(-0.45, 0.45, 4)
+    c, s = np.cos(np.radians(8)), np.sin(np.radians(8))
+    d = np.stack([np.full(4, c), s * np.cos(t), s * np.sin(t)], 1)
+    row = np.cumsum(d, axis=0)
+    poles = np.array([[p, p + [30.0, 0.0, 0.0]] for p in row])
+    h = _surface_face(poles, [0, 1], [4, 4], [0, 1], [2, 2])
+    status, info = face_injective(h, 0, CM)
+    assert status == CLEAR, info
+    assert info["work"] == 1
+
+
+def test_random_plane_maps_are_clear_only_without_a_fold():
+    # a bicubic map of the square into the plane is folded where its Jacobian changes sign
+    rng = np.random.default_rng(11)
+    g = np.stack(np.meshgrid(np.arange(4.0), np.arange(4.0), indexing="ij"), -1)
+    t = np.linspace(0, 1, 61)
+    B = np.stack([math.comb(3, i) * t**i * (1 - t) ** (3 - i) for i in range(4)], 1)
+    D = np.gradient(B, t, axis=0, edge_order=2)
+    seen = {CLEAR: 0, UNDECIDED: 0}
+    for n in range(36):
+        P = g + (0.15 + 0.04 * (n % 18)) * rng.normal(size=g.shape)
+        h = _surface_face(np.concatenate([P, np.zeros((4, 4, 1))], 2), [0, 1], [4, 4],
+                          [0, 1], [4, 4])  # fmt: skip
+        su = np.einsum("ai,bj,ijc->abc", D, B, P)
+        sv = np.einsum("ai,bj,ijc->abc", B, D, P)
+        J = su[..., 0] * sv[..., 1] - su[..., 1] * sv[..., 0]
+        status, info = face_injective(h, 0, CM)
+        seen[status] += 1
+        if J.min() * J.max() < 0.0:
+            assert status == UNDECIDED, (n, info)
+    assert min(seen.values()) >= 5, seen
 
 
 @pytest.mark.parametrize(("rows", "expected"), [

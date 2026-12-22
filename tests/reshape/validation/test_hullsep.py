@@ -109,7 +109,7 @@ def test_coplanar_neighbours_clear_with_a_margin_as_wide_as_the_band_minimum():
     # (SimJEB 515 round trip, 1.2: 724207 open pairs at the pair cap)
     from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Fuse
 
-    from reshape.validation.hullsep import _hull_band
+    from reshape.validation.sharedband import hull_band
 
     a = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10, 10, 5).Shape()
     b = BRepPrimAPI_MakeBox(gp_Pnt(10, 0, 0), 10, 10, 5).Shape()
@@ -120,7 +120,7 @@ def test_coplanar_neighbours_clear_with_a_margin_as_wide_as_the_band_minimum():
     flat = [(ij, e) for ij, e in pe.items() if min(edge_wedge_deg(h, k, *ij) for k in e) > 179.0]
     assert flat
     for (i, j), edges in flat:
-        band, _info = _hull_band(h, {}, edges, i, j, cm, 1.0)
+        band, _info = hull_band(h, {}, edges, i, j, cm, 1.0)
         assert band >= cm / 0.75 - 1e-12
         status, info = hs.pair(i, j, cm, edges=edges, vertices=pv.get((i, j), []), band=band,
                                time_cap_s=10)  # fmt: skip
@@ -192,19 +192,19 @@ def test_non_adjacent_reference_contact_is_reported_not_raised():
 def test_separate_shared_edges_have_no_boundary_between_them():
     # two shared edges 10 mm apart: a patch midway between them is not at the shared boundary
     # (joined end to end, the edges had a straight segment through it)
-    from reshape.validation.hullsep import _Boundary, _Cells
+    from reshape.validation.hullcells import _Cells
+    from reshape.validation.sharedband import Boundary
 
     edges = [np.array([[0.0, 0, 0], [0.0, 5, 0]]), np.array([[10.0, 5, 0], [10.0, 0, 0]])]
-    b = _Boundary(edges, 0.005, 0.05)
+    b = Boundary(edges, 0.005, 0.05)
 
     def patch(x, y):
         g = np.array([[[x + a, y + c, 0.0, 1.0] for c in (0.0, 0.01)] for a in (0.0, 0.01)])
         return _Cells.of(g[None], np.array([[0.0, 1, 0, 1]]), np.zeros((1, 2)))
 
-    first = np.array([0])
-    assert b.in_band(patch(0.0, 2.0), first).all()  # on the first edge
-    assert b.in_band(patch(9.99, 2.0), first).all()  # on the second
-    assert not b.in_band(patch(5.0, 5.0), first).any()  # on the segment that is no edge
+    assert b.beside(patch(0.0, 2.0)).in_band.all()  # on the first edge
+    assert b.beside(patch(9.99, 2.0)).in_band.all()  # on the second
+    assert not b.beside(patch(5.0, 5.0)).in_band.any()  # on the segment that is no edge
 
 
 def _strips(gap):
@@ -254,7 +254,7 @@ def test_the_angles_of_a_halved_rational_arc_are_exact():
     from OCC.Core.BRep import BRep_Tool
     from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeCylinder
 
-    from reshape.validation.hullsep import _children
+    from reshape.validation.hullcells import _children
 
     h = ShapeHandle.from_shape(BRepPrimAPI_MakeCylinder(10.0, 4.0).Shape(), "c")
     k = h.index.surface_types.index("cylinder")

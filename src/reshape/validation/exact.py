@@ -11,8 +11,9 @@ from __future__ import annotations
 import time
 
 from .facesep import face_stage
-from .hullsep import BAND_MIN_MM, CLEAR, hull_stage, judged_pair_edges
+from .hullsep import CLEAR, hull_stage, judged_pair_edges
 from .selfint import restricted_check
+from .sharedband import TIGHT_MM, TOUCH_MM
 from .witness import pair_witnesses
 
 INCONCLUSIVE = "inconclusive"
@@ -130,7 +131,8 @@ def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list
     t2 = time.perf_counter()
     wit = pair_witnesses(result, geo, open_pairs, seeds, bands,
                          (judged_pair_edges(rel), rel.cache["adj"][1]), p, res_tol,
-                         cancel, base_geo)  # fmt: skip
+                         cancel, base_geo,
+                         patches=hs.patches if hs is not None else None)  # fmt: skip
     witnesses = list(wit["witnesses"])
     certified = {tuple(int(x) - 1 for x in w["pair"]) for w in witnesses} | set(wit["near"])
     t3 = time.perf_counter()
@@ -164,8 +166,15 @@ def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list
              "their shared boundary, closer than the clear margin (not clear; no crossing "
              "found)"} for r in wit["near"].values()]  # fmt: skip
     reasons = [{"pair": r["pair"], "how": r["how"], "margin": r["distance_mm"]} for r in near]
+    at_edge = wit["at_edges"]
+    reasons += [{"pair": r["pair"], "margin": r["distance_mm"],
+                 "how": f"common point within the tolerance ({r['edge_tolerance_mm']:.2g} mm) of "
+                        f"edge {r['edge']} of face {r['face']}: a wedge between the two faces "
+                        "thinner than the result's accuracy"}
+                for ij, r in at_edge.items() if ij in open_p]  # fmt: skip
     reasons += [{"pair": o["faces"], "how": f"hull: {o.get('why', 'open')}"} for o in hull["open"]
-                if tuple(x - 1 for x in o["faces"]) in set(open_p) - certified]  # fmt: skip
+                if tuple(x - 1 for x in o["faces"]) in set(open_p) - certified - set(at_edge)
+                ]  # fmt: skip
     if hull["faces"]:
         reasons += [{"face": o["face"], "how": f"cones: {o.get('why', 'open')}"}
                     for o in hull["faces"]["open"] if o["face"] - 1 in open_f]  # fmt: skip
@@ -174,7 +183,8 @@ def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list
         "hull": hull, "fallback": fb, "witnesses": witnesses[:5], "reasons": reasons[:20],
         "near_contacts": near[:20], "fallback_cleared": len(fb_clear),
         "open": len(open_f) + len(open_p),
-        "witness": {k: v for k, v in wit.items() if k not in ("witnesses", "near")},
+        "witness": {**{k: v for k, v in wit.items() if k not in ("witnesses", "near")},
+                    "at_edges": list(wit["at_edges"].values())},
         "seconds": {"exact_faces": t1 - t0, "exact_pairs": t2 - t1, "witness_search": t3 - t2,
                     "fallback": t4 - t3},
     }  # fmt: skip
@@ -185,10 +195,8 @@ def hull_basis(hull: dict) -> dict:
     faces = hull.get("faces") or {}
     return {"exact_hull": len(hull["non_adjacent_cleared"]),
             "hull_band": len(hull["adjacent_cleared"]),
-            # of those, how many needed the band of the shared boundary (not proven apart
-            # there), and how many the not-touching rule beside it (report 37)
-            "hull_band_used": hull.get("adjacent_banded", 0),
-            "hull_near_apart": hull.get("adjacent_near", 0),
+            # the widest part beside a shared edge left to the edge's tolerance (report 37)
+            "hull_band_max_mm": hull.get("band_max_mm", 0.0),
             "exact_cones": len(faces.get("cleared", []))}  # fmt: skip
 
 
@@ -196,9 +204,8 @@ def hull_summary(hull: dict) -> dict:
     """The report section of the stage."""
     return {
         "how": "Bezier patches of the result, convex hulls separated by clear_margin (boxes or "
-        "the centroid axis); adjacent pairs: patches within the band of the shared boundary are "
-        f"attributed to it (band = (eps + clear_margin) / sin(wedge / 2), at least {BAND_MIN_MM} "
-        "mm, at most the near band)",
+        "the centroid axis); adjacent pairs: up to the tolerance of what they share (band = "
+        f"(twice that tolerance + {TOUCH_MM:g}) / sin(wedge / 2), at least {TIGHT_MM:g} mm)",
         "non_adjacent_cleared": len(hull["non_adjacent_cleared"]),
         "adjacent_cleared": len(hull["adjacent_cleared"]),
         "reference_contacts": len(hull["reference_contacts"]),
@@ -216,8 +223,8 @@ def hull_summary(hull: dict) -> dict:
 def _faces_summary(faces: dict | None) -> dict | None:
     if faces is None:
         return None
-    return {"how": "within-face: tangent cones of the Bezier hodographs (local injectivity) and "
-                   "hull separation of non-touching cells (1.2)",
+    return {"how": "within-face: parts that are one-to-one by the tangent cones of the Bezier "
+                   "hodographs, and hull separation of the others (report 37)",
             "cleared": [k + 1 for k in faces["cleared"]], "open": faces["open"],
             "reference_contacts": len(faces["reference_contacts"]),
             "budget_skipped": faces["budget_skipped"], "seconds": faces["seconds"]}  # fmt: skip

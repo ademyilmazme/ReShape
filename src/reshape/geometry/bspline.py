@@ -23,9 +23,12 @@ With fixed weights the surface is linear in the poles: ``S(u, v) = sum R_ij(u, v
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
+
+from .bernstein import product
 
 KNOT_EPS = 1e-14  # knot identity, relative to the knots' magnitude (``knot_tol``)
 
@@ -382,6 +385,95 @@ def extend_domain(patch: Patch, u_lo: float, u_hi: float, v_lo: float, v_hi: flo
         pw = np.swapaxes(t, 0, 1)
     return _from_homogeneous(pw, uk, vk, patch.p, patch.q)
 
+
+def _raised(pw: np.ndarray, knots: np.ndarray, p: int, x: float) -> tuple[np.ndarray, np.ndarray]:
+    """Knot ``x`` with multiplicity ``p`` (exact insertion along axis 0)."""
+    while int(np.sum(np.abs(knots - x) <= knot_tol(knots))) < p:
+        pw, knots = _insert_one(pw, knots, p, x)
+    return pw, knots
+
+
+def _inner(knots: np.ndarray) -> np.ndarray:
+    """The distinct interior knots of a clamped knot vector, not rounded."""
+    tol = knot_tol(knots)
+    k = np.unique(knots[(knots > knots[0] + tol) & (knots < knots[-1] - tol)])
+    return k[np.r_[True, np.diff(k) > tol]] if len(k) else k
+
+
+def _strip_change(old: np.ndarray, new: np.ndarray, knots: np.ndarray, q: int) -> float:
+    """Bound of ``|S_new - S_old|`` for two strips of one Bezier span along axis 0 and the same
+    clamped knots along axis 1 (homogeneous poles): with ``X' = X + dX``, ``w' = w + dw``
+
+        X'/w' - X/w = (dX w - X dw) / (w w'),
+
+    the numerator in exact Bernstein form over the least weights. The two terms nearly cancel for
+    circular arcs (their weights differ, their points do not), so they are not bounded apart."""
+    if old[..., 3].min() <= 0 or new[..., 3].min() <= 0:
+        return math.inf
+    t, k = np.swapaxes(np.concatenate([old, new], axis=2), 0, 1), knots
+    for x in _inner(knots):
+        t, k = _raised(t, k, q, float(x))
+    B = np.stack([t[i : i + q + 1] for i in range(0, len(t) - 1, q)])
+    c = (B[..., :3] / B[..., 3:4]).reshape(-1, 3).mean(0)
+    X, w = B[..., :3] - c * B[..., 3:4], B[..., 3]
+    dX, dw = B[..., 4:7] - c * B[..., 7:8] - X, B[..., 7] - w
+    num = np.linalg.norm(product(dX, w) - product(X, dw), axis=-1)
+    axes = (1, 2)
+    return float((num.max(axes) / (w.min(axes) * B[..., 7].min(axes))).max())
+
+
+def _drop_end_axis0(
+    pw: np.ndarray, knots: np.ndarray, p: int, other: tuple, width_mm: float, tol_mm: float
+):
+    """``without_end_slivers`` for the first span of axis 0 (homogeneous poles, clamped knots;
+    ``other``: knots and degree of axis 1): ``(poles, knots, change bound)`` or ``None``."""
+    inner = _inner(knots)
+    if p < 1 or not len(inner):
+        return None
+    x, lo = float(inner[0]), float(knots[0])
+    full, fk = _raised(pw, knots, p, x)
+    strip = full[: p + 1]  # the first span's Bezier form
+    if int(np.sum(np.abs(fk - x) <= knot_tol(knots))) != p or (strip[..., 3] <= 0).any():
+        return None
+    X = strip[..., :3] / strip[..., 3:]
+    if float(np.linalg.norm(np.diff(X, axis=0), axis=2).sum(0).max()) > width_mm:
+        return None
+    new, nk = _extend_axis0(full[p:], np.r_[x, fk[p + 1 :]], p, lo, float(fk[-1]))
+    dev = _strip_change(strip, _raised(new, nk, p, x)[0][: p + 1], *other)
+    return (new, nk, dev) if dev <= tol_mm else None
+
+
+def without_end_slivers(
+    patch: Patch, axes: str, width_mm: float, tol_mm: float
+) -> tuple[Patch, float]:
+    """``patch`` (clamped) without its narrow end spans, and a bound of the change in mm.
+
+    CAD files hold surfaces whose first or last knot span is microns wide, joined with full
+    multiplicity (SimJEB 248: v knots -1.8e-5, 0, 1). Such a strip has poles of its own, which a
+    morph moves independently of the face: an edge residual within its budget turns the strip by
+    up to 90 degrees. Here the neighbouring span's polynomial continues over the strip instead
+    (same domain, same parameters). A span goes only when its control polygons are shorter than
+    ``width_mm`` and the surface changes by at most ``tol_mm`` (bound from the control points)."""
+    pw, uk, vk, worst = _homogeneous(patch), patch.uknots, patch.vknots, 0.0
+
+    def ends(a, k, p, other):
+        nonlocal worst
+        for flip in (False, True):
+            b, q = (a[::-1], -k[::-1]) if flip else (a, k)
+            while (r := _drop_end_axis0(b, q, p, other, width_mm, tol_mm - worst)) is not None:
+                b, q = r[0], r[1]
+                worst += r[2]
+            a, k = (b[::-1], -q[::-1]) if flip else (b, q)
+        return a, k
+
+    if "u" in axes:
+        pw, uk = ends(pw, uk, patch.p, (vk, patch.q))
+    if "v" in axes:
+        t, vk = ends(np.swapaxes(pw, 0, 1), vk, patch.q, (uk, patch.p))
+        pw = np.swapaxes(t, 0, 1)
+    return _from_homogeneous(pw, uk, vk, patch.p, patch.q), worst
+
+
 __all__ = [
     "Patch",
     "basis_ders",
@@ -393,4 +485,5 @@ __all__ = [
     "is_clamped",
     "project_points",
     "refine_to_spans",
+    "without_end_slivers",
 ]

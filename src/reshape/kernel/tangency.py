@@ -223,9 +223,11 @@ class Moved:
     """``on_surfaces`` kept over the attempts to build one network: an attempt changes a few
     regions, and the points on the others' surfaces are the same. A surface is known by the
     parameters it was made from (``fits``: region -> (kind, parameters); the objects are held,
-    so that no other gets their identity)."""
+    so that no other gets their identity). ``plain``: regions whose edges keep the mesh vertices
+    as their only points (``build.analytic_solid``)."""
 
     def __init__(self) -> None:
+        self._plain: set[int] = set()
         self._held: dict[int, object] = {}
         self._points: dict[tuple, np.ndarray] = {}
         self._name: dict[int, int] = {}
@@ -234,6 +236,15 @@ class Moved:
         """The regions' surfaces of the attempt that begins."""
         self._held.update((id(g), g) for _k, g in fits.values())
         self._name = {r: id(g) for r, (_k, g) in fits.items()}
+
+    def plain(self, regions) -> bool:
+        return any(self._name[r] in self._plain for r in regions)
+
+    def make_plain(self, regions) -> bool:
+        """``False``: they all were already."""
+        new = {self._name[r] for r in regions} - self._plain
+        self._plain |= new
+        return bool(new)
 
     def __call__(self, surf: dict[int, object], regions, p: np.ndarray) -> np.ndarray:
         """``on_surfaces([surf[r] for r in regions], p)``."""

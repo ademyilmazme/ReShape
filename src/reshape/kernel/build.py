@@ -49,11 +49,11 @@ from OCC.Core.Geom import (
     Geom_ToroidalSurface,
     Geom_TrimmedCurve,
 )
-from OCC.Core.GeomAPI import GeomAPI_Interpolate, GeomAPI_ProjectPointOnCurve
+from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnCurve
 from OCC.Core.GeomConvert import geomconvert
 from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt
 from OCC.Core.ShapeFix import ShapeFix_Shape
-from OCC.Core.TColgp import TColgp_Array2OfPnt, TColgp_HArray1OfPnt
+from OCC.Core.TColgp import TColgp_Array2OfPnt
 from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
 from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCC.Core.TopExp import TopExp_Explorer
@@ -65,11 +65,14 @@ from .buildface import (
     _closed_bspline,
     changed_face,
     face_area,
+    invalid_faces,
     pick_face,
     region_points,
     rim_axis,
     triangle_area,
 )
+from .checks import analyzer_report
+from .edgecurve import edge_curve
 from .facets import Facets, faceted_solid
 from .guard import occ_guard
 from .seam import open_seam, seam_direction, surface_axis
@@ -363,12 +366,33 @@ def analytic_solid(
     origin: str = "analytic",
     moved: Moved | None = None,
 ) -> tuple[ShapeHandle | None, dict[str, Any]]:
+    """``_solid`` with edges that follow their surfaces between the mesh vertices too
+    (``edgecurve``). Where two edges leave a corner in nearly one direction and the surfaces miss
+    each other there by a micron or two, such exact edges can cross within that micron. The
+    edges of a region whose face is not valid, or cannot be built, are therefore made from the
+    mesh vertices alone and the solid is built again, once per region."""
+    moved = Moved() if moved is None else moved
+    while True:
+        handle, info = _solid(V, T, labels, fits, sew_tolerance_mm, origin, moved)
+        bad = info.pop("invalid_regions", []) or list(info.get("failed_regions", []))
+        if not moved.make_plain(bad):
+            return handle, info
+
+
+def _solid(
+    V: np.ndarray,
+    T: np.ndarray,
+    labels: np.ndarray,
+    fits: dict[int, tuple[str, dict]],
+    sew_tolerance_mm: float,
+    origin: str,
+    moved: Moved,
+) -> tuple[ShapeHandle | None, dict[str, Any]]:
     """Analytic B-Rep from a segmented mesh (see the module notes); ``(None, info)`` when a
     face or the solid cannot be built. Regions of ``labels`` not in ``fits`` are faceted. Every
     region is tried before giving up: ``info["failed_regions"]`` has each one whose face cannot
     be built (the first is ``failed_region``). ``moved``: the points of earlier attempts."""
     info: dict[str, Any] = {"n_regions": len(fits)}
-    moved = Moved() if moved is None else moved
     moved.network(fits)
     bad: dict[int, str] = {}
     with occ_guard("analytic_solid"):
@@ -447,15 +471,9 @@ def analytic_solid(
                     q = np.roll(q, -int(np.argmin((t * np.roll(t, 1, axis=0)).sum(axis=1))), axis=0)
                     q, v0 = np.r_[q, q[:1]], BRepBuilderAPI_MakeVertex(_pnt(q[0])).Vertex()
                     v1 = v0
-                arr = TColgp_HArray1OfPnt(1, len(q))
-                for i, p in enumerate(q):
-                    arr.SetValue(i + 1, _pnt(p))
-                itp = GeomAPI_Interpolate(arr, closed and not free, 1e-9)
-                try:  # (the parameters given below: a closed curve's two ends are one vertex)
-                    itp.Perform()
-                    c = itp.Curve() if itp.IsDone() else None
-                except (RuntimeError, IndexError):  # Standard_OutOfRange is an IndexError
-                    c = None
+                c = edge_curve(q, closed and not free, (surf[a], surf[b]), None if moved.plain(
+                    (a, b)) else lambda p: moved(surf, (a, b), p), free=free)  # fmt: skip
+                # (the parameters are given: a closed curve's two ends are one vertex)
                 mk = c and BRepBuilderAPI_MakeEdge(c, v0, v1, c.FirstParameter(), c.LastParameter())
                 if mk and mk.IsDone():
                     edges[key] = mk.Edge()
@@ -543,6 +561,9 @@ def analytic_solid(
             return None, {**info, "failed": f"solid area {got:.6g} is not its faces' {want:.6g}"}
         info.update(n_faces=len(faces), n_edges=len(edges), n_vertices=len(vtx),
                     facet_faces=len(faces) - n_fitted)  # fmt: skip
+        if not analyzer_report(built).valid:
+            of = invalid_faces(faces[:n_fitted], [built.index.face(e) for e in built.index.faces])
+            info["invalid_regions"] = [sorted(fits)[i] for i in of]
         return built, info
 
 

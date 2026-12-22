@@ -286,6 +286,23 @@ def changed_face(before: list, after: list) -> int | None:
     return None
 
 
+def invalid_faces(before: list, after: list) -> list[int]:
+    """Indices in ``before`` of the faces that are not valid (BRepCheck) in the solid, ``after``.
+    Sewing and the solid's fix keep neither the faces' order nor their identity, so each is
+    matched by its centroid."""
+
+    def centroid(face) -> np.ndarray:
+        props = GProp_GProps()
+        brepgprop.SurfaceProperties(face, props)
+        return np.array(props.CentreOfMass().Coord())
+
+    bad = [f for f in after if face_status(f)]
+    if not bad:
+        return []
+    C = np.array([centroid(f) for f in before])
+    return sorted({int(np.linalg.norm(C - centroid(f), axis=1).argmin()) for f in bad})
+
+
 def triangle_area(V: np.ndarray, tris: np.ndarray) -> float:
     t = V[tris]
     return 0.5 * float(np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum())

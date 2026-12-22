@@ -2,17 +2,22 @@
 
 import pytest
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
 from OCC.Core.BRepCheck import BRepCheck_Analyzer
 from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeFillet
-from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
-from OCC.Core.gp import gp_Pnt
+from OCC.Core.BRepPrimAPI import (
+    BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCylinder,
+    BRepPrimAPI_MakePrism,
+)
+from OCC.Core.gp import gp_Pnt, gp_Vec
 from OCC.Core.TopAbs import TopAbs_EDGE
 from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import topods
 
 from reshape.kernel.arrangement_blends import _edge_points as points
 from reshape.kernel.arrangement_blends import _fillet
-from reshape.kernel.pinch import fillet_meets_pinch, pinched_vertices
+from reshape.kernel.pinch import fillet_ends_process, pinched_vertices
 
 
 def _touching_pockets():
@@ -41,7 +46,7 @@ def _vertical_edge(shape, x: float, y: float, z: float):
 def _reaches(shape, edge) -> bool:
     mk = BRepFilletAPI_MakeFillet(shape)
     mk.Add(1.0, edge)
-    return fillet_meets_pinch(mk, shape)
+    return fillet_ends_process(mk, shape)
 
 
 def test_two_corners_that_touch_are_found_though_the_solid_is_valid():
@@ -73,3 +78,35 @@ def test_a_fillet_that_would_reach_the_point_is_not_tried():
 ])  # fmt: skip
 def test_ordinary_solids_have_none(make):
     assert pinched_vertices(make()).Size() == 0
+
+
+def _block_with_a_short_edge(length: float):
+    """A block 10 x 10 x 5 whose front edges are in three parts, the middle one ``length`` long."""
+    poly = BRepBuilderAPI_MakePolygon()
+    for x, y in [(0, 0), (5, 0), (5 + length, 0), (10, 0), (10, 10), (0, 10)]:
+        poly.Add(gp_Pnt(x, y, 0))
+    poly.Close()
+    face = BRepBuilderAPI_MakeFace(poly.Wire()).Face()
+    return BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, 5)).Shape()
+
+
+def _front_edge(shape):
+    """The first part of the front edge on top."""
+    ex = TopExp_Explorer(shape, TopAbs_EDGE)
+    while ex.More():
+        e = topods.Edge(ex.Current())
+        p = points(e, 3)
+        if abs(p[:, 1:] - [0.0, 5.0]).max() < 1e-9 and p[:, 0].max() < 5.0 + 1e-9:
+            return e
+        ex.Next()
+    raise AssertionError("no such edge")
+
+
+def test_a_fillet_along_an_edge_without_length_is_not_tried():
+    # ABC 2238: a Boolean left 1.2e-7 mm between two parts of one line; this ends the process too
+    s = _block_with_a_short_edge(1.2e-7)
+    assert _reaches(s, _front_edge(s))
+    assert _fillet(s, [(1.0, _front_edge(s))]) is None
+    longer = _block_with_a_short_edge(0.5)
+    assert not _reaches(longer, _front_edge(longer))
+    assert _fillet(longer, [(1.0, _front_edge(longer))]) is not None

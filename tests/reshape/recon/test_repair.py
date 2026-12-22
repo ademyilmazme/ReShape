@@ -90,8 +90,9 @@ def _exact(V, T):
     from reshape.recon.segment import SegParams
 
     table = build_edge_table(V, T)
-    return exact_faces(MeshCtx(table, 0.05), table, np.arange(len(T)), SegParams(tau_mm=TAU),
-                       workclock.now() + 3000.0)  # fmt: skip
+    faces, left, _band = exact_faces(MeshCtx(table, 0.05), table, np.arange(len(T)),
+                                     SegParams(tau_mm=TAU), workclock.now() + 3000.0)  # fmt: skip
+    return faces, left
 
 
 def test_a_chain_of_tangent_planes_and_arcs_is_its_faces():

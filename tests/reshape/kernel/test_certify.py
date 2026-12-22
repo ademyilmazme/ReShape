@@ -23,6 +23,7 @@ from reshape.kernel import ShapeHandle
 from reshape.kernel.certify import (
     _unrolled,
     boundary_spans,
+    edge_gap,
     pcurve_form,
     span_summary,
     span_verdict,
@@ -97,3 +98,13 @@ def test_work_left_out_is_never_counted_as_proven():
     assert left > 0
     assert span_verdict(s, 1.0) == "inconclusive"
     assert math.isfinite(s["max_deviation_mm"]["at_most"])
+
+
+def test_the_gap_of_a_solid_is_its_worst_edge_or_unknown():
+    h = _drilled_block()
+    gap = edge_gap(h)
+    uses, _left = boundary_spans(h)
+    assert gap == max(u.bound.upper_mm for u in uses)
+    assert 0.0 < gap < 1e-3
+    assert edge_gap(ShapeHandle.from_shape(BRepPrimAPI_MakeBox(1.0, 2.0, 3.0).Shape(), "t")) < 1e-9
+    assert edge_gap(h, max_pieces=3) == math.inf  # not examined to the end: no bound

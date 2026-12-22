@@ -24,6 +24,7 @@ from OCC.Core.gp import gp_Pnt
 
 from ..geometry.primitives import primitive_project, primitive_uv
 from .build import make_surface
+from .seam import seam_direction, surface_axis
 
 BOX_MARGIN = 0.15  # share of the mesh diagonal the patches may reach beyond the mesh box
 TWO_PI = 2.0 * math.pi
@@ -101,9 +102,14 @@ class Surface:
         return out
 
 
-def make_surfaces(kind: str, g: dict, P: np.ndarray) -> Surface:
-    """``Surface`` of a fit in ``recon.fits`` conventions (``kernel.build.make_surface``)."""
-    geom = make_surface(kind, g, P)
+def make_surfaces(kind: str, g: dict, P: np.ndarray, seam_of: np.ndarray | None = None) -> Surface:
+    """``Surface`` of a fit in ``recon.fits`` conventions (``kernel.build.make_surface``).
+    ``seam_of``: points the seam of a periodic surface keeps away from (the middle of their
+    widest angular gap). A patch that goes all the way round has a boundary at its seam, and one
+    that runs 0.07 mm beside an edge of the part leaves the Boolean a sliver (ABC 2062)."""
+    axis = None if seam_of is None else surface_axis(kind, g, P)
+    xdir = None if axis is None else seam_direction(*axis, seam_of)
+    geom = make_surface(kind, g, P, xdir)
     if kind == "torus" and not isinstance(geom, Geom_ToroidalSurface):  # spindle torus
         a = np.asarray(g["a"], float) / np.linalg.norm(g["a"])
         x = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])

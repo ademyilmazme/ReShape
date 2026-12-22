@@ -38,11 +38,13 @@ from ..validation.selfint import CLEAR, INTERSECTING
 from .blame import off_triangles, suspects
 from .boundary import network_curves
 from .edges import INTERIOR, SHARP
+from .harmonize import harmonize
 from .intent import infer_intent, sharp_shares, to_graph
 from .meshlimit import mesh_limit
 from .regions import find_regions
 from .repair import Repair
-from .segment import BSPLINE
+from .segment import BSPLINE, FREEFORM
+from .sortout import sort_out
 
 
 def reconstruct(
@@ -110,14 +112,20 @@ def _rank(info: dict[str, Any]) -> float:
 def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_mm: float,
                facet_cap_mm: float | None, freeform: bool, target_mm: float):  # fmt: skip
     """The solid of one network of regions: ``(solid or None (faceted), info, model)``."""
-    table, edge_label, labels, seg = reg.table, reg.edge_label, reg.labels, reg.seg
-    types, fits, free, maxres = reg.types, reg.fits, reg.free, reg.max_residual
+    table, edge_label, seg, maxres = reg.table, reg.edge_label, reg.seg, reg.max_residual
     cut = edge_label != INTERIOR
+    repair = Repair(table, edge_label == SHARP, fit_tol_mm, facet_cap_mm, freeform)
+    labels, fits, sorted_out = sort_out(V, T, table, edge_label == SHARP, reg.labels, reg.fits,
+                                        tau_mm=fit_tol_mm, cap_mm=facet_cap_mm,
+                                        join=repair.surface)  # fmt: skip
+    free = [int(r) for r in np.unique(labels) if r not in fits]
     counts: dict[str, int] = {}
-    for k in types.values():
+    for r in np.unique(labels).tolist():
+        k = fits[r][0] if r in fits else FREEFORM
         counts[k] = counts.get(k, 0) + 1
     info: dict[str, Any] = {
         "n_sharp_edges": int(cut.sum()), "segmentation": seg, "region_types": counts,
+        "sorted_out": sorted_out,
         "fit_tolerance_mm": fit_tol_mm, "fit_max_residual_mm": maxres,
         "freeform_regions": len(free),
         "freeform_faces": sum(k == BSPLINE for k, _g in fits.values()),
@@ -131,8 +139,8 @@ def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_
         of = {"mesh": None, "kept_facets": kept, "unsupported": kept | ~limit.evident}
         return {name: limit.summary(target_mm, TIERS_MM, facets) for name, facets in of.items()}
 
-    repair = Repair(table, edge_label == SHARP, fit_tol_mm, facet_cap_mm, freeform)
     if fits:  # regions without a fit stay faceted: a mixed solid
+        fits, info["joint_adjustment"] = harmonize(V, T, labels, fits, tau_mm=fit_tol_mm)
         handle, binfo, fits, free = checked_solid(V, T, labels, fits, free,
                                                   fit_tol_mm=fit_tol_mm, sew_tol_mm=sew_tol_mm,
                                                   facet_cap_mm=facet_cap_mm,
@@ -157,7 +165,7 @@ def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_
                                                  labels)}  # fmt: skip
             return handle, info, model
     info["level"] = "faceted"
-    info["mesh_limit"] = chord_error(reg.labels, reg.fits, {})
+    info["mesh_limit"] = chord_error(reg.labels, reg.fits, {})  # of the whole mesh
     failed = info.get("analytic_build", {}).get("failed", "analytic solid invalid")
     if not fits:
         failed = f"{len(free)} region(s), none with a surface fit"

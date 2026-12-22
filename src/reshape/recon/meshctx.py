@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 import scipy.sparse as sp
+from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
 from .meshgraph import EdgeTable
@@ -21,8 +22,11 @@ ISOTROPIC_SAG = 4.0  # chord errors of one surface's tessellation in two directi
 # half as much again for one larger than its neighbours
 ROUND_SAG = 6.0
 DOUBLY_CURVED = ("sphere", "torus")
+CURVED = ("cylinder", "cone", *DOUBLY_CURVED)
 INNER = 2  # vertices inside a region that show both curvatures: a strip between two circles is
 # exactly on a sphere, whatever it was cut from
+COPLANAR_RAD = np.radians(0.05)  # triangles of one planar facet (STL rounding)
+MIN_FACETS = 3  # planar facets of a curved face: more than any three lines hold
 
 
 class MeshCtx:
@@ -45,10 +49,14 @@ class MeshCtx:
                                 axis=1)  # fmt: skip
         sag = np.where(table.alpha <= np.radians(LOCAL_SAG_DEG), d_perp * table.alpha / 8.0, 0.0)
         self.edge_sag, self.tri_pairs = sag, t
+        self.flat_pairs = t[table.alpha <= COPLANAR_RAD]
         self.valence = np.bincount(self.T.ravel(), minlength=len(self.V))
         shared = np.bincount(table.edges.ravel(), minlength=len(self.V))
         self.valence[shared < self.valence] = -1  # on an open border: inside no region
         self.local_cap = False
+        # per triangle of a face found at the mesh's own precision (``exactsplit``): how close
+        # its vertices are to the face. A surface that takes it over has to be as exact there
+        self.exact_mm = np.full(self.m, np.inf)
         self.local_sag = np.zeros(self.m)
         np.maximum.at(self.local_sag, t[:, 0], sag)
         np.maximum.at(self.local_sag, t[:, 1], sag)
@@ -62,7 +70,9 @@ class MeshCtx:
     def facet_ok(self, kind: str, g: dict, tris: np.ndarray, tau: float) -> np.ndarray:
         """``fits.facet_ok`` of the triangles ``tris``. A B-spline's sag allowance is each
         facet's own chordal bound (``cap``): its own curvature, where the fit is too smooth,
-        would narrow the allowance it is judged by."""
+        would narrow the allowance it is judged by. A triangle of an exact face is not
+        consistent with an analytic surface that leaves its vertices (``exact_mm``): two planes
+        a degree apart are a cone within the fit tolerance (ABC 1349)."""
         if kind == "bspline" and self.facet_cap is not None:
             lim = self.cap(tris) + tau
             return F.facet_distance(kind, g, self.V, self.T[tris], accept_mm=lim) <= lim
@@ -72,7 +82,13 @@ class MeshCtx:
         cap = self.cap(tris) if self.local_cap else self.facet_cap
         if self.local_cap and cap is not None and kind in DOUBLY_CURVED:
             cap = np.maximum(cap, ROUND_SAG * self.local_sag[tris])
-        return F.facet_ok(kind, g, self.V, self.T[tris], tau, cap=cap, exact=self.local_cap)
+        ok = F.facet_ok(kind, g, self.V, self.T[tris], tau, cap=cap, exact=self.local_cap)
+        held = np.isfinite(self.exact_mm[tris])
+        if ok.any() and held.any():
+            t = tris[held]
+            d = np.abs(F.residuals(kind, g, self.V[self.T[t]].reshape(-1, 3)))
+            ok[held] &= d.reshape(-1, 3).max(axis=1) <= self.exact_mm[t]
+        return ok
 
     def holds_locally(self, f, tris: np.ndarray, tau: float) -> bool:
         """The facets within the tolerance of ``f`` plus each one's OWN chord error (from its
@@ -113,6 +129,23 @@ class MeshCtx:
                                    exact=True).all())  # fmt: skip
 
         return test
+
+    def facet_ids(self, tris: np.ndarray) -> np.ndarray:
+        """Per triangle of ``tris``: its planar facet (connected coplanar triangles)."""
+        at = np.full(self.m, -1)
+        at[tris] = np.arange(len(tris))
+        e = at[self.flat_pairs]
+        e = e[(e >= 0).all(axis=1)]
+        g = sp.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(tris), len(tris)))
+        return connected_components(g, directed=False)[1]
+
+    def shows(self, kind: str, tris: np.ndarray) -> bool:
+        """May a surface of this kind take over the exact faces among ``tris``? A curved one
+        only where the mesh shows it curved (``MIN_FACETS``): two planes that meet at 0.2
+        degrees have six vertices, and those are exactly on a sphere and a cylinder as well."""
+        if kind not in CURVED or not np.isfinite(self.exact_mm[tris]).any():
+            return True
+        return len(np.unique(self.facet_ids(tris))) >= MIN_FACETS
 
     def inner_vertices(self, tris: np.ndarray) -> int:
         """Vertices with all of their triangles in ``tris``."""

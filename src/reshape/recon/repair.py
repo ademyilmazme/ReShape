@@ -20,10 +20,12 @@ from typing import Any
 import numpy as np
 
 from . import fits as F
+from . import workclock
 from .boundary import undetermined
 
 BSPLINE = "bspline"
 MAX_REFITS = 24  # analytic regions given a B-spline in one assembly
+TUBE_WORK = 3000.0  # work (``workclock``) of fitting one region as a closed tube
 MAX_SINGLE = 4  # neighbours tried one after the other when all of them have no common fit
 
 
@@ -85,10 +87,11 @@ class Repair:
         surfaces = {q: f for q, f in fits.items() if q != r}
         return dissolve(V, T, self.table.tri, labels, surfaces, r, self.tau, self.cap)
 
-    def refit(self, labels: np.ndarray, r: int) -> tuple[str, dict] | None:
+    def refit(self, labels: np.ndarray, r: int, tube: bool = False) -> tuple[str, dict] | None:
         """The production B-spline of region ``r`` (``groupspline.freeform_fit``: within the
-        tolerance, facets consistent), not a wrapped one; at most ``MAX_REFITS``."""
-        from .groupspline import freeform_fit
+        tolerance, facets consistent), not a wrapped one unless it closes to a ``tube``
+        (``groupspline.tube_fit``); at most ``MAX_REFITS``."""
+        from .groupspline import freeform_fit, tube_fit
         from .segment import SegParams, _Ctx
 
         if not self.freeform or self.n_refits >= MAX_REFITS:
@@ -97,13 +100,19 @@ class Repair:
         inside, tri = labels == r, self.table.tri
         ce = np.flatnonzero(self.sharp & inside[tri[:, 0]] & inside[tri[:, 1]])
         ctx, tris = _Ctx(self.table, self.cap), np.flatnonzero(inside)
-        ff = freeform_fit(ctx, self.table, tris, ce,
-                          SegParams(tau_mm=self.tau, facet_cap_mm=self.cap))  # fmt: skip
+        params = SegParams(tau_mm=self.tau, facet_cap_mm=self.cap)
+        ff = freeform_fit(ctx, self.table, tris, ce, params)
+        if ff is None and tube:
+            tb = tube_fit(ctx, self.table, tris, params, workclock.now() + TUBE_WORK)
+            return None if tb is None else (BSPLINE, tb[0].params)
         if (ff is None or ff[1].split_u is not None
                 or not ctx.holds_locally(ff[0], tris, self.tau)):  # fmt: skip
             return None
         return BSPLINE, ff[0].params
 
+    def surface(self, labels: np.ndarray, r: int) -> tuple[str, dict] | None:
+        """One freeform surface of region ``r``: open, or closed to a tube."""
+        return self.refit(labels, r, tube=True)
 
     def merge(self, V, T, labels: np.ndarray, fits: dict, r: int, allowed
               ) -> tuple[np.ndarray, tuple[str, dict], list[int]] | None:  # fmt: skip

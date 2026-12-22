@@ -26,10 +26,11 @@ from OCC.Core.TopAbs import TopAbs_EDGE
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import topods
 
-from reshape.kernel import ShapeHandle, analyzer_report, solid_report, tessellate
+from reshape.kernel import ShapeHandle, analyzer_report, arrangement, solid_report, tessellate
 from reshape.kernel.arrangement import arrangement_solid, assemble
 from reshape.kernel.arrangement_cells import _Flow
 from reshape.kernel.arrangement_snap import regularize
+from reshape.kernel.arrangement_surfaces import make_surfaces
 from reshape.kernel.build import analytic_solid
 
 TOL = 0.025
@@ -284,3 +285,30 @@ def test_the_label_assembly_builds_the_same_parts(which):
     assert arr is not None
     if lab is not None:
         assert _deviation(arr, truth) <= _deviation(lab, truth) + 1e-6
+
+
+@pytest.mark.parametrize(("gaps", "method"), [
+    ([0.2 * TOL, 1e-6], "labels"),  # merged intersections: each edge on its own two surfaces
+    ([0.2 * TOL, 0.3 * TOL], "arrangement"),  # no better
+    ([1e-6], "arrangement"),  # nothing to improve: the second assembly is not built
+])  # fmt: skip
+def test_of_two_accepted_solids_the_one_with_the_smaller_proven_gap_is_kept(
+    gaps, method, monkeypatch
+):
+    _h, V, T, labels, fits = _case(_filleted_block())
+    left = iter(gaps)
+    monkeypatch.setattr(arrangement, "edge_gap", lambda _h: next(left))
+    solid, info = arrangement_solid(V, T, labels, fits, tol_mm=TOL, sew_tolerance_mm=0.01)
+    assert solid is not None
+    assert info["method"] == method
+    assert info["edge_gap_mm"] == min(gaps)
+    assert next(left, None) is None
+
+
+def test_the_seam_of_a_patch_is_kept_away_from_the_edges_of_the_part():
+    """ABC 2062: the seam of a full cylinder ran 0.07 mm beside an edge and left a sliver."""
+    g = {"p0": np.zeros(3), "a": np.array([0.0, 0.0, 1.0]), "R": 5.0}
+    t = np.radians(np.arange(-20.0, 221.0, 10.0))
+    P = np.column_stack([5.0 * np.cos(t), 5.0 * np.sin(t), np.zeros(len(t))])
+    x = make_surfaces("cylinder", g, P, seam_of=P).prm["x"]
+    assert np.allclose(x, [np.cos(np.radians(280.0)), np.sin(np.radians(280.0)), 0.0])

@@ -6,15 +6,23 @@ edge still has two faces and ``BRepCheck_Analyzer`` finds nothing wrong. OpenCas
 builder walks round the end vertices of its edges and does not come back from such a point: it ends
 the process with an access violation, which no exception handler catches (found with the noisy
 ``cover_plate`` of the Mode 1 benchmark, report 36). So the rings are counted first.
+
+It ends the same way at an edge without length. A Boolean leaves one where a plane touches a
+cylinder and the two are parallel only to 1e-8 rad (ABC 2238: 1.2e-7 mm long, shorter than the
+tolerance of its ends). ``SHORT_MM`` is the length below which no CAD system keeps an edge.
 """
 
 from __future__ import annotations
 
+from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepTools import BRepTools_WireExplorer
+from OCC.Core.GCPnts import GCPnts_AbscissaPoint
 from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX, TopAbs_WIRE
 from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import topods
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
+
+SHORT_MM = 1e-5
 
 
 def _wire_corners(face, edges, vertices):
@@ -59,18 +67,19 @@ def pinched_vertices(shape) -> TopTools_IndexedMapOfShape:
     return out
 
 
-def fillet_meets_pinch(maker, shape) -> bool:
-    """Does a fillet of ``maker`` (``BRepFilletAPI_MakeFillet`` on ``shape``, not built yet) end or
-    pass at a pinched vertex? Asked of the whole contours: they go on along tangent edges."""
+def fillet_ends_process(maker, shape) -> bool:
+    """Does a fillet of ``maker`` (``BRepFilletAPI_MakeFillet`` on ``shape``, not built yet) run
+    along an edge without length, or end or pass at a pinched vertex? Asked of the whole
+    contours: they go on along tangent edges."""
     bad = pinched_vertices(shape)
-    if not bad.Size():
-        return False
     for c in range(1, maker.NbContours() + 1):
         for k in range(1, maker.NbEdges(c) + 1):
             e = topods.Edge(maker.Edge(c, k))
+            if GCPnts_AbscissaPoint.Length(BRepAdaptor_Curve(e)) <= SHORT_MM:
+                return True
             if bad.Contains(topexp.FirstVertex(e)) or bad.Contains(topexp.LastVertex(e)):
                 return True
     return False
 
 
-__all__ = ["fillet_meets_pinch", "pinched_vertices"]
+__all__ = ["fillet_ends_process", "pinched_vertices"]

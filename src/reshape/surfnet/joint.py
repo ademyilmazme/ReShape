@@ -151,11 +151,13 @@ def joint_primitives(
     kappa_mm: float,
     fixed: Collection[int] = (),
     initial: Mapping[int, dict] | None = None,
+    sigma_mm: Mapping[int, float] | None = None,
 ) -> tuple[dict[int, dict], dict[str, Any]]:
     """New frames of the supports that take part in a contact (module docstring), and a report.
     ``data[k]``: the points surface ``k`` was fitted to; surfaces in ``fixed`` do not move.
     ``initial``: frames of an earlier adjustment to start from (the changes still count from
-    ``supports``)."""
+    ``supports``). ``sigma_mm``: the uncertainty of each surface's data where the caller knows it
+    better than the misfit at a few points tells."""
     contacts = [c for c in contacts if len(c.faces) > 1 and len(c.points)]
     used = sorted({k for c in contacts for k in c.faces})
     if not used:
@@ -166,7 +168,8 @@ def joint_primitives(
         Y = data[k]
         c0 = Y.mean(axis=0)
         e = primitive_distance(kind, frame, Y)
-        var = max(float(np.mean(e**2)), MIN_SIGMA_MM**2)
+        var = (max(float(np.mean(e**2)), MIN_SIGMA_MM**2) if sigma_mm is None
+               else float(sigma_mm[k]) ** 2)  # fmt: skip
         frame = initial.get(k, frame) if initial and k not in fixed else frame
         s = _Surface(kind, frame, Y, e, 1.0 / (len(e) * var), c0,
                      max(float(np.linalg.norm(Y - c0, axis=1).max()), 1e-9))  # fmt: skip

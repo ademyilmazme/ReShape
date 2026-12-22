@@ -22,7 +22,10 @@ conventions). The topology comes from the surfaces, not from the region boundari
 Hybrid contract of ``arrangement_solid``: the arrangement is tried when every region has an
 analytic fit; if it is rejected, fails in any way (an exception is recorded, not raised) or a
 region is freeform / unfitted, the label assembly ``analytic_solid`` is returned instead
-(``fallback=True``), so a part the label assembly builds is never lost; ``info["method"]``
+(``fallback=True``), so a part the label assembly builds is never lost. It is also built when an
+edge of the arrangement's solid is off one of its faces (a fuzzy Boolean merges two intersections
+0.07 mm apart into one edge between them), and of two accepted solids the one with the smaller
+proven gap is returned (report 39). ``info["method"]``
 says which ("arrangement", "labels" or None when neither built a solid) and
 ``info["arrangement_rejected"]`` why the arrangement was not used. The caller validates the
 returned solid as it does the label assembly's.
@@ -49,6 +52,7 @@ from .arrangement_cells import Support, arrange, face_support, label_cells, soli
 from .arrangement_snap import EXACT_SHARE, regularize
 from .arrangement_surfaces import BOX_MARGIN, make_surfaces, same_surface
 from .build import analytic_solid
+from .certify import edge_gap
 from .guard import occ_guard
 from .shapes import ShapeHandle
 from .tangency import Moved
@@ -64,6 +68,7 @@ FILLET_ACCEPT_TOL = 10.0  # a face lies on a surface: median distance within thi
 DEVIATION_SAMPLES = 4000
 FACE_SAMPLES = 5000  # face samples per mesh area of the labelling (``arrangement_cells``)
 FUZZY_TOLS = (0.0, 0.5)  # fuzzy values of the Boolean tried, in fit tolerances
+GAP_SHARE = 0.01  # of the fit tolerance: edges farther off a face have the labels assembly tried
 
 
 def _count(shape, kind) -> int:
@@ -146,6 +151,8 @@ def plan(V, T, labels, fits: dict, tol: float) -> Plan:
     blend_margin = 2.0 * max((b.extent for b in blends.values()), default=0.0)
     index = {k: i for i, k in enumerate(reps)}
     points = [np.concatenate([pts[r] for r in primary if key[r] == k]) for k in reps]
+    for k, P in zip(reps, points, strict=True):
+        surf[k] = make_surfaces(*fits[k], pts[k], seam_of=P)
     tri_edges = np.stack([mr.T, np.roll(mr.T, -1, axis=1)], axis=2)  # (n, 3, 2)
     edges = [mr.V[tri_edges[np.isin(mr.labels, [r for r in primary if key[r] == k])].reshape(-1, 2)]
              for k in reps]  # fmt: skip
@@ -353,8 +360,22 @@ def arrangement_solid(
         except Exception as exc:  # noqa: BLE001 - any failure of the arrangement falls back
             reason = f"{type(exc).__name__}: {exc}"[:300]
         if reason is None:
-            info.update(method="arrangement", seconds=time.perf_counter() - t0)
-            return ShapeHandle.from_shape(shape, origin), info
+            handle = ShapeHandle.from_shape(shape, origin)
+            info.update(method="arrangement", edge_gap_mm=edge_gap(handle))
+            if fallback and info["edge_gap_mm"] > GAP_SHARE * tol_mm:
+                # a fuzzy Boolean merged intersections that lie apart; the labels assembly
+                # places every edge on its own two surfaces
+                other, linfo = analytic_solid(V, T, labels, fits, origin=origin, moved=moved,
+                                              sew_tolerance_mm=sew_tolerance_mm)  # fmt: skip
+                gap = np.inf if other is None else edge_gap(other)
+                info["other_edge_gap_mm"] = None if other is None else gap
+                if gap < info["edge_gap_mm"] and check_against_mesh(
+                        other.shape, V, T, labels, fits, tol_mm)["ok"]:  # fmt: skip
+                    handle = other
+                    info.update(labels=linfo, method="labels", edge_gap_mm=gap,
+                                arrangement_rejected="edges off their surfaces")  # fmt: skip
+            info["seconds"] = time.perf_counter() - t0
+            return handle, info
     info["arrangement_rejected"] = reason
     if not fallback:
         info["seconds"] = time.perf_counter() - t0

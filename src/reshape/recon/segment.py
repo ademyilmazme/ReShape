@@ -277,7 +277,7 @@ def _merge_regions(ctx, regions, params, deadline):
 
 PRIMITIVE_SHARE = 0.5  # exact primitives over this share of a tube's area: no closed surface
 MERGE_CAP = 60.0 * np.pi / 180.0  # across a sharper crease only the larger region's own type
-MERGE_PASSES = 6
+MERGE_PASSES = 40  # at most: a face takes the exact pieces of itself in ring by ring
 
 
 def _merge_across(ctx: _Ctx, table: EdgeTable, labels, types, fits, params: SegParams,
@@ -352,7 +352,7 @@ def _merge_across(ctx: _Ctx, table: EdgeTable, labels, types, fits, params: SegP
         _, P, FN, TC, VN = ctx.region_data(tris)
 
         def accepted(f, tris=tris) -> bool:
-            return f.max_resid <= params.tau_mm and (
+            return f.max_resid <= params.tau_mm and ctx.shows(f.kind, tris) and (
                 not params.facet_check
                 or ctx.facet_ok(f.kind, f.params, tris, params.tau_mm).all()
             )  # fmt: skip
@@ -458,7 +458,7 @@ def group_regions(table: EdgeTable, cut: np.ndarray, params: SegParams, seed: in
     rng = np.random.default_rng(seed)
     labels = np.full(ctx.m, -1, dtype=np.int64)
     # the exact analytic faces of the whole mesh first; the groups are of what they leave
-    known, _left = exact_faces(ctx, table, np.arange(ctx.m), params, deadline)
+    known, _left, ctx.exact_mm = exact_faces(ctx, table, np.arange(ctx.m), params, deadline)
     for k, (reg, _kind, _fit) in enumerate(known):
         labels[reg] = k
     keep = ~cut & (labels[table.tri] < 0).all(axis=1)

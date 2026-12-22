@@ -35,8 +35,8 @@ def _pipe(path: np.ndarray, normals: np.ndarray, radius, around: int = 24):
 
 def _exact(V, T):
     table = build_edge_table(V, T)
-    faces, left = exact_faces(MeshCtx(table, TAU), table, np.arange(len(T)),
-                              SegParams(tau_mm=TAU), workclock.now() + 3000.0)  # fmt: skip
+    faces, left, _band = exact_faces(MeshCtx(table, TAU), table, np.arange(len(T)),
+                                     SegParams(tau_mm=TAU), workclock.now() + 3000.0)  # fmt: skip
     return sorted(k for _r, k, _f in faces), left
 
 
@@ -135,8 +135,8 @@ def test_a_flat_ring_between_two_fillets_is_a_plane_not_the_torus_through_their_
     path, n = _straight(x)
     V, T = _grid(_pipe(path, n, rho, 144))
     table = build_edge_table(V, T)
-    faces, left = exact_faces(MeshCtx(table, TAU), table, np.arange(len(T)),
-                              SegParams(tau_mm=TAU), workclock.now() + 3000.0)  # fmt: skip
+    faces, left, _band = exact_faces(MeshCtx(table, TAU), table, np.arange(len(T)),
+                                     SegParams(tau_mm=TAU), workclock.now() + 3000.0)  # fmt: skip
     assert not len(left)
     rows = sorted((k, len(r) // (2 * 144)) for r, k, _f in faces)
     assert rows == [("cylinder", 1), ("cylinder", 1), ("plane", 1), ("torus", 11), ("torus", 11)]

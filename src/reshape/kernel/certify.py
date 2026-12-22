@@ -322,5 +322,12 @@ def span_summary(uses: list[EdgeUse], left: int = 0, show: int = 10) -> dict[str
     }  # fmt: skip
 
 
-__all__ = ["EdgeUse", "boundary_spans", "curve_form", "pcurve_form", "span_summary",
+def edge_gap(handle: ShapeHandle, *, max_pieces: int = MAX_PIECES) -> float:
+    """The largest distance (mm) an edge of ``handle`` can have from one of its faces, proven over
+    the whole length of every edge; infinite when that could not be bounded."""
+    uses, left = boundary_spans(handle, max_pieces=max_pieces)
+    return math.inf if left else max((u.bound.upper_mm for u in uses), default=0.0)
+
+
+__all__ = ["EdgeUse", "boundary_spans", "curve_form", "edge_gap", "pcurve_form", "span_summary",
            "span_verdict", "surface_form"]  # fmt: skip

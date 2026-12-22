@@ -137,9 +137,9 @@ def _fit_union(ctx, table, tris: np.ndarray, sharp: np.ndarray, params, deadline
     tau = params.tau_mm
 
     def accepted(f) -> bool:
-        return f.max_resid <= tau and (
+        return f.max_resid <= tau and ctx.shows(f.kind, tris) and (
             not params.facet_check or bool(ctx.facet_ok(f.kind, f.params, tris, tau).all())
-        )
+        )  # fmt: skip
 
     f, ok = F.choose(tuple(params.type_order), lambda k: F.fit_type(k, P, FN, TC, VN, W),
                      accepted, tau, ctx.facets_exact(tris, tau))  # fmt: skip

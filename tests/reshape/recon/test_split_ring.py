@@ -110,11 +110,14 @@ def test_a_far_better_richer_fit_wins_over_the_simplest():
 
 @pytest.mark.slow
 def test_forced_sphere_walls_never_give_a_complement_face(monkeypatch):
-    # without the cylinder the walls are fitted as spheres; each face is then built on the side
-    # of its wires whose area is its mesh region's, or not at all: never the complement
+    # without the cylinder (and the cones that hold parts of it exactly) the walls are fitted as
+    # spheres; each face is then built on the side of its wires whose area is its mesh region's,
+    # or not at all: never the complement
     real = F.fit_type
     monkeypatch.setattr(
-        F, "fit_type", lambda k, *a, **kw: None if k == "cylinder" else real(k, *a, **kw)
+        F,
+        "fit_type",
+        lambda k, *a, **kw: None if k in ("cylinder", "cone") else real(k, *a, **kw),
     )
     stl = read_stl(RING, 1000.0)
     solid, _info, _model = reconstruct(

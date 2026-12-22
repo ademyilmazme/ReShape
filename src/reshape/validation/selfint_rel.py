@@ -91,6 +91,9 @@ class RelativeS4:
     # base edge -> edge of the judged shape, when their numbering differs (the STEP reader added
     # degenerate edges at surface poles, report 35); faces and vertices keep the base order
     edge_map: tuple[int, ...] | None = None
+    # faces of a re-imported shape whose points are not shown to be the base's at the same (u, v)
+    # (another surface type or parametrisation): no contact of theirs is the reference's
+    loose: frozenset[int] = frozenset()
 
     def judged_pair_edges(self) -> dict[tuple[int, int], list[int]]:
         """Shared edges of each adjacent pair (the base adjacency), numbered on the judged shape."""
@@ -121,14 +124,15 @@ class RelativeS4:
 
 
 def rebased(base: ShapeHandle, extra: np.ndarray, basis: tuple[str, ...], note: str,
-            edge_map: tuple[int, ...] | None = None) -> RelativeS4:  # fmt: skip
+            edge_map: tuple[int, ...] | None = None,
+            loose: frozenset[int] = frozenset()) -> RelativeS4:  # fmt: skip
     """Context for a shape within ``extra`` of ``base`` (round trip of a similarity result)."""
     n = len(extra)
     m = FaceMotion(np.asarray(extra, float), tuple(basis), np.zeros(n),
                    {"note": note, "delta_max_mm": float(np.max(extra, initial=0.0))},
                    slack=np.asarray(extra, float))  # fmt: skip
     return RelativeS4("morph", base, base, motion_fn=lambda: m, fallback_time_s=60.0,
-                      edge_map=edge_map)  # fmt: skip
+                      edge_map=edge_map, loose=loose)  # fmt: skip
 
 
 # -- reference side (cached) -------------------------------------------------------------------
@@ -323,7 +327,7 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
             out.add(key)
         return out
 
-    verdict, ex = exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts,
+    verdict, ex = exact_stages(result, rel, S, adjacent, p, cancel, res_tol, contacts,
                                adj_info, und_pairs, und_adj, und_faces, fallback_time_s, hs,
                                res_geo, _base_geo(rel), touching)  # fmt: skip
     t6 = time.perf_counter()

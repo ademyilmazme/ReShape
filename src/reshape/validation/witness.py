@@ -121,12 +121,14 @@ def _proof(patches, geo, i: int, x, j: int, y) -> dict | None:
 
 
 def pair_witnesses(result, geo, pairs, seeds: dict, bands: dict, adj, p, res_tol, cancel,
-                   ref_geo=None, patches=None) -> dict:  # fmt: skip
+                   ref_geo=None, patches=None, loose=frozenset()) -> dict:  # fmt: skip
     """Search open pairs ``(i, j)`` from their ``seeds``; returns ``{"witnesses", "near",
     "searched", "feet", "inherited"}`` (``near``: certified near-contacts by pair;
     ``inherited``: contacts whose material points touch on the reference as well; ``at_edges``: a
     common point within the tolerance of one of the faces' own edges, where the model leaves it
-    open whether the point belongs to the face: neither a witness nor clear)."""
+    open whether the point belongs to the face: neither a witness nor clear). ``loose``: faces
+    whose points are not known on the reference: a contact of theirs is neither a witness nor
+    inherited, it leaves the pair open."""
     out: dict = {"witnesses": [], "near": {}, "searched": 0, "feet": 0, "skipped": 0,
                  "inherited": [], "at_edges": {}}  # fmt: skip
     if geo is None:
@@ -152,6 +154,10 @@ def pair_witnesses(result, geo, pairs, seeds: dict, bands: dict, adj, p, res_tol
         dist, x, y, rb = res
         rec = {"pair": [i + 1, j + 1], "distance_mm": dist, "points": [x.tolist(), y.tolist()],
                "boundary_distance_mm": rb, "band_mm": band}  # fmt: skip
+        if dist <= p.touch and {i, j} & loose:
+            out["near"][(i, j)] = {**rec, "how": "the faces meet; whether they do so on the "
+                                   "reference is not known (correspondence not established)"}
+            continue
         proof = _proof(patches, geo, i, x, j, y) if dist <= p.touch else None
         if dist <= p.touch and (proof or rb is None or rb > wide):
             how = (

@@ -232,6 +232,35 @@ def surface_deviation(a: ShapeHandle, b: ShapeHandle, n_grid: int = 9) -> list[t
     return out
 
 
+def trim_deviation(a: ShapeHandle, b: ShapeHandle, edge_map=None, n: int = 17) -> np.ndarray:
+    """Per face, how far the trimming curves of ``b`` run from those of ``a`` (same faces; edge
+    ``e`` of ``a`` is ``edge_map[e]`` of ``b``): the largest distance on the surfaces at ``n``
+    parameters of each edge. Sampled, so it can show that they differ, not that they do not."""
+    ia, ib = a.index, b.index
+    out = np.zeros(len(ia.faces))
+    t = np.linspace(0.0, 1.0, n)
+
+    def run(ix, e: int, f: int):
+        c, t0, t1 = _pcurve(ix.edge(ix.edges[e]), ix.face(ix.faces[f]))
+        surf = BRep_Tool.Surface(ix.face(ix.faces[f]))
+        pts = (c.Value(float(t0 + x * (t1 - t0))) for x in t)
+        return np.array([surf.Value(q.X(), q.Y()).Coord() for q in pts])
+
+    with occ_guard("trim_deviation"):
+        for e, fs in enumerate(ia.edge_faces):
+            for f in set(fs):
+                x, y = run(ia, e, f), run(ib, e if edge_map is None else edge_map[e], f)
+                out[f] = max(out[f], float(np.linalg.norm(x - y, axis=1).max()))
+    return out
+
+
+def _pcurve(edge, face):
+    got = BRep_Tool.CurveOnSurface(edge, face)
+    if got is None or got[0] is None:
+        raise RuntimeError("an edge without a trimming curve")
+    return got
+
+
 __all__ = [
     "edge_points",
     "edge_points_at",
@@ -241,6 +270,7 @@ __all__ = [
     "face_pair_deviation",
     "face_uv_bounds",
     "surface_deviation",
+    "trim_deviation",
 ]
 
 

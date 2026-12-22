@@ -47,6 +47,7 @@ from typing import Any
 import numpy as np
 from scipy.spatial import cKDTree
 
+from ..core.errors import KernelError
 from ..core.issues import Issue, Severity
 from ..kernel import (
     ShapeHandle,
@@ -62,10 +63,11 @@ from ..kernel import (
     volume_precision,
     write_step,
 )
-from ..kernel.facegeom import face_pair_deviation, surface_deviation
+from ..kernel.facegeom import face_pair_deviation, surface_deviation, trim_deviation
 from .motion import ESTIMATED
 from .selfint import SIParams
 from .selfint_rel import RelativeS4, rebased
+from .sharedband import TOUCH_MM
 from .strict import StrictReport, degenerate_edges, evaluate_strict
 
 LIMIT_MM = 1e-6
@@ -129,6 +131,7 @@ def _vertex_deviation(a: np.ndarray, b: np.ndarray) -> tuple[float, str]:
 
 
 CARRY_MM = 1e-7  # surface agreement (exact bound) for reusing S4 after the round trip
+TRIM_CARRY_MM = 0.25 * TOUCH_MM  # ... and of the trimming curves (sampled)
 TOL_GROWTH_MM = 2.5e-4  # edge tolerance growth allowed then (a quarter of the 1 um clear margin)
 
 
@@ -176,7 +179,9 @@ def _carry_rule(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4, tol: di
     tolerance looser by more than ``TOL_GROWTH_MM``? Then S4 of ``result`` holds for ``back``:
     every pair it certified is ``clear_margin`` (4 x ``TOL_GROWTH_MM``) apart; a similarity's
     pairs closer than that are images of reference contacts (D2), so its scale must keep a
-    ``clear_margin`` gap above the allowed change."""
+    ``clear_margin`` gap above the allowed change. The trimming curves have to be the same as
+    well (``TRIM_CARRY_MM``, beside a shared edge the faces are only shown to be ``TOUCH_MM``
+    apart): the reader computes most of them anew, up to an edge's tolerance away (report 37)."""
     if rel.kind == "similarity":
         scale = abs(float(np.linalg.det(np.asarray(rel.similarity, float)))) ** (1.0 / 3.0)
         if not scale * SIParams().clear_margin > 2.0 * (CARRY_MM + TOL_GROWTH_MM):
@@ -193,9 +198,13 @@ def _carry_rule(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4, tol: di
         sig = topology_signature(back)
         if not all(tol[bv[v]] <= res_tol[rv[v]] + TOL_GROWTH_MM for v in range(len(rv))):
             return False
-        return all(tol[bid[y]] <= res_tol[rv[v]] + TOL_GROWTH_MM
-                   for y in added for v in sig.edge_vertices[y])  # fmt: skip
-    return True
+        if not all(tol[bid[y]] <= res_tol[rv[v]] + TOL_GROWTH_MM
+                   for y in added for v in sig.edge_vertices[y]):  # fmt: skip
+            return False
+    try:
+        return bool(trim_deviation(result, back, emap).max(initial=0.0) <= TRIM_CARRY_MM)
+    except KernelError:
+        return False
 
 
 def _relative_after_roundtrip(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4,
@@ -233,19 +242,23 @@ def _relative_after_roundtrip(result: ShapeHandle, back: ShapeHandle, rel: Relat
         rel.cache["carry_note"] = (
             f"STEP round trip: every re-imported surface lies within {CARRY_MM:g} mm of the "
             "in-memory one (exact bound: pole and knot rounding of the same B-spline, or frame "
-            f"and radii of the same analytic type) and no edge tolerance grew by more than "
+            f"and radii of the same analytic type), its trimming curves within "
+            f"{TRIM_CARRY_MM:.2g} mm (compared at points) and no edge tolerance grew by more than "
             f"{TOL_GROWTH_MM:g} mm (a quarter of the clear margin), so its S4 verdict is reused"
             + (f"; {len(added)} degenerate edge(s) added by the reader (no geometry), their "
                "vertex tolerances not looser" if added else "")
         )  # fmt: skip
         return dataclasses.replace(rel, carried=prev), mode
     extra = np.array([d for d, _ in dev]) + edge_tol
+    # another surface type or parametrisation: (u, v) does not name the same material point
+    loose = frozenset(k for k, (d, _) in enumerate(dev) if not d <= TOL_GROWTH_MM)
     basis = tuple(ESTIMATED for _ in dev)  # the edge-tolerance term is not exact
     note = ("STEP round trip: surface deviation (pole difference or grid) + largest re-imported "
             "edge tolerance of the face")  # fmt: skip
     if rel.kind == "similarity":
-        return rebased(result, extra, basis, note, emap), mode
-    return dataclasses.replace(rel.with_extra(extra, basis, note), edge_map=emap), mode
+        return rebased(result, extra, basis, note, emap, loose), mode
+    return dataclasses.replace(rel.with_extra(extra, basis, note), edge_map=emap,
+                               loose=loose), mode  # fmt: skip
 
 
 EXCHANGED_TYPES = {("torus", "revolution")}  # in memory -> re-imported, same surface

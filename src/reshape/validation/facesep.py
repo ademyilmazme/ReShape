@@ -50,6 +50,7 @@ from ..kernel.checks import face_vertices
 from .facenet import FaceNet, _hodographs, cones
 from .hullcells import _Cells, cut_choice, separation
 from .hullsep import CLEAR, UNDECIDED
+from .inherited import REF_CELL_MM, cells_of, same_net
 from .sharedband import TOUCH_MM
 from .trimdomain import domain_state
 
@@ -104,11 +105,16 @@ def _single(g: np.ndarray) -> np.ndarray:
 class _Search:
     """The recursion of the module doc for one face."""
 
-    def __init__(self, net: FaceNet, cm: float, balls=lambda: ((), ())) -> None:
+    def __init__(self, net: FaceNet, cm: float, balls=lambda: ((), ()),
+                 base=lambda: None) -> None:  # fmt: skip
         self.net, self.cm = net, cm
+        self.base = base  # () -> the same face of the reference, or None
+        self.inherited = 0  # pairs of cells as close there (``inherited``)
         self.balls = balls  # () -> points and tolerances of the face's vertices
         self.in_ball = 0
-        self.ones: list = [(np.array([[0.0, net.ni, 0.0, net.nj]]), np.zeros(1, bool), 0)]
+        # rectangles or pairs, whether they lie wholly inside, and how often they were cut
+        self.ones: list = [(np.array([[0.0, net.ni, 0.0, net.nj]]), np.zeros(1, bool),
+                            np.zeros(1, int))]  # fmt: skip
         self.twos: list = []
         self.work = self.depth = 0
         self.open: tuple | None = None  # (why, corner, corner) of the place that failed
@@ -133,9 +139,9 @@ class _Search:
             keep[t], free[t] = domain_state(self.net.native(g[t]), perr, self.net.fp)
         return keep, free
 
-    def _push(self, stack: list, *arrays, depth: int) -> None:
+    def _push(self, stack: list, *arrays) -> None:
         for s in range(0, len(arrays[0]), CHUNK):
-            stack.append((*(a[s : s + CHUNK] for a in arrays), depth))
+            stack.append(tuple(a[s : s + CHUNK] for a in arrays))
 
     def _inside_vertex(self, small: np.ndarray, *cells) -> np.ndarray:
         """Per place: is it small, and all of its cells in one vertex's tolerance sphere?"""
@@ -154,8 +160,7 @@ class _Search:
         while stack and n + len(stack[-1][0]) <= CHUNK:
             take.append(stack.pop())
             n += len(take[-1][0])
-        cols = [np.concatenate(c) for c in list(zip(*take, strict=True))[:-1]]
-        return (*cols, max(t[-1] for t in take))
+        return tuple(np.concatenate(c) for c in zip(*take, strict=True))
 
     def _fail(self, why: str, *boxes) -> None:
         lo = np.min([b[0] for b in boxes], axis=0)
@@ -166,7 +171,7 @@ class _Search:
         g, free, depth = self._pop(self.ones)
         self.work += len(g)
         bad = ~self.net.one_to_one(g)
-        g, free = g[bad], free[bad]
+        g, free, depth = g[bad], free[bad], depth[bad]
         if not len(g):
             return
         n = np.ceil(g[:, 1::2]) - np.floor(g[:, ::2])
@@ -178,8 +183,8 @@ class _Search:
             keep[s] = out = ~self._inside_vertex(C.diag < SMALL * self.cm, C)
             if not out.all():
                 g, free, axis, s = g[keep], free[keep], axis[keep], (np.cumsum(keep) - 1)[s[out]]
-                C = C.take(out)
-            small = (C.diag < FOLD_MM) | (depth >= MAX_DEPTH)
+                C, depth = C.take(out), depth[keep]
+            small = (C.diag < FOLD_MM) | (depth[s] >= MAX_DEPTH)
             if small.any():
                 k = int(small.argmax())
                 return self._fail(LOCAL, (C.lo[k], C.hi[k]))
@@ -189,14 +194,16 @@ class _Search:
         kl, fl = self._inside(left, free)
         kr, fr = self._inside(right, free)
         both = kl & kr
-        self._push(self.twos, left[both], right[both], fl[both], fr[both], depth=depth + 1)
+        deeper = depth + 1
+        self._push(self.twos, left[both], right[both], fl[both], fr[both], deeper[both])
         self._push(self.ones, np.concatenate([left[kl], right[kr]]),
-                   np.concatenate([fl[kl], fr[kr]]), depth=depth + 1)  # fmt: skip
+                   np.concatenate([fl[kl], fr[kr]]),
+                   np.concatenate([deeper[kl], deeper[kr]]))  # fmt: skip
 
     def two(self) -> None:
         a, b, fa, fb, depth = self._pop(self.twos)
         self.work += len(a)
-        self.depth = max(self.depth, depth)
+        self.depth = max(self.depth, int(depth.max()))
         one = _single(a) & _single(b)
         A, B = self._cells(a[one], fa[one]), self._cells(b[one], fb[one])
         left = np.ones(len(a), bool)
@@ -228,9 +235,15 @@ class _Search:
         if len(t):
             A, B = A.take(at[t]), B.take(at[t])
             around = self.net.together(a[t], b[t])
-            if self._stuck(a[t], b[t], A, B, around, small[t], depth):
+            old = self._stuck(a[t], b[t], A, B, around, small[t], depth[t])
+            if old is None:
                 return
-            cut[t] = self._cut(a[t], b[t], A, B, around, axis[t], depth)
+            if old.any():
+                self.inherited += int(old.sum())
+                left[t[old]] = False
+                t, A, B, around = t[~old], A.take(~old), B.take(~old), around[~old]
+        if len(t):
+            cut[t] = self._cut(a[t], b[t], A, B, around, axis[t], depth[t])
         m = np.flatnonzero(left & ~one)
         if len(m):  # the one with more patches, in the direction in which it has more
             n = [np.ceil(g[m][:, 1::2]) - np.floor(g[m][:, ::2]) for g in (a, b)]
@@ -242,26 +255,46 @@ class _Search:
         wa, wb = a[:, 1::2] - a[:, ::2], b[:, 1::2] - b[:, ::2]
         return (around[:, 1::2] - around[:, ::2] - wa - wb) / np.maximum(wa, wb)
 
-    def _stuck(self, a, b, A: _Cells, B: _Cells, around, small, depth: int) -> bool:
+    def _on_reference(self, a, b) -> tuple[np.ndarray, np.ndarray]:
+        """Per pair: are the same two cells of the reference as close, and how large are they?"""
+        net = self.base()
+        if net is None:
+            return np.zeros(len(a), bool), np.zeros(len(a))
+        # beyond a closed seam the net begins again
+        A, B = (cells_of(net, g - np.floor(g[:, ::2]).repeat(2, 1)
+                         + (np.floor(g[:, ::2]) % (net.ni, net.nj)).repeat(2, 1))
+                for g in (a, b))  # fmt: skip
+        k = np.arange(len(a))
+        return ~separation(A, B, k, k, self.cm)[0], np.maximum(A.diag, B.diag)
+
+    def _stuck(self, a, b, A: _Cells, B: _Cells, around, small, depth) -> np.ndarray | None:
+        """``None``: a place that cannot be shown (``open``). Else the pairs to set aside: near
+        self-contacts of the reference as well (a larger pair as close there is cut on)."""
         far = self._gap(a, b, around).max(1) > FAR
         ca, cb = (C.X.reshape(*C.P.shape[:3], 3)[:, ::C.P.shape[1] - 1, ::C.P.shape[2] - 1]
                   .reshape(len(C), 4, 3) for C in (A, B))  # surface points  # fmt: skip
         near = np.linalg.norm(ca[:, :, None] - cb[:, None], axis=3).min((1, 2)) < self.cm
         size = np.maximum(A.diag, B.diag)
         found = far & ~small & ((near & A.free & B.free) | (size < 0.125 * self.cm))
-        fold = (size < FOLD_MM) | (depth >= MAX_DEPTH)
+        old = np.zeros(len(a), bool)
+        t = np.flatnonzero(found | (far & ~small & (size <= REF_CELL_MM)))
+        if len(t):
+            close, ref_size = self._on_reference(a[t], b[t])
+            found[t] &= ~close
+            old[t] = close & (np.maximum(size[t], ref_size) <= REF_CELL_MM)
+        fold = ~old & ((size < FOLD_MM) | (depth >= MAX_DEPTH))
         for hit, why in ((found, NEAR), (fold, LOCAL)):
             if hit.any():
                 k = int(hit.argmax())
                 self._fail(why, (A.lo[k], A.hi[k]), (B.lo[k], B.hi[k]))
-                return True
-        return False
+                return None
+        return old
 
-    def _cut(self, a, b, A: _Cells, B: _Cells, around, axis, depth: int) -> np.ndarray:
+    def _cut(self, a, b, A: _Cells, B: _Cells, around, axis, depth) -> np.ndarray:
         """Which cell to halve and how (0, 1: A in u, v; 2, 3: B). Two cells apart in (u, v):
         what keeps their hulls together; two that touch: where the tangents turn most."""
         k = np.arange(len(a))
-        cut = cut_choice(A, B, k, k, axis, depth)
+        cut = cut_choice(A, B, k, k, axis, depth, cm=self.cm)
         t = np.flatnonzero(self._gap(a, b, around).max(1) <= 1e-9)
         if len(t):
             turn = np.concatenate([_turns(A.P[t]), _turns(B.P[t])], 1)
@@ -269,7 +302,7 @@ class _Search:
             cut[t] = np.where(turn.max(1) > TURN_MIN, turn.argmax(1), side.argmax(1))
         return cut
 
-    def _halve(self, a, b, fa, fb, cut, left, depth: int) -> None:
+    def _halve(self, a, b, fa, fb, cut, left, depth) -> None:
         for who in (0, 1):
             t = np.flatnonzero(left & (cut // 2 == who))
             if not len(t):
@@ -278,7 +311,7 @@ class _Search:
             for half in _halves(g[t], cut[t] % 2):
                 keep, free = self._inside(half, f[t])
                 self._push(self.twos, half[keep], o[t][keep], free[keep], fo[t][keep],
-                           depth=depth + 1)  # fmt: skip
+                           depth[t][keep] + 1)  # fmt: skip
 
 
 def _vertices(handle: ShapeHandle, k: int) -> tuple[np.ndarray, np.ndarray]:
@@ -288,17 +321,29 @@ def _vertices(handle: ShapeHandle, k: int) -> tuple[np.ndarray, np.ndarray]:
     return vertex_positions(handle)[v], np.array([tol[handle.index.vertices[i]] for i in v], float)
 
 
+def _base_net(base: ShapeHandle | None, k: int, fp: FacePatches) -> FaceNet | None:
+    if base is None:
+        return None
+    try:
+        return same_net(face_patches(base, k), fp)
+    except (KernelError, ValueError):
+        return None
+
+
 def face_injective(
     handle: ShapeHandle,
     k: int,
     cm: float,
     time_cap_s: float = FACE_S,
     work_cap: float = FACE_WORK,
+    base: ShapeHandle | None = None,
 ) -> tuple[str, dict]:
     """``clear`` when face ``k`` of ``handle`` is shown one-to-one and free of near
     self-contact (see the module doc); else ``undecided`` with the reason and the place
     (``open_box_mm``). ``work_cap`` bounds the rectangles and pairs examined (``info["work"]``);
-    ``time_cap_s`` is a wall-clock guard."""
+    ``time_cap_s`` is a wall-clock guard. ``base``: the reference, whose face ``k`` has the same
+    parameters; near self-contacts that it has at the same cells are set aside and counted
+    (``info["inherited"]``)."""
     deadline = time.perf_counter() + time_cap_s
     try:
         fp: FacePatches = face_patches(handle, k)
@@ -311,7 +356,8 @@ def face_injective(
         return UNDECIDED, {"why": "the Bezier patches do not form a grid"}
     info: dict = {"patches": len(fp.ctrl), "wrap_u": net.wu, "wrap_v": net.wv,
                   "poles": len(net.apexes)}  # fmt: skip
-    search = _Search(net, cm, cache(lambda: _vertices(handle, k)))
+    search = _Search(net, cm, cache(lambda: _vertices(handle, k)),
+                     cache(lambda: _base_net(base, k, fp)))  # fmt: skip
     try:
         while (search.ones or search.twos) and search.open is None:
             search.two() if search.twos else search.one()
@@ -320,7 +366,8 @@ def face_injective(
     except (ValueError, FloatingPointError, MemoryError) as exc:
         why = f"failed: {type(exc).__name__}: {exc}"
         return UNDECIDED, {**info, "work": search.work, "why": why}
-    info.update(work=search.work, depth=search.depth, in_vertex_tolerance=search.in_ball)
+    info.update(work=search.work, depth=search.depth, in_vertex_tolerance=search.in_ball,
+                inherited=search.inherited)  # fmt: skip
     if search.open is not None:
         why, lo, hi = search.open
         info.update(why=why, open_box_mm=[lo.round(4).tolist(), hi.round(4).tolist()])
@@ -334,12 +381,13 @@ def face_injective(
     return CLEAR, info
 
 
-def face_stage(result: ShapeHandle, base: ShapeHandle, faces, cm: float, d, cancel) -> dict:
-    """``face_injective`` for each face; a face left open by a near self-contact that the base
-    face has as well, in the same region, is a reference contact (excluded and warned, D2).
-    Only a near self-contact that the exact subdivision finds in the base counts: a region whose
-    local injectivity is merely not shown in the base as well stays open (absence of a proof
-    is not evidence of a reference defect; report 29)."""
+def face_stage(result: ShapeHandle, base: ShapeHandle, faces, cm: float, cancel,
+               loose: frozenset[int] = frozenset()) -> dict:  # fmt: skip
+    """``face_injective`` for each face. A face that is clear but for near self-contacts that the
+    base face has at the same cells is a reference contact (excluded and warned, D2); another
+    one, or a region whose local injectivity is not shown, leaves it open whatever the base
+    is like there (absence of a proof is not evidence of a reference defect; report 29).
+    ``loose``: faces whose correspondence with the base is not established."""
     t0 = time.perf_counter()
     out: dict = {"cleared": [], "open": [], "reference_contacts": [], "budget_skipped": 0,
                  "work": 0, "work_budget": FACE_STAGE_WORK}  # fmt: skip
@@ -352,35 +400,22 @@ def face_stage(result: ShapeHandle, base: ShapeHandle, faces, cm: float, d, canc
             out["open"].append({"face": k + 1, "why": "face work budget spent" if left > 0
                                 else "wall-clock backstop reached"})  # fmt: skip
             continue
-        status, info = face_injective(result, k, cm, min(FACE_S, left),
-                                      min(FACE_WORK, work_left))  # fmt: skip
+        status, info = face_injective(result, k, cm, min(FACE_S, left), min(FACE_WORK, work_left),
+                                      None if k in loose else base)  # fmt: skip
         out["work"] += int(info.get("work", 0))
-        if status == CLEAR:
+        if status == CLEAR and info["inherited"]:
+            fid = base.index.faces[k]
+            out["reference_contacts"].append({
+                "pair": [fid, fid], "faces": [k + 1, k + 1], "adjacent": False,
+                "d_ref_mm": float(cm),  # closer than the clear margin (as ``hullsep``)
+                "cells": info["inherited"],
+                "how": f"within the face: {info['inherited']} pairs of cells up to "
+                       f"{REF_CELL_MM:g} mm are within the clear margin on the reference as "
+                       "well, the rest is clear"
+            })  # fmt: skip
+        elif status == CLEAR:
             out["cleared"].append(k)
-            continue
-        why = info.get("why", "")
-        if "open_box_mm" in info and why.startswith("cells of the face"):
-            base_work = min(FACE_WORK, max(FACE_STAGE_WORK - out["work"], 0))
-            bst, binf = face_injective(base, k, cm, min(FACE_S, max(left, 1.0)), base_work)
-            out["work"] += int(binf.get("work", 0))
-            if (
-                bst != CLEAR
-                and "open_box_mm" in binf
-                and binf.get("why", "").startswith("cells of the face")
-            ):
-                grow = float(2.0 * d[k])
-                (alo, ahi), (blo, bhi) = (
-                    np.asarray(x, float) for x in (info["open_box_mm"], binf["open_box_mm"])
-                )
-                if bool(((alo <= bhi + grow) & (blo <= ahi + grow)).all()):
-                    fid = base.index.faces[k]
-                    out["reference_contacts"].append({
-                        "pair": [fid, fid], "faces": [k + 1, k + 1], "adjacent": False,
-                        "d_ref_mm": float(cm),  # closer than the clear margin (as ``hullsep``)
-                        "how": "within the face: the base face has the same near self-contact "
-                               "in the same region (exact Bezier subdivision)"})  # fmt: skip
-                    continue
-        if len(out["open"]) < 40:
+        elif len(out["open"]) < 40:
             out["open"].append({"face": k + 1, **info})
     out["seconds"] = time.perf_counter() - t0
     return out

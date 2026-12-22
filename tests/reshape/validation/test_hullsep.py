@@ -179,8 +179,7 @@ def test_non_adjacent_reference_contact_is_reported_not_raised():
     i, j = min(0, k), max(0, k)  # the sphere is face 0
     rel = SimpleNamespace(cache={"adj": ({}, {})}, base=base)
     p = SimpleNamespace(clear_margin=1e-3, rho_h=1.0)
-    d = np.zeros(len(res.index.faces))
-    out = hull_stage(res, rel, None, [(i, j)], [], p, lambda: None, None, d)
+    out = hull_stage(res, rel, None, [(i, j)], [], p, lambda: None, None)
     assert out["non_adjacent_cleared"] == []
     assert out["open"] == []
     (rc,) = out["reference_contacts"]

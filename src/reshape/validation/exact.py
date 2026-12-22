@@ -19,7 +19,7 @@ INCONCLUSIVE = "inconclusive"
 INTERSECTING = "intersecting"
 
 
-def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list, adj_info: dict,
+def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, contacts: list, adj_info: dict,
                  und_pairs, und_adj, und_faces, fallback_time_s: float, hs=None,
                  geo=None, base_geo=None,
                  touching=lambda faces, pairs: frozenset()) -> tuple[str, dict]:  # fmt: skip
@@ -41,7 +41,8 @@ def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list
             "reference_contacts": [], "budget_skipped": 0, "seconds": 0.0, "work": 0}  # fmt: skip
     open_faces = list(und_faces)
     if open_faces:
-        faces = hull["faces"] = face_stage(result, rel.base, open_faces, cm, d, cancel)
+        loose = getattr(rel, "loose", frozenset())
+        faces = hull["faces"] = face_stage(result, rel.base, open_faces, cm, cancel, loose)
         hull["seconds"] = faces["seconds"]
         contacts += faces["reference_contacts"]
         gone = set(faces["cleared"]) | {c["faces"][0] - 1 for c in faces["reference_contacts"]}
@@ -51,7 +52,7 @@ def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list
     seeds, bands = {}, {}
     open_pairs: list[tuple[int, int]] = []
     if non or adj:
-        pairs = hull_stage(result, rel, S, non, adj, p, cancel, res_tol, d, hs)
+        pairs = hull_stage(result, rel, S, non, adj, p, cancel, res_tol, hs)
         seeds, bands = pairs.pop("seeds", {}), pairs.pop("bands", {})
         hull.update({k: v for k, v in pairs.items() if k != "seconds"})
         hull["seconds"] += pairs["seconds"]
@@ -64,7 +65,8 @@ def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list
     wit = pair_witnesses(result, geo, open_pairs, seeds, bands,
                          (judged_pair_edges(rel), rel.cache["adj"][1]), p, res_tol,
                          cancel, base_geo,
-                         patches=hs.patches if hs is not None else None)  # fmt: skip
+                         patches=hs.patches if hs is not None else None,
+                         loose=getattr(rel, "loose", frozenset()))  # fmt: skip
     witnesses = list(wit["witnesses"])
     certified = {tuple(int(x) - 1 for x in w["pair"]) for w in witnesses} | set(wit["near"])
     t3 = time.perf_counter()
@@ -96,9 +98,9 @@ def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list
         verdict = INTERSECTING
     else:
         verdict = CLEAR if not open_f and not open_p else INCONCLUSIVE
-    near = [{**r, "how": "certified near-contact: points inside both faces, beyond the band of "
+    near = [{"how": "certified near-contact: points inside both faces, beyond the band of "
              "their shared boundary, closer than the clear margin (not clear; no crossing "
-             "found)"} for r in wit["near"].values()]  # fmt: skip
+             "found)", **r} for r in wit["near"].values()]  # fmt: skip
     reasons = [{"pair": r["pair"], "how": r["how"], "margin": r["distance_mm"]} for r in near]
     at_edge = wit["at_edges"]
     reasons += [{"pair": r["pair"], "margin": r["distance_mm"],

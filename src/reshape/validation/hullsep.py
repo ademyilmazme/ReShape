@@ -52,7 +52,8 @@ from ..kernel.bezier import (
 from ..kernel.curvehull import edge_polyline
 from . import curvedsep
 from .hullcells import _Cells, _separated, cut_choice, halve, separation
-from .meeting import MEET_MM, common_points, in_cells, value
+from .inherited import REF_CELL_MM, SameCells, same_net
+from .meeting import MEET_MM, common_points, in_cells
 from .sharedband import (
     BAND_MIN_MM,
     BAND_SAG_ROOM,
@@ -77,10 +78,10 @@ CHUNK = 4_000_000  # pair-matrix entries per broadcast
 # wall clock stays as a backstop of the stage only, far above what the work budget takes.
 HULL_WORK = 15_000_000  # work units of the S4 stage: all undecided pairs of one check
 HULL_PAIR_WORK = 3_000_000  # ... and per pair
+FIRST_WORK = 100_000  # ... per pair at first: a few hard ones do not use up what the others need
 HULL_BACKSTOP_S = 300.0  # wall-clock guard of the stage (reported as such, not a budget)
 HULL_BUDGET_S = HULL_BACKSTOP_S  # 1.2 name, kept for callers
 HULL_PAIR_S = 60.0  # wall-clock guard per pair
-HULL_REF_PATCH_MM = 0.01  # base patches refined below this and still open: a reference contact
 
 
 def _candidates(A: _Cells, B: _Cells, cm: float) -> tuple[np.ndarray, np.ndarray]:
@@ -101,13 +102,13 @@ def _candidates(A: _Cells, B: _Cells, cm: float) -> tuple[np.ndarray, np.ndarray
     return np.concatenate(out_a), np.concatenate(out_b)
 
 
-def _meeting(A: _Cells, B: _Cells, fa, fb, ia, ib, cm: float,
-             boundary: Boundary | None) -> dict | None:  # fmt: skip
+def _meeting(A: _Cells, B: _Cells, fa, fb, ia, ib, cm: float, boundary: Boundary | None,
+             known=None) -> dict | None:  # fmt: skip
     """Two computed points of the two faces (``meeting``), from the smallest open pairs, that are
     closer than the faces have to be there: ``cm``, or ``TOUCH_MM`` near what they share. Both are
     beyond the band of that, and in their trimmed faces or on their trimming curves (``inside``:
     which). No subdivision separates the pair then: the cells that hold the points are never
-    dropped, and never that far apart."""
+    dropped, and never that far apart. Not one that is as close on the reference (``known``)."""
     pick = np.argsort(np.maximum(A.diag[ia], B.diag[ib]), kind="stable")[:MEET_PAIRS]
     ia, ib = ia[pick], ib[pick]
     x, pts, dist = common_points(A.P[ia], B.P[ib])
@@ -122,6 +123,9 @@ def _meeting(A: _Cells, B: _Cells, fa, fb, ia, ib, cm: float,
         keep, free = domain_state(rect, C.perr[k], f)
         ok, inside = ok & keep, inside & free
         where.append(f.native(rect)[:, ::2])
+    if known is not None and ok.any():
+        t = np.flatnonzero(ok)
+        ok[t] = ~known.close(np.hstack(where)[t])
     if not ok.any():
         return None
     # a common point rather than a close one, inside rather than on a curve, far from the boundary
@@ -143,13 +147,15 @@ def _refine(
     work_cap: float = math.inf,
     extra=None,
     meet: bool = False,
+    known=None,
 ) -> tuple[str, dict]:
     """Halve one patch of every open pair (``hullcells.cut_choice``) until all pairs are decided,
     within ``work_cap`` work units (separation tests + 1 per child patch; ``info["work"]``). 1.5:
     ``extra(A, B, ia, ib)`` may decide further pairs (a relative bound: ``localbound``); how
     many it closed is ``info["extra_closed"]``; open pairs leave seeds (``info["seeds"]``:
     rectangle centres in each face's (u, v)) for the witness search. ``meet``: stop at two
-    points of the faces that rule out a pass (``_meeting``: ``info["meeting"]``)."""
+    points of the faces that rule out a pass (``_meeting``: ``info["meeting"]``). ``known``
+    (``inherited.SameCells``): open cells that are as close on the reference are set aside."""
     ia, ib = _candidates(A, B, cm)
     info: dict = {"rounds": 0, "pairs_tested": 0, "work": 0, "extra_closed": 0}
     if boundary is not None:
@@ -177,13 +183,16 @@ def _refine(
                 band = keep & boundary.holds(*sides, ia, ib, cm)
                 info["banded"] += int(band.sum())
                 keep &= ~band
+            if known is not None and keep.any():
+                rest = np.flatnonzero(keep)
+                keep[rest[known(A, B, ia[rest], ib[rest], need[rest])]] = False
             if quadrics.due(rnd, int(keep.sum()), info["work"]):  # thin curved walls
                 rest = np.flatnonzero(keep)
                 bent = quadrics.apart(A.P, B.P, ia[rest], ib[rest], need[rest])
                 keep[rest[bent]] = False
                 info["work"] += curvedsep.WORK * len(rest)
                 info["quadrics"] = quadrics.settled
-            ia, ib, axis = ia[keep], ib[keep], axis[keep]
+            ia, ib, axis, need = ia[keep], ib[keep], axis[keep], need[keep]
         info["rounds"] = rnd
         if not len(ia):
             return CLEAR, info
@@ -191,7 +200,7 @@ def _refine(
         over = info["work"] + len(ia) * 4 > work_cap  # the next round's splits and tests
         late = time.perf_counter() > deadline
         if meet and (rnd % MEET_EVERY == MEET_EVERY - 1 or tiny):
-            found = _meeting(A, B, fa, fb, ia, ib, cm, boundary)
+            found = _meeting(A, B, fa, fb, ia, ib, cm, boundary, known)
             if found is not None:
                 gap = found["distance_mm"]
                 info.update(why="the faces have a common point" if gap <= MEET_MM else
@@ -225,7 +234,7 @@ def _refine(
                 d = boundary.distance(pts)
                 info["open_distance_to_boundary_mm"] = [float(d.min()), float(d.max())]
             return UNDECIDED, info
-        way = cut_choice(A, B, ia, ib, axis, rnd, sides)
+        way = cut_choice(A, B, ia, ib, axis, rnd, sides, need)
         A, ka, na = halve(A, fa, ia, way < 2, way % 2)
         B, kb, nb = halve(B, fb, ib, way >= 2, way % 2)
         info["work"] += 2 * (na + nb)
@@ -276,6 +285,7 @@ class HullSeparation:
         band: float | None = None,
         near: float = 0.0,
         meet: bool = True,
+        known=None,
         time_cap_s: float = 5.0,
         work_cap: float = math.inf,
     ) -> tuple[str, dict]:
@@ -283,45 +293,50 @@ class HullSeparation:
         pass their shared edge indices and vertex points, the band width and ``near``, the
         distance within which they need only be apart (at least ``NEAR_BANDS`` bands). ``work_cap``:
         deterministic budget of the subdivision; ``time_cap_s``: wall-clock guard; ``meet``: stop
-        at a common point (else at the budget, with the whole region left open)."""
+        at a common point (else at the budget, with the whole region left open); ``known``: see
+        ``_refine``."""
         fi, fj = self._face(i), self._face(j)
         if fi is None or fj is None:
             return UNDECIDED, {"why": "no Bezier form (conversion failed or weight <= 0)"}
-        boundary = None
-        if band is not None:
-            sag = band_sag(band)
-            try:
-                pts = [self._edge(e, sag) for e in edges]
-            except ValueError as exc:
-                return UNDECIDED, {"why": str(exc)}
-            pts += [np.asarray(v, float).reshape(1, 3) for v in vertices]
-            if not pts:
-                return UNDECIDED, {"why": "adjacent pair without a shared boundary"}
-            boundary = Boundary(pts, sag, band, near)
+        try:
+            boundary = None if band is None else self.boundary(edges, vertices, band, near)
+        except ValueError as exc:
+            return UNDECIDED, {"why": str(exc)}
         try:
             status, info = _refine(fi[1], fj[1], fi[0], fj[0], cm, boundary,
-                                   time.perf_counter() + time_cap_s, work_cap, meet=meet)
+                                   time.perf_counter() + time_cap_s, work_cap, meet=meet,
+                                   known=known)  # fmt: skip
         except (ValueError, FloatingPointError) as exc:
             return UNDECIDED, {"why": f"subdivision failed: {exc}"}
         if band is not None:
             info["band_mm"] = band
         return status, info
 
-    def gap_at(self, i: int, j: int, uv) -> float | None:
-        """Distance of the points of two faces at the parameters ``uv`` (two each)."""
-        fi, fj = self._face(i), self._face(j)
-        if fi is None or fj is None:
+    def boundary(self, edges, vertices, band: float, near: float) -> Boundary:
+        """What two adjacent faces share, with its band (``ValueError``: nothing, or an edge
+        without a Bezier form)."""
+        sag = band_sag(band)
+        pts = [self._edge(e, sag) for e in edges]
+        pts += [np.asarray(v, float).reshape(1, 3) for v in vertices]
+        if not pts:
+            raise ValueError("adjacent pair without a shared boundary")
+        return Boundary(pts, sag, band, near)
+
+    def same_cells(self, other: HullSeparation, i: int, j: int, cm: float, edges, vertices,
+                   band: float | None, near: float) -> SameCells | None:  # fmt: skip
+        """The cells of faces ``i`` and ``j`` of ``other`` on this shape, the reference
+        (``None``: their correspondence is not established)."""
+        a, b = (same_net(self.patches(k), other.patches(k)) for k in (i, j))
+        if a is None or b is None:
             return None
-        x, y = value(fi[0], uv[:2]), value(fj[0], uv[2:])
-        return None if x is None or y is None else float(np.linalg.norm(x - y))
+        try:
+            shared = None if band is None else self.boundary(edges, vertices, band, near)
+        except ValueError:
+            return None
+        return SameCells(a, b, cm, shared)
 
 
 # -- the S4 stage (used by ``selfint_rel``) -----------------------------------------------
-
-
-def _boxes_meet(a, b, grow: float) -> bool:
-    (alo, ahi), (blo, bhi) = np.asarray(a, float), np.asarray(b, float)
-    return bool(((alo <= bhi + grow) & (blo <= ahi + grow)).all())
 
 
 def judged_pair_edges(rel) -> dict[tuple[int, int], list[int]]:
@@ -332,116 +347,127 @@ def judged_pair_edges(rel) -> dict[tuple[int, int], list[int]]:
     return pair_edges if m is None else {ij: [m[e] for e in es] for ij, es in pair_edges.items()}
 
 
-def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d, hs=None) -> dict:
+def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, hs=None) -> dict:
     """Exact hull separation (``hullsep``) of the undecided non-adjacent and adjacent pairs on
     the result; returns the decided pairs and a summary. Within ``HULL_WORK`` work units
     (``HULL_PAIR_WORK`` per pair, the base test of a pair included): deterministic, so the
     verdict does not depend on the machine's load; ``HULL_BACKSTOP_S`` only guards the wall time.
+    Every pair is given ``FIRST_WORK`` first; those that need more come after all others.
 
     Adjacent pairs are tested with the band their shared edges' own tolerances leave undefined
     (``sharedband.tight_band``). A pair that is open with it is not clear: no wider band passes it
     (S4-C).
 
-    A pair left open on the result is tested on the base with the same band: when the base pair
-    is open as well, with patches refined below ``HULL_REF_PATCH_MM``, in a region that meets the
-    result's open region grown by the faces' motion bounds, the near-contact exists in the
-    reference: a reference contact (excluded and warned, D2).
+    A pair left open is subdivided again with its open cells compared with the same cells of the
+    base (``inherited``): when those that are as close there are all that is open, the
+    near-contact is the reference's (excluded and warned, D2). Cells that are apart there keep
+    the pair open, whatever else the two faces share with the reference.
 
     1.5: ``hs`` reuses the result's Bezier patches; per open pair ``out["seeds"]`` (rectangle
     centres in each face's (u, v)) and ``out["bands"]`` (of an adjacent pair: that band, and the
     distance from the boundary below which only a proved crossing is a witness) feed the witness
     search."""
     t0 = time.perf_counter()
-    pair_edges, pair_vertices = rel.cache["adj"]
-    res_edges = judged_pair_edges(rel)  # the same edges, numbered on the result
-    hs = hs if hs is not None else HullSeparation(result)
-    hb = rel.cache.setdefault("hull_base", HullSeparation(rel.base))
-    out = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [], "budget_skipped": 0,
-           "apart_below_margin": [], "band_max_mm": 0.0,
-           "reference_contacts": [], "work": 0, "work_budget": HULL_WORK, "seeds": {},
-           "bands": {}}  # fmt: skip
-    for kind, pairs in (("non_adjacent", und_pairs), ("adjacent", und_adj)):
-        for i, j in pairs:
+    stage = _Stage(result, rel, S, p, res_tol, hs)
+    out = stage.out
+    jobs = [("non_adjacent", *ij) for ij in und_pairs] + [("adjacent", *ij) for ij in und_adj]
+    for most in (FIRST_WORK, HULL_PAIR_WORK):
+        again = []
+        for kind, i, j in jobs:
             cancel()
             left = HULL_BACKSTOP_S - (time.perf_counter() - t0)
-            work_left = HULL_WORK - out["work"]
-            if work_left <= 0 or left <= 0:
+            if out["work"] >= HULL_WORK or left <= 0:
                 out["budget_skipped"] += 1
                 out["backstop_reached"] = out.get("backstop_reached", False) or left <= 0
-                continue
-            cap = min(HULL_PAIR_WORK, work_left)
-            band, wide, binfo, rho = None, None, {}, 0.0
-            # the result's own shared vertices: the base adjacency holds reference positions,
-            # which the morph moved
-            v_res = shared_vertex_points(result, i, j) if pair_vertices.get((i, j)) else []
-            if kind == "adjacent":
-                rho = (p.rho_h * max(S[i].h_cov, S[j].h_cov)) if S is not None else 1.0
-                wide, binfo = hull_band(result, res_tol, res_edges.get((i, j), []), i, j,
-                                         p.clear_margin, rho)  # fmt: skip
-                band = tight_band(binfo)
-            own = {"edges": res_edges.get((i, j), []), "vertices": v_res, "band": band,
-                   "near": rho, "time_cap_s": min(HULL_PAIR_S, left)}  # fmt: skip
-            status, info = hs.pair(i, j, p.clear_margin, work_cap=cap, **own)
-            out["work"] += int(info.get("work", 0))
-            new = False  # a contact whose material points are apart on the reference
-            if "meeting" in info:
-                was = hb.gap_at(i, j, info["meeting"]["uv"])
-                new = was is not None and was >= p.clear_margin
-                info["meeting"]["reference_gap_mm"] = was
-            if "meeting" in info and not new:  # the reference may touch there: compare regions
-                status, info = hs.pair(i, j, p.clear_margin, work_cap=cap, meet=False, **own)
-                out["work"] += int(info.get("work", 0))
-            if status == CLEAR:
-                out[f"{kind}_cleared"].append((i, j))
-                out["band_max_mm"] = max(out["band_max_mm"], band or 0.0)
-                continue
-            out["bands"][(i, j)] = None if band is None else (band, max(band, wide))
-            if kind == "non_adjacent" and not (
-                new and info["meeting"]["distance_mm"] < TOUCH_MM):  # fmt: skip
-                # S4-A: two questions, do they meet and are they apart enough. Apart by less
-                # than the margin is no pass, but no contact either
-                left_work = max(min(HULL_PAIR_WORK, HULL_WORK - out["work"]), 0)
-                st, apart = hs.pair(i, j, TOUCH_MM, work_cap=left_work,
-                                    time_cap_s=min(HULL_PAIR_S, max(left, 1.0)))  # fmt: skip
-                out["work"] += int(apart.get("work", 0))
-                if st == CLEAR:
-                    info["why"] = (f"apart by more than {TOUCH_MM:g} mm but by less than the "
-                                   f"clear margin of {p.clear_margin:g} mm")  # fmt: skip
-                    out["apart_below_margin"].append((i, j))
-            if "seeds" in info:
-                out["seeds"][(i, j)] = info.pop("seeds")
-            if "open_box_mm" in info:  # the same region open on the reference: its contact
-                bst, binf = hb.pair(i, j, p.clear_margin, edges=pair_edges.get((i, j), []),
-                                    vertices=pair_vertices.get((i, j), []), band=band, near=rho,
-                                    meet=False,
-                                    time_cap_s=min(HULL_PAIR_S, max(left, 1.0)),
-                                    work_cap=min(HULL_PAIR_WORK,
-                                                 max(HULL_WORK - out["work"], 0)))  # fmt: skip
-                out["work"] += int(binf.get("work", 0))
-                if (bst != CLEAR and "open_box_mm" in binf
-                        and binf.get("largest_open_patch_mm", 1.0) <= HULL_REF_PATCH_MM
-                        and _boxes_meet(info["open_box_mm"], binf["open_box_mm"],
-                                        float(d[i] + d[j]))):  # fmt: skip
-                    within = (f"the shared boundary's band {band:.3g} mm" if band is not None
-                              else f"the clear margin {p.clear_margin:.3g} mm")  # fmt: skip
-                    out["reference_contacts"].append({
-                        "pair": [rel.base.index.faces[i], rel.base.index.faces[j]],
-                        "faces": [i + 1, j + 1], "adjacent": kind == "adjacent",
-                        "d_ref_mm": p.clear_margin, "how": "hull: the reference pair is open "
-                        f"in the same region (near-contact within {within} not resolved below "
-                        f"{HULL_REF_PATCH_MM} mm)"})  # fmt: skip
-                    continue
-            if len(out["open"]) < 40:
-                out["open"].append(
-                    {
-                        "faces": [i + 1, j + 1],
-                        "kind": kind,
-                        **binfo,
-                        **{k: v for k, v in info.items() if k not in ("pairs_tested", "seeds")},
-                    }
-                )
+            elif not stage.decide(kind, i, j, most, min(HULL_PAIR_S, max(left, 1.0))):
+                again.append((kind, i, j))
+        jobs = again
     out["seconds"] = time.perf_counter() - t0
     return out
+
+
+class _Stage:
+    """The pairs of one ``hull_stage`` and what is known about them (``out``)."""
+
+    def __init__(self, result, rel, S, p, res_tol, hs) -> None:
+        self.result, self.base, self.S, self.p, self.res_tol = result, rel.base, S, p, res_tol
+        self.pair_edges, self.pair_vertices = rel.cache["adj"]
+        self.res_edges = judged_pair_edges(rel)  # the same edges, numbered on the result
+        self.hs = hs if hs is not None else HullSeparation(result)
+        self.hb = rel.cache.setdefault("hull_base", HullSeparation(rel.base))
+        self.loose = getattr(rel, "loose", frozenset())
+        self.out = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [],
+                    "budget_skipped": 0, "apart_below_margin": [], "band_max_mm": 0.0,
+                    "reference_contacts": [], "work": 0, "work_budget": HULL_WORK, "seeds": {},
+                    "bands": {}}  # fmt: skip
+
+    def _pair(self, i: int, j: int, cm: float, most: int, seconds: float, **kw):
+        cap = max(min(most, HULL_WORK - self.out["work"]), 0)
+        status, info = self.hs.pair(i, j, cm, work_cap=cap, time_cap_s=seconds, **kw)
+        self.out["work"] += int(info.get("work", 0))
+        return status, info
+
+    def decide(self, kind: str, i: int, j: int, most: int, seconds: float) -> bool:
+        """Examine a pair within ``most`` work units; ``False``: too few for it."""
+        out, cm, n = self.out, self.p.clear_margin, (i, j)
+        band, wide, binfo, rho = None, None, {}, 0.0
+        if kind == "adjacent":
+            S, edges = self.S, self.res_edges.get(n, [])
+            rho = (self.p.rho_h * max(S[i].h_cov, S[j].h_cov)) if S is not None else 1.0
+            wide, binfo = hull_band(self.result, self.res_tol, edges, i, j, cm, rho)
+            band = tight_band(binfo)
+        # the result's own shared vertices: the base adjacency holds reference positions,
+        # which the morph moved
+        v_res = shared_vertex_points(self.result, i, j) if self.pair_vertices.get(n) else []
+        own = {"edges": self.res_edges.get(n, []), "vertices": v_res, "band": band, "near": rho}
+        status, info = self._pair(i, j, cm, most, seconds, **own)
+        new, same = False, None  # new: a contact of material points apart on the reference
+        if status != CLEAR and not {i, j} & self.loose:
+            same = self.hb.same_cells(self.hs, i, j, cm, self.pair_edges.get(n, []),
+                                      self.pair_vertices.get(n, []), band, rho)  # fmt: skip
+        if same is not None:
+            was = same.gap(info["meeting"]["uv"]) if "meeting" in info else None
+            new = was is not None and was >= cm
+            if not new:
+                status, info = self._pair(i, j, cm, most, seconds, known=same, **own)
+                new = "meeting" in info  # not one that is as close on the reference
+                was = same.gap(info["meeting"]["uv"]) if new else None
+            if new:
+                info["meeting"]["reference_gap_mm"] = was
+        elif status != CLEAR:
+            info["reference"] = "correspondence with the reference not established"
+        if status == CLEAR:
+            out["band_max_mm"] = max(out["band_max_mm"], band or 0.0)
+            if same is None or not same.count:
+                out[f"{kind}_cleared"].append(n)
+            else:
+                out["reference_contacts"].append(self._contact(kind, i, j, same))
+            return True
+        if info.get("why") == "work cap" and most < HULL_PAIR_WORK:
+            return False
+        out["bands"][n] = None if band is None else (band, max(band, wide))
+        if kind == "non_adjacent" and not (new and info["meeting"]["distance_mm"] < TOUCH_MM):
+            # S4-A: two questions, do they meet and are they apart enough. Apart by less
+            # than the margin is no pass, but no contact either
+            if self._pair(i, j, TOUCH_MM, HULL_PAIR_WORK, seconds)[0] == CLEAR:
+                info["why"] = (f"apart by more than {TOUCH_MM:g} mm but by less than the "
+                               f"clear margin of {cm:g} mm")  # fmt: skip
+                out["apart_below_margin"].append(n)
+        if "seeds" in info:
+            out["seeds"][n] = info.pop("seeds")
+        if len(out["open"]) < 40:
+            out["open"].append({"faces": [i + 1, j + 1], "kind": kind, **binfo,
+                                **{k: v for k, v in info.items() if k != "pairs_tested"}
+                                })  # fmt: skip
+        return True
+
+    def _contact(self, kind: str, i: int, j: int, same: SameCells) -> dict:
+        ids = self.base.index.faces
+        return {"pair": [ids[i], ids[j]], "faces": [i + 1, j + 1], "adjacent": kind == "adjacent",
+                "d_ref_mm": self.p.clear_margin, "cells": same.count,
+                "box_mm": [x.round(4).tolist() for x in same.box],
+                "how": f"hull: {same.count} pairs of cells up to {REF_CELL_MM:g} mm are within the "
+                "clear margin on the reference as well, the rest is clear"}  # fmt: skip
 
 
 __all__ = [

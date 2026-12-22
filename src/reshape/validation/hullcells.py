@@ -27,6 +27,7 @@ from .trimdomain import domain_state
 
 PAIR_CHUNK = 100_000  # patch pairs per separation test
 ASPECT = 1024.0  # longest side of a cell, in extents along the axis, before it is halved anyway
+THIN = 0.25  # of the distance asked for: extents along the axis below it are not halved
 LONG_EVERY = 4  # every so many rounds the longest side is halved: the axis may show nothing
 
 
@@ -149,9 +150,13 @@ def _separated(A: _Cells, B: _Cells, ia: np.ndarray, ib: np.ndarray, cm: float) 
     return separation(A, B, ia, ib, cm)[0]
 
 
-def cut_choice(A: _Cells, B: _Cells, ia, ib, axis: np.ndarray, rnd: int, sides=None) -> np.ndarray:
-    """What to halve per open pair: 0, 1: A in u, v; 2, 3: B in u, v (module doc). ``sides``:
-    the cells' places beside a shared boundary (``sharedband.Beside`` of A and of B)."""
+def cut_choice(A: _Cells, B: _Cells, ia, ib, axis: np.ndarray, rnd, sides=None,
+               cm=0.0) -> np.ndarray:  # fmt: skip
+    """What to halve per open pair: 0, 1: A in u, v; 2, 3: B in u, v (module doc). ``rnd``: how
+    often it was cut (one number, or one per pair). ``sides``: the cells' places beside a shared
+    boundary (``sharedband.Beside`` of A and of B). ``cm``: the distance asked for; two cells
+    that are much thinner than it along the axis gain nothing from being made thinner still
+    (along a contact that made (cm / thickness)^2 pairs), their longest side is halved."""
     score = np.empty((len(ia), 4))
     for n, (C, idx) in enumerate(((A, ia), (B, ib))):
         score[:, 2 * n : 2 * n + 2] = C.side[idx]
@@ -167,7 +172,8 @@ def cut_choice(A: _Cells, B: _Cells, ia, ib, axis: np.ndarray, rnd: int, sides=N
         size[~np.stack([sides[0].aligned[ia], sides[1].aligned[ib]], 1)] *= 1e3
         b = size[:, 1] < size[:, 0]
         beside = np.where(b, 2 + across[:, 2:].argmax(1), across[:, :2].argmax(1))
-    if rnd % LONG_EVERY == LONG_EVERY - 1:
+    turn = np.asarray(rnd) % LONG_EVERY == LONG_EVERY - 1
+    if turn.all():
         return np.where(at, beside, longest) if at.any() else longest
     for s0 in range(0, len(ia), PAIR_CHUNK):
         part = slice(s0, s0 + PAIR_CHUNK)
@@ -176,7 +182,9 @@ def cut_choice(A: _Cells, B: _Cells, ia, ib, axis: np.ndarray, rnd: int, sides=N
             for w in (0, 1):
                 got = np.ptp(q, axis=1 + w).max(1)
                 score[part, 2 * n + w] = np.maximum(score[part, 2 * n + w], got)
-    return np.where(at, beside, score.argmax(1)) if at.any() else score.argmax(1)
+    thin = score.max(1) < THIN * np.asarray(cm)
+    way = np.where(turn | thin, longest, score.argmax(1))
+    return np.where(at, beside, way) if at.any() else way
 
 
 def halve(C: _Cells, fp: FacePatches, idx: np.ndarray, cut: np.ndarray, way: np.ndarray):

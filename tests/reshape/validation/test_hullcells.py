@@ -149,7 +149,7 @@ def test_a_contact_close_beside_the_shared_edge_is_not_passed():
     p = SimpleNamespace(clear_margin=1e-3, rho_h=1.0)
     for ref, inherited in ((lambda x: 2.0 * x * (x + 0.5), False), (crossing, True)):
         rel = SimpleNamespace(cache={"adj": adj}, base=_corner(ref))
-        out = hull_stage(res, rel, None, [], [(0, 1)], p, lambda: None, {}, np.zeros(2))
+        out = hull_stage(res, rel, None, [], [(0, 1)], p, lambda: None, {})
         assert not out["adjacent_cleared"]
         assert bool(out["reference_contacts"]) == inherited
         if not inherited:

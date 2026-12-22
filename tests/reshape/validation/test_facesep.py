@@ -242,7 +242,7 @@ def _stages(result, base):
     """The exact stages for one undecided face: verdict, report, reference contacts."""
     rel, contacts = SimpleNamespace(base=base, cache={"adj": ({}, {})}), []
     p = SIParams(clear_margin=CM)
-    verdict, out = exact_stages(result, rel, None, set(), p, lambda: None, {}, np.zeros(1),
+    verdict, out = exact_stages(result, rel, None, set(), p, lambda: None, {},
                                 contacts, {}, [], [], [0], 20.0)  # fmt: skip
     return verdict, out, contacts
 

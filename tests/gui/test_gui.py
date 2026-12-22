@@ -816,13 +816,14 @@ def test_segmentation_is_inspected_per_region_and_dropped_when_stale(window):
     kinds = sorted(titles[n].split(": ")[1] for n in regions)
     assert kinds == ["Cylinder", "Cylinder", "Plane", "Plane", "Plane", "Plane"]
     assert window.viewer.is_hidden("deformed")  # the regions are the mesh, in colours
-    window.tree.select(regions[2])
+    cylinder = next(n for n in regions if titles[n].endswith(": Cylinder"))  # in any order
+    window.tree.select(cylinder)
     text = " ".join(
         lb.text() for lb in window.properties.page.findChildren(type(window.properties.title))
     )
     assert "Fit error (max)" in text and "Cylinder" in text
-    window._on_tree_action("hide", [regions[2]])
-    assert window.viewer.is_hidden(window._links[regions[2]])
+    window._on_tree_action("hide", [cylinder])
+    assert window.viewer.is_hidden(window._links[cylinder])
     window._on_setting("tier", "standard")  # another tolerance: the regions shown are stale
     QApplication.processEvents()
     QApplication.processEvents()

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from reshape.api import classify
+from reshape.api import accuracy_lines, classify
 
 from .project import (
     DIRECTIONS,
@@ -448,6 +448,9 @@ class PropertyPanel(QFrame):
         self._section(lay, "Result", [("Valid solid", cls["valid_solid"]),
                                       ("Geometrically accurate", cls["geometrically_accurate"]),
                                       ("Parametric model", cls["parametric_model"])])  # fmt: skip
+        if known := accuracy_lines(result):  # Mode 1: mesh and original part kept apart
+            self._section(lay, "Accuracy", [
+                (k[0].upper() + k[1:], v) for k, v in (x.split(": ", 1) for x in known)])  # fmt: skip
         verdicts = verdict_rows(result)
         self._section(lay, "Verdicts", [(f"{i}  {n}", v) for i, n, v in verdicts],
                       {f"{i}  {n}": VERDICT_COLOURS.get(v, COLORS.text_secondary) for i, n, v in verdicts})  # fmt: skip

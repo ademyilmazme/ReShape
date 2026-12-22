@@ -4,9 +4,12 @@ faces recovered where the mesh allows (R2).
 Stages: ``read_mesh`` (closed, consistently oriented 2-manifold required), ``characterise``
 (the mesh's quantisation and faceting error enter the floor), ``reconstruct`` (sharp edges,
 segmentation, analytic fits, assembly; faceted fallback), ``validate`` (S1-S4 without a
-reference), ``export`` (STEP round trip), ``deviation`` (two-sided distance to the mesh).
-The claim is the shape of the mesh within the target, as a valid solid; feature intent
-(constraints, features) is Mode 1 Design Intent and not part of this pipeline.
+reference), ``export`` (STEP round trip), ``deviation`` (two-sided distance to the mesh, and what
+it is worth against the original part: ``accuracy``).
+The claim is the shape of the mesh within the target, as a valid solid, where the mesh itself is
+fine enough to show the part within the target (estimated); else the solid is delivered as
+``not_resolvable``. Feature intent (constraints, features) is Mode 1 Design Intent and not part
+of this pipeline.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from ..reference.estimate import ShapeDeviation, sample_spacing, shape_measure
 from ..validation.roundtrip import check_step_roundtrip
 from ..validation.summary import ValidationSummary
 from .acceptance import accuracy_outcome, local_issue, result_class
+from .accuracy import assess, unresolved_issue
 from .job import Job
 from .report import RunReport, environment_record
 from .resources import StageRecorder
@@ -108,7 +112,7 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             result, info, model = reconstruct(
                 stl.vertices, stl.triangles, fit_tol_mm=tc.surface_budget_mm,
                 sew_tol_mm=max(1e-4, 0.1 * tc.target_mm),
-                facet_cap_mm=facet_cap(stl),
+                facet_cap_mm=facet_cap(stl), target_mm=tc.target_mm,
                 cancel_check=lambda: cancel.check("reconstruct"),
             )  # fmt: skip
             sections["reconstruction"] = info
@@ -177,7 +181,18 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
                     index = TriangleIndex(stl.vertices, stl.triangles)
                     dev = shape_measure(stl, index, lambda: tc, sample_spacing(result),
                                         lambda: cancel.check("deviation"))(result)  # fmt: skip
-                sections["deviation"] = dev.to_dict()
+                sections["deviation"] = {
+                    **dev.to_dict(),
+                    "statement": "Distance between the result and the mesh, both ways; the "
+                    "accuracy against the original part is in 'accuracy'",
+                }
+                dev, sections["accuracy"] = assess(
+                    dev,
+                    info.get("mesh_limit"),
+                    tc,
+                    level=info["level"],
+                    quantisation_mm=stl.quantisation_mm,
+                )
                 verdicts["accuracy_target"] = dev.verdict.value
                 verdicts.update({f"accuracy_{k}": v.value for k, v in dev.tier_verdicts.items()})
             return checks, rt, dev, step, brep
@@ -222,6 +237,8 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
         else:
             status = Status.NOT_RESOLVABLE
         verdicts["result_class"] = result_class(verdicts, acc)
+        if not failed and (vague := unresolved_issue(sections["accuracy"], tc)) is not None:
+            ctx.diagnostics.add(vague)
         if layout is not None and graph is not None:
             fg = layout.outputs / "feature_graph.json"
             fg.write_text(graph.to_json(), encoding="utf-8")

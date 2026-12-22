@@ -457,8 +457,12 @@ def classify(result: RunResult, best_tier: str | None = None) -> dict[str, str]:
     valid = all(v.get(c) == "pass" for c in ("S1", "S2", "S3"))
     if best_tier is not None and v.get("S4") == "pass":
         accurate = f"yes ({best_tier})"
+        if sections.get("accuracy"):  # Mode 1: measured against the mesh only (report 38)
+            accurate += " to the mesh; to the original CAD estimated, not certified"
     elif v.get("S4") == "inconclusive" and valid:
         accurate = "undecided (S4 self-interference not ruled out)"
+    elif sections.get("accuracy") and valid and v.get("accuracy_target") == "not_resolvable":
+        accurate = "not verifiable from this mesh"
     else:
         accurate = "no"
     hist = sections.get("feature_history") or {}
@@ -473,7 +477,17 @@ def classify(result: RunResult, best_tier: str | None = None) -> dict[str, str]:
             "parametric_model": param}  # fmt: skip
 
 
-__all__ += ["classify"]
+def accuracy_lines(result: RunResult) -> list[str]:
+    """What a Mode 1 run knows about accuracy, one quantity per line (report 38): the distance
+    to the mesh (measured), the mesh's own uncertainty (estimated), the distance to the original
+    CAD (estimated) and what is certified. Empty for the other modes."""
+    from .pipeline import accuracy
+
+    sections = dict(getattr(getattr(result, "report", None), "sections", None) or {})
+    return accuracy.accuracy_lines(sections.get("accuracy") or {})
+
+
+__all__ += ["accuracy_lines", "classify"]
 
 
 def export_bodies(

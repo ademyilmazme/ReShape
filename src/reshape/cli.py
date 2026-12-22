@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from . import __version__
 from .api import (
     Execution,
+    accuracy_lines,
     check_nodal_file,
     classify,
     morph_cad,
@@ -267,8 +268,11 @@ def _summary_lines(result: RunResult) -> list[str]:
     lines.append(f"  valid solid: {cls['valid_solid']}")
     lines.append(f"  geometrically accurate: {cls['geometrically_accurate']}")
     lines.append(f"  parametric model: {cls['parametric_model']}")
+    lines += [f"  {x}" for x in accuracy_lines(result)]
     if deciding is not None:
-        if deciding in ("accuracy", "S6") and best is not None:
+        if deciding == "floor" and accuracy_lines(result):  # Mode 1: no reference
+            action = "use a finer mesh, or a target that this mesh resolves"
+        elif deciding in ("accuracy", "S6") and best is not None:
             action = f"the result meets {best}: re-run with --tier {best} to accept it there"
         elif deciding in _CRITERIA:
             action = _ACTIONS.get(deciding, _GEOMETRY_ACTION)

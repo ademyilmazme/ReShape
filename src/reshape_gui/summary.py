@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from reshape.api import ToleranceSpec
+from reshape.api import ToleranceSpec, accuracy_lines
 
 #: Tier names, finest first.
 TIER_NAMES = ("ultra", "high", "engineering", "standard", "coarse")
@@ -113,7 +113,9 @@ def summary_lines(result: Any) -> list[str]:
     else:
         lines.append("best tier passed: none")
     if deciding is not None:
-        if deciding in ("accuracy", "S6") and best is not None:
+        if deciding == "floor" and accuracy_lines(result):  # Mode 1: no reference
+            action = "use a finer mesh, or a target that this mesh resolves"
+        elif deciding in ("accuracy", "S6") and best is not None:
             action = f"the result meets {best}: re-run with tier {best} to accept it there"
         elif deciding in _CRITERIA:
             action = _ACTIONS.get(deciding, _GEOMETRY_ACTION)

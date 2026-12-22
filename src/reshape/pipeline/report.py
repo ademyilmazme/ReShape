@@ -20,6 +20,7 @@ from typing import Any
 from .. import __version__
 from ..core.issues import Issue
 from ..kernel import versions as kernel_versions
+from .accuracy import accuracy_lines
 
 SCHEMA_VERSION = 1
 
@@ -159,17 +160,22 @@ class RunReport:
                 f"| {c['name']} | {c['status']} | {c['message'].replace('|', '/')} |"
                 for c in nodal["checks"]
             ]
-        lines += _deviation_markdown(self.sections.get("deviation"))
+        accuracy = accuracy_lines(self.sections.get("accuracy") or {})
+        if accuracy:  # Mode 1: against the mesh and against the original part, kept apart
+            lines += ["", "## Accuracy", "", self.sections["accuracy"]["statement"], ""]
+            lines += [f"- {x}" for x in accuracy]
+        lines += _deviation_markdown(self.sections.get("deviation"),
+                                     "the mesh" if accuracy else "the nodal field")  # fmt: skip
         lines += ["", "## Verdicts", ""]
         lines += [f"- {k}: {v}" for k, v in self.verdicts.items()] or ["none (no result geometry)"]
         return "\n".join(lines) + "\n"
 
 
-def _deviation_markdown(dev: dict[str, Any] | None) -> list[str]:
+def _deviation_markdown(dev: dict[str, Any] | None, against: str) -> list[str]:
     """Deviation section: measurements with bracket and basis, verdicts, consistency."""
     if not dev:
         return []
-    lines = ["", "## Deviation against the nodal field", "", str(dev.get("statement", "")), "",
+    lines = ["", f"## Deviation against {against}", "", str(dev.get("statement", "")), "",
              "| measure | lower mm | upper mm | basis | samples | method |",
              "|---|---|---|---|---|---|"]  # fmt: skip
     for key in ("eq21_training", "eq21_heldout", "combined_max_error",

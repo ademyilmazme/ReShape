@@ -26,6 +26,7 @@ from typing import Any
 import numpy as np
 
 from ..core.errors import ReShapeError
+from ..core.tolerance import TIERS_MM
 from ..kernel import BRepDistance, ShapeHandle, analyzer_report, closure_report, solid_report
 from ..kernel.arrangement import arrangement_solid
 from ..kernel.build import analytic_solid, faceted_solid
@@ -36,6 +37,7 @@ from ..validation.selfint import CLEAR, INTERSECTING
 from .boundary import network_curves
 from .edges import INTERIOR, SHARP
 from .intent import infer_intent, sharp_shares, to_graph
+from .meshlimit import mesh_limit
 from .regions import find_regions
 from .repair import Repair
 from .segment import BSPLINE
@@ -51,6 +53,7 @@ def reconstruct(
     cancel_check: Callable[[], None] | None = None,
     freeform: bool = True,
     select: bool = True,
+    target_mm: float | None = None,
 ) -> tuple[ShapeHandle, dict[str, Any], dict[str, Any] | None]:
     """The reconstructed solid, what was done (level ``analytic``, ``analytic_freeform`` or
     ``faceted``) and, for an analytic solid, its model (mesh, labels, fits, sharp-boundary
@@ -58,7 +61,11 @@ def reconstruct(
 
     Two networks of regions may be assembled (report 36, priority 7): the segmentation's, and,
     when that does not become a complete solid, the one of least description length made from
-    it (``selection``); the more complete solid is kept. ``select=False``: only the first."""
+    it (``selection``); the more complete solid is kept. ``select=False``: only the first.
+
+    ``info["mesh_limit"]``: the estimated chord error of the mesh (``meshlimit``), over all of it
+    and over the facets the solid follows without a surface their vertices vouch for;
+    ``target_mm`` (default: twice the fit tolerance) is what its shares refer to."""
     cancel = cancel_check or (lambda: None)
     t0 = time.perf_counter()
 
@@ -67,7 +74,8 @@ def reconstruct(
                            cancel_check=cancel, freeform=freeform,
                            select_from=first)  # fmt: skip
         out = _assembled(V, T, reg, fit_tol_mm=fit_tol_mm, sew_tol_mm=sew_tol_mm,
-                         facet_cap_mm=facet_cap_mm, freeform=freeform)  # fmt: skip
+                         facet_cap_mm=facet_cap_mm, freeform=freeform,
+                         target_mm=target_mm or 2.0 * fit_tol_mm)  # fmt: skip
         return reg, out
 
     first, (handle, info, model) = network()
@@ -98,7 +106,7 @@ def _rank(info: dict[str, Any]) -> float:
 
 
 def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_mm: float,
-               facet_cap_mm: float | None, freeform: bool):  # fmt: skip
+               facet_cap_mm: float | None, freeform: bool, target_mm: float):  # fmt: skip
     """The solid of one network of regions: ``(solid or None (faceted), info, model)``."""
     table, edge_label, labels, seg = reg.table, reg.edge_label, reg.labels, reg.seg
     types, fits, free, maxres = reg.types, reg.fits, reg.free, reg.max_residual
@@ -114,6 +122,13 @@ def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_
         "freeform_surfaces": [{"region": r, **g["surface"].to_dict()}
                               for r, (k, g) in sorted(fits.items()) if k == BSPLINE],
     }  # fmt: skip
+
+    def chord_error(labels, fits, faces) -> dict[str, Any]:  # ``faces``: the solid's own
+        kept = ~np.isin(labels, list(faces))
+        limit = mesh_limit(table, edge_label, labels, fits, fit_tol_mm, closed=not kept.any())
+        of = {"mesh": None, "kept_facets": kept, "unsupported": kept | ~limit.evident}
+        return {name: limit.summary(target_mm, TIERS_MM, facets) for name, facets in of.items()}
+
     repair = Repair(table, edge_label == SHARP, fit_tol_mm, facet_cap_mm, freeform)
     if fits:  # regions without a fit stay faceted: a mixed solid
         handle, binfo, fits, free = checked_solid(V, T, labels, fits, free,
@@ -124,6 +139,8 @@ def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_
         info["analytic_build"] = binfo
         info["freeform_regions"] = len(free)
         info["freeform_faces"] = sum(k == BSPLINE for k, _g in fits.values())
+        if handle is not None:
+            info["mesh_limit"] = chord_error(labels, fits, fits)
         if handle is not None and free:  # partial: not a complete CAD reconstruction
             t = V[T]
             area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
@@ -138,6 +155,7 @@ def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_
                                                  labels)}  # fmt: skip
             return handle, info, model
     info["level"] = "faceted"
+    info["mesh_limit"] = chord_error(reg.labels, reg.fits, {})
     failed = info.get("analytic_build", {}).get("failed", "analytic solid invalid")
     if not fits:
         failed = f"{len(free)} region(s), none with a surface fit"

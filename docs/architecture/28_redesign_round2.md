@@ -9,6 +9,13 @@ are in `benchmarks/manifests/redesign/` (Mode 1, segmentation) and
 `data/benchmarks/experiments/phase5/` (Mode 3). Runtimes were measured on a machine shared by up
 to four job groups: compare them only within one table.
 
+**Update 2026-12-22.** Neither branch will be merged as it is; both are kept in Git as history,
+without a worktree. The labelling of `r3-labelling` was replaced by the global segmentation of
+[report 36](36_global_segmentation.md); its rows (`r1_seg`, `r3*_seg`) are now in
+`benchmarks/manifests/redesign/`. The joint solve that `r7-mode3` changes was replaced by the
+Gaun morphing; the last commit of the branch holds unfinished, never validated changes and the
+draft of its report.
+
 ## 1. Default target 0.10 mm
 
 `core.tolerance.DEFAULT_TIER = "coarse"` (0.100 mm) is the one place the default lives; the API,

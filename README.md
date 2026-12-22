@@ -18,13 +18,21 @@ desktop GUI (`ReShape.exe` on Windows, `run.bat` or `reshape-gui` from source):
   and a verified feature history that `reshape-adapters nx --features` builds as native,
   editable NX features.
 
-**Results.** On the synthetic benchmarks, Mode 2 matches the STL on 75 of 80 runs (62 of them
-within 0.05 mm of the true shape); on coarse STLs 1.1 brings the median true error from 0.054 mm
-to 0.042 mm. Mode 1 gives a valid solid on 36 of 36 runs (9 with freeform B-spline faces instead
-of facets), and 32 of them pass every check (1.0: 17). Real FE fields still mostly miss the
-Mode 3 acceptance targets. On SimJEB parts, 7 of 32 dev/val runs succeed at 0.05 mm (1.0: 3) and
-at least 10 of 32 at 0.10 mm (1.0: 6). The rest end `inconclusive` (mostly S4 checks within one
-face) or failed (timeouts, invalid shapes, accuracy).
+**Results.** The benchmark has 199 cases at the default target of 0.10 mm
+([report 37](docs/architecture/37_certified_s4.md), section 15):
+
+| Mode | Cases | Success | With warnings | Inconclusive | Mesh too coarse to tell | Failed |
+|---|---|---|---|---|---|---|
+| 1, mesh to CAD | 114 | 69 | 3 | 4 | 28 | 10 |
+| 2, CAD onto a deformed STL | 53 | 49 | 0 | 3 | 0 | 1 |
+| 3, CAD with FE displacements (SimJEB) | 32 | 15 | 0 | 12 | 0 | 5 |
+
+- Mode 1 returns a valid solid for 106 of the 114 meshes. 87 of them are complete CAD solids, the others
+  keep facets where no surface was found.
+- Three faceted Mode 1 successes are more than 0.10 mm from the true part (up to 0.45 mm): the
+  chord error of their mesh is underestimated.
+- Mode 3 is inconclusive mostly where two faces meet within the tolerance of an edge beside them.
+  ReShape does not pass such a place, and does not call it an intersection.
 
 1.4: Mode 3 follows Gaun et al. (2014) B-spline morphing (edge curves first, then faces with
 their shared boundaries as constraints; accuracy by Gaun's Eq. 21), the default target is
@@ -35,6 +43,11 @@ an analytic surface or one B-spline, a faceted airfoil included), remove extra e
 faces, delete, stitch and split faces, check the geometry; every edit is previewed, measured
 against the tolerance, undoable and checked again before export
 ([report 31](docs/architecture/31_cad_repair_workspace.md)).
+
+Mode 1 finds the exact analytic faces of a mesh before it groups the rest
+([report 36](docs/architecture/36_global_segmentation.md)). The self-intersection check decides by
+bounds on the exact surfaces and says which decisions are estimates
+([report 37](docs/architecture/37_certified_s4.md)).
 
 Results and limits: [1.1 report](docs/architecture/24_v1_1_report.md),
 [Phase 5 report](docs/architecture/21_phase5_report.md),

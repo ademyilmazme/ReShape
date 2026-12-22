@@ -390,7 +390,171 @@ now counts as closed and takes 17.
 
 ## 15. Results
 
-@@RESULTS@@
+One campaign at 0.10 mm over all modes, code `37a3322`, on the 199 cases of Report 35 (Mode 1: 114,
+Mode 2: 53, Mode 3: 32 SimJEB parts). Each mode ran in two worker processes, and at most two modes at a
+time; the last Mode 1 case, NASA LPT vane 5 medium, shared the machine with other work. Data:
+`benchmarks/manifests/release_r37.json` (every case against Report 35) and
+`benchmarks/manifests/redesign/r37_mode1.jsonl`. Mode 1 also contains the changes of Report 36.
+
+### 15.1 Status
+
+Report 35 → now:
+
+| Status | Mode 1 | Mode 2 | Mode 3 | All |
+|---|---|---|---|---|
+| Success | 55 → 69 | 47 → 49 | 9 → 15 | 111 → 133 |
+| Success with warnings | 4 → 3 | 0 → 0 | 0 → 0 | 4 → 3 |
+| Inconclusive | 32 → 4 | 5 → 3 | 16 → 12 | 53 → 19 |
+| Not resolvable (the mesh is too coarse to tell) | 12 → 28 | 0 → 0 | 0 → 0 | 12 → 28 |
+| Failed, time limits included | 11 → 10 | 1 → 1 | 7 → 5 | 19 → 16 |
+
+- **Mode 1.** Of the 32 inconclusive cases 27 are decided now, one ran into the time limit and four
+  stay open. Of the 27, 11 are successes. The other 16 are "not resolvable": their S4 passes, but the
+  chord error of their mesh is above 0.10 mm. Complete CAD solids: 70 → 87.
+- **Mode 2.** Four aerofoils are recovered. Two cases of `bracket_000` are newly inconclusive (15.4).
+- **Mode 3.** Nine parts are recovered. Three successes are now inconclusive (15.4).
+
+### 15.2 Accuracy, apart from validation
+
+| Largest deviation per case | Report 35 | Now | Cases within 0.10 mm |
+|---|---|---|---|
+| Mode 1, true error, median / 95th percentile | 0.0087 / 0.305 mm | 0.0031 / 0.283 mm | 91 of 105 → 95 of 106 |
+| Mode 2, true error, median / 95th percentile | 0.0301 / 0.085 mm | the same | 51 of 52, both |
+| Mode 3, Eq. 21, median / 95th percentile | 0.0438 / 0.179 mm | the same | 28 of 31, both |
+
+In Modes 2 and 3 only the validation changed, and no deviation moved by more than 1 µm. So their gains
+are decisions, not better shapes.
+
+Of the 104 Mode 1 cases finished in both, 22 came closer to the true part by more than 1 µm and 12 moved
+away. The largest losses are ABC 1349 fine (0.021 → 0.192 mm: a solid with some CAD faces in place of a
+faceted one; its mesh is too coarse to tell) and the synthetic disk (15.7).
+
+**Successes above 0.10 mm.** Three Mode 1 successes are farther than 0.10 mm from the true part: the
+coarse synthetic bracket (0.452 mm on 2 % of the samples), NASA LPT vane 5 coarse (0.248 mm, 11 %) and
+SimJEB 205 (0.156 mm, 0.2 %). All three are faceted. A faceted solid is the mesh itself, so its
+measured deviation is zero, and the estimate of the mesh's own chord error leaves out edges sharper
+than 15 degrees. In Report 35 the bracket was held back by an undecided S4, not by its accuracy, and the
+other two ran into the time limit. The estimates are 0.097, 0.076 and 0.033 mm; the sharper edges give up
+to 0.69, 0.22 and 0.13 mm. This gap in the accuracy verdict is open: Report 35, roadmap item 4.
+
+### 15.3 S4 and the STEP file
+
+| | Mode 1 | Mode 2 | Mode 3 |
+|---|---|---|---|
+| S4 pass | 73 → 102 | 49 → 49 | 17 → 17 |
+| S4 inconclusive | 32 → 4 | 3 → 3 | 12 → 12 |
+| S4 fail | 0 → 0 | 0 → 0 | 2 → 2 |
+| No result to check | 9 → 8 | 1 → 1 | 1 → 1 |
+| STEP round trip pass | 105 → 106 | 47 → 49 | 9 → 15 |
+| STEP round trip inconclusive | 0 → 0 | 5 → 3 | 14 → 11 |
+| STEP round trip fail | 0 → 0 | 0 → 0 | 2 → 0 |
+| STEP round trip not run or not reached | 9 → 8 | 1 → 1 | 7 → 6 |
+
+The unchanged totals of Mode 3 hide eight changes: SimJEB 183, 248, 466 and 630 now pass, and
+9, 192, 280 and 337 no longer do.
+
+**Recovered.** Mode 3: SimJEB 148 (failed before, when its STEP file was judged without the reference and a
+contact of the reference looked like an intersection), 446 (failed before on a face type that the
+STEP exchange changes, Report 35, item 8), 166, 290, 479 and 515 (S4 of the STEP file), 183 and
+248 (S4), 560 (time for validation). Mode 2:
+`aerofoil_000` bending and combined, `aerofoil_002` bending and local bump. Mode 1: 11 cases to
+success, among them ABC 920 (both meshes), ABC 1913, and Fusion 117695, 124815 and 133712.
+
+### 15.4 Places that passed before and are not decided now
+
+| Case | Places | What is there | Why Report 35 passed it |
+|---|---|---|---|
+| SimJEB 280 | 3 | a common point, 0.20 to 0.24 mm from the shared edge | excluded: the reference was undecided at the same place |
+| `bracket_000`, bending and combined | 1 each | a common point, 0.03 and 0.29 mm from the shared corner | the same |
+| SimJEB 192 | 3 | a common point, 0.015 to 0.20 mm from the shared edge or corner | one as above, two by the band |
+| SimJEB 9 (inconclusive in both) | 3 | a common point, 0.012 to 0.028 mm from the shared edge or corner | the band: everything within 0.05 mm of what the faces share was ignored |
+| SimJEB 337 | 1 | a shared edge 0.021 mm long that folds back, its ends 0.008 mm apart | the band |
+
+At each common point the two faces are less than 1e-13 mm apart. The points lie within the tolerance of
+another edge of one of the faces, so they are not reported as intersections; they are not
+passed either. They are the narrow wedges of section 16. The one defect that could be repaired, the
+edges of the NASA vanes, has been (section 14).
+
+The four open Mode 1 cases were open in Report 35 as well. In both meshes of ABC 2238 and in Fusion
+117695 coarse, faces meet within the tolerance of a corner. In Fusion 117695 it is 0.0005 to 0.0007 mm
+past the end of a shared edge. In ABC 2562 coarse, facets of different faces are 0.0003 to 0.0007 mm
+apart, less than the clear margin of 0.001 mm.
+
+### 15.5 Certified and estimated decisions
+
+| Mode 3, B-Rep, 31 parts | Report 35 | Now |
+|---|---|---|
+| Pairs decided exactly (bounds, exact distances, hulls) | 2 311 950 | 2 310 129 |
+| Pairs decided up to the tolerance of a shared edge | 2 699 | 2 774 |
+| Pairs decided by a sampled estimate | 46 301 | 47 754 |
+| Pairs excluded because the reference was undecided | 35 | 0 |
+| Pairs open | 1 077 | 1 392 |
+
+- 1 355 of the open pairs are of SimJEB 220, which has proved intersections and stops at its work cap.
+  The other 30 parts have 219 → 37.
+- **The estimates remain.** 2 % of the pairs of Mode 3 are neighbours that the sampled wedge test
+  decides. They are counted as `estimated` in the report of each job. A Mode 3 pass is therefore not
+  a certificate for the whole solid.
+- **Mode 2** has 5 151 exact and 1 470 estimated pairs; its excluded pairs fell from 2 to 0 and its open
+  ones from 11 to 3.
+- **Mode 1** has no estimated neighbours. Of 102 passes 101 are exact: 32 by the plane polygons alone and
+  69 by the exact stages. One (synthetic cover plate, noisy) rests on the sampled rule for one
+  face. In the benchmark of Report 36, 67 of 95 passes were estimates.
+
+### 15.6 Work and time
+
+| Hull tests (units of work) | Report 35 | Now |
+|---|---|---|
+| Mode 3, B-Rep | 213.8 million | 66.6 million |
+| Mode 2, B-Rep | 35.8 million | 0.11 million |
+| Mode 2, STEP file | 45.8 million | 0.08 million |
+
+The STEP files of Mode 3 took 39.7 million units for 26 parts; Report 35 had 75.9 million for the 13 it
+searched.
+
+| Time per case, median (mean) | Report 35 | Now |
+|---|---|---|
+| Mode 1, validation | 7.3 s (30.6 s) | 11.9 s (18.9 s) |
+| Mode 2, validation | 8.7 s (13.9 s) | 5.3 s (8.4 s) |
+| Mode 3, validation | 170 s (185 s) | 123 s (139 s) |
+| Mode 1, reconstruction | 8.4 s (23.9 s) | 13.7 s (36.2 s) |
+| Mode 3, whole run | 363 s (389 s) | 285 s (326 s) |
+
+- Validation of Mode 1 costs more in the median, because exact tests replace a quick sampled one, and
+  less in total: 3 120 s → 1 892 s over the 104 cases finished in both.
+- Reconstruction of Mode 1 is slower by half (2 158 s → 3 291 s over the same cases). That is the global
+  segmentation of Report 36.
+- Three of the seven Mode 1 cases at the 900 s limit (SimJEB 166 and 169, NASA LPT vane 5 medium) had
+  finished with `success`. The benchmark's own error measurement ran out of time after
+  that. They count as failed here.
+
+### 15.7 A regression found by this campaign, and fixed after it
+
+The synthetic disk (fine and coarse), a complete solid of 26 faces in Reports 35 and 36, came out
+faceted. A cylinder between two equal cones has four circles on one torus, as the corners of a
+symmetric trapezoid always lie on a circle. The wider facet limit for coarse spheres and tori
+(commit `39eaed8`, after the benchmark of Report 36) let that torus through, 4.6 mm off the mesh.
+A torus now gets the wide limit only when its circles determine it (Report 36, section 2.4).
+
+Both versions were compared on all meshes: the exact face search on 114, and every use of the changed
+limit up to the finished solid on 106. (Of the other eight, one has no valid reference and seven
+stopped at 700 s; six of those reach the time limit in the campaign too, the seventh is Fusion 116576
+coarse.) Three results change:
+
+| Case | Reports 35 and 36 | Campaign | With the fix |
+|---|---|---|---|
+| disk, fine | 26 faces, success | 3 051 facets, success | 26 faces, success, true error 0.007 mm |
+| disk, coarse | 26 faces, not resolvable | 895 facets, not resolvable | 26 faces, not resolvable, true error 0.007 mm |
+| ABC 2562, coarse | faceted, inconclusive | faceted, inconclusive | the same |
+
+ABC 2562 lost two false tori; the original part has none. The limit also decides differently somewhere in
+ABC 920 coarse, ABC 1913 fine, the shaft coarse and Fusion 116576 fine. Run again, they keep
+their status, faces and true error. The rows of all seven are in
+`benchmarks/manifests/redesign/r37c_mode1.jsonl`. With the fix 89 of the 114 cases are complete CAD
+solids.
+
+The tables above are of the campaign as it ran, without this fix. One complete solid of Report 35
+remains lost, Fusion 116576 fine (Report 36, section 4.6).
 
 ## 16. What is not proven, and limits
 
@@ -401,6 +565,10 @@ now counts as closed and takes 17.
   reference's own tolerance there in 13, so the reference file does not decide them either. On
   the result the faces do meet (16 to within rounding, one to 2e-7 mm), so none of the 17 is
   passed. A remedy belongs in the morph, not in the check: hold the gap of such faces while fitting.
+  The campaign of section 15 adds SimJEB 55, 280 and 518 and two cases of a Mode 2 bracket.
+- **Accuracy of faceted results.** The chord error of a mesh is estimated from edges up to 15 degrees. On
+  coarse fillets it comes out too low, and a faceted solid can then count as a success although it
+  is more than 0.10 mm from the true part (section 15.2).
 - **Rounding.** Interval arithmetic is used only to prove crossings (section 8). The separation tests are
   ordinary floating point against margins of 1e-5 mm and more, close to a corner down to 1e-9 mm. At
   coordinates of 1 m, a few hundred operations are off by about 1e-11 mm. That is an estimate of

@@ -49,33 +49,36 @@ def reconstruct(
     facet_cap_mm: float | None = None,
     cancel_check: Callable[[], None] | None = None,
     freeform: bool = True,
-    global_select: bool = False,
-    absorb_failed: bool = False,
+    select: bool = True,
 ) -> tuple[ShapeHandle, dict[str, Any], dict[str, Any] | None]:
     """The reconstructed solid, what was done (level ``analytic``, ``analytic_freeform`` or
     ``faceted``) and, for an analytic solid, its model (mesh, labels, fits, sharp-boundary
     shares) for Design Intent. ``freeform=False``: no B-spline fits (Phase 7 behaviour).
-    ``global_select``, ``absorb_failed``: report 36 (network selection; assembly feedback)."""
+
+    Two networks of regions may be assembled (report 36, priority 7): the segmentation's, and,
+    when that does not become a complete solid, the one of least description length made from
+    it (``selection``); the more complete solid is kept. ``select=False``: only the first."""
     cancel = cancel_check or (lambda: None)
     t0 = time.perf_counter()
 
-    def network(select: bool):
+    def network(selected: bool):
         reg = find_regions(V, T, fit_tol_mm=fit_tol_mm, facet_cap_mm=facet_cap_mm,
                            cancel_check=cancel, freeform=freeform,
-                           global_select=select)  # fmt: skip
+                           global_select=selected)  # fmt: skip
         out = _assembled(V, T, reg, fit_tol_mm=fit_tol_mm, sew_tol_mm=sew_tol_mm,
-                         facet_cap_mm=facet_cap_mm, absorb_failed=absorb_failed)  # fmt: skip
+                         facet_cap_mm=facet_cap_mm, freeform=freeform)  # fmt: skip
         return reg, out
 
-    reg, (handle, info, model) = network(global_select)
-    changed = bool((reg.seg.get("global_select") or {}).get("changed"))
-    if changed and _rank(info) < COMPLETE:  # report 36, priority 7: the other network
-        _reg, (h2, info2, model2) = network(False)
-        ranks = {"selected": _rank(info), "sequential": _rank(info2)}
-        if ranks["sequential"] > ranks["selected"]:
+    _reg, (handle, info, model) = network(False)
+    if select and freeform and _rank(info) < COMPLETE:
+        cancel()
+        reg, (h2, info2, model2) = network(True)
+        ranks = {"segmentation": _rank(info), "selection": _rank(info2)}
+        better = (reg.seg.get("global_select") or {}).get("changed") and _rank(info2) > _rank(info)
+        if better:
             handle, info, model = h2, info2, model2
-        info["alternative_network"] = {"ranks": ranks, "used": "selected"
-                                       if info is not info2 else "sequential"}  # fmt: skip
+        info["alternative_network"] = {
+            "ranks": ranks, "used": "selection" if better else "segmentation"}  # fmt: skip
     if handle is None:
         handle = faceted_solid(V, T, origin="mode1")
     info["seconds"] = time.perf_counter() - t0
@@ -94,7 +97,7 @@ def _rank(info: dict[str, Any]) -> float:
 
 
 def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_mm: float,
-               facet_cap_mm: float | None, absorb_failed: bool):  # fmt: skip
+               facet_cap_mm: float | None, freeform: bool):  # fmt: skip
     """The solid of one network of regions: ``(solid or None (faceted), info, model)``."""
     table, edge_label, labels, seg = reg.table, reg.edge_label, reg.labels, reg.seg
     types, fits, free, maxres = reg.types, reg.fits, reg.free, reg.max_residual
@@ -110,14 +113,13 @@ def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_
         "freeform_surfaces": [{"region": r, **g["surface"].to_dict()}
                               for r, (k, g) in sorted(fits.items()) if k == BSPLINE],
     }  # fmt: skip
-    repair = (Repair(table, edge_label == SHARP, fit_tol_mm, facet_cap_mm) if absorb_failed
-              else None)  # fmt: skip
+    repair = Repair(table, edge_label == SHARP, fit_tol_mm, facet_cap_mm, freeform)
     if fits:  # regions without a fit stay faceted: a mixed solid
         handle, binfo, fits, free = checked_solid(V, T, labels, fits, free,
                                                   fit_tol_mm=fit_tol_mm, sew_tol_mm=sew_tol_mm,
                                                   facet_cap_mm=facet_cap_mm,
                                                   repair=repair)  # fmt: skip
-        labels = labels if repair is None or repair.labels is None else repair.labels
+        labels = labels if repair.labels is None else repair.labels
         info["analytic_build"] = binfo
         info["freeform_regions"] = len(free)
         info["freeform_faces"] = sum(k == BSPLINE for k, _g in fits.values())

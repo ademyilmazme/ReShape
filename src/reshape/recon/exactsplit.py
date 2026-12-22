@@ -19,6 +19,8 @@ What a curved face needs (``supported``):
 - ``EXCESS`` more vertices than its surface has parameters. The well supported faces are taken
   first and the others from what they leave: a strip between two circles is exactly a cone,
   also where it runs from a fillet's end into the sphere of its corner;
+- for a sphere or a torus, vertices inside it (``INNER``): a strip between two circles is
+  exactly on a sphere whatever it was cut from, and shows only one of the two curvatures;
 - facets as exact as its vertices (``MeshCtx.facets_exact``: a torus passes through any three
   circles about one axis), and whole facets only: three corners of a plane's triangle on the
   rim of the fillet beside it lie on the fillet as well;
@@ -60,13 +62,18 @@ ROUNDED_EXCESS = 40  # ... on a mesh of rounded nodes
 LEVELS = (0.002, F.EXACT_FRACTION)  # shares of the fit tolerance: an exact mesh, a rounded one
 PLANES_JUDGED = 12  # planar facets that tell the mesh's precision
 QUIET = 0.25  # of the band: a face's residual is the mesh's rounding, far below it
+QUADRIC_POINTS = 12  # vertices of a patch that are tested against all quadrics at once
+QUADRIC_BANDS = 5.0  # bands of leeway of that first-order test
+INNER = 2  # vertices inside a doubly curved face
 JUMP = 10.0  # bands: how far the facets beyond a face's rim are off its surface
 REGROWN = 6  # times a region is grown on: with a richer type once its residual fills the band,
 # with its better fit (a torus from twelve facets is a thousandth off) until nothing is added
 FIT_EVALS = 60  # of a fit's refinement (half the usual: a torus still converges)
 SEEDS = 16  # per round
 SEED_SIZES = (12, 4)  # triangles of a seed patch: a well supported face's, a strip's
-IDLE_ROUNDS = 3  # rounds without a face that end a pass
+IDLE_ROUNDS = 3  # rounds without a face that end a pass over a large mesh,
+IDLE_SMALL = 15  # ... over one of at most SMALL triangles (a small torus is found only from a
+SMALL = 4000  # seed in its middle, a few of its facets away from every other face)
 PLANE_RIM = 0.6  # share of a planar face's rim against curved faces or creases
 CREASE_DEG = 15.0  # facets meeting at this or more are not neighbours on a fine strip
 
@@ -79,6 +86,29 @@ def facet_ids(ctx, table, tris: np.ndarray) -> np.ndarray:
     e = (a >= 0) & (b >= 0) & (table.alpha <= COPLANAR_RAD)
     g = sp.coo_matrix((np.ones(int(e.sum())), (a[e], b[e])), shape=(len(tris), len(tris)))
     return connected_components(g, directed=False)[1]
+
+
+def on_quadric(P: np.ndarray, tau: float) -> bool:
+    """May the points lie within about ``tau`` of one quadric (a plane, sphere, cylinder or cone
+    is one)? Ten coefficients: the quadric of least algebraic residual, its distance from the
+    points to first order. ``True`` for fewer than ``QUADRIC_POINTS`` points, which one always
+    nearly holds. Microseconds, where fitting the four types to a freeform patch takes 70 ms."""
+    if len(P) < QUADRIC_POINTS:
+        return True
+    c = P.mean(axis=0)
+    size = float(np.abs(P - c).max())
+    if size <= 0.0:
+        return True
+    x, y, z = ((P - c) / size).T
+    D = np.column_stack([x * x, y * y, z * z, x * y, y * z, z * x, x, y, z, np.ones(len(P))])
+    q = np.linalg.svd(D, full_matrices=False)[2][-1]
+    g = np.column_stack([2 * q[0] * x + q[3] * y + q[5] * z + q[6],
+                         2 * q[1] * y + q[3] * x + q[4] * z + q[7],
+                         2 * q[2] * z + q[4] * y + q[5] * x + q[8]])  # fmt: skip
+    slope = np.linalg.norm(g, axis=1)
+    if slope.min() <= 1e-6 * max(float(slope.max()), 1e-300):
+        return True  # a singular quadric (two planes, a cone's apex): no verdict
+    return float((np.abs(D @ q) / slope).max()) * size <= QUADRIC_BANDS * tau
 
 
 class _Search:
@@ -98,6 +128,7 @@ class _Search:
         i, j = table.tri.T
         w = np.r_[self.length, self.length]
         self.shared = sp.csr_matrix((w, (np.r_[i, j], np.r_[j, i])), shape=(ctx.m, ctx.m))
+        self.valence = np.bincount(ctx.T.ravel(), minlength=len(ctx.V))
         self.faces: list[tuple[np.ndarray, str, F.Fit]] = []
 
     def take(self, reg: np.ndarray, fit) -> None:
@@ -136,7 +167,14 @@ class _Search:
         d = np.abs(F.residuals(fit.kind, fit.params, P)).reshape(-1, 3).max(axis=1)
         return float(np.median(d)) >= JUMP * tau
 
+    def inner_vertices(self, reg: np.ndarray) -> int:
+        """Vertices with all of their triangles in ``reg``."""
+        v, n = np.unique(self.ctx.T[reg], return_counts=True)
+        return int((n == self.valence[v]).sum())
+
     def supported(self, reg: np.ndarray, fit, excess: int, tau: float) -> bool:
+        if fit.kind in ("sphere", "torus") and self.inner_vertices(reg) < INNER:
+            return False
         return (self.ends(reg, fit, tau)
                 and len(np.unique(self.ctx.T[reg])) >= DOF[fit.kind] + excess
                 and len(np.unique(self.facet[reg])) >= MIN_FACETS
@@ -149,8 +187,10 @@ class _Search:
 
         ctx, mask, assigned = self.ctx, self.mask, self.assigned
         p = dataclasses.replace(self.params, tau_mm=tau, refine=FIT_EVALS)
+        torus = dataclasses.replace(p, type_order=("torus",))
         for patch in (_seed_patch(ctx, seed, mask, assigned, size), self.strip_patch(seed, size)):
-            fit, ok = _simplest(ctx, patch, p)
+            quadric = on_quadric(ctx.V[np.unique(ctx.T[patch])], tau)
+            fit, ok = _simplest(ctx, patch, p if quadric else torus)
             if not ok or fit.kind == "plane":
                 continue
             reg, fit = _grow(ctx, patch, mask, assigned, fit, tau, p)
@@ -175,7 +215,8 @@ class _Search:
         from .segment import _pick_seeds
 
         tried, idle = np.zeros(self.ctx.m, bool), 0
-        while idle < IDLE_ROUNDS and workclock.now() < deadline:
+        most = IDLE_SMALL if self.ctx.m <= SMALL and size == SEED_SIZES[0] else IDLE_ROUNDS
+        while idle < most and workclock.now() < deadline:
             free = np.flatnonzero(self.mask & ~self.assigned & ~tried)
             if not len(free):
                 return

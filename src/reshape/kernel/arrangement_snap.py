@@ -7,7 +7,9 @@ Exactly coaxial surfaces intersect in circles found in closed form. So direction
 plane normals) within ``ANGLE_DEG`` of each other get their weighted mean direction, axis
 lines (and sphere centres) within ``OFFSET_TOL`` fit tolerances of each other one common line,
 each change kept only if the region's points stay within the fit tolerance of the surface
-(the fit is not made worse beyond what it was accepted with).
+(the fit is not made worse beyond what it was accepted with). A surface that its points are
+exactly on stays within ``EXACT_SHARE`` of the tolerance of them: the part's own planes may
+well be a fifth of a degree apart (ABC 2316 was turned 0.085 mm off its true faces).
 
 Tangent contacts: a cylinder or sphere whose region meets a plane region tangentially (a slot
 end, a rounded edge) is fitted a hair off tangency, so the Boolean finds two intersection
@@ -25,6 +27,7 @@ import numpy as np
 ANGLE_DEG = 0.5
 TANGENT_DEG = 4.0  # a contact of two regions is tangent: fitted normals within this angle
 OFFSET_TOL = 4.0
+EXACT_SHARE = 0.1  # of the tolerance: the surface of a region this close is the part's own
 AXIAL = ("cylinder", "cone", "torus")
 
 
@@ -127,7 +130,8 @@ def regularize(fits: dict, points: dict, tol: float,
         if not len(P):
             return False
         before = float(np.abs(_dist(k, g0, P)).max())
-        return float(np.abs(_dist(k, g, P)).max()) <= max(tol, before)
+        limit = EXACT_SHARE * tol if before <= EXACT_SHARE * tol else max(tol, before)
+        return float(np.abs(_dist(k, g, P)).max()) <= limit
 
     snapped_dir = 0
     for r, d in dirs.items():

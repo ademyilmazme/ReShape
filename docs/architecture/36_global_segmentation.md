@@ -190,6 +190,8 @@ curved face needs all of:
 
 - three planar facets and more vertices than parameters (12 more first, then 2), because a
   circle passes through any three lines and a cone through any two circles;
+- for a sphere or torus, vertices inside it: a strip between two circles lies exactly on a
+  sphere whatever it was cut from;
 - facets as exact as its vertices, and only whole planar facets;
 - a residual below a quarter of the band. A patch of another surface grows until its residual
   fills the band; its type is then chosen again on the grown region;
@@ -214,6 +216,10 @@ Regions against true faces, and the area share of each region's main true face:
 | NASA HPT vane 1 medium | 3 | 3 | 3 | 1.000 |
 | NASA LPT vane 5 medium | 3 | timed out | 3 | 1.000 |
 
+Freeform patches are recognised before anything is fitted: planes, spheres, cylinders and cones
+are quadrics, so the ten-column matrix of a patch's vertices is singular on them
+(`exactsplit.on_quadric`).
+
 The analytic fits have closed-form Jacobians now (`fits._jacobian`), 2.7 times faster at
 identical results.
 
@@ -233,6 +239,11 @@ assembly is `incompatible` with such a proof, `numerical` when OpenCascade raise
 When a region's face cannot be built, `checked_solid` tries, in this order: give the region,
 triangle by triangle, to the neighbours whose surfaces hold it (`dissolve`); a B-spline of its
 own, its facets held to their own chord error; facets.
+
+**Two networks (`reconstruct`).** The segmentation's network is assembled first. Only when it does
+not become a complete solid is the selected network (section 2.2) built as well, and the more
+complete solid is kept. The selection costs as much time again and seldom changes a solid that
+is already complete (section 4.4).
 
 ## 3. Implementation
 
@@ -339,3 +350,22 @@ cases found defects that no segmentation could make up for:
 | The true face refused because a few facets cover 10-25 % less area | 52 facets on a small ball | the face must hold the region's own points (`buildface.holds_region`) |
 | Planar faces of two triangles meeting at 45-60 degrees left without a surface | ABC 1496, 2062, 2316 | `segment.planar_faces` |
 | A chain of tangent faces taken as one closed B-spline | ABC 2238 (26 faces), Fusion 124815 (12) | section 2.4 |
+| Exact planes 0.2 degrees apart turned parallel, up to 0.085 mm off | ABC 2316 | an exact surface moves at most a tenth of the tolerance (`arrangement_snap`) |
+| A solid 0.07 mm off the mesh accepted although every fit was exact | Fusion 109857: wrong cells at rounded corners, failing S4 | the arrangement's limit follows from the fits (`check_against_mesh`) |
+| One edge that OpenCascade cannot interpolate failed the whole solid | ABC 2562, Fusion 133712 | the failure is that region's (`build.analytic_solid`) |
+
+### 4.4 Targeted sweep
+
+51 cases at 0.10 mm: CAD cases that report 35 left without a complete solid, and controls that
+it completed. Each case ran in its own process with a limit of 700 s.
+
+| | Report 35 | Assembly fixes only | With exact faces | The same, selected network first |
+|---|---|---|---|---|
+| Complete CAD solids | 18 | 23 | 35 | 37 |
+| Mixed | 13 | 14 | 4 | 4 |
+| Faceted | 20 | 14 | 12 | 8 |
+| Timeouts | 0 | 0 | 0 | 2 |
+| Total time | – | 3 130 s | 1 825 s | 4 295 s |
+
+This compares development versions on selected cases; it is not a benchmark. The consolidated
+Mode 1 run is section 4.5.

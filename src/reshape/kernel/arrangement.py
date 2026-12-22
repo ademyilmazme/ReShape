@@ -46,7 +46,7 @@ from ..core.errors import KernelError
 from ..mesh.spatial import TriangleIndex
 from .arrangement_blends import MeshRegions, add_fillets, blend_support, find_blends, mesh_regions
 from .arrangement_cells import Support, arrange, face_support, label_cells, solid_of
-from .arrangement_snap import regularize
+from .arrangement_snap import EXACT_SHARE, regularize
 from .arrangement_surfaces import BOX_MARGIN, make_surfaces, same_surface
 from .build import analytic_solid
 from .guard import occ_guard
@@ -227,30 +227,35 @@ def assemble(V, T, labels, fits: dict, tol: float, fuzzy: float = 0.0) -> tuple[
     return shape, {**p.info, **info}
 
 
-def _chords(V, T, labels, fits, tol: float) -> dict[int, float]:
+def _chords(V, T, labels, fits, tol: float) -> tuple[dict[int, float], float]:
     """Per region: the largest distance of its edge midpoints from its fitted surface (the
     mesh's chordal error there; edges with an end off the surface, a neighbour's, left out),
     then the largest of that over the region and its neighbours (a point of the solid near an
-    edge may be nearest to the neighbour's triangles)."""
-    own = {}
+    edge may be nearest to the neighbour's triangles). And the largest distance of a region's own
+    vertices from its surface."""
+    own, worst = {}, 0.0
     for r, (k, g) in fits.items():
         tri = T[labels == r]
         own[r] = 0.0
         if not len(tri):
             continue
         s = make_surfaces(k, g, V[np.unique(tri)])
+        d = np.abs(s.distance(V[_subsample(np.unique(tri), 20000)]))
+        worst = max(worst, float(d[d <= INLIER_TOL * tol].max(initial=0.0)))
         e = _subsample(np.stack([tri, np.roll(tri, -1, axis=1)], axis=2).reshape(-1, 2), 20000)
         on = (np.abs(s.distance(V[e.ravel()])) <= INLIER_TOL * tol).reshape(-1, 2).all(axis=1)
         if on.any():
             own[r] = float(np.abs(s.distance(0.5 * (V[e[on, 0]] + V[e[on, 1]]))).max())
     mr = mesh_regions(V, T, labels)
-    return {r: max([c] + [own.get(q, 0.0) for q in mr.neighbours(r)]) for r, c in own.items()}
+    near = {r: max([c] + [own.get(q, 0.0) for q in mr.neighbours(r)]) for r, c in own.items()}
+    return near, worst
 
 
 def check_against_mesh(shape, V, T, labels, fits, tol: float) -> dict[str, Any]:
     """Validity and the two-sided deviation from the mesh (module notes, step 4): every mesh
-    vertex within ``DEVIATION_TOL`` fit tolerances of the solid (plus the deflection of the
-    solid's tessellation), every point of the solid within that plus the chordal error of the
+    vertex within ``DEVIATION_TOL`` times the regions' largest residual (at most as many fit
+    tolerances, at least ``EXACT_SHARE`` of one) of the solid, plus the deflection of the
+    solid's tessellation; every point of the solid within that plus the chordal error of the
     mesh where it is nearest."""
     out: dict[str, Any] = {"valid": bool(BRepCheck_Analyzer(shape).IsValid())}
     out["solids"] = _count(shape, TopAbs_SOLID)
@@ -267,16 +272,19 @@ def check_against_mesh(shape, V, T, labels, fits, tol: float) -> dict[str, Any]:
     fm = tessellate(ShapeHandle.from_shape(shape, "check"), defl, 0.35)
     d_ms = TriangleIndex(fm.vertices, fm.triangles).nearest(_subsample(V, DEVIATION_SAMPLES))
     d_sm = TriangleIndex(V, T).nearest(_subsample(fm.vertices, DEVIATION_SAMPLES))
-    chords = _chords(V, T, labels, fits, tol)
+    chords, worst = _chords(V, T, labels, fits, tol)
+    # surfaces their points are exactly on make a solid the mesh is exactly on: three fit
+    # tolerances off, it holds a cell too many (Fusion 109857: a rounded plate's corners)
+    limit = min(DEVIATION_TOL * tol, max(DEVIATION_TOL * worst, EXACT_SHARE * tol)) + defl
     chord = np.array([chords.get(int(r), 0.0) for r in labels])[d_sm.triangle]
     excess = d_sm.distance - chord
     out.update(mesh_to_solid_mm=float(d_ms.distance.max()),
                solid_to_mesh_mm=float(d_sm.distance.max()),
                solid_to_mesh_beyond_chord_mm=float(excess.max()),
-               chord_mm=float(max(chords.values(), default=0.0)))  # fmt: skip
-    if out["mesh_to_solid_mm"] > DEVIATION_TOL * tol + defl:
+               chord_mm=float(max(chords.values(), default=0.0)), limit_mm=limit)  # fmt: skip
+    if out["mesh_to_solid_mm"] > limit:
         return {**out, "ok": False, "reason": "mesh off the solid"}
-    if out["solid_to_mesh_beyond_chord_mm"] > DEVIATION_TOL * tol + defl:
+    if out["solid_to_mesh_beyond_chord_mm"] > limit:
         return {**out, "ok": False, "reason": "solid off the mesh"}
     return {**out, "ok": True}
 

@@ -124,3 +124,22 @@ def test_a_torus_of_negative_major_radius_is_the_lemon_inside_the_spindle():
     psi = np.arccos(1.0 / 3.0)  # rho = -1 + 3 cos t, |t| <= psi, revolved
     want = 2.0 * np.pi * 3.0 * (2.0 * 3.0 * np.sin(psi) - 2.0 * psi)
     assert face_area(f) == pytest.approx(want, rel=1e-3)
+
+
+def test_exact_planes_a_fifth_of_a_degree_apart_are_not_made_parallel():
+    from reshape.kernel.arrangement_snap import regularize
+
+    rng = np.random.default_rng(0)
+    q = np.column_stack([rng.uniform(-10.0, 10.0, (60, 2)), np.zeros(60)])
+
+    def plane(tilt, noise):
+        n = np.array([np.sin(tilt), 0.0, np.cos(tilt)])
+        P = q @ np.array([[np.cos(tilt), 0, -np.sin(tilt)], [0, 1, 0], n])
+        return ("plane", {"n": n, "d": 0.0}), P + noise * rng.uniform(-1, 1, (60, 1)) * n
+
+    for noise, moved in ((0.0, 0), (0.02, 2)):  # exact planes; scanned ones within 0.05 mm
+        a, b = plane(0.0, noise), plane(np.radians(0.2), noise)
+        fits, info = regularize({0: a[0], 1: b[0]}, {0: a[1], 1: b[1]}, 0.05)
+        assert info["snapped_directions"] == moved
+        same = abs(float(fits[0][1]["n"] @ fits[1][1]["n"])) > 1.0 - 1e-12
+        assert same == bool(moved)

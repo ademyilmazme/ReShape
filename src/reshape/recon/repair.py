@@ -70,8 +70,10 @@ class Repair:
     """The changes of a network that ``checked_solid`` may make (Mode 1); ``labels`` holds the
     network as changed."""
 
-    def __init__(self, table: Any, sharp: np.ndarray, tau: float, cap: float | None) -> None:
+    def __init__(self, table: Any, sharp: np.ndarray, tau: float, cap: float | None,
+                 freeform: bool = True) -> None:  # fmt: skip
         self.table, self.sharp, self.tau, self.cap = table, sharp, tau, cap
+        self.freeform = freeform
         self.labels: np.ndarray | None = None
         self.n_refits = 0
 
@@ -85,7 +87,7 @@ class Repair:
         from .groupspline import freeform_fit
         from .segment import SegParams, _Ctx
 
-        if self.n_refits >= MAX_REFITS:
+        if not self.freeform or self.n_refits >= MAX_REFITS:
             return None
         self.n_refits += 1
         inside, tri = labels == r, self.table.tri

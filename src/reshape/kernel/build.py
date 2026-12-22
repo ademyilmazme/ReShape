@@ -504,7 +504,7 @@ def analytic_solid(
                 try:  # (the parameters given below: a closed curve's two ends are one vertex)
                     itp.Perform()
                     c = itp.Curve() if itp.IsDone() else None
-                except RuntimeError:
+                except (RuntimeError, IndexError):  # Standard_OutOfRange is an IndexError
                     c = None
                 mk = c and BRepBuilderAPI_MakeEdge(c, v0, v1, c.FirstParameter(), c.LastParameter())
                 if mk and mk.IsDone():
@@ -533,7 +533,7 @@ def analytic_solid(
             for loop in loops[r]:
                 try:  # a failure here is this region's (its caller may leave it faceted)
                     mw = region_wire(r, loop)
-                except (ValueError, RuntimeError) as exc:
+                except (ValueError, RuntimeError, IndexError) as exc:
                     return None, {**info, "failed": f"edges of region {r}: {exc}",
                                   "failed_region": r}  # fmt: skip
                 if not mw.IsDone():

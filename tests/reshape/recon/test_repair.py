@@ -115,3 +115,18 @@ def test_an_extruded_wave_is_not_cut_into_cylinders():
     # nor, meshed finely along its length, into the planes of its strips
     faces, left = _exact(*_extrusion(xy, np.linspace(0.0, 10.0, 6)))
     assert faces == []
+
+
+def test_the_quadric_test_passes_the_quadrics_and_refuses_a_wave_and_a_torus():
+    from reshape.recon.exactsplit import on_quadric
+
+    rng = np.random.default_rng(0)
+    u, v = rng.uniform(0.0, 0.8, (2, 20))
+    sphere = 3.0 * np.column_stack([np.cos(u) * np.cos(v), np.cos(u) * np.sin(v), np.sin(u)])
+    cone = np.column_stack([(2 + v) * np.cos(u), (2 + v) * np.sin(u), 1.7 * v])
+    wave = np.column_stack([4 * u, 5 * v, np.sin(2.0 * u) + 0.3 * u**3])
+    torus = np.column_stack([(4 + np.cos(v)) * np.cos(u), (4 + np.cos(v)) * np.sin(u), np.sin(v)])
+    assert on_quadric(sphere, 1e-6)
+    assert on_quadric(cone, 1e-6)
+    assert not on_quadric(wave, 1e-4)
+    assert not on_quadric(torus, 1e-5)

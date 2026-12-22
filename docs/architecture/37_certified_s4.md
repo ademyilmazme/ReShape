@@ -548,8 +548,8 @@ coarse.) Three results change:
 | ABC 2562, coarse | faceted, inconclusive | faceted, inconclusive | the same |
 
 ABC 2562 lost two false tori; the original part has none. The limit also decides differently somewhere in
-ABC 920 coarse, ABC 1913 fine, the shaft coarse and Fusion 116576 fine. Run again, they keep
-their status, faces and true error. The rows of all seven are in
+ABC 920 coarse, ABC 1913 fine, the shaft coarse and Fusion 116576 fine. These four and Fusion 116576
+coarse, run again, keep their status, faces and true error. The rows of all eight are in
 `benchmarks/manifests/redesign/r37c_mode1.jsonl`. With the fix 89 of the 114 cases are complete CAD
 solids.
 

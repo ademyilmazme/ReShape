@@ -27,8 +27,9 @@ DIRECT_EDGES: dict[str, set[str]] = {
     "ir": set(),
     "mesh": {"core"},
     "geometry": {"core"},
+    "surfnet": {"geometry"},  # shared vertices, edges and the faces that follow them (report 39)
     "fitting": {"geometry", "mesh"},
-    "kernel": {"geometry", "mesh", "ir"},
+    "kernel": {"surfnet", "mesh", "ir"},
     "validation": {"kernel"},
     "recon": {"fitting", "kernel", "validation"},
     "features": {"recon", "ir"},
@@ -50,6 +51,7 @@ THIRD_PARTY: dict[str, set[str]] = {
     "ir": set(),
     "mesh": {"numpy", "scipy", "rtree", "trimesh"},
     "geometry": {"numpy", "scipy"},
+    "surfnet": {"numpy", "scipy"},
     "fitting": {"numpy", "scipy"},
     "kernel": {"numpy", "OCC"},
     "validation": {"numpy", "scipy", "rtree"},

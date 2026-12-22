@@ -31,6 +31,7 @@ import numpy as np
 from .bernstein import product
 
 KNOT_EPS = 1e-14  # knot identity, relative to the knots' magnitude (``knot_tol``)
+STEP_TRIALS = 4  # lengths tried for a foot-point step, each a quarter of the last
 
 
 def knot_tol(knots: np.ndarray) -> float:
@@ -211,28 +212,58 @@ class Patch:
         return n / np.where(nn > 1e-300, nn, 1.0)
 
 
+def project_points(
+    patch: Patch,
+    points: np.ndarray,
+    uv0: np.ndarray,
+    iters: int = 8,
+    poles: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Foot parameters and distances of ``points`` on the (untrimmed) patch: damped Gauss-Newton
+    steps on ``|S(u, v) - x|^2`` from ``uv0`` (Gaun Eq. 21: for a small displacement the material
+    parameter is an excellent start), clipped to the parameter box. Returns ``(uv, dist)``.
 
-def project_points(patch: Patch, points: np.ndarray, uv0: np.ndarray, iters: int = 8,
-                   poles: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """Foot parameters and distances of ``points`` on the (untrimmed) patch: Newton steps on
-    ``|S(u, v) - x|^2`` from ``uv0`` (Gaun Eq. 21: for a small displacement the material
-    parameter is an excellent start), clipped to the parameter box. Returns ``(uv, dist)``."""
+    The distance never increases: a step that does not lower it is cut to a quarter, and dropped
+    after ``STEP_TRIALS`` lengths (report 39). Undamped steps left the foot where ``S_u`` nearly
+    vanishes (SimJEB 473, face 22: 0.505 mm reported at a node 0.038 mm from the surface at its
+    own parameters), and the refinement was then steered by an error that did not exist."""
     x = np.asarray(points, float).reshape(-1, 3)
     uv = np.c_[patch.clip_uv(uv0[:, 0], uv0[:, 1])]
+    if not len(uv):
+        return uv, np.zeros(0)
+    s, su, sv = patch.derivatives(uv[:, 0], uv[:, 1], poles)
+    dist = np.linalg.norm(s - x, axis=1)
+    live = np.arange(len(uv))
     for _ in range(iters):
-        s, su, sv = patch.derivatives(uv[:, 0], uv[:, 1], poles)
-        r = s - x
+        r = s[live] - x[live]
+        a, b = su[live], sv[live]
         # Gauss-Newton on the tangent plane (the residual is normal at the foot)
-        g11, g12, g22 = (su * su).sum(1), (su * sv).sum(1), (sv * sv).sum(1)
-        b1, b2 = -(r * su).sum(1), -(r * sv).sum(1)
+        g11, g12, g22 = (a * a).sum(1), (a * b).sum(1), (b * b).sum(1)
+        b1, b2 = -(r * a).sum(1), -(r * b).sum(1)
         det = g11 * g22 - g12**2
         ok = det > 1e-14 * np.maximum(g11 * g22, 1e-300)
         safe = np.where(ok, det, 1.0)
-        du = np.where(ok, (g22 * b1 - g12 * b2) / safe, 0.0)
-        dv = np.where(ok, (g11 * b2 - g12 * b1) / safe, 0.0)
-        uv = np.c_[patch.clip_uv(uv[:, 0] + du, uv[:, 1] + dv)]
-    d = np.linalg.norm(patch.evaluate(uv[:, 0], uv[:, 1], poles) - x, axis=1)
-    return uv, d
+        step = np.c_[np.where(ok, (g22 * b1 - g12 * b2) / safe, 0.0),
+                     np.where(ok, (g11 * b2 - g12 * b1) / safe, 0.0)]  # fmt: skip
+        todo = np.arange(len(live))  # points whose step has not been accepted yet
+        moved = np.zeros(len(live), bool)
+        for _ in range(STEP_TRIALS):
+            k = live[todo]
+            new = np.c_[patch.clip_uv(uv[k, 0] + step[todo, 0], uv[k, 1] + step[todo, 1])]
+            sn, un, vn = patch.derivatives(new[:, 0], new[:, 1], poles)
+            dn = np.linalg.norm(sn - x[k], axis=1)
+            good = dn < dist[k]
+            g = k[good]
+            uv[g], s[g], su[g], sv[g], dist[g] = new[good], sn[good], un[good], vn[good], dn[good]
+            moved[todo[good]] = True
+            todo = todo[~good]
+            if not len(todo):
+                break
+            step[todo] *= 0.25
+        live = live[moved]
+        if not len(live):
+            break
+    return uv, dist
 
 
 # -- exact refinement ------------------------------------------------------------------------
@@ -350,7 +381,6 @@ def clamp_and_elevate(patch: Patch, min_degree: int = 0, min_degree_v: int | Non
         t, vk = _reparam_axis0(np.swapaxes(pw, 0, 1), vk, q, qn)
         pw = np.swapaxes(t, 0, 1)
     return _from_homogeneous(pw, uk, vk, pn, qn)
-
 
 
 def _extend_axis0(pw: np.ndarray, knots: np.ndarray, p: int, lo: float, hi: float):

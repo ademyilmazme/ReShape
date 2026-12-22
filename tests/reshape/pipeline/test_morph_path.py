@@ -124,17 +124,20 @@ def test_an_edge_fit_fallback_is_reported_and_validated_like_any_other_edge(
 ):
     """KERNEL.EDGE_FIT_FALLBACK: a coarser edge interpolation is a warning with the entity ids;
     the strict predicate (S6 included) still judges the result."""
-    import reshape.kernel.update as update
+    import reshape.surfnet.skeleton as skeleton
 
-    real = update.fit_edge_curve
-    forced = {"n": 0}
+    real = skeleton.interpolate
+    forced = {}
 
-    def fit(T, Q, tol):
-        curve, dev, _ = real(T, Q, tol)
-        forced["n"] += 1
-        return curve, dev, "forced by the test" if forced["n"] == 1 else ""
+    def interpolate(fun, a, b, length, tol):
+        curve, dev = real(fun, a, b, length, tol)
+        return curve, 2.0 * tol if forced.setdefault("edge", (a, b, length)) == (
+            a,
+            b,
+            length,
+        ) else dev
 
-    monkeypatch.setattr(update, "fit_edge_curve", fit)
+    monkeypatch.setattr(skeleton, "interpolate", interpolate)
     r = api.morph_cad(
         part_step, part_bent.csv_path, tolerance="engineering",
         semantics="forward", direction="cold_to_hot",

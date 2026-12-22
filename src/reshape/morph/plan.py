@@ -30,7 +30,7 @@ The refit is free: As-Is parameters are never constrained to the nominal ones.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -246,6 +246,22 @@ def revert(
     return tuple(out)
 
 
+def adjusted(plan: FacePlan, frame: dict, Y: np.ndarray) -> FacePlan:
+    """A kept face with the frame of the joint adjustment (``surfnet.joint``); ``Y``: its displaced
+    training nodes. The plan stays the same where they leave the frame by more than allowed."""
+    af = plan.analytic
+    refit = canonical_refit(af.kind, frame)
+    free = af.refit if af.free is None else af.free
+    d = primitive_distance(af.kind, refit, Y)
+    change = np.abs(d - primitive_distance(af.kind, free, Y))
+    if float(np.abs(d).max()) > plan.evidence["keep_limit_mm"]:
+        return plan
+    ev = {**plan.evidence, "fit_max_mm": float(np.abs(d).max()),
+          "fit_rms_mm": float(np.sqrt(np.mean(d**2))),
+          "joint_change_mm": float(change.max())}  # fmt: skip
+    return replace(plan, evidence=ev, analytic=replace(af, refit=refit, free=free))
+
+
 def kept(plans: tuple[FacePlan, ...]) -> dict[int, AnalyticFace]:
     return {p.face: p.analytic for p in plans if p.kind == KEEP and p.analytic is not None}
 
@@ -256,6 +272,7 @@ __all__ = [
     "KEEP_FRACTION",
     "MORPH",
     "FacePlan",
+    "adjusted",
     "kept",
     "plan_faces",
     "revert",

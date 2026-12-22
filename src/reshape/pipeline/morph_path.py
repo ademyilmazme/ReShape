@@ -25,7 +25,7 @@ from ..kernel.convert import nurbs_convert
 from ..kernel.update import invalid_faces, update_geometry
 from ..morph.associate import analytic_slip, associate, node_targets
 from ..morph.nodal_io import NodalField
-from ..morph.plan import EDGE_SHARE, KEEP_FRACTION, kept, plan_faces, revert
+from ..morph.plan import EDGE_SHARE, kept, plan_faces, revert
 from ..morph.transfer import run_transfer
 from ..validation import morph_consistency
 from ..validation.morph_accuracy import measure_morph_accuracy
@@ -68,10 +68,9 @@ def _update_round(model, tr, plans, tc, rounds):
     analytic = kept(plans)
     entry: dict[str, Any] = {"round": len(rounds) + 1, "source": "edge/vertex tolerance",
                              "kept_faces": sorted(k + 1 for k in analytic)}  # fmt: skip
-    slip = {k: float(plans[k].evidence.get("fixed_uv_slip_max_mm", 0.0)) for k in analytic}
     try:
         up = update_geometry(model, tr.morphed, fit_tol_mm=1e-3 * tc.target_mm, analytic=analytic,
-                             snap_tol_mm=KEEP_FRACTION * tc.target_mm, slip_mm=slip)  # fmt: skip
+                             skeleton=tr.skeleton)  # fmt: skip
     except AnalyticFaceError as exc:
         entry["failure"] = str(exc)
         rounds.append(entry)

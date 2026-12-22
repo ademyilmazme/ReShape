@@ -28,6 +28,7 @@ import scipy.sparse as sp
 from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
 
 from ..geometry.bspline import Patch, greville
+from ..geometry.nets import POLE_TIE_MM, design, pole_ties, second_differences, tie_matrix
 
 RCOND = 1e-8  # fallback TSVD cut (rows unknown); the data stage uses ``gaun_rcond``
 FLT_EPSILON = 2.0**-23  # single-precision machine epsilon (C ``FLT_EPSILON``), Gaun Eq. 20
@@ -35,54 +36,8 @@ RCOND_C = 1e-6  # TSVD cut of the shared-boundary stage: a pole whose influence 
 #               is below 1e-6 of the strongest is left to the data stage instead of being
 #               driven to a large value to meet the boundary
 CLAMP_FLOOR_MM = 1e-3  # least widening of the local affine field's clamp (``local_affine_field``)
-POLE_TIE_MM = 1e-9  # poles this close coincide (``pole_ties``)
 QR_CHUNK = 4096  # rows per block of the chunked QR (``r_factor``)
 COVERAGE = 0.5  # a pole is determined by the data if one point sees half its basis peak
-
-
-def pole_ties(patch: Patch, tol: float = POLE_TIE_MM) -> np.ndarray:
-    """Reduced index per pole: seam rows that coincide and collapsed rows move together."""
-    nu, nv = patch.nu, patch.nv
-    P = patch.poles
-    parent = np.arange(nu * nv)
-
-    def find(a: int) -> int:
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-
-    def union(a: int, b: int) -> None:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[max(ra, rb)] = min(ra, rb)
-
-    if nu > 1 and np.abs(P[0] - P[-1]).max() < tol:
-        for j in range(nv):
-            union(j, (nu - 1) * nv + j)
-    if nv > 1 and np.abs(P[:, 0] - P[:, -1]).max() < tol:
-        for i in range(nu):
-            union(i * nv, i * nv + nv - 1)
-    for i in range(nu):
-        if nv > 1 and np.ptp(P[i], axis=0).max() < tol:
-            for j in range(1, nv):
-                union(i * nv, i * nv + j)
-    for j in range(nv):
-        if nu > 1 and np.ptp(P[:, j], axis=0).max() < tol:
-            for i in range(1, nu):
-                union(j, i * nv + j)
-    roots = np.array([find(a) for a in range(nu * nv)])
-    return np.unique(roots, return_inverse=True)[1].ravel()
-
-
-def tie_matrix(red: np.ndarray) -> sp.csr_array:
-    n = len(red)
-    return sp.csr_array((np.ones(n), (np.arange(n), red)), shape=(n, int(red.max()) + 1))
-
-
-def design(patch: Patch, uv: np.ndarray) -> sp.csr_array:
-    rows, cols, (vals,) = patch.design_coo(uv[:, 0], uv[:, 1])
-    return sp.csr_array((vals, (rows, cols)), shape=(len(uv), patch.n_poles))
 
 
 def lengths(patch: Patch) -> tuple[float, float]:
@@ -461,22 +416,6 @@ def lsqi(A, B, C, d, G, dg, *, prior, fit_sigma: float, bnd_disc: float, n_rows:
                      "rank": di["rank"], "cond": di["cond"], **extra,
                      "R": Rdata * fit_sigma}  # fmt: skip
 
-def second_differences(nu: int, nv: int) -> sp.csr_array:
-    """Second differences of a (nu, nv) pole grid along both index directions (rows of +1, -2,
-    +1); for a curve pass ``nv = 1``."""
-    idx = np.arange(nu * nv).reshape(nu, nv)
-    trip = []
-    if nu > 2:
-        trip.append((idx[:-2].ravel(), idx[1:-1].ravel(), idx[2:].ravel()))
-    if nv > 2:
-        trip.append((idx[:, :-2].ravel(), idx[:, 1:-1].ravel(), idx[:, 2:].ravel()))
-    if not trip:
-        return sp.csr_array((0, nu * nv))
-    a, b, c = (np.concatenate([t[i] for t in trip]) for i in range(3))
-    r = np.arange(len(a))
-    return sp.csr_array((np.r_[np.ones(len(a)), -2.0 * np.ones(len(a)), np.ones(len(a))],
-                         (np.r_[r, r, r], np.r_[a, b, c])), shape=(len(a), nu * nv))  # fmt: skip
-
 def pole_prior(points: np.ndarray, red: np.ndarray, ambient) -> np.ndarray | None:
     """Prior pole displacements: the local affine field of the training nodes at the poles'
     Greville points (``points``, nominal 3D), averaged over tied poles. Exact for an affine
@@ -491,6 +430,7 @@ def pole_prior(points: np.ndarray, red: np.ndarray, ambient) -> np.ndarray | Non
     return out / np.maximum(cnt, 1.0)[:, None]
 
 __all__ = [
+    "POLE_TIE_MM",
     "artificial_samples",
     "boundary_poles",
     "design",

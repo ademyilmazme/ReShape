@@ -91,7 +91,7 @@ def geom_to_patch(bs: Geom_BSplineSurface) -> tuple[Patch, tuple[float | None, f
     return Patch(poles, weights, uk, vk, bs.UDegree(), bs.VDegree()), periods
 
 
-def _distinct(knots: np.ndarray) -> tuple[list[float], list[int]]:
+def distinct_knots(knots: np.ndarray) -> tuple[list[float], list[int]]:
     vals: list[float] = []
     mults: list[int] = []
     tol = knot_tol(knots)
@@ -115,7 +115,7 @@ def patch_to_geom(patch: Patch) -> Geom_BSplineSurface:
                 wa.SetValue(i + 1, j + 1, float(patch.weights[i, j]))
         arrays = []
         for knots in (patch.uknots, patch.vknots):
-            vals, mults = _distinct(knots)
+            vals, mults = distinct_knots(knots)
             ka = TColStd_Array1OfReal(1, len(vals))
             ma = TColStd_Array1OfInteger(1, len(vals))
             for i, (k, m) in enumerate(zip(vals, mults, strict=True)):
@@ -392,6 +392,7 @@ __all__ = [
     "NurbsModel",
     "bspline_of_face",
     "box_shift",
+    "distinct_knots",
     "edge_curves",
     "edge_samples",
     "geom_to_patch",

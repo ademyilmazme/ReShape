@@ -54,12 +54,11 @@ import scipy.sparse as sp
 
 from ..geometry.bspline import (
     Patch,
-    clamp_and_elevate,
-    distinct_spans,
     greville,
     insert_knots,
     project_points,
 )
+from ..geometry.nets import clamped, knot_cells
 from .solve import (
     artificial_samples,
     boundary_poles,
@@ -68,7 +67,6 @@ from .solve import (
     lsqi,
     pole_prior,
     pole_ties,
-    r_factor,
     second_differences,
     tie_matrix,
 )
@@ -120,43 +118,9 @@ class FaceMorph:
         return self.nominal.with_poles(self.nominal.poles + self.disp)
 
 
-def _translated(patch: Patch, du: float, dv: float) -> Patch:
-    return Patch(patch.poles, patch.weights, patch.uknots - du, patch.vknots - dv, patch.p, patch.q)
-
-
-def _restore(knots: np.ndarray, shift: float, original: np.ndarray) -> np.ndarray:
-    """``knots + shift`` with every value that reproduces an original knot set to it exactly."""
-    out = np.asarray(knots, float) + shift
-    orig = np.unique(np.asarray(original, float))
-    tol = 16.0 * float(np.spacing(max(abs(shift), float(np.abs(orig).max()), 1.0)))
-    j = np.clip(np.searchsorted(orig, out), 1, max(len(orig) - 1, 1))
-    lo, hi = orig[j - 1], orig[np.minimum(j, len(orig) - 1)]
-    near = np.where(np.abs(lo - out) <= np.abs(hi - out), lo, hi)
-    return np.where(np.abs(near - out) <= tol, near, out)
-
-
-def clamped(patch: Patch, degree: int = 0, degree_v: int | None = None) -> Patch:
-    """Clamped representation of degree ``max(p, degree)`` in u and ``max(q, degree_v)`` in v
-    (``degree`` when not given), exact. Worked in parameters translated to 0: the knot tests
-    use absolute tolerances that a face far from the origin defeats (P5.2, SimJEB 192); the
-    original knot values are restored exactly."""
-    du, dv = float(patch.uknots[0]), float(patch.vknots[0])
-    out = clamp_and_elevate(_translated(patch, du, dv), degree, degree_v)
-    return Patch(out.poles, out.weights, _restore(out.uknots, du, patch.uknots),
-                 _restore(out.vknots, dv, patch.vknots), out.p, out.q)  # fmt: skip
-
-
-def _cells(patch: Patch, uv: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    ku = distinct_spans(patch.uknots, *patch.u_range)
-    kv = distinct_spans(patch.vknots, *patch.v_range)
-    iu = np.clip(np.searchsorted(ku, uv[:, 0], side="right") - 1, 0, len(ku) - 2)
-    iv = np.clip(np.searchsorted(kv, uv[:, 1], side="right") - 1, 0, len(kv) - 2)
-    return iu, iv, ku, kv
-
-
 def n_samples(patch: Patch, probe_uv: np.ndarray, edge_spans: int) -> int:
     """Odd sample count of a boundary: 4 per crossed knot cell plus 4 per edge-curve span."""
-    iu, iv, _, _ = _cells(patch, probe_uv)
+    iu, iv, _, _ = knot_cells(patch, probe_uv)
     cells = len({(int(a), int(b)) for a, b in zip(iu, iv, strict=True)})
     n = int(np.clip(4 * cells + 4 * edge_spans, 16, 1024))
     return 2 * n + 1
@@ -170,7 +134,7 @@ def _refine(patch: Patch, uv_bad: np.ndarray, axis: str) -> Patch | None:
         return clamped(patch, MIN_DEGREE if du else 0, MIN_DEGREE if dv else 0)
     if not len(uv_bad):
         return None
-    iu, iv, ku, kv = _cells(patch, uv_bad)
+    iu, iv, ku, kv = knot_cells(patch, uv_bad)
     su = np.unique(iu) if du else np.zeros(0, int)
     sv = np.unique(iv) if dv else np.zeros(0, int)
     su = su[: max(0, MAX_SPANS - (len(ku) - 1))]

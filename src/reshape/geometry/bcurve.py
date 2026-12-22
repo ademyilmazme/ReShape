@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .bspline import _insert_one, _reparam_axis0, basis_ders, distinct_spans
+from .bspline import STEP_TRIALS, _insert_one, _reparam_axis0, basis_ders, distinct_spans
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -86,25 +86,47 @@ class Curve:
         pts = self.poles if poles is None else np.asarray(poles, float)
         return np.einsum("mk,mkc->mc", r1, pts[cols])
 
-    def project(self, points: np.ndarray, t0: np.ndarray, iters: int = 8) -> tuple[np.ndarray,
-                                                                                 np.ndarray]:
-        """Foot parameters and distances of ``points`` (Gaun Eq. 4 / 21) by Newton steps on
+    def project(
+        self, points: np.ndarray, t0: np.ndarray, iters: int = 8
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Foot parameters and distances of ``points`` (Gaun Eq. 4 / 21) by damped Newton steps on
         ``|C(t) - x|^2`` from ``t0`` (a material parameter is an excellent start for a small
-        displacement), clipped to the domain. Returns ``(t, distance)``."""
+        displacement), clipped to the domain. Returns ``(t, distance)``. The distance never
+        increases (``bspline.project_points``)."""
         x = np.asarray(points, float).reshape(-1, 3)
         t = np.clip(np.asarray(t0, float).copy(), *self.t_range)
         lo, hi = self.t_range
         h = 1e-7 * max(hi - lo, 1e-12)
+        c = self.evaluate(t)
+        dist = np.linalg.norm(c - x, axis=1)
+        live = np.arange(len(t))
         for _ in range(iters):
-            c, d1 = self.evaluate(t), self.derivative(t)
-            d2 = (self.derivative(np.clip(t + h, lo, hi)) - self.derivative(np.clip(t - h, lo, hi)))
-            d2 /= np.maximum(np.clip(t + h, lo, hi) - np.clip(t - h, lo, hi), 1e-300)[:, None]
-            r = c - x
+            if not len(live):
+                break
+            tl = t[live]
+            d1 = self.derivative(tl)
+            up, dn = np.clip(tl + h, lo, hi), np.clip(tl - h, lo, hi)
+            d2 = (self.derivative(up) - self.derivative(dn)) / np.maximum(up - dn, 1e-300)[:, None]
+            r = c[live] - x[live]
             g = np.einsum("ij,ij->i", r, d1)
             hh = np.einsum("ij,ij->i", d1, d1) + np.einsum("ij,ij->i", r, d2)
-            step = np.where(hh > 1e-300, g / np.where(hh > 1e-300, hh, 1.0), 0.0)
-            t = np.clip(t - step, lo, hi)
-        return t, np.linalg.norm(self.evaluate(t) - x, axis=1)
+            step = np.where(hh > 1e-300, -g / np.where(hh > 1e-300, hh, 1.0), 0.0)
+            todo = np.arange(len(live))
+            moved = np.zeros(len(live), bool)
+            for _ in range(STEP_TRIALS):
+                k = live[todo]
+                tn = np.clip(t[k] + step[todo], lo, hi)
+                cn = self.evaluate(tn)
+                new = np.linalg.norm(cn - x[k], axis=1)
+                good = new < dist[k]
+                t[k[good]], c[k[good]], dist[k[good]] = tn[good], cn[good], new[good]
+                moved[todo[good]] = True
+                todo = todo[~good]
+                if not len(todo):
+                    break
+                step[todo] *= 0.25
+            live = live[moved]
+        return t, dist
 
 
 def _homogeneous(c: Curve) -> np.ndarray:

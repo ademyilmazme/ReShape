@@ -10,7 +10,10 @@ Order (Gaun Secs. 2-5; the stages are in ``morph.edges`` and ``morph.faces``):
 4. **faces**: each morphed face solved on its own: shared boundaries first, data second
    (Eq. 38 generalised to trimming curves), original degree and knots unless the measured
    error requires refinement;
-5. **tangent continuity** on nominally G1 edges (Sec. 5, symmetric).
+5. **tangent continuity** on nominally G1 edges (Sec. 5, symmetric);
+6. **the surface network** (report 39, ``morph.network``): between steps 3 and 4 the vertices and
+   edges are solved once for all faces (on the refits they bound); after step 5 a free face that
+   leaves its edges by more than their budget is corrected to follow them.
 
 The (u, v) of the nodes and the weights are fixed; displacements are used as given (never
 negated or reversed). Faces are independent once the edges are fixed, so no global system is
@@ -30,9 +33,11 @@ from ..geometry.bspline import Patch, extend_domain, without_end_slivers
 from ..geometry.primitives import primitive_normal, primitive_project
 from ..kernel import vertex_positions
 from ..kernel.convert import NurbsModel, edge_curves, pcurve_uv
+from ..surfnet import Skeleton
 from .associate import Association
 from .edges import EdgeMorph, kept_face_shifts, morph_edges, vertex_displacements
 from .faces import Boundary, FaceMorph, clamped, g1_correct, n_samples, solve_face
+from .network import MorphNetwork
 from .plan import EDGE_SHARE, KEEP, MORPH, FacePlan, kept, revert
 from .solve import POLE_TIE_MM, local_affine_field
 
@@ -98,6 +103,7 @@ class TransferResult:
     edges: tuple[EdgeMorph, ...]
     info: dict[str, Any] = field(default_factory=dict)
     raw: dict[int, FaceMorph] = field(default_factory=dict)  # face solves before the G1 step
+    skeleton: Skeleton | None = None  # the shared vertices and edges every face follows
 
     def to_dict(self) -> dict[str, Any]:
         return dict(self.info)
@@ -257,6 +263,8 @@ def run_transfer(
         plans = revert(plans, set(bad), {k: f"its morphed edges lie {s:.3g} mm from the refit "
                                             f"(> {EDGE_SHARE * target_mm:.3g} mm)"
                                          for k, s in bad.items()})  # fmt: skip
+    network = MorphNetwork(model, curves, edges, d_v, assoc, U, target_mm)
+    skeleton, plans, net_rounds = network.skeleton(plans)
     keep = kept(plans)
     bounds = _Boundaries(model, curves, edges, d_v, keep,
                          getattr(ambient, "gradient", None))  # fmt: skip
@@ -287,6 +295,8 @@ def run_transfer(
                            bounds.uv_on, fit_lim)  # fmt: skip
     nominal = tuple(faces[k].nominal if k in faces else model.patches[k] for k in range(n_faces))
     morphed = tuple(faces[k].morphed if k in faces else model.patches[k] for k in range(n_faces))
+    nominal, morphed, followed = network.follow(skeleton, plans, nominal, morphed, fit_lim,
+                                                cancel_check)  # fmt: skip
     finfo = [faces[k].info for k in sorted(faces)]
     info = {
         "method": "Gaun et al. 2014 B-spline morphing: vertices, edge curves, then faces "
@@ -315,10 +325,16 @@ def run_transfer(
         "artificial_samples_note": "centres of knot cells without data, interpolated from the "
                                    "data; they are not data and carry no accuracy claim",
         "g1": g1,
+        "network": {"analytic_reverts": net_rounds,
+                    "vertex_move_max_mm": float(skeleton.vertex_moved_mm.max(initial=0.0)),
+                    "edge_move_max_mm": max((s.moved_mm for s in skeleton.edges.values()),
+                                            default=0.0),
+                    "analytic_gap_max_mm": max(skeleton.discrepancy().values(), default=0.0),
+                    **followed},
         "faces_reused": len(reuse),
         "faces": finfo,
     }  # fmt: skip
-    return TransferResult(plans, nominal, morphed, tuple(edges.values()), info, raw)
+    return TransferResult(plans, nominal, morphed, tuple(edges.values()), info, raw, skeleton)
 
 
 __all__ = ["TransferResult", "run_transfer", "training_field"]

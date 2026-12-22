@@ -37,7 +37,8 @@ TWO_PI = 2.0 * np.pi
 
 
 def _y(prm: dict) -> np.ndarray:
-    return np.cross(prm["z"], prm["x"])
+    (a, b, c), (d, e, f) = prm["z"], prm["x"]
+    return np.array([b * f - c * e, c * d - a * f, a * e - b * d])
 
 
 def normalize_cone(prm: dict) -> dict:
@@ -146,16 +147,24 @@ def primitive_uv(kind: str, prm: dict, Y: np.ndarray) -> np.ndarray:
 
 
 def _grad(kind: str, prm: dict, Y: np.ndarray) -> np.ndarray:
-    h = 1e-6 * (1.0 + float(np.abs(Y).max()))
-    g = np.zeros_like(Y)
-    for k in range(3):
-        e = np.zeros(3)
-        e[k] = h
-        g[:, k] = (primitive_distance(kind, prm, Y + e) - primitive_distance(kind, prm, Y - e)) / (
-            2 * h
-        )
-    return g
-
+    """Gradient of ``primitive_distance`` in closed form (a unit vector off the axis)."""
+    if kind == "plane":
+        return np.broadcast_to(np.asarray(prm["z"], float), Y.shape).copy()
+    d, dx, dy, dz = _local(prm, Y)
+    if kind == "sphere":
+        n = np.linalg.norm(d, axis=1, keepdims=True)
+        return d / np.where(n > 1e-300, n, 1.0)
+    rho = np.hypot(dx, dy)
+    safe = np.where(rho > 1e-12, rho, 1.0)
+    ex, ey = np.where(rho > 1e-12, dx / safe, 1.0), np.where(rho > 1e-12, dy / safe, 0.0)
+    radial = ex[:, None] * prm["x"] + ey[:, None] * _y(prm)
+    if kind == "cylinder":
+        return radial
+    if kind == "cone":
+        return np.cos(prm["alpha"]) * radial - np.sin(prm["alpha"]) * prm["z"]
+    w = (rho - prm["R"])[:, None] * radial + dz[:, None] * prm["z"]
+    n = np.linalg.norm(w, axis=1, keepdims=True)
+    return w / np.where(n > 1e-300, n, 1.0)
 
 
 def primitive_normal(kind: str, prm: dict, Y: np.ndarray) -> np.ndarray:
@@ -163,6 +172,7 @@ def primitive_normal(kind: str, prm: dict, Y: np.ndarray) -> np.ndarray:
     distance function (sign: outward of the implicit form; callers align it)."""
     g = _grad(kind, prm, np.asarray(Y, float).reshape(-1, 3))
     return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-300)
+
 
 def snap_to_primitives(
     Y: np.ndarray, surfaces: list[tuple[str, dict]], iters: int = 60, tol: float = 1e-12
@@ -369,6 +379,7 @@ class AnalyticFace:
     kind: str
     nominal: dict
     refit: dict
+    free: dict | None = None  # the refit to its own nodes, when ``refit`` also meets neighbours
 
     def map_points(self, P0: np.ndarray) -> np.ndarray:
         """Material points: nominal points of the face carried to the refit by keeping their

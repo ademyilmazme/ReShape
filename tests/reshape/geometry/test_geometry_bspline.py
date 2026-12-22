@@ -7,6 +7,8 @@ import numpy as np
 import pytest
 
 from reshape.geometry import Patch, clamp_and_elevate, insert_knots, is_clamped, refine_to_spans
+from reshape.geometry.bcurve import Curve
+from reshape.geometry.bspline import project_points
 
 
 def _patch(rational: bool = True, seed: int = 0) -> Patch:
@@ -129,3 +131,27 @@ def test_a_knot_far_from_the_origin_is_identified_up_to_rounding():
     u, v = _grid(far, 21)
     assert np.abs(q.evaluate(u, v) - far.evaluate(u, v)).max() < 1e-9
     assert is_clamped(np.r_[[shift] * 3, shift + 4 * np.spacing(shift), 1.5e3, [2e3] * 4], 3)
+
+
+def test_a_foot_point_is_never_farther_than_its_start():
+    """Where ``S_u`` nearly vanishes an undamped step overshoots by many times the distance
+    (SimJEB 473, face 22: 0.505 mm reported 0.038 mm from the surface)."""
+    x = np.r_[0.0, 1e-4, 2.0, 9.0, 20.0, 30.0]  # |S_u| -> 0 at u = 0
+    y = np.linspace(-54.0, 54.0, 4)
+    poles = np.stack([np.broadcast_to(x[:, None], (6, 4)), np.broadcast_to(y, (6, 4)),
+                      np.broadcast_to(0.02 * x[:, None] ** 2, (6, 4))], axis=-1)  # fmt: skip
+    patch = Patch(poles, np.ones((6, 4)), np.r_[[0.0] * 4, 0.3, 0.6, [1.0] * 4],
+                  np.r_[[0.0] * 4, [1.0] * 4], 3, 3)  # fmt: skip
+    rng = np.random.default_rng(3)
+    uv = np.c_[rng.choice([0.0, 1e-3, 0.02, 0.4], 400), rng.uniform(0, 1, 400)]
+    X = patch.evaluate(uv[:, 0], uv[:, 1]) + rng.normal(0, 0.03, (400, 3))
+    start = np.linalg.norm(patch.evaluate(uv[:, 0], uv[:, 1]) - X, axis=1)
+    foot, dist = project_points(patch, X, uv)
+    assert np.all(dist <= start)
+    assert np.abs(np.linalg.norm(patch.evaluate(*foot.T) - X, axis=1) - dist).max() < 1e-12
+    line = Curve(poles[:, 1], np.ones(6), patch.uknots, 3)
+    t0 = uv[:, 0]
+    Y = line.evaluate(t0) + rng.normal(0, 0.03, (400, 3))
+    t, d = line.project(Y, t0)
+    assert np.all(d <= np.linalg.norm(line.evaluate(t0) - Y, axis=1))
+    assert np.abs(np.linalg.norm(line.evaluate(t) - Y, axis=1) - d).max() < 1e-12

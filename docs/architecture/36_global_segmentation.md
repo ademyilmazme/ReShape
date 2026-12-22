@@ -218,6 +218,12 @@ beside it. Otherwise its rows go to those faces and the ring is judged as a plan
 faces are now the right ones: three cylinders, four fillets and three planes. No other case of the
 benchmark changes. (Added after the measurements of this report.)
 
+**Symmetric profiles.** Four circles do not determine a torus either when the outer two rows are equal and
+the middle one is not. The corners of a symmetric trapezoid always lie on one circle, so a cylinder
+between two equal cones is such a case (the synthetic disk). `slices.torus_circles` counts these four as
+three, and a torus without four circles that count is held to the mesh's own chord error. An arc
+in equal steps keeps its four. (Added after the campaign of Report 37, section 15.7.)
+
 **Flat rings.** A ring of facets between two circles lies exactly on a sphere too, and the sphere,
 the simpler type, was tried first and then refused for want of inner vertices. Such patches
 are now fitted as a cylinder or cone. The low walls that no seed fell on show as a series of

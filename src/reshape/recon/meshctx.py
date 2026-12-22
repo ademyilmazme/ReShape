@@ -11,6 +11,7 @@ import scipy.sparse as sp
 
 from . import fits as F
 from .meshgraph import EdgeTable
+from .slices import CIRCLES, torus_circles
 
 LOCAL_SAG_DEG = 60.0  # adjacencies up to this dihedral bound a facet's own chordal error
 LOCAL_SAG_FACTOR = 2.0  # as the mesh's global estimate (``facet_cap_mm`` = 2 x sagitta)
@@ -88,8 +89,11 @@ class MeshCtx:
         bounded by ``ISOTROPIC_SAG`` times the region's own (the largest over its inner
         edges): a tessellation that follows a strip's arc in 13 degree steps does not leave the
         strip's width bulging twenty times farther (a plate's round edge as a sphere); also by
-        the mesh's, except for a sphere or torus with vertices inside (``INNER``). ``None`` (no
-        test) without the mesh's chord error (``facet_cap``)."""
+        the mesh's, except for a sphere or torus with vertices inside (``INNER``) - a torus also
+        needs the circles that determine it (``CIRCLES``): a cylinder between two equal cones
+        has four on one torus, and the angles between them passed for a coarse tessellation
+        of it, 4.6 mm off the facets (synthetic disk). ``None`` (no test) without the mesh's
+        chord error (``facet_cap``)."""
         if self.facet_cap is None:
             return None
         inside = np.zeros(self.m, bool)
@@ -97,11 +101,14 @@ class MeshCtx:
         own = self.edge_sag[inside[self.tri_pairs[:, 0]] & inside[self.tri_pairs[:, 1]]]
         wide = ISOTROPIC_SAG * float(own.max(initial=0.0))
         both = self.inner_vertices(tris) >= INNER  # curvatures are shown
-        round_ = ROUND_SAG / ISOTROPIC_SAG * wide if both else min(self.facet_cap, wide)
         exact = F.EXACT_FRACTION * tau
 
         def test(f) -> bool:
-            cap = round_ if f.kind in DOUBLY_CURVED else min(self.facet_cap, wide)
+            shown = both and f.kind in DOUBLY_CURVED
+            if shown and f.kind == "torus":
+                P = self.V[np.unique(self.T[tris])]
+                shown = torus_circles(f.params, P, max(10.0 * f.max_resid, 1e-3)) >= CIRCLES
+            cap = ROUND_SAG / ISOTROPIC_SAG * wide if shown else min(self.facet_cap, wide)
             return bool(F.facet_ok(f.kind, f.params, self.V, self.T[tris], exact, cap=cap,
                                    exact=True).all())  # fmt: skip
 

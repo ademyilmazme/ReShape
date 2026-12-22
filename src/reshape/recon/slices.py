@@ -12,7 +12,9 @@ turned a little; and so is a row that carries on into a slice.
 Rows about the same axis are different: a shaft with a slight taper is a cylinder, a cone and a
 cylinder. Of those ``CHAIN`` or more of like lengths have to follow each other to be one turned
 free profile. Two rows of one are exactly a torus (it passes through any three circles about its
-axis), so a torus counts as a row here until it holds ``CIRCLES`` of them.
+axis), so a torus counts as a row here until it holds ``CIRCLES`` of them. Four are three where
+the outer two rows are equal and the middle one is not (a groove or a rim with two equal
+chamfers): the corners of a symmetric trapezoid always lie on one circle.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ SMOOTH = math.radians(15.0)  # between the facets across an arc, and between the
 COAXIAL = math.radians(0.1)
 LONGER = 4.0  # times the length of the row beside it: a face of its own
 CIRCLES = 4  # of a torus about its axis that its three do not already determine
+EVEN = 0.1  # steps of a tessellated arc differ by less than this share
 ACROSS = 0.5  # |cos| of the angle between an edge of an arc and the axis, at most
 
 
@@ -37,14 +40,21 @@ def _marked(m: int, ids: np.ndarray) -> np.ndarray:
 
 
 def torus_circles(params: dict, P: np.ndarray, tol: float) -> int:
-    """How many circles about the axis of a torus its vertices ``P`` lie on (``tol``: apart)."""
+    """How many circles about the axis of a torus its vertices ``P`` lie on (``tol``: apart), as
+    evidence for it: a fourth that follows from the other three by symmetry is not counted."""
     a = np.asarray(params["a"], float)
     q = P - np.asarray(params["c"], float)
     z = q @ a
     x = np.linalg.norm(q - np.outer(z, a), axis=1) - float(params["R"])
     t = np.sort(np.arctan2(z, x))
     gaps = np.diff(np.r_[t, t[0] + 2.0 * np.pi]) * float(params["r"])
-    return max(int((gaps > tol).sum()), 1)
+    steps = np.flatnonzero(gaps > tol)
+    if len(steps) == CIRCLES == 4:
+        k = int(np.argmax(gaps[steps]))  # the way round outside the region
+        one, mid, two = gaps[steps[(k + np.arange(1, 4)) % 4]]
+        if abs(one - two) <= tol and abs(mid - one) > EVEN * one:
+            return 3
+    return max(len(steps), 1)
 
 
 def arcs(table, inside: np.ndarray, a: np.ndarray) -> np.ndarray:

@@ -10,7 +10,7 @@ from reshape.recon.fits import Fit
 from reshape.recon.meshctx import MeshCtx
 from reshape.recon.meshgraph import build_edge_table
 from reshape.recon.segment import SegParams
-from reshape.recon.slices import swept_rows
+from reshape.recon.slices import swept_rows, torus_circles
 
 TAU = 0.05
 
@@ -156,3 +156,31 @@ def test_a_torus_of_two_rows_of_its_own_is_kept():
     assert s.undetermined(fillet, s.faces[1][2], 1e-4)
     s.give_back_borrowed(1e-4)
     assert [k for _r, k, _f in s.faces] == ["cylinder", "torus"]
+
+
+def test_a_rim_with_two_equal_chamfers_is_no_torus():
+    # the synthetic disk: the four circles of cone, cylinder and cone are exactly on one torus
+    path, n = _straight(np.array([-7.0, -6.0, 6.0, 7.0]))
+    kinds, left = _exact(*_grid(_pipe(path, n, np.array([29.0, 30.0, 30.0, 29.0]), 144)))
+    assert kinds == ["cone", "cone", "cylinder"]
+    assert not len(left)
+
+
+def test_two_cones_that_meet_at_a_crease_are_no_torus():
+    path, n = _straight(np.array([-7.0, 0.0, 6.0]))
+    kinds, left = _exact(*_grid(_pipe(path, n, np.array([30.0, 28.0, 21.0]), 144)))
+    assert kinds == ["cone", "cone"]
+    assert not len(left)
+
+
+def test_the_fourth_circle_of_a_symmetric_profile_is_no_evidence_for_a_torus():
+    def circles(steps):
+        t = np.radians(np.cumsum(np.r_[20.0, steps]))
+        P = np.column_stack([10.0 + 2.0 * np.cos(t), np.zeros(len(t)), 2.0 * np.sin(t)])
+        g = {"c": np.zeros(3), "a": np.array([0.0, 0.0, 1.0]), "R": 10.0, "r": 2.0}
+        return torus_circles(g, P, 1e-3)
+
+    assert circles([8.0, 82.0, 8.0]) == 3
+    assert circles([30.0, 30.0, 30.0]) == 4  # an arc in equal steps
+    assert circles([20.0, 30.0, 40.0]) == 4
+    assert circles([8.0, 40.0, 40.0, 8.0]) == 5

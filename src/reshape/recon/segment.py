@@ -24,6 +24,7 @@ trailing edge) becomes two B-spline regions on one surface, split along an iso-p
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -35,6 +36,7 @@ from scipy.sparse.csgraph import connected_components
 from . import fits as F
 from . import workclock
 from .absorb import absorb_parts, absorb_regions, leftover_splines
+from .exactsplit import exact_faces
 from .groupspline import freeform_fit as _freeform
 from .groupspline import freeform_regions as _freeform_regions
 from .groupspline import tube_fit as _tube
@@ -57,12 +59,17 @@ class SegParams:
     work_budget: float = WORK_BUDGET  # fitting work (``workclock`` units), not seconds
     facet_cap_mm: float | None = None  # the mesh's faceting error bounds the facet test
     type_order: tuple[str, ...] = F.TYPE_ORDER  # parameter-count order (docs 04 section 7.1B)
+    refine: bool | int = True  # ``fits.fit_type``: evaluations of a fit's refinement
     facet_check: bool = True  # facet consistency of docs 02 section 9.3
     freeform_fit: bool = True  # fit regions without an analytic surface as B-splines
     merge_across_groups: bool = True  # adjacent regions on one surface become one region
     split_max_regions: int = 8  # a cleaner analytic split than this beats a group B-spline
     global_select: bool = False  # report 36: the network of least description length
     select_work: float = 6000.0  # its own work budget (``workclock`` units)
+
+    def fit_options(self) -> dict[str, Any]:
+        """What ``fits.fit_type`` is asked beyond its defaults."""
+        return {} if self.refine is True else {"refine": self.refine}
 
 
 
@@ -88,7 +95,8 @@ def _simplest(ctx: _Ctx, tris: np.ndarray, params: SegParams):
         )
 
     W = ctx.weights(tris)
-    return F.choose(tuple(params.type_order), lambda k: F.fit_type(k, P, FN, TC, VN, W), accepted,
+    return F.choose(tuple(params.type_order),
+                    lambda k: F.fit_type(k, P, FN, TC, VN, W, **params.fit_options()), accepted,
                     tau, ctx.facets_exact(tris, tau))  # fmt: skip
 
 
@@ -113,7 +121,7 @@ def _grow(ctx, seed_tris, group_mask, assigned, fit, tau, params):
             break
         last_size = len(tris)
         _, P, FN, TC, VN = ctx.region_data(tris)
-        nf = F.fit_type(fit.kind, P, FN, TC, VN, ctx.weights(tris))
+        nf = F.fit_type(fit.kind, P, FN, TC, VN, ctx.weights(tris), **params.fit_options())
         if nf is None or nf.max_resid > tau:
             break
         if params.facet_check and not ctx.facet_ok(nf.kind, nf.params, tris, tau).all():
@@ -393,6 +401,38 @@ def _merge_across(ctx: _Ctx, table: EdgeTable, labels, types, fits, params: SegP
     return remap[labels], new_types, new_fits, n
 
 
+COPLANAR_RAD = math.radians(0.05)  # facets of one plane (STL rounding)
+FACE_EDGE_DEG = 30.0  # planes meeting at less may be the quads of a coarse curved strip
+
+
+def planar_faces(ctx, table, tris: np.ndarray, params):
+    """A region without a surface, as the planar faces it is made of: its coplanar pieces, each
+    with more vertices than a plane needs and exactly on its plane, every two that touch
+    meeting at ``FACE_EDGE_DEG`` or more. ``None`` unless that is all of it. (ABC 1496, 2062,
+    2316: chamfer faces of two triangles at 45 to 60 degrees, below the classifier's crease
+    angle and too few triangles for a seed.)"""
+    inside = np.zeros(ctx.m, bool)
+    inside[tris] = True
+    e = np.flatnonzero(inside[table.tri[:, 0]] & inside[table.tri[:, 1]])
+    flat = table.alpha[e] <= COPLANAR_RAD
+    if (table.alpha[e][~flat] < math.radians(FACE_EDGE_DEG)).any():
+        return None
+    at = np.full(ctx.m, -1)
+    at[tris] = np.arange(len(tris))
+    i, j = at[table.tri[e[flat]]].T
+    g = sp.coo_matrix((np.ones(len(i)), (i, j)), shape=(len(tris), len(tris)))
+    n, comp = connected_components(g, directed=False)
+    out = []
+    for k in range(n):
+        reg = tris[comp == k]
+        _, P, FN, TC, VN = ctx.region_data(reg)
+        f = F.fit_type("plane", P, FN, TC, VN, ctx.weights(reg)) if len(P) > 3 else None
+        if f is None or f.max_resid > F.EXACT_FRACTION * params.tau_mm:
+            return None
+        out.append((reg, "plane", f))
+    return out
+
+
 def _cover(ctx, table, parts, params, deadline):
     """The leftovers of a split: a B-spline each, else with their neighbours (``absorb``)."""
     parts = leftover_splines(ctx, table, parts, params, deadline, _freeform)
@@ -408,14 +448,20 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
     deadline = workclock.now() + params.work_budget
     ctx = _Ctx(table, params.facet_cap_mm)
     rng = np.random.default_rng(seed)
-    keep = ~cut
+    labels = np.full(ctx.m, -1, dtype=np.int64)
+    # the exact analytic faces of the whole mesh first; the groups are of what they leave
+    known, _left = exact_faces(ctx, table, np.arange(ctx.m), params, deadline)
+    for k, (reg, _kind, _fit) in enumerate(known):
+        labels[reg] = k
+    keep = ~cut & (labels[table.tri] < 0).all(axis=1)
     tri = table.tri[keep]
     g = sp.coo_matrix((np.ones(len(tri)), (tri[:, 0], tri[:, 1])), shape=(ctx.m, ctx.m))
     n_groups, glab = connected_components(g, directed=False)
-    labels = np.full(ctx.m, -1, dtype=np.int64)
     types: dict[int, str] = {}
     fits: dict[int, Any] = {}  # the fit each region was accepted with (None: freeform)
-    nxt = 0
+    for k, (_reg, kind, fit) in enumerate(known):
+        types[k], fits[k] = kind, fit
+    nxt = len(known)
     n_split = 0
     n_freeform_groups = 0
     timed_out = False
@@ -425,6 +471,8 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
     bounds = np.concatenate([[0], np.cumsum(np.bincount(glab, minlength=n_groups))])
     for gi in order:
         tris = members[bounds[gi] : bounds[gi + 1]]
+        if labels[tris[0]] >= 0:  # on an exact face
+            continue
         if workclock.now() > deadline:
             timed_out = True
             labels[tris] = nxt
@@ -480,11 +528,13 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
             parts = _split_group(ctx, tris, params, rng, deadline)
             if params.freeform_fit:
                 parts = _cover(ctx, table, parts, params, deadline)
-        for reg, kind, fit in parts:
-            labels[reg] = nxt
-            types[nxt] = kind
-            fits[nxt] = fit
-            nxt += 1
+        for part in parts:
+            faces = planar_faces(ctx, table, part[0], params) if part[1] == FREEFORM else None
+            for reg, kind, fit in faces or [part]:
+                labels[reg] = nxt
+                types[nxt] = kind
+                fits[nxt] = fit
+                nxt += 1
     ginfo = None
     if params.global_select:  # report 36: splits, coordinated union refits, least description
         # length; before the merge and reassignment passes, which then clean up its pieces
@@ -520,6 +570,7 @@ def segment(table: EdgeTable, cut: np.ndarray, params: SegParams | None = None, 
         "global_select": ginfo,
         "n_groups": int(n_groups),
         "n_groups_split": n_split,
+        "n_exact_faces": len(known),
         "n_groups_freeform": n_freeform_groups,
         "n_merged_across_groups": n_merged,
         "n_triangles_reassigned": n_moved,

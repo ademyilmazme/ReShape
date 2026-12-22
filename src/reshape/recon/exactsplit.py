@@ -1,0 +1,260 @@
+"""The exact analytic faces of a mesh (report 36, priorities 2 and 6).
+
+On a CAD or FE mesh the vertices lie on the part's surfaces to rounding. At the fit tolerance a
+cylinder grows on over the plane tangent to it, no piece is exact any more, and a chain of
+tangent faces ended up as one B-spline (ABC 2238: 26 faces; ABC 2556: 22). ``exact_faces``
+grows at the mesh's own precision instead, on the whole mesh: a triangle of another face is off
+by far more than that, so neither creases nor smooth groups are needed to stop it (the
+classifier's false tangent edges cut the fillets of Fusion 124815 into pieces too small to
+recognise). What it leaves goes through the segmentation as before.
+
+There every region that outgrows what its surface needs is a face of the part, not one of
+several competing guesses, so each round keeps **all** the disjoint regions its seeds find; the
+sequential splitter keeps one and grows the others again.
+
+What a curved face needs (``supported``):
+
+- ``MIN_FACETS`` planar facets (``facet_ids``: coplanar triangles are one facet). Two quads of
+  a tessellated arc are three parallel lines, and a circle passes through any three points;
+- ``EXCESS`` more vertices than its surface has parameters. The well supported faces are taken
+  first and the others from what they leave: a strip between two circles is exactly a cone,
+  also where it runs from a fillet's end into the sphere of its corner;
+- facets as exact as its vertices (``MeshCtx.facets_exact``: a torus passes through any three
+  circles about one axis), and whole facets only: three corners of a plane's triangle on the
+  rim of the fillet beside it lie on the fillet as well;
+- a residual well inside the band it grew in (``QUIET``). A patch of another surface grows until
+  its residual fills the band; its type is then chosen again, and the region grown on;
+- an end (``JUMP``). On a dense freeform mesh (a NASA vane) any small patch is within the band
+  of some torus, and the distance beyond it drifts on; past a real face's rim it jumps.
+
+The band is ``LEVELS[0]`` of the fit tolerance (1e-4 mm at 0.05 mm; a CAD export is exact to
+1e-7). Only a mesh whose own planar facets are less flat than that (``precision``: nodes
+written with few digits) is searched at the exact band instead, for faces of
+``ROUNDED_EXCESS``: four lines of an extruded wave are within that band of a cylinder nearly
+anywhere, and fifty vertices of a twisted tube within a quarter of it of a torus.
+
+**Planes** come last. The axial strips of a finely meshed cylinder, or of an extruded blade, are
+planar facets too; one is a face of the part when most of its rim is against exact curved faces
+or creases (``PLANE_RIM``), not against more strips at a slight angle.
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import heapq
+import math
+
+import numpy as np
+import scipy.sparse as sp
+from scipy.sparse.csgraph import connected_components
+
+from . import fits as F
+from . import workclock
+from .identify import DOF
+
+COPLANAR_RAD = math.radians(0.05)  # triangles of one planar facet (STL rounding)
+MIN_FACETS = 3  # planar facets of a curved face: more than any three lines hold
+EXCESS = (12, 2)  # vertices beyond a surface's parameters: the well supported faces first
+ROUNDED_EXCESS = 40  # ... on a mesh of rounded nodes
+LEVELS = (0.002, F.EXACT_FRACTION)  # shares of the fit tolerance: an exact mesh, a rounded one
+PLANES_JUDGED = 12  # planar facets that tell the mesh's precision
+QUIET = 0.25  # of the band: a face's residual is the mesh's rounding, far below it
+JUMP = 10.0  # bands: how far the facets beyond a face's rim are off its surface
+REGROWN = 6  # times a region is grown on: with a richer type once its residual fills the band,
+# with its better fit (a torus from twelve facets is a thousandth off) until nothing is added
+FIT_EVALS = 60  # of a fit's refinement (half the usual: a torus still converges)
+SEEDS = 16  # per round
+SEED_SIZES = (12, 4)  # triangles of a seed patch: a well supported face's, a strip's
+IDLE_ROUNDS = 3  # rounds without a face that end a pass
+PLANE_RIM = 0.6  # share of a planar face's rim against curved faces or creases
+CREASE_DEG = 15.0  # facets meeting at this or more are not neighbours on a fine strip
+
+
+def facet_ids(ctx, table, tris: np.ndarray) -> np.ndarray:
+    """Per triangle of ``tris``: its planar facet (connected coplanar triangles)."""
+    at = np.full(ctx.m, -1)
+    at[tris] = np.arange(len(tris))
+    a, b = at[table.tri[:, 0]], at[table.tri[:, 1]]
+    e = (a >= 0) & (b >= 0) & (table.alpha <= COPLANAR_RAD)
+    g = sp.coo_matrix((np.ones(int(e.sum())), (a[e], b[e])), shape=(len(tris), len(tris)))
+    return connected_components(g, directed=False)[1]
+
+
+class _Search:
+    """The state of one search: the triangles ``mask`` and the ``faces`` found so far."""
+
+    def __init__(self, ctx, table, tris: np.ndarray, params) -> None:
+        self.ctx = copy.copy(ctx)
+        self.ctx.local_cap = True  # each facet's own chord error: a corner's facets are coarser
+        self.table, self.params = table, params
+        self.mask = np.zeros(ctx.m, bool)
+        self.mask[tris] = True
+        self.assigned = np.zeros(ctx.m, bool)
+        self.facet = np.full(ctx.m, -1)
+        self.facet[tris] = facet_ids(ctx, table, tris)
+        self.facet_size = np.bincount(self.facet[tris])
+        self.length = np.linalg.norm(ctx.V[table.edges[:, 0]] - ctx.V[table.edges[:, 1]], axis=1)
+        i, j = table.tri.T
+        w = np.r_[self.length, self.length]
+        self.shared = sp.csr_matrix((w, (np.r_[i, j], np.r_[j, i])), shape=(ctx.m, ctx.m))
+        self.faces: list[tuple[np.ndarray, str, F.Fit]] = []
+
+    def take(self, reg: np.ndarray, fit) -> None:
+        self.assigned[reg] = True
+        self.faces.append((reg, fit.kind, fit))
+
+    def strip_patch(self, seed: int, size: int) -> np.ndarray:
+        """The ``size`` triangles reached from ``seed`` across the longest edges: along the
+        strips of a fillet whose facets are a hundred times longer than wide, where the
+        nearest triangles belong to the faces at its ends."""
+        patch, seen, heap = [], {int(seed)}, [(0.0, int(seed))]
+        g = self.shared
+        while heap and len(patch) < size:
+            t = heapq.heappop(heap)[1]
+            patch.append(t)
+            a, b = g.indptr[t], g.indptr[t + 1]
+            for q, w in zip(g.indices[a:b].tolist(), g.data[a:b].tolist(), strict=True):
+                if q not in seen and self.mask[q] and not self.assigned[q]:
+                    seen.add(q)
+                    heapq.heappush(heap, (-w, q))
+        return np.array(patch)
+
+    def whole_facets(self, reg: np.ndarray) -> np.ndarray:
+        """``reg`` without the triangles of planar facets it holds in part."""
+        ids, n = np.unique(self.facet[reg], return_counts=True)
+        return reg[np.isin(self.facet[reg], ids[n == self.facet_size[ids]])]
+
+    def ends(self, reg: np.ndarray, fit, tau: float) -> bool:
+        """The surface ends at the region's rim: the facets beyond it (on no face yet) are off
+        it by a jump, not by a little more than the band."""
+        nb = np.setdiff1d(self.ctx.neighbors(reg), reg)
+        nb = nb[self.mask[nb] & ~self.assigned[nb]]
+        if not len(nb):
+            return True
+        P = self.ctx.V[self.ctx.T[nb]].reshape(-1, 3)
+        d = np.abs(F.residuals(fit.kind, fit.params, P)).reshape(-1, 3).max(axis=1)
+        return float(np.median(d)) >= JUMP * tau
+
+    def supported(self, reg: np.ndarray, fit, excess: int, tau: float) -> bool:
+        return (self.ends(reg, fit, tau)
+                and len(np.unique(self.ctx.T[reg])) >= DOF[fit.kind] + excess
+                and len(np.unique(self.facet[reg])) >= MIN_FACETS
+                and fit.max_resid <= QUIET * tau
+                and bool(self.ctx.facets_exact(reg, self.params.tau_mm)(fit)))  # fmt: skip
+
+    def curved(self, seed: int, size: int, excess: int, tau: float):
+        """The curved face through triangle ``seed``: ``(triangles, fit)`` or ``None``."""
+        from .segment import _grow, _seed_patch, _simplest
+
+        ctx, mask, assigned = self.ctx, self.mask, self.assigned
+        p = dataclasses.replace(self.params, tau_mm=tau, refine=FIT_EVALS)
+        for patch in (_seed_patch(ctx, seed, mask, assigned, size), self.strip_patch(seed, size)):
+            fit, ok = _simplest(ctx, patch, p)
+            if not ok or fit.kind == "plane":
+                continue
+            reg, fit = _grow(ctx, patch, mask, assigned, fit, tau, p)
+            for _ in range(REGROWN):
+                n = len(reg)
+                if fit.max_resid > QUIET * tau:  # a few facets of a dense torus are a cylinder's
+                    fit, ok = _simplest(ctx, reg, dataclasses.replace(p, tau_mm=QUIET * tau))
+                    if not ok or fit.kind == "plane":
+                        ok = False
+                        break
+                    n = -1
+                reg, fit = _grow(ctx, reg, mask, assigned, fit, tau, p)
+                if len(reg) == n:
+                    break
+            if ok:
+                reg = self.whole_facets(reg)
+                if len(reg) and self.supported(reg, fit, excess, tau):
+                    return reg, fit
+        return None
+
+    def curved_faces(self, tau: float, excess: int, size: int, rng, deadline) -> None:
+        from .segment import _pick_seeds
+
+        tried, idle = np.zeros(self.ctx.m, bool), 0
+        while idle < IDLE_ROUNDS and workclock.now() < deadline:
+            free = np.flatnonzero(self.mask & ~self.assigned & ~tried)
+            if not len(free):
+                return
+            found = []
+            for seed in _pick_seeds(self.ctx, free, SEEDS, rng):
+                if tried[seed]:
+                    continue  # on a face another seed of this round found
+                tried[self.facet == self.facet[seed]] = True
+                got = self.curved(seed, size, excess, tau)
+                if got is not None:
+                    reg, fit = got
+                    spare = len(np.unique(self.ctx.T[reg])) - DOF[fit.kind]
+                    found.append((spare, -len(found), reg, fit))
+                    tried[reg] = True
+            idle = 0 if found else idle + 1
+            for _n, _k, reg, fit in sorted(found, key=lambda x: x[:2], reverse=True):
+                if not self.assigned[reg].any():
+                    self.take(reg, fit)
+                else:
+                    tried[reg] = False
+
+    def precision(self) -> float:
+        """How exactly the mesh's vertices lie on its surfaces: the median, over its larger
+        planar facets, of their distance from their plane (0: none to tell, a mesh without
+        three coplanar triangles is judged by the finer band)."""
+        big = np.argsort(-self.facet_size, kind="stable")[:PLANES_JUDGED]
+        out = []
+        for k in big[self.facet_size[big] >= 3]:
+            P = self.ctx.V[np.unique(self.ctx.T[self.facet == k])]
+            f = F.fit_plane(P) if len(P) > DOF["plane"] else None
+            if f is not None:
+                out.append(f.max_resid)
+        return float(np.median(out)) if out else 0.0
+
+    def planes(self) -> None:
+        """The planar facets left that are faces of the part (module notes)."""
+        tri, ctx = self.table.tri, self.ctx
+        left = self.mask & ~self.assigned
+        steep = self.table.alpha >= math.radians(CREASE_DEG)
+        rim, held = np.zeros(len(self.facet_size)), np.zeros(len(self.facet_size))
+        for a, b in ((tri[:, 0], tri[:, 1]), (tri[:, 1], tri[:, 0])):
+            e = left[a] & (self.facet[a] != self.facet[b])
+            np.add.at(rim, self.facet[a[e]], self.length[e])
+            e &= steep | self.assigned[b]
+            np.add.at(held, self.facet[a[e]], self.length[e])
+        order = np.argsort(self.facet, kind="stable")
+        bounds = np.searchsorted(self.facet[order], np.arange(len(self.facet_size) + 1))
+        band = QUIET * F.EXACT_FRACTION * self.params.tau_mm
+        for k in np.flatnonzero((held >= PLANE_RIM * rim) & (rim > 0)):
+            reg = np.sort(order[bounds[k] : bounds[k + 1]])
+            if len(np.unique(ctx.T[reg])) <= DOF["plane"]:
+                continue
+            _, P, FN, TC, VN = ctx.region_data(reg)
+            f = F.fit_type("plane", P, FN, TC, VN, ctx.weights(reg))
+            if f is not None and f.max_resid <= band:
+                self.take(reg, f)
+
+
+def exact_faces(ctx, table, tris: np.ndarray, params, deadline):
+    """``(faces, left)``: the exact analytic faces found in ``tris`` as ``(triangles, kind,
+    fit)`` and the triangles on none of them (the module notes)."""
+    from .segment import _merge_regions
+
+    if ctx.facet_cap is None:  # no chord error to judge the facets by
+        return [], tris
+    s = _Search(ctx, table, tris, params)
+    rng = np.random.default_rng(0)
+    fine, coarse = (level * params.tau_mm for level in LEVELS)
+    if s.precision() <= fine:
+        for excess, size in zip(EXCESS, SEED_SIZES, strict=True):
+            s.curved_faces(fine, excess, size, rng, deadline)
+    else:  # nodes written with few digits
+        s.curved_faces(coarse, ROUNDED_EXCESS, SEED_SIZES[0], rng, deadline)
+    s.planes()
+    faces = s.faces
+    if len(faces) > 1:
+        faces = _merge_regions(ctx, faces, dataclasses.replace(
+            params, tau_mm=QUIET * F.EXACT_FRACTION * params.tau_mm), deadline)  # fmt: skip
+    return faces, np.flatnonzero(s.mask & ~s.assigned)
+
+
+__all__ = ["exact_faces", "facet_ids"]

@@ -292,7 +292,7 @@ def triangle_area(V: np.ndarray, tris: np.ndarray) -> float:
 
 
 LIFT_SEGMENTS = 4  # each triangle edge cut in four: 16 sub-triangles
-LIFT_MAX_TRIS = 2000
+LIFT_SAMPLE = 80  # triangles whose lifted area gives the region's ratio (the largest and a stride)
 
 
 def _barycentric(n: int) -> tuple[list[tuple[int, int]], np.ndarray]:
@@ -314,12 +314,19 @@ def lifted_area(surface, V: np.ndarray, tris: np.ndarray) -> float | None:
     """Area of a mesh region lifted onto its surface: its triangles subdivided, their points
     projected. A few facets on a small ball fall short of its area by more than ``AREA_REL``
     (Fusion 117695: 52 facets on 0.8 of a 0.23 mm ball), and the right face is then refused.
-    ``None``: too many triangles for that to matter, or a point does not project."""
+    Of more than ``LIFT_SAMPLE`` triangles, the ratio of a sample. ``None``: a point does not
+    project."""
     from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
     from OCC.Core.gp import gp_Pnt
 
-    if len(tris) > LIFT_MAX_TRIS:
-        return None
+    whole = triangle_area(V, tris)
+    if len(tris) > LIFT_SAMPLE:
+        t = V[tris]
+        size = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+        order = np.argsort(-size, kind="stable")
+        half = LIFT_SAMPLE // 2
+        rest = order[half:]
+        tris = tris[np.r_[order[:half], rest[:: max(1, len(rest) // half)][:half]]]
     n, (ij, bary) = LIFT_SEGMENTS, _barycentric(LIFT_SEGMENTS)
     at = {p: k for k, p in enumerate(ij)}
     sub = [(at[i, j], at[i + 1, j], at[i, j + 1]) for i in range(n) for j in range(n - i)]
@@ -334,7 +341,7 @@ def lifted_area(surface, V: np.ndarray, tris: np.ndarray) -> float | None:
         q = pr.NearestPoint()
         P[k] = (q.X(), q.Y(), q.Z())
     all_sub = np.asarray(sub)[None] + len(ij) * np.arange(len(tris))[:, None, None]
-    return triangle_area(P, all_sub.reshape(-1, 3))
+    return whole * triangle_area(P, all_sub.reshape(-1, 3)) / max(triangle_area(V, tris), 1e-300)
 
 
 RIM_TURN = np.radians(75.0)  # a rim vertex turning more than this (a hexagon: 60) is a corner

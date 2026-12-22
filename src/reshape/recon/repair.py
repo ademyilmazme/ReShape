@@ -90,9 +90,13 @@ class Repair:
         self.n_refits += 1
         inside, tri = labels == r, self.table.tri
         ce = np.flatnonzero(self.sharp & inside[tri[:, 0]] & inside[tri[:, 1]])
-        ff = freeform_fit(_Ctx(self.table, self.cap), self.table, np.flatnonzero(inside), ce,
+        ctx, tris = _Ctx(self.table, self.cap), np.flatnonzero(inside)
+        ff = freeform_fit(ctx, self.table, tris, ce,
                           SegParams(tau_mm=self.tau, facet_cap_mm=self.cap))  # fmt: skip
-        return None if ff is None or ff[1].split_u is not None else (BSPLINE, ff[0].params)
+        if (ff is None or ff[1].split_u is not None
+                or not ctx.holds_locally(ff[0], tris, self.tau)):  # fmt: skip
+            return None
+        return BSPLINE, ff[0].params
 
 
 __all__ = ["Repair", "dissolve"]

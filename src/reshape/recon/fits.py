@@ -151,7 +151,39 @@ def _circle_kasa(x, y):
     return sol[0], sol[1], float(np.sqrt(max(r2, 0.0)))
 
 
-def _refine(kind, x0, P, build, tol, refine=True):
+def _jacobian(kind: str, g: dict, P: np.ndarray, shifts, tilt) -> np.ndarray:
+    """Derivatives of the distances of ``P`` by the fit's parameters: the position moved along
+    each of ``shifts``, the axis tilted (``tilt``: ``(e1, e2, a0, u, v)`` of ``_axis``) and the
+    surface's own parameters. With ``w`` the unit radial direction, ``h`` the height and ``r``
+    the radius of a point: tilting the axis by ``da`` changes ``h`` by ``r w.da`` and ``r`` by
+    ``-h w.da``. (Report 36, priority 6: finite differences took seven evaluations each.)"""
+    a = g["a"]
+    q = P - g[{"cylinder": "p0", "cone": "apex", "torus": "c"}[kind]]
+    h = q @ a
+    w = q - np.outer(h, a)
+    r = np.sqrt(np.einsum("ij,ij->i", w, w))
+    w = w / np.maximum(r, 1e-300)[:, None]
+    if kind == "cylinder":  # d = r - R
+        grad, turn = w, -h
+        own = [np.full(len(P), -1.0)]
+    elif kind == "cone":  # d = r cos b - h sin b
+        c, s = np.cos(g["beta"]), np.sin(g["beta"])
+        grad, turn = c * w - s * a, -(h * c + r * s)
+        own = [-r * s - h * c]
+    else:  # d = |(r - R, h)| - r_tube
+        t = r - g["R"]
+        n = np.maximum(np.hypot(t, h), 1e-300)
+        grad = (t[:, None] * w + np.outer(h, a)) / n[:, None]
+        turn = h * g["R"] / n
+        own = [-t / n, np.full(len(P), -1.0)]
+    e1, e2, a0, u, v = tilt
+    size = float(np.linalg.norm(a0 + u * e1 + v * e2))
+    cols = [-(grad @ d) for d in shifts]
+    turns = [turn * (w @ e1) / size, turn * (w @ e2) / size]
+    return np.stack([*turns, *cols, *own] if kind == "cylinder" else [*cols, *turns, *own], axis=1)
+
+
+def _refine(kind, x0, P, build, tol, refine=True, jac=None):
     if not refine:  # the closed-form seed as it is (exact on exact data)
         return _finish(kind, build(np.asarray(x0, float)), P)
 
@@ -159,7 +191,8 @@ def _refine(kind, x0, P, build, tol, refine=True):
         return residuals(kind, build(x), P)
 
     try:
-        sol = least_squares(fun, x0, method="lm", xtol=1e-14, ftol=1e-14, max_nfev=120)
+        sol = least_squares(fun, x0, jac=jac or "2-point", method="lm", xtol=1e-14, ftol=1e-14,
+                            max_nfev=120 if refine is True else int(refine))  # fmt: skip
     except ValueError, np.linalg.LinAlgError:
         return None
     return _finish(kind, build(sol.x), P)
@@ -184,7 +217,10 @@ def fit_cylinder(P, FN, init=None, refine=True):
         a = _axis(a0, x[0], x[1], (e1, e2))
         return {"p0": p0 + x[2] * e1 + x[3] * e2, "a": a, "R": x[4]}
 
-    return _refine("cylinder", np.array([0, 0, 0, 0, R]), P, build, 1e-10, refine)
+    def jac(x):
+        return _jacobian("cylinder", build(x), P, (e1, e2), (e1, e2, a0, x[0], x[1]))
+
+    return _refine("cylinder", np.array([0, 0, 0, 0, R]), P, build, 1e-10, refine, jac)
 
 
 def fit_cone(P, FN, TC, init=None, refine=True):
@@ -220,7 +256,10 @@ def fit_cone(P, FN, TC, init=None, refine=True):
                 "beta": x[5],
             }
 
-        f = _refine("cone", np.array([0, 0, 0, 0, 0, be]), P, build, 1e-10, refine)
+        def jac(x, aa=aa, e1=e1, e2=e2, build=build):
+            return _jacobian("cone", build(x), P, (aa, e1, e2), (e1, e2, aa, x[3], x[4]))
+
+        f = _refine("cone", np.array([0, 0, 0, 0, 0, be]), P, build, 1e-10, refine, jac)
         if f is not None and (best is None or f.max_resid < best.max_resid):
             best = f
         if best is not None and best.max_resid < 1e-8:
@@ -266,7 +305,10 @@ def _torus_from(P, cen_, a_, R_, r_, refine=True):
             "r": x[6],
         }
 
-    return _refine("torus", np.array([0, 0, 0, 0, 0, R_, r_]), P, build, 1e-10, refine)
+    def jac(x):
+        return _jacobian("torus", build(x), P, (f1, f2, a_), (f1, f2, a_, x[3], x[4]))
+
+    return _refine("torus", np.array([0, 0, 0, 0, 0, R_, r_]), P, build, 1e-10, refine, jac)
 
 
 MAX_FIT_POINTS = 300
@@ -281,7 +323,8 @@ def fit_type(kind, P, FN, TC, VN, W=None, init=None, refine=True):
     ``MAX_FIT_POINTS`` vertices / triangles) and the residual is then evaluated on all vertices.
     ``W``: per-vertex areas (a plane is fitted area-weighted). ``init``: parameters of the same
     type fitted to an overlapping patch, the start of the refinement (a warm start).
-    ``refine=False``: the closed-form estimate without the Levenberg-Marquardt refinement
+    ``refine``: a number bounds the refinement's evaluations (data exact on its surface
+    converges in a few tens). ``refine=False``: the closed-form estimate without it
     (exact on exact data, e.g. a CAD export; a caller refines only what it keeps)."""
     if len(P) < {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}[kind]:
         return None
@@ -386,7 +429,8 @@ def facet_distance(kind: str, g: dict, V: np.ndarray, tris: np.ndarray,
 
 
 def facet_ok(
-    kind: str, g: dict, V: np.ndarray, tris: np.ndarray, tau: float, cap: float | None = None
+    kind: str, g: dict, V: np.ndarray, tris: np.ndarray, tau: float, cap: float | None = None,
+    exact: bool = False,
 ) -> np.ndarray:
     """Facet consistency of docs/research/02 section 9.3, per triangle.
 
@@ -395,6 +439,11 @@ def facet_ok(
     ``cap`` bounds the sagitta term by the mesh's own faceting error: on a long thin triangle
     c^2 kappa / 8 is far larger than any real chord error, which let a sphere through two
     boundary circles pass for the cone between them.
+
+    ``exact``: ``tau`` is the band of exact vertices, far below the sagitta, and the sagitta's
+    own bound has to hold: c^2 kappa / 8 is an edge midpoint's; a point of the facet is within
+    rho = c / sqrt(3) of its smallest enclosing circle's centre (Jung), so up to the sagitta
+    of a chord 2 rho, R - sqrt(R^2 - rho^2) with R = 1 / kappa: c^2 kappa / 6 to first order.
     """
     a, b, c = V[tris[:, 0]], V[tris[:, 1]], V[tris[:, 2]]
     longest = np.max(
@@ -408,7 +457,11 @@ def facet_ok(
     cen = (a + b + c) / 3
     d = facet_distance(kind, g, V, tris)
     kap = kappa_max(kind, g, cen)
-    sag = longest**2 * kap / 8.0
+    if exact:
+        rho2 = longest**2 / 3.0
+        sag = kap * rho2 / (1.0 + np.sqrt(np.maximum(1.0 - kap * kap * rho2, 0.0)))
+    else:
+        sag = longest**2 * kap / 8.0
     if cap is not None:
         sag = np.minimum(sag, cap)
     return d <= sag + tau

@@ -62,10 +62,17 @@ class Patch:
     detail: dict = field(default_factory=dict)
 
 
-def identified(kind: str, fit, tau: float) -> bool:
+def identified(kind: str, fit, tau: float, n_points: int | None = None) -> bool:
     """An analytic fit this far inside the tolerance is taken as the surface
-    (``fits.EXACT_FRACTION``): on a CAD or FE mesh its vertices lie on it."""
-    return fit is not None and kind in PARAMS and fit.max_resid <= F.EXACT_FRACTION * tau
+    (``fits.EXACT_FRACTION``): on a CAD or FE mesh its vertices lie on it. ``n_points``: the
+    region's vertices; no more than the surface has parameters is no evidence (three points
+    are always on a plane, four on a sphere)."""
+    return (fit is not None and kind in PARAMS and fit.max_resid <= F.EXACT_FRACTION * tau
+            and (n_points is None or n_points > PARAMS[kind]))  # fmt: skip
+
+
+def _n_points(ctx, tris: np.ndarray) -> int:
+    return len(np.unique(ctx.T[tris]))
 
 
 class _Coder:
@@ -103,6 +110,10 @@ class _Coder:
             b = self.unexplained(tris)
             return self.beta + b, {"unexplained": b}
         g = self.surface(kind, fit)
+        if kind in PARAMS and _n_points(self.ctx, tris) <= PARAMS[kind]:
+            # its vertices do not say which surface it is on (a triangle's plane): an unknown
+            # patch, not three parameters
+            g = MIN_BSPLINE_PARAMS * self.beta
         return self.beta + g, {"surface": g}
 
     def chain(self, verdict: str, length: float, determined: bool) -> float:
@@ -139,8 +150,14 @@ def _fit_union(ctx, table, tris: np.ndarray, sharp: np.ndarray, params, deadline
     ing = np.zeros(ctx.m, bool)
     ing[tris] = True
     ce = np.flatnonzero(sharp & ing[table.tri[:, 0]] & ing[table.tri[:, 1]])
+    if len(ce):  # one smooth surface through every vertex and along every facet: no crease
+        ff = freeform_fit(ctx, table, tris, ce[:0], params)
+        if (ff is not None and ff[1].split_u is None
+                and ff[0].max_resid <= F.EXACT_FRACTION * tau
+                and ctx.holds_locally(ff[0], tris, tau)):  # fmt: skip
+            return BSPLINE, ff[0]
     ff = freeform_fit(ctx, table, tris, ce, params)
-    if ff is None or ff[1].split_u is not None:
+    if ff is None or ff[1].split_u is not None or not ctx.holds_locally(ff[0], tris, tau):
         return None
     return BSPLINE, ff[0]
 
@@ -207,6 +224,10 @@ def _refine_atoms(ctx, pairs, labels: np.ndarray, types: dict, fits: dict, param
         del new_types[r], new_fits[r]
         if not unexplained:
             alternatives.append((frozenset(ids), tris, types[r], f))
+    # a later split may have given a piece the slivers beside it: the region as it was then no
+    # longer covers its pieces, and is no candidate
+    alternatives = [a for a in alternatives
+                    if np.array_equal(a[1], np.flatnonzero(np.isin(new_labels, list(a[0]))))]
     return new_labels, new_types, new_fits, alternatives, n_exact
 
 
@@ -261,7 +282,7 @@ def _exact_split(ctx, pairs, labels, fits, r: int, parts, nxt: int, params, code
     all of it at no greater description length, else ``None``."""
     tau = params.tau_mm
     good = [(reg, fit) for reg, _k, fit in parts if fit is not None]
-    if (not all(identified(fit.kind, fit, tau) for _r, fit in good)
+    if (not all(identified(fit.kind, fit, tau, _n_points(ctx, reg)) for reg, fit in good)
             or sum(coder.patch(f.kind, f, reg)[0] for reg, f in good)
             > coder.patch(fits[r].kind, fits[r], np.flatnonzero(labels == r))[0]):  # fmt: skip
         return None
@@ -273,7 +294,8 @@ def _exact_split(ctx, pairs, labels, fits, r: int, parts, nxt: int, params, code
     rest = nxt + len(added)
     out[out == r] = rest
     surfaces = {a: (f.kind, f.params) for a, f in {**fits, **added}.items()
-                if a != r and f is not None and identified(f.kind, f, tau)}  # fmt: skip
+                if a != r and f is not None and identified(
+                    f.kind, f, tau, _n_points(ctx, np.flatnonzero(out == a)))}  # fmt: skip
     out = dissolve(ctx.V, ctx.T, pairs, out, surfaces, rest, tau, ctx.facet_cap)
     return None if out is None else (out, added)
 
@@ -283,7 +305,8 @@ def _dissolve_slivers(ctx, pairs, labels, types: dict, fits: dict, tau: float):
     surfaces beside them hold go to those, the smallest first: a patch and its boundaries less
     to describe, nothing farther than the tolerance. ``types``, ``fits`` in place."""
     ident = {a: (f.kind, f.params) for a, f in fits.items()
-             if f is not None and identified(types[a], f, tau)}  # fmt: skip
+             if f is not None and identified(types[a], f, tau, _n_points(
+                 ctx, np.flatnonzero(labels == a)))}  # fmt: skip
     size = np.bincount(labels, weights=ctx.area, minlength=max(types) + 1)
     n = 0
     for r in sorted((a for a in types if a not in ident), key=lambda a: size[a]):
@@ -330,14 +353,22 @@ def select_network(ctx, table, labels: np.ndarray, types: dict, fits: dict, para
     pair_cost: dict[tuple[int, int], float] = {}
     protected: set[tuple[int, int]] = set()
     verdicts: dict[str, int] = {}
-    ident = {a for a in types if identified(types[a], fits.get(a), tau)}
+    count = {a: _n_points(ctx, np.flatnonzero(labels == a)) for a in types}
+    ident = {a for a in types if identified(types[a], fits.get(a), tau, count[a])}
+    # regions with more vertices than their surface has parameters: a surface of their own
+    vouched = {a for a, n in count.items()
+               if n > PARAMS.get(types[a], MIN_BSPLINE_PARAMS)}  # fmt: skip
     smooth_only: dict[tuple[int, int], bool] = {}
     for e in ev:
         det = e.pair[0] in ident and e.pair[1] in ident
         pair_cost[e.pair] = pair_cost.get(e.pair, 0.0) + coder.chain(e.verdict, e.length_mm, det)
         verdicts[e.verdict] = verdicts.get(e.verdict, 0) + 1
         smooth_only[e.pair] = smooth_only.get(e.pair, True) and e.verdict == "not_supported"
-        if e.verdict in PROTECT:
+        # a crease seen only in the angle of the facets (no profile of it: too few samples)
+        # beside a piece that is no surface of its own is no evidence against one surface (the
+        # exact faces beside such a piece stay protected: ``_keeps_identified``)
+        weak = e.n_stations == 0 and not (e.pair[0] in vouched and e.pair[1] in vouched)
+        if e.verdict in PROTECT and not weak:
             protected.add(e.pair)
     ident, n_unpredictive = _predictive(ctx, labels, types, fits, ident, tau)
     n_blends = _blends(ctx, labels, types, fits, ident, pair_cost, params)
@@ -371,11 +402,20 @@ def select_network(ctx, table, labels: np.ndarray, types: dict, fits: dict, para
     def mergeable(A: frozenset, B: frozenset) -> bool:
         if A & split or B & split:
             return False
-        return not any((min(x, y), max(x, y)) in protected for x in A for y in B
-                       if y in nbr[x])  # fmt: skip
+        return not _crossed(A, B, nbr) & protected
 
     tried: dict[frozenset, int | None] = {}
     n_fits = n_merges = 0
+    # the whole of each connected cluster of regions that are no identified surface, as one
+    # patch: a smooth face in a surface and its slivers fits as a whole, while any few of the
+    # slivers only bend it (a bracket's curved cap in seven pieces)
+    for U in _clusters([a for a in atoms if a not in ident and a not in split], nbr, protected):
+        if workclock.now() > deadline:
+            break
+        tris = np.concatenate([tris_of[a] for a in sorted(U)])
+        res = _fit_union(ctx, table, tris, sharp, params, deadline)
+        n_fits += 1
+        tried[U] = None if res is None else add(U, tris, *res)
     while n_merges < MAX_MERGES and workclock.now() <= deadline:
         best = None
         for A in set(cluster.values()):
@@ -410,7 +450,7 @@ def select_network(ctx, table, labels: np.ndarray, types: dict, fits: dict, para
             cluster[a] = U
         n_merges += 1
     sel = _partition(patches, atoms)
-    new_labels = np.empty_like(labels)
+    new_labels = np.full_like(labels, -1)
     new_types: dict[int, str] = {}
     new_fits: dict[int, Any] = {}
     new_of = {a: k for k, pi in enumerate(sel) for a in patches[pi].atoms}
@@ -419,6 +459,8 @@ def select_network(ctx, table, labels: np.ndarray, types: dict, fits: dict, para
         new_labels[p.tris] = k
         new_types[k] = p.kind
         new_fits[k] = _renumbered(p.fit, new_of)
+    if (new_labels < 0).any():
+        raise RuntimeError("the selected network does not cover the mesh")
     new_labels, n_slivers = _dissolve_slivers(ctx, table.tri, new_labels, new_types, new_fits, tau)
     m = int(new_labels.max()) + 1 if len(new_labels) else 0
     pairs = len(np.unique(before.astype(np.int64) * m + new_labels))
@@ -487,6 +529,28 @@ def _blends(ctx, labels, types, fits, ident: set, pair_cost: dict, params) -> in
     return n
 
 
+def _clusters(members: list[int], nbr: dict, protected: set) -> list[frozenset]:
+    """Connected clusters of two or more atoms of ``members`` across unprotected boundaries."""
+    left, out = set(members), []
+    while left:
+        stack, U = [left.pop()], set()
+        while stack:
+            x = stack.pop()
+            U.add(x)
+            for y in nbr[x] & left:
+                if (min(x, y), max(x, y)) not in protected:
+                    left.discard(y)
+                    stack.append(y)
+        if len(U) > 1:
+            out.append(frozenset(U))
+    return sorted(out, key=min)
+
+
+def _crossed(A, B, nbr) -> set[tuple[int, int]]:
+    """The boundaries between two clusters of atoms."""
+    return {(min(x, y), max(x, y)) for x in A for y in nbr[x] if y in B}
+
+
 def _keeps_identified(U, res, ident, A, B, smooth_only, nbr, tau) -> bool:
     """An identified analytic face is evidence of a genuine face: a union holding one must be
     an identified analytic fit itself (a leftover absorbed into its exact cylinder, two pieces
@@ -496,7 +560,7 @@ def _keeps_identified(U, res, ident, A, B, smooth_only, nbr, tau) -> bool:
     kind, fit = res
     if identified(kind, fit, tau):
         return True
-    crossed = [(min(x, y), max(x, y)) for x in A for y in nbr[x] if y in B]
+    crossed = _crossed(A, B, nbr)
     return bool(crossed) and all(smooth_only.get(p, False) for p in crossed)
 
 

@@ -229,9 +229,15 @@ def checked_solid(
         # fitted face that needs the allowance makes it less accurate than the faceted
         # solid it replaces (measured: ABC parts 0.13-0.38 mm from the true part)
         bound = DEVIATION_TOLS * fit_tol_mm + (0.0 if free else (facet_cap_mm or 0.0))
-        dev = mesh_distance(handle, V, T, DEVIATION_SHARE * bound)
+        try:
+            dev = mesh_distance(handle, V, T, DEVIATION_SHARE * bound)
+        except ReShapeError as exc:  # a face without a tessellation is no usable face
+            dev = float("inf")
+            binfo["failed"] = f"the solid cannot be tessellated: {exc.issue.message}"
+            handle = None
         binfo["mesh_distance_mm"] = dev
-        if dev > bound:  # a face extends beyond what its region's points hold
+        # beyond the bound a face extends past what its region's points hold
+        if handle is not None and dev > bound:
             binfo["failed"] = (f"the analytic solid is {dev:.3g} mm from the mesh "
                                f"(at most {bound:.3g} mm)")  # fmt: skip
             handle = None

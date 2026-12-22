@@ -37,6 +37,7 @@ class MeshCtx:
                                 axis=1)  # fmt: skip
         sag = np.where(table.alpha <= np.radians(LOCAL_SAG_DEG), d_perp * table.alpha / 8.0, 0.0)
         self.edge_sag, self.tri_pairs = sag, t
+        self.local_cap = False
         self.local_sag = np.zeros(self.m)
         np.maximum.at(self.local_sag, t[:, 0], sag)
         np.maximum.at(self.local_sag, t[:, 1], sag)
@@ -55,8 +56,19 @@ class MeshCtx:
             lim = self.cap(tris) + tau
             return F.facet_distance(kind, g, self.V, self.T[tris], accept_mm=lim) <= lim
         # analytic types keep the mesh's global cap: a larger one per facet lets a sphere
-        # through a cone band's two circles pass for the cone (disk_000, 45 degree bands)
-        return F.facet_ok(kind, g, self.V, self.T[tris], tau, cap=self.facet_cap)
+        # through a cone band's two circles pass for the cone (disk_000, 45 degree bands);
+        # ``local_cap``: a caller that asks for more than two circles (``exactsplit``)
+        cap = self.cap(tris) if self.local_cap else self.facet_cap
+        return F.facet_ok(kind, g, self.V, self.T[tris], tau, cap=cap, exact=self.local_cap)
+
+    def holds_locally(self, f, tris: np.ndarray, tau: float) -> bool:
+        """The facets within the tolerance of ``f`` plus each one's OWN chord error (from its
+        smooth neighbours), not the mesh-wide cap: a B-spline through sparse vertices may
+        bulge between them by the chord error of a coarse cylinder elsewhere on the part
+        (ABC 1349: 0.36 mm off the true face)."""
+        lim = LOCAL_SAG_FACTOR * self.local_sag[tris] + tau
+        d = F.facet_distance(f.kind, f.params, self.V, self.T[tris], accept_mm=lim)
+        return bool((d <= lim).all())
 
     def facets_exact(self, tris: np.ndarray, tau: float):
         """``fits.choose``'s ``facets_exact`` for a region: the facet test with the exact band
@@ -73,7 +85,7 @@ class MeshCtx:
         cap = min(self.facet_cap, ISOTROPIC_SAG * float(own.max(initial=0.0)))
         exact = F.EXACT_FRACTION * tau
         return lambda f: bool(F.facet_ok(f.kind, f.params, self.V, self.T[tris], exact,
-                                         cap=cap).all())  # fmt: skip
+                                         cap=cap, exact=True).all())  # fmt: skip
 
     def neighbors(self, tris: np.ndarray) -> np.ndarray:
         if len(tris) == 0:

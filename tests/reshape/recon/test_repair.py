@@ -52,3 +52,66 @@ def test_a_failure_is_incompatible_only_when_proven():
     assert failure_class("KernelError: Standard_Failure") == "numerical"
     assert failure_class("face of region 3: area is not the region's") == "unresolved"
     assert failure_class("KernelError: Standard_Failure", proven=True) == "incompatible"
+
+
+def test_small_planar_faces_at_45_degrees_are_faces_and_the_quads_of_an_arc_are_not():
+    from reshape.recon.meshctx import MeshCtx
+    from reshape.recon.segment import SegParams, planar_faces
+
+    def strip(turns_deg):
+        """Quads 4 wide and 10 long, each turned from the last."""
+        a = np.radians(np.cumsum([0.0, *turns_deg]))
+        x, z = np.r_[0.0, np.cumsum(4.0 * np.cos(a))], np.r_[0.0, np.cumsum(4.0 * np.sin(a))]
+        V = np.array([(p, y, q) for p, q in zip(x, z, strict=True) for y in (0.0, 10.0)])
+        T = np.array([t for i in range(len(a)) for t in
+                      ((2 * i, 2 * i + 2, 2 * i + 3), (2 * i, 2 * i + 3, 2 * i + 1))])  # fmt: skip
+        table = build_edge_table(V, T)
+        return MeshCtx(table, 0.01), table, np.arange(len(T))
+
+    faces = planar_faces(*strip([45.0, 45.0]), SegParams(tau_mm=TAU))
+    assert [len(f[0]) for f in faces] == [2, 2, 2]
+    assert {f[1] for f in faces} == {"plane"}
+    assert planar_faces(*strip([15.0] * 5), SegParams(tau_mm=TAU)) is None
+
+
+def _extrusion(xy, ys=(0.0, 10.0)):
+    """The facets of a profile ``xy`` extruded along y, with vertices at ``ys``."""
+    n = len(ys)
+    V = np.array([(p, y, q) for p, q in xy for y in ys])
+    T = [t for i in range(len(xy) - 1) for j in range(n - 1)
+         for a, b in [(i * n + j, (i + 1) * n + j)] for t in ((a, b, b + 1), (a, b + 1, a + 1))]
+    return V, np.array(T)
+
+
+def _exact(V, T):
+    from reshape.recon import workclock
+    from reshape.recon.exactsplit import exact_faces
+    from reshape.recon.meshctx import MeshCtx
+    from reshape.recon.segment import SegParams
+
+    table = build_edge_table(V, T)
+    return exact_faces(MeshCtx(table, 0.05), table, np.arange(len(T)), SegParams(tau_mm=TAU),
+                       workclock.now() + 3000.0)  # fmt: skip
+
+
+def test_a_chain_of_tangent_planes_and_arcs_is_its_faces():
+    # plane, quarter arc of radius 3, plane, quarter arc back, plane: all tangent
+    a = np.linspace(0.0, 0.5 * np.pi, 8)
+    arc1 = np.column_stack([10.0 + 3.0 * np.sin(a), 3.0 - 3.0 * np.cos(a)])
+    arc2 = np.column_stack([16.0 - 3.0 * np.cos(a), 9.0 + 3.0 * np.sin(a)])
+    xy = np.concatenate([[[0.0, 0.0]], arc1, arc2, [[26.0, 12.0]]])
+    parts, left = _exact(*_extrusion(xy))
+    assert not len(left)
+    kinds = [k for _r, k, _f in parts]
+    assert sorted(kinds) == ["cylinder", "cylinder", "plane", "plane", "plane"]
+    assert all(abs(f.params["R"] - 3.0) < 1e-6 for _r, k, f in parts if k == "cylinder")
+
+
+def test_an_extruded_wave_is_not_cut_into_cylinders():
+    x = np.linspace(0.0, 40.0, 60)
+    xy = np.column_stack([x, 3.0 * np.sin(0.31 * x) + 1.2 * np.sin(0.17 * x + 1.0)])
+    faces, left = _exact(*_extrusion(xy))
+    assert faces == []
+    # nor, meshed finely along its length, into the planes of its strips
+    faces, left = _exact(*_extrusion(xy, np.linspace(0.0, 10.0, 6)))
+    assert faces == []

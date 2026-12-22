@@ -156,6 +156,84 @@ Unions grow by coordinated merges (the largest reduction first, every union refi
 atoms over all candidates (`scipy.optimize.milp`, HiGHS): never worse than the greedy result
 nor than the input segmentation, which is always feasible.
 
+### 2.3 What identifies a surface (priority 4)
+
+A small residual at the vertices is not enough to say which surface a region is.
+
+- **Exact at the vertices, exact for the facets (`fits.choose`, `meshctx.facets_exact`).**
+  Vertices on two circles lie exactly on a cylinder and on the sphere through both circles; the
+  facets between them do not. A fit within the exact band (0.1 of the tolerance) must also leave
+  the facets within the chord error, bounded by four times the region's own, not by the
+  coarsest facet of the part. Otherwise the next type that is exact in both respects is taken.
+- **A facet's sagitta.** The older bound, `c^2 kappa / 8`, holds for the midpoints of the edges.
+  A point inside the facet lies within `rho = c / sqrt(3)` of the centre of its enclosing circle
+  (Jung), so the facet reaches `R - sqrt(R^2 - rho^2)`, `c^2 kappa / 6` to first order. The
+  difference never shows at the fit tolerance; at the exact band the older bound refuses true
+  spheres, so the correct one is used there.
+- **Redundancy.** Three points are always on a plane and four on a sphere. A region counts as an
+  identified surface only with more vertices than its surface has parameters, and a piece
+  without that is charged as an unknown patch (16 parameters).
+- **Blocked prediction (`identify.held_out_error`)** and **rolling-ball blends**
+  (`identify.rolling_ball`): a strip between two identified planes, or a plane and a coaxial
+  cylinder, is fitted with its radius as the only unknown.
+
+### 2.4 The exact faces of a mesh (priorities 2 and 6, `recon.exactsplit`)
+
+At the fit tolerance a cylinder grows on over the plane tangent to it, no piece stays exact, and
+a chain of tangent faces used to become one closed B-spline. `exact_faces` grows at the mesh's
+own precision (0.002 of the tolerance, 1e-4 mm; a CAD export is exact to 1e-7) on the whole
+mesh, before any grouping: a facet of another face is off by far more, so neither creases nor
+smooth groups are needed to stop it. Groups are formed of what is left.
+
+Every region that outgrows what its surface needs is kept, not only the best of each round. A
+curved face needs all of:
+
+- three planar facets and more vertices than parameters (12 more first, then 2), because a
+  circle passes through any three lines and a cone through any two circles;
+- facets as exact as its vertices, and only whole planar facets;
+- a residual below a quarter of the band. A patch of another surface grows until its residual
+  fills the band; its type is then chosen again on the grown region;
+- an end: the facets beyond its rim are off by ten bands or more. On a dense freeform mesh any
+  small patch is within the band of some torus, and there the distance drifts on instead.
+
+Planes come last. The axial strips of a finely meshed cylinder or blade are planar facets too,
+so a plane needs 60 % of its rim against curved faces or creases. A mesh whose own planar
+facets are not flat to the band (nodes written with few digits) is searched at the wider exact
+band, for faces with 40 excess vertices only.
+
+Regions against true faces, and the area share of each region's main true face:
+
+| Case (0.10 mm) | True faces | Report 35 | Now | Purity |
+|---|---|---|---|---|
+| Fusion 124815 fine / coarse | 18 | 24 / 7 | 18 / 18 | 1.000 / 1.000 |
+| Fusion 109857 fine | 10 | 11 | 10 | 1.000 |
+| ABC 2238 fine | 39 | 14 | 39 | 0.998 |
+| ABC 2556 fine / coarse | 36 | 49 / 14 | 34 / 34 | 0.999 / 1.000 |
+| ABC 2562 fine | 81 | 94 | 80 | 0.995 |
+| ABC 302 fine | 32 | 41 | 32 | 0.979 |
+| NASA HPT vane 1 medium | 3 | 3 | 3 | 1.000 |
+| NASA LPT vane 5 medium | 3 | timed out | 3 | 1.000 |
+
+The analytic fits have closed-form Jacobians now (`fits._jacobian`), 2.7 times faster at
+identical results.
+
+### 2.5 Boundaries and repair (priorities 5 and 7, `recon.boundary`, `recon.repair`)
+
+The mesh boundary between two regions (the Retopology workspace's `network.Curve`) and the CAD
+trimming curve are separate objects. `trim_curve` moves each chain vertex to a common point of
+both surfaces. `no_common_point` proves that there is none: with `g = f_A - s f_B`, a point
+within `rho` of `p` and within `delta` of both surfaces requires
+
+    |g(p)| <= 2 delta + 2 sin(theta / 2) rho + (K_A + K_B) rho^2 / 2
+
+(`theta`: angle between the normals; `K`: Hessian bounds of the distance functions). A failed
+assembly is `incompatible` with such a proof, `numerical` when OpenCascade raised, and
+`unresolved` otherwise.
+
+When a region's face cannot be built, `checked_solid` tries, in this order: give the region,
+triangle by triangle, to the neighbours whose surfaces hold it (`dissolve`); a B-spline of its
+own, its facets held to their own chord error; facets.
+
 ## 3. Implementation
 
 | Module | Role |
@@ -164,6 +242,11 @@ nor than the input segmentation, which is always feasible.
 | `recon/selection.py` | candidates, coordinated merges, description length, MILP partition (`select_network`) |
 | `recon/segment.py` | `SegParams.global_select` runs the selection at the end of `segment` (its own work budget, `select_work`) |
 | `recon/regions.py` | `find_regions(..., global_select=...)` |
+| `recon/exactsplit.py` | the exact faces of a mesh, before any grouping (production) |
+| `recon/identify.py` | blocked prediction, rolling-ball blends |
+| `recon/boundary.py` | trimming curves against mesh boundaries, proven incompatibility |
+| `recon/repair.py` | dissolving a region, B-spline replacement |
+| `kernel/buildface.py`, `kernel/seam.py` | the faces of the label assembly (section 4.3) |
 
 Tests:
 - `tests/reshape/recon/test_evidence.py`: four profiles at three resolutions, and a crease off
@@ -209,31 +292,24 @@ faces of its two regions:
 
 ### 4.2 Network selection (interim)
 
-Production segmentation with and without the selection, against the ground truth (redesign
-harness metrics), at 0.10 mm (fit tolerance 0.05 mm):
+**Correction (2026-12-22).** The first version of this section gave a table "at 0.10 mm". Those
+runs used the harness's default tier, 0.05 mm (fit tolerance 0.025 mm). At 0.10 mm:
 
 | Case | Regions | Extra | Merged GT faces | Accuracy |
 |---|---|---|---|---|
-| synth bracket coarse | 20 → 20 | 7 → 7 | 6 → 6 | 0.894 → 0.894 |
-| synth block_fillets fine | 10 → 10 | 0 → 0 | 0 → 0 | 1.000 → 1.000 |
-| synth aerofoil coarse | 8 → 8 | 4 → 4 | 0 → 0 | 0.984 → 0.984 |
-| synth prim_sph_torus coarse | 3 → 3 | 2 → 2 | 0 → 0 | 0.995 → 0.995 |
-| ABC 302 fine | 15 → 15 | 1 → 1 | 20 → 20 | 0.583 → 0.583 |
-| ABC 2556 fine | 16 → 16 | 1 → 1 | 23 → 23 | 0.783 → 0.783 |
-| ABC 2562 coarse | 52 → 52 | 5 → 5 | 34 → 34 | 0.993 → 0.993 |
-| Fusion 109857 coarse | 12 → 12 | 2 → 2 | 0 → 0 | 0.959 → 0.959 |
-| Fusion 124815 fine | 22 → 22 | 4 → 4 | 0 → 0 | 0.974 → 0.974 |
-| SimJEB 205 | 124 → 124 | 47 → 47 | 52 → 52 | 0.767 → 0.767 |
-| NASA HPT vane 1 medium | 3 → 3 | 0 → 0 | 0 → 0 | 1.000 → 1.000 |
+| ABC 302 fine | 41 → 38 | 9 → 6 | 0 → 0 | 0.980 → 0.986 |
+| ABC 302 coarse | 40 → 40 | 8 → 8 | 0 → 0 | 0.976 → 0.975 |
+| ABC 2556 fine | 49 → 47 | 17 → 17 | 3 → 3 | 0.918 → 0.919 |
+| Fusion 109857 coarse | 12 → 12 | 6 → 5 | 3 → 3 | 0.895 → 0.892 |
+| Fusion 124815 fine | 24 → 21 | 6 → 3 | 0 → 0 | 0.955 → 0.973 |
+| SimJEB 205 | 81 → 94 | 12 → 13 | 61 → 49 | 0.698 → 0.778 |
+| synth cover_plate noisy | 26 → 25 | 0 → 0 | 6 → 7 | 0.946 → 0.944 |
+| NASA HPT vane 1 medium, vane 2 coarse | 3 → 3 | 0 → 0 | 0 → 0 | 1.000 → 1.000 |
 
-The selection as it stands changes nothing on these cases, and harms none. Two earlier
-versions did harm. On Fusion 109857 coarse they merged genuine faces (accuracy 0.959 → 0.909):
-- the residual term charged a loose but accepted plane fit up to 5 900 bits (R3's imbalance
-  again), so B-spline unions that fit tighter won;
-- an `unresolved` boundary was credited as a free curve;
-- a smoothed B-spline cost less than a plane.
+These are modest gains at about twice the segmentation time (before section 2.4). The harness
+now sets the tier explicitly in every script used here.
 
-The cost model of section 2.2 is the corrected one.
+Notes from the 0.05 mm runs, still valid for the cost model:
 
 Why nothing improves, per case:
 - **Synthetic, coarse primitives.** The extra regions are 2-9 triangle pieces at poles and
@@ -248,3 +324,18 @@ Why nothing improves, per case:
 
 So, on today's segmentation, the limit is candidate generation (splits, blends, pole and edge
 fits), not the selection logic. The next priorities address it (section 5).
+
+### 4.3 Why exact segmentations did not become solids
+
+Fusion 117695 was segmented perfectly (19 of 19 faces) and still ended faceted. Tracing such
+cases found defects that no segmentation could make up for:
+
+| Defect | Example | Change |
+|---|---|---|
+| Holes and rounded edges of a thin plate fitted as spheres through their two rims | Fusion 117695: 0.183 mm holes in a 0.27 mm plate | facets must be exact as well (2.3) |
+| The wrong side of a face's wires accepted: its area integrates to minus the region's and the check took the absolute value; the solid's fix then made it the complement | ABC 920: 4.2 mm² of a sphere became 217 mm² | the signed area decides (`buildface.encloses`), and a face whose area changes in the solid is reported |
+| Sphere faces always about the z axis, a pole inside or next to the region | ABC 302, a dimple on an edge | the axis is placed away from the region, or through its rims (`seam.sphere_axis`, `buildface.rim_axis`) |
+| Bands, caps and cone tips rebuilt from their wires by ShapeFix | ABC 920, a drill's tip | made from their parameter range (`buildface.band_face`) |
+| The true face refused because a few facets cover 10-25 % less area | 52 facets on a small ball | the face must hold the region's own points (`buildface.holds_region`) |
+| Planar faces of two triangles meeting at 45-60 degrees left without a surface | ABC 1496, 2062, 2316 | `segment.planar_faces` |
+| A chain of tangent faces taken as one closed B-spline | ABC 2238 (26 faces), Fusion 124815 (12) | section 2.4 |

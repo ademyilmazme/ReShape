@@ -113,7 +113,9 @@ def test_forced_sphere_walls_never_give_a_complement_face(monkeypatch):
     # without the cylinder the walls are fitted as spheres; each face is then built on the side
     # of its wires whose area is its mesh region's, or not at all: never the complement
     real = F.fit_type
-    monkeypatch.setattr(F, "fit_type", lambda k, *a: None if k == "cylinder" else real(k, *a))
+    monkeypatch.setattr(
+        F, "fit_type", lambda k, *a, **kw: None if k == "cylinder" else real(k, *a, **kw)
+    )
     stl = read_stl(RING, 1000.0)
     solid, _info, _model = reconstruct(
         stl.vertices, stl.triangles, fit_tol_mm=0.02, sew_tol_mm=0.005,

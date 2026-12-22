@@ -124,3 +124,48 @@ def test_a_small_ball_whose_facets_follow_it_both_ways_stays_a_sphere():
     fit, ok = _chosen(*_band([(r, -z), (r, z)]))
     assert ok
     assert fit.kind == "sphere"
+
+
+def test_an_equilateral_facet_of_a_sphere_is_consistent_at_the_exact_band():
+    # its centroid is c^2 / 6R off the sphere, a third more than its edge midpoints
+    from reshape.recon.fits import facet_ok
+
+    t = np.radians([90.0, 210.0, 330.0])
+    rho = 0.4
+    V = np.column_stack([rho * np.cos(t), rho * np.sin(t), np.full(3, np.sqrt(9.0 - rho**2))])
+    g = {"c": np.zeros(3), "R": 3.0}
+    T = np.array([[0, 1, 2]])
+    assert facet_ok("sphere", g, V, T, 1e-4, exact=True).all()
+    assert not facet_ok("sphere", g, V, T, 1e-4).any()
+    assert not facet_ok("sphere", {"c": np.zeros(3), "R": 2.9}, V, T, 1e-4, exact=True).any()
+
+
+@pytest.mark.parametrize("kind", ["cylinder", "cone", "torus"])
+def test_the_fits_analytic_jacobian_is_the_derivative_of_the_distance(kind):
+    from reshape.recon.fits import _axis, _frame, _jacobian, _unit
+
+    rng = np.random.default_rng(5)
+    P = rng.normal(size=(40, 3)) * 5.0
+    a0 = _unit(rng.normal(size=3))
+    e1, e2 = _frame(a0)
+    o = rng.normal(size=3)
+
+    def build(x):
+        if kind == "cylinder":
+            return {"p0": o + x[2] * e1 + x[3] * e2, "a": _axis(a0, x[0], x[1]), "R": x[4]}
+        a = _axis(a0, x[3], x[4])
+        if kind == "cone":
+            return {"apex": o + x[0] * a0 + x[1] * e1 + x[2] * e2, "a": a, "beta": x[5]}
+        return {"c": o + x[0] * e1 + x[1] * e2 + x[2] * a0, "a": a, "R": x[5], "r": x[6]}
+
+    x = {"cylinder": [0.2, -0.1, 0.3, 0.4, 2.0], "cone": [0.3, 0.2, -0.4, 0.15, -0.2, 0.6],
+         "torus": [0.3, 0.2, -0.4, 0.15, -0.2, 4.0, 1.2]}[kind]  # fmt: skip
+    x = np.array(x)
+    shifts, k = {"cylinder": ((e1, e2), 0), "cone": ((a0, e1, e2), 3),
+                 "torus": ((e1, e2, a0), 3)}[kind]  # fmt: skip
+    J = _jacobian(kind, build(x), P, shifts, (e1, e2, a0, x[k], x[k + 1]))
+    for i in range(len(x)):
+        d = np.zeros(len(x))
+        d[i] = 1e-6
+        num = (F.residuals(kind, build(x + d), P) - F.residuals(kind, build(x - d), P)) / 2e-6
+        assert np.allclose(J[:, i], num, atol=1e-7)

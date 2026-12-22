@@ -5,7 +5,8 @@ from __future__ import annotations
 import numpy as np
 
 from reshape.recon import workclock
-from reshape.recon.exactsplit import exact_faces
+from reshape.recon.exactsplit import _Search, exact_faces
+from reshape.recon.fits import Fit
 from reshape.recon.meshctx import MeshCtx
 from reshape.recon.meshgraph import build_edge_table
 from reshape.recon.segment import SegParams
@@ -124,3 +125,34 @@ def test_an_arc_may_border_two_rows():
             4: (beyond[half], leaning), 8: (beyond[~half], leaning)}  # fmt: skip
     gone = swept_rows(V, T, build_edge_table(V, T), rows, np.zeros(len(T), bool), lambda _t: None)
     assert 2 in gone
+
+
+def test_a_flat_ring_between_two_fillets_is_a_plane_not_the_torus_through_their_next_circles():
+    # ABC 1913: three circles about one axis are exactly on a torus, whatever they were cut from
+    a = np.linspace(0.0, 0.5 * np.pi, 12)
+    x = np.r_[-7.0, 3.0 * np.sin(a), 3.0 * np.cos(a), -7.0]
+    rho = np.r_[7.5, 10.5 - 3.0 * np.cos(a), 12.0 + 3.0 * np.sin(a), 15.0]
+    path, n = _straight(x)
+    V, T = _grid(_pipe(path, n, rho, 144))
+    table = build_edge_table(V, T)
+    faces, left = exact_faces(MeshCtx(table, TAU), table, np.arange(len(T)),
+                              SegParams(tau_mm=TAU), workclock.now() + 3000.0)  # fmt: skip
+    assert not len(left)
+    rows = sorted((k, len(r) // (2 * 144)) for r, k, _f in faces)
+    assert rows == [("cylinder", 1), ("cylinder", 1), ("plane", 1), ("torus", 11), ("torus", 11)]
+
+
+def test_a_torus_of_two_rows_of_its_own_is_kept():
+    # three circles as well, but none of its facets is on the faces beside it
+    a = np.linspace(0.0, 0.5 * np.pi, 3)
+    path, n = _straight(np.r_[-7.0, np.sin(a)])
+    V, T = _grid(_pipe(path, n, np.r_[8.0, 9.0 - np.cos(a)], 72))
+    table = build_edge_table(V, T)
+    s = _Search(MeshCtx(table, TAU), table, np.arange(len(T)), SegParams(tau_mm=TAU))
+    axis = {"c": np.array([0.0, 0.0, 0.0]), "a": np.array([1.0, 0.0, 0.0])}
+    wall, fillet = np.arange(2 * 72), np.arange(2 * 72, len(T))
+    s.take(wall, Fit("cylinder", {"p0": axis["c"], "a": axis["a"], "R": 8.0}, 0.0, 0.0))
+    s.take(fillet, Fit("torus", {**axis, "R": 9.0, "r": 1.0}, 0.0, 0.0))
+    assert s.undetermined(fillet, s.faces[1][2], 1e-4)
+    s.give_back_borrowed(1e-4)
+    assert [k for _r, k, _f in s.faces] == ["cylinder", "torus"]

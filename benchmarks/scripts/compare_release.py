@@ -8,6 +8,7 @@
 
 Previous results: Mode 1 ``benchmarks/manifests/redesign/m10_mode1.jsonl`` (0.10 mm, 2026-12-18);
 Modes 2 and 3 the 0.10 mm rows of ``benchmarks/manifests/p5_p6_release_1_4.json`` (2026-12-19).
+``--mode1-prev`` and ``--release`` name others; ``--release`` takes a ``release_<tag>.json`` too.
 Writes ``benchmarks/manifests/release_<tag>.json``. Statuses: success, success_with_warnings
 (warning), inconclusive, not_resolvable, failed; a harness timeout counts as failed and is
 listed as such. Deviation statistics are over the samples each row records (see the runners).
@@ -323,6 +324,31 @@ def mode3(rows: list[dict], release: dict) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def previous_release(d: dict) -> dict:
+    """The Mode 2 and 3 rows to compare with: ``p5_p6_release_1_4.json`` as it is, or the
+    ``release_<tag>.json`` of an earlier campaign brought into its form."""
+    if "coarse" in d["mode2"]:
+        return d
+    m2, m3 = d["mode2"], d["mode3"]
+
+    def median(part: dict, key: str) -> float | None:
+        return ((part.get("runtime_s") or {}).get(key) or {}).get("median")
+
+    return {
+        "mode2": {"coarse": {
+            "status_counts": m2["status"], "wall_s_median": median(m2, "wall"),
+            "cases": [{**c, "case_id": c["case"], "true_shape_error_max_mm": c.get("true_max_mm")}
+                      for c in m2["cases"]]}},
+        "mode3": {"coarse": {
+            "status_counts": m3["status"],
+            "median_reconstruction_s": median(m3, "reconstruction"),
+            "median_validation_s": median(m3, "validation"),
+            "median_wall_s": median(m3, "wall"),
+            "cases": [{**c, "case_id": c["case"], "deciding_criterion": c.get("deciding")}
+                      for c in m3["cases"]]}},
+    }  # fmt: skip
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--tag", required=True)
@@ -333,7 +359,7 @@ def main() -> int:
     ap.add_argument("--release", default="benchmarks/manifests/p5_p6_release_1_4.json")
     ap.add_argument("--code", default="", help="commit of the run (recorded)")
     a = ap.parse_args()
-    release = json.loads((ROOT / a.release).read_text(encoding="utf-8"))
+    release = previous_release(json.loads((ROOT / a.release).read_text(encoding="utf-8")))
     out = {"campaign": a.tag, "target_mm": TARGET_MM, "code": a.code,
            "previous": {"mode1": a.mode1_prev, "mode2_mode3": a.release},
            "mode1": mode1(_rows(a.mode1), _rows([a.mode1_prev])),

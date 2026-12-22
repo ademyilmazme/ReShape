@@ -40,6 +40,11 @@ next row is off it by a jump: with a cylinder of one row the rows beside it are 
 torus (``with_next_rows``; Fusion 116576 has twelve, none was found). The rows
 , one row of facets each, are given back (``slices``).
 
+**Borrowed rows.** A torus passes through any three circles about one axis, so also through the
+rims of a flat ring and the next circle of the fillet beside it. Such a torus is a face only with
+``MIN_FACETS`` planar facets that are on none of the faces around it (``give_back_borrowed``;
+ABC 1913).
+
 **Planes** come last. The axial strips of a finely meshed cylinder, or of an extruded blade, are
 planar facets too; one is a face of the part when most of its rim is against exact curved faces
 or creases (``PLANE_RIM``), not against more strips at a slight angle, and it is not one of a
@@ -320,6 +325,27 @@ class _Search:
             self.swept[self.faces[k][0]] = True
         self.faces = [f for k, f in enumerate(self.faces) if k not in gone]
 
+    def give_back_borrowed(self, tau: float) -> None:
+        """A torus that nothing but its neighbours' rows and a flat ring support is no face: the
+        rows go to the neighbours, the ring is left to ``planes``."""
+        ctx = self.ctx
+        for k in range(len(self.faces) - 1, -1, -1):
+            reg, _kind, fit = self.faces[k]
+            if not self.undetermined(reg, fit, tau):
+                continue
+            to = np.full(len(reg), -1)  # the neighbour each triangle is on as well
+            for q, (other, _k, f) in enumerate(self.faces):
+                if q != k and np.isin(ctx.neighbors(reg), other).any():
+                    d = np.abs(F.residuals(f.kind, f.params, ctx.V[ctx.T[reg]].reshape(-1, 3)))
+                    to[(to < 0) & (d.reshape(-1, 3).max(axis=1) <= tau)] = q
+            if len(np.unique(self.facet[reg[to < 0]])) >= MIN_FACETS:
+                continue
+            for q in np.unique(to[to >= 0]):
+                other, kind, f = self.faces[q]
+                self.faces[q] = (np.sort(np.r_[other, reg[to == q]]), kind, f)
+            self.assigned[reg[to < 0]] = False
+            del self.faces[k]
+
     def precision(self) -> float:
         """How exactly the mesh's vertices lie on its surfaces: the median, over its larger
         planar facets, of their distance from their plane (0: none to tell, a mesh without
@@ -413,6 +439,7 @@ def exact_faces(ctx, table, tris: np.ndarray, params, deadline):
             s.curved_faces(fine, excess, size, rng, deadline)
     else:  # nodes written with few digits
         s.curved_faces(coarse, ROUNDED_EXCESS, SEED_SIZES[0], rng, deadline)
+    s.give_back_borrowed(fine if exact else coarse)
     s.give_back_slices(fine if exact else coarse)
     if exact:
         s.missed(fine, deadline)

@@ -211,6 +211,13 @@ both arcs into rows whose axis has turned; slices are given back. Rows about one
 given back in chains of five or more, because a tapered shaft is a cylinder, a cone and a
 cylinder. A torus passes through any three circles about its axis, so it needs four.
 
+**Borrowed rows.** The rims of a flat ring and the next circle of the fillet beside it are three such circles as
+well, exactly on a torus that is not there. On ABC 1913 (fine) it took a flat face and a row of each fillet
+around it. A torus of three circles now needs three planar facets of its own, on none of the faces
+beside it. Otherwise its rows go to those faces and the ring is judged as a plane. The part's ten
+faces are now the right ones: three cylinders, four fillets and three planes. No other case of the
+benchmark changes. (Added after the measurements of this report.)
+
 **Flat rings.** A ring of facets between two circles lies exactly on a sphere too, and the sphere,
 the simpler type, was tried first and then refused for want of inner vertices. Such patches
 are now fitted as a cylinder or cone. The low walls that no seed fell on show as a series of

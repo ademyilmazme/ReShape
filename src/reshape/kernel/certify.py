@@ -42,7 +42,7 @@ from OCC.Core.Geom2d import (
 from OCC.Core.Geom2dConvert import geom2dconvert
 from OCC.Core.GeomConvert import geomconvert
 
-from ..geometry.bspline import extend_domain
+from ..geometry.bspline import Patch, extend_domain
 from ..surfnet.span import CurveForm, SpanBound, SpanStatus, SurfaceForm, span_bound
 from .convert import geom_to_patch, stored_pcurves
 from .guard import occ_guard
@@ -167,20 +167,39 @@ def surface_form(surface) -> tuple[SurfaceForm | None, tuple[float | None, float
     return None, off
 
 
-def _in_box(q: CurveForm, S: SurfaceForm, periods, t0: float, t1: float) -> CurveForm:
-    """``q`` moved by whole periods onto the knots of a periodic B-spline surface."""
+def _unrolled(
+    q: CurveForm, S: SurfaceForm, periods, t0: float, t1: float
+) -> tuple[CurveForm, SurfaceForm]:
+    """On a periodic B-spline surface: ``q`` moved by whole periods to start on its knots, and
+    the surface repeated once more where ``q`` runs across the seam (the kernel wraps the
+    parameter there)."""
     if S.kind != "bspline" or not any(periods):
-        return q
-    mid = q.at(np.array([0.5 * (t0 + t1)]))[0][0]
-    shift = np.zeros(2)
-    for i, (rng, per) in enumerate(zip((S.patch.u_range, S.patch.v_range), periods, strict=True)):
+        return q, S
+    uv = q.at(np.unique(np.clip(np.r_[np.linspace(t0, t1, N_ESTIMATE), q.breaks()], t0, t1)))[0]
+    shift, patch = np.zeros(2), S.patch
+    for i, (rng, per) in enumerate(zip((patch.u_range, patch.v_range), periods, strict=True)):
         if per:
-            shift[i] = -per * math.floor((mid[i] - rng[0]) / per)
-    if not shift.any():
-        return q
-    if q.kind == "bspline":
-        return CurveForm("bspline", poles=q.poles + shift, weights=q.weights, knots=q.knots, p=q.p)
-    return CurveForm(q.kind, q.o + shift, q.x, q.y)
+            lo, hi = float(uv[:, i].min()), float(uv[:, i].max())
+            slack = 1e-6 * per  # a pcurve along the seam stays on it
+            shift[i] = -per * math.floor((lo - rng[0] + slack) / per)
+            if hi + shift[i] > rng[1] + slack:
+                patch = repeated(patch, i, per)
+    if shift.any():
+        q = (CurveForm("bspline", poles=q.poles + shift, weights=q.weights, knots=q.knots, p=q.p)
+             if q.kind == "bspline" else CurveForm(q.kind, q.o + shift, q.x, q.y))  # fmt: skip
+    return q, S if patch is S.patch else SurfaceForm("bspline", patch=patch)
+
+
+def repeated(patch: Patch, axis: int, period: float) -> Patch:
+    """A closed patch (clamped) followed by itself along ``axis``: over two periods."""
+    P, W = (patch.poles, patch.weights) if axis == 0 else (
+        patch.poles.swapaxes(0, 1), patch.weights.T)  # fmt: skip
+    k, p = (patch.uknots, patch.p) if axis == 0 else (patch.vknots, patch.q)
+    P, W = np.concatenate([P, P[1:]]), np.concatenate([W, W[1:]])
+    k = np.concatenate([k[:-1], k[p + 1 :] + period])
+    if axis == 0:
+        return Patch(P, W, k, patch.vknots, patch.p, patch.q)
+    return Patch(P.swapaxes(0, 1), W.T, patch.uknots, k, patch.p, patch.q)
 
 
 def _covering(q: CurveForm, S: SurfaceForm, t0: float, t1: float) -> SurfaceForm | None:
@@ -251,8 +270,8 @@ def boundary_spans(
                         if S is None or C is None or q is None:
                             b = _estimate(g, pc, curve, t0, t1, "a form without a bound")
                         else:
-                            q = _in_box(q, S, periods, t0, t1)
-                            on = _covering(q, S, t0, t1)
+                            q, on = _unrolled(q, S, periods, t0, t1)
+                            on = _covering(q, on, t0, t1)
                             b = None if on is None else span_bound(on, q, C, t0, t1, tol)
                             if b is None or b.status is SpanStatus.ESTIMATED:
                                 b = _estimate(g, pc, curve, t0, t1,

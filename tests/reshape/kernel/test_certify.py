@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCC.Core.BRepPrimAPI import (
@@ -13,12 +14,21 @@ from OCC.Core.BRepPrimAPI import (
     BRepPrimAPI_MakeSphere,
     BRepPrimAPI_MakeTorus,
 )
-from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCC.Core.Geom import Geom_CylindricalSurface, Geom_RectangularTrimmedSurface
+from OCC.Core.Geom2d import Geom2d_Line
+from OCC.Core.GeomConvert import geomconvert
+from OCC.Core.gp import gp_Ax2, gp_Ax3, gp_Dir, gp_Dir2d, gp_Pnt, gp_Pnt2d
 
 from reshape.kernel import ShapeHandle
-from reshape.kernel.certify import boundary_spans, span_summary, span_verdict
-from reshape.kernel.convert import nurbs_convert
-from reshape.surfnet.span import SpanStatus
+from reshape.kernel.certify import (
+    _unrolled,
+    boundary_spans,
+    pcurve_form,
+    span_summary,
+    span_verdict,
+)
+from reshape.kernel.convert import geom_to_patch, nurbs_convert
+from reshape.surfnet.span import SpanStatus, SurfaceForm
 
 
 def _drilled_block():
@@ -62,6 +72,23 @@ def test_fillets_are_read_as_well():
     s = span_summary(*boundary_spans(ShapeHandle.from_shape(mk.Shape(), "test")))
     assert s["estimated"] == 0
     assert s["max_deviation_mm"]["at_most"] < 1e-3
+
+
+def test_an_edge_across_the_seam_of_a_periodic_surface_is_followed_round_it():
+    """The kernel wraps the parameter at the seam; continuing the end polynomials instead showed
+    a gap of 1 mm on the airfoil of the HPT vane that is not there."""
+    tube = Geom_RectangularTrimmedSurface(Geom_CylindricalSurface(gp_Ax3(), 5.0), -20, 20, False)
+    s = geomconvert.SurfaceToBSplineSurface(tube)
+    assert s.IsUPeriodic()
+    line = Geom2d_Line(gp_Pnt2d(-1.0, 0.0), gp_Dir2d(1.0, 0.4))
+    patch, periods = geom_to_patch(s)
+    form = pcurve_form(line)
+    q, on = _unrolled(form, SurfaceForm("bspline", patch=patch), periods, 0.0, 6.0)
+    t = np.linspace(0.0, 6.0, 301)
+    got = on.at(q.at(t)[0])[0]
+    want = np.array([s.Value(*line.Value(float(x)).Coord()).Coord() for x in t])
+    assert on.patch.nu > patch.nu
+    assert np.abs(got - want).max() < 1e-12
 
 
 def test_work_left_out_is_never_counted_as_proven():

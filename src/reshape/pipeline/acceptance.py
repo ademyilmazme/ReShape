@@ -6,7 +6,9 @@ internal budgets that steer fitting or refinement:
 - ``success``: valid, verified, every judged point within the target;
 - ``success_with_warnings``: valid and verified, but deviations above the target are local (at
   most ``LOCAL_FRACTION`` of the judged points): the geometry is delivered (not ``partial_``)
-  with a ``VALIDATION.LOCAL_DEVIATION`` warning naming their share and size;
+  with a ``VALIDATION.LOCAL_DEVIATION`` warning naming their share and size; also a result with
+  an edge that is proven to lie farther than the target from one of its faces (report 39:
+  ``VALIDATION.SHARED_BOUNDARY_GAP``, whatever tolerance the edge states);
 - ``failed``: an invalid solid or topology (S1, S2, S3, S5), a confirmed self-intersection (S4
   with a witness), a failed STEP round trip, an entity tolerance beyond the target itself, or a
   deviation above the target that is not local;
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 from ..core.issues import Issue, Severity
 from ..core.tolerance import LOCAL_FRACTION, Verdict
+from ..kernel.certify import span_verdict
 
 
 def accuracy_outcome(verdict: Verdict, over_fraction: float | None) -> str:
@@ -39,6 +42,21 @@ def local_issue(stage: str, worst_mm: float, target_mm: float, fraction: float) 
                  unit="mm")  # fmt: skip
 
 
+def boundary_issue(section: dict | None, target_mm: float, verdicts: dict[str, str]
+                   ) -> Issue | None:  # fmt: skip
+    """The verdict ``shared_boundary`` of the round trip's section (every edge of the re-imported
+    shape against its faces) and the warning for a gap proven to exceed the target."""
+    if section is None:
+        return None
+    verdicts["shared_boundary"] = span_verdict(section, target_mm)
+    if verdicts["shared_boundary"] != "fail":
+        return None
+    worst = section["max_deviation_mm"]["at_least"]
+    return Issue("VALIDATION.SHARED_BOUNDARY_GAP", Severity.WARNING, "roundtrip",
+                 f"an edge lies {worst:.3g} mm from one of its faces (target {target_mm:.3g} mm)",
+                 measured=worst, limit=target_mm, unit="mm")  # fmt: skip
+
+
 def result_class(verdicts: dict[str, str], accuracy: str) -> str:
     """One word for the report: what decided the result."""
     if any(verdicts.get(c) == "fail" for c in ("S1", "S2", "S3", "S5")):
@@ -56,7 +74,9 @@ def result_class(verdicts: dict[str, str], accuracy: str) -> str:
         return "unverified"
     if accuracy == "local":
         return "local_deviation"
+    if verdicts.get("shared_boundary") == "fail":
+        return "shared_boundary_gap"
     return "within_target" if accuracy == "pass" else "not_resolvable"
 
 
-__all__ = ["LOCAL_FRACTION", "accuracy_outcome", "local_issue", "result_class"]
+__all__ = ["LOCAL_FRACTION", "accuracy_outcome", "boundary_issue", "local_issue", "result_class"]

@@ -8,7 +8,9 @@ acceptance on its new surface (its vertices within the tolerance, its facet cons
 closest surface first. All of the region goes, or nothing changes.
 
 ``Repair`` is what ``reconstruct.checked_solid`` asks when OpenCascade cannot build a region's
-face: dissolve the region, else give it a B-spline of its own; it keeps the labels as changed.
+face: dissolve the region, else give it a B-spline of its own, else join it with the neighbours
+whose surfaces run on in its own (``merge``, report 39: one freeform surface that was fitted by
+several analytic patches has no boundaries between them); it keeps the labels as changed.
 """
 
 from __future__ import annotations
@@ -18,9 +20,11 @@ from typing import Any
 import numpy as np
 
 from . import fits as F
+from .boundary import undetermined
 
 BSPLINE = "bspline"
 MAX_REFITS = 24  # analytic regions given a B-spline in one assembly
+MAX_SINGLE = 4  # neighbours tried one after the other when all of them have no common fit
 
 
 def _holds(V, T, kind: str, g: dict, tris: np.ndarray, tau: float, cap) -> np.ndarray:
@@ -99,6 +103,32 @@ class Repair:
                 or not ctx.holds_locally(ff[0], tris, self.tau)):  # fmt: skip
             return None
         return BSPLINE, ff[0].params
+
+
+    def merge(self, V, T, labels: np.ndarray, fits: dict, r: int, allowed
+              ) -> tuple[np.ndarray, tuple[str, dict], list[int]] | None:  # fmt: skip
+        """Region ``r`` and the neighbours of ``allowed`` it has no determined boundary with
+        (``boundary.undetermined``) as one B-spline: ``(labels, fit, neighbours merged)``. All
+        of them, else one after the other, the longest boundary first, while the fit holds."""
+        near = undetermined(V, T, labels, fits, r, self.tau)
+        order = sorted((q for q in near if q in allowed), key=lambda q: -near[q])
+        if not order:
+            return None
+
+        def joined(qs: list[int]):
+            new = np.where(np.isin(labels, qs), r, labels)
+            g = self.refit(new, r)
+            return None if g is None else (new, g, qs)
+
+        best = joined(order)
+        if best is not None or len(order) == 1:
+            return best
+        taken: list[int] = []
+        for q in order[:MAX_SINGLE]:
+            got = joined([*taken, q])
+            if got is not None:
+                best, taken = got, got[2]
+        return best
 
 
 __all__ = ["Repair", "dissolve"]

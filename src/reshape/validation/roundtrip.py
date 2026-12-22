@@ -35,6 +35,10 @@ identical shape is reused for a similarity result as for a morph (``_carry_rule`
 type the exchange changed for the same surface (a self-intersecting torus written as a surface
 of revolution) counts as unchanged in S5 when the re-imported surface is within ``LIMIT_MM``
 (``_representation``, listed in the report).
+
+Report 39: every edge of the re-imported shape is bounded against its faces over its whole
+length (``kernel.certify``, section ``shared_boundary``); the edge tolerances a STEP reader
+assigns come from a few points and are often smaller than the distance between them.
 """
 
 from __future__ import annotations
@@ -63,6 +67,7 @@ from ..kernel import (
     volume_precision,
     write_step,
 )
+from ..kernel.certify import boundary_spans, span_summary
 from ..kernel.facegeom import face_pair_deviation, surface_deviation, trim_deviation
 from .exact import settle
 from .hullsep import CLEAR
@@ -95,6 +100,7 @@ class RoundtripReport:
     mass_limits: tuple[float, float] = (MASS_REL_LIMIT, MASS_REL_LIMIT)
     s4_mode: str = "absolute"  # "relative" (P5.1) or why the absolute check ran
     representation: tuple = ()  # report 35: face types the exchange changed, surface verified
+    boundary: dict[str, Any] | None = None  # report 39: every edge of the re-imported shape
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -117,6 +123,7 @@ class RoundtripReport:
             "inconclusive_criteria": list(self.inconclusive),
             "s4_mode": self.s4_mode,
             "representation_changed": list(self.representation),
+            "shared_boundary": self.boundary,
         }
 
 
@@ -352,5 +359,14 @@ def check_step_roundtrip(
     return RoundtripReport(
         passed, info, strict, equal, result.index.counts, back.index.counts, dev, how, dv, da,
         tuple(reasons), issues, back, strict.inconclusive(), (lim_v, lim_a), s4_mode,
-        tuple(changed),
+        tuple(changed), _boundary(back) if "S1" in criteria else None,
     )  # fmt: skip
+
+
+def _boundary(back: ShapeHandle) -> dict[str, Any] | None:
+    """Every edge of the re-imported shape against its faces (``kernel.certify``); ``None`` when
+    the kernel cannot read one of its curves (the other criteria stand on their own)."""
+    try:
+        return span_summary(*boundary_spans(back))
+    except KernelError:
+        return None

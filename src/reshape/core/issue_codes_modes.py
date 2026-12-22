@@ -72,6 +72,12 @@ _register(
     "use the Repair workspace.",
 )
 _register(
+    "VALIDATION.SHARED_BOUNDARY_GAP",
+    "an edge lies farther from one of its faces than the target",
+    "Proven somewhere on the edge named in the report section 'shared_boundary', although the "
+    "edge's own tolerance may state less: inspect the edge before use.",
+)
+_register(
     "MORPH.NETWORK_INCONSISTENT",
     "some faces cannot follow their shared edges and vertices within the network's budgets",
     "The report section 'network_consistency' names the first stage and the faces; the entity "

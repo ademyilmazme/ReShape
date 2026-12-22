@@ -286,6 +286,25 @@ def changed_face(before: list, after: list) -> int | None:
     return None
 
 
+def lost_faces(before: list, after: list) -> list[int]:
+    """Indices in ``before`` of the faces that are not in ``after`` as they were: ShapeFix cuts a
+    face whose wires cross into several (the leading edge of a coarse airfoil). Those that were
+    not valid, else those whose area no face of ``after`` has."""
+    bad = [i for i, f in enumerate(before) if face_status(f)]
+    if bad:
+        return bad
+    left = sorted(face_area(f) for f in after)
+    out = []
+    for i, f in enumerate(before):
+        a = face_area(f)
+        k = min(range(len(left)), key=lambda j: abs(left[j] - a), default=None)
+        if k is None or abs(left[k] - a) > AREA_REL * a:
+            out.append(i)
+        else:
+            left.pop(k)
+    return out
+
+
 def invalid_faces(before: list, after: list) -> list[int]:
     """Indices in ``before`` of the faces that are not valid (BRepCheck) in the solid, ``after``.
     Sewing and the solid's fix keep neither the faces' order nor their identity, so each is
@@ -427,6 +446,7 @@ __all__ = [
     "holds_region",
     "is_region_face",
     "lifted_area",
+    "lost_faces",
     "pick_face",
     "region_face",
     "region_points",

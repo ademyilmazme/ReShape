@@ -144,6 +144,41 @@ def network_curves(V: np.ndarray, T: np.ndarray, labels: np.ndarray, fits: dict,
     return out
 
 
+def undetermined(V: np.ndarray, T: np.ndarray, labels: np.ndarray, fits: dict, r: int,
+                 tau_mm: float) -> dict[int, float]:  # fmt: skip
+    """``{neighbour: length of the boundary}`` of the neighbours whose surface does not say where
+    region ``r`` ends: along most of the boundary the two surfaces stay within ``2 tau_mm`` of
+    each other for 1.5 edges on both sides of it. Each surface is known to ``tau_mm`` only, so
+    the true ones may meet anywhere in that band and the intersection of the fitted ones is an
+    accident: it lay up to 15 mm from the boundary between two tori of an ABC part 0.05 mm from
+    the mesh (report 39). A fillet on its plane parts from it by ``rho^2 / 2r``: determined
+    unless the mesh is much finer than the tolerance."""
+    out: dict[int, float] = {}
+    for c in curves(Network(V, T, np.asarray(labels, np.int64))):
+        if r not in c.regions or not set(c.regions) <= set(fits):
+            continue
+        q = c.regions[0] + c.regions[1] - r
+        P = V[c.chain]
+        step = np.diff(P, axis=0)
+        seg = np.linalg.norm(step, axis=1)
+        along = step / np.maximum(seg, 1e-300)[:, None]
+        M = 0.5 * (P[1:] + P[:-1])
+        Qa, na = surface_frames(*fits[r], M)
+        _, nb = surface_frames(*fits[q], Qa)
+        s = np.where(np.einsum("ij,ij->i", na, nb) < 0, -1.0, 1.0)
+        across = np.cross(na, along)
+        across /= np.maximum(np.linalg.norm(across, axis=1, keepdims=True), 1e-300)
+        rho = 1.5 * float(np.median(seg))
+        apart = np.zeros(len(M))
+        for side in (-rho, rho):
+            X = M + side * across
+            apart = np.maximum(apart, np.abs(
+                F.residuals(*fits[r], X) - s * F.residuals(*fits[q], X)))  # fmt: skip
+        if float(seg[apart <= 2.0 * tau_mm].sum()) > 0.5 * float(seg.sum()):
+            out[q] = out.get(q, 0.0) + float(seg.sum())
+    return out
+
+
 def summary(curves: list[NetworkCurve]) -> dict[str, Any]:
     """Counts by continuity and status, and the curves that are not compatible."""
     count: dict[str, int] = {}
@@ -154,4 +189,5 @@ def summary(curves: list[NetworkCurve]) -> dict[str, Any]:
             "not_compatible": [asdict(c) for c in curves if c.status != "compatible"][:50]}
 
 
-__all__ = ["NetworkCurve", "network_curves", "no_common_point", "summary", "trim_curve"]
+__all__ = ["NetworkCurve", "network_curves", "no_common_point", "summary", "trim_curve",
+           "undetermined"]  # fmt: skip

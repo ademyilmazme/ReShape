@@ -1,0 +1,108 @@
+"""A refused solid is taken apart: only the regions that carry its defect are changed, and pieces
+of one surface without a boundary between them become one (report 39, priority 3)."""
+
+from __future__ import annotations
+
+import numpy as np
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCC.Core.gp import gp_Pnt
+
+from reshape.kernel import ShapeHandle, tessellate
+from reshape.kernel.buildface import lost_faces
+from reshape.recon.blame import faces_of_regions, suspects
+from reshape.recon.boundary import undetermined
+from reshape.recon.edges import SHARP
+from reshape.recon.meshgraph import build_edge_table
+from reshape.recon.repair import Repair
+
+TAU = 0.05
+
+
+def _box(z: float = 10.0) -> ShapeHandle:
+    return ShapeHandle.from_shape(BRepPrimAPI_MakeBox(20.0, 15.0, z).Shape(), "test")
+
+
+def _mesh(handle: ShapeHandle):
+    m = tessellate(handle, 0.1)
+    return m.vertices, m.triangles, m.face_index
+
+
+def test_each_region_finds_the_face_built_for_it():
+    box = _box()
+    V, T, labels = _mesh(box)
+    order = np.array([3, 0, 5, 1, 4, 2])  # regions numbered differently from the faces
+    got = faces_of_regions(box, V, T, order[labels], sorted(order.tolist()))
+    assert {int(order[k]): r for r, (k, _) in got.items()} == {r: r for r in range(6)}
+    assert max(off for _, off in got.values()) < 1e-9
+
+
+def test_only_the_face_away_from_the_mesh_is_blamed():
+    V, T, labels = _mesh(_box(10.4))  # the solid's top lies 0.4 mm below the mesh's
+    built = _box(10.0)
+    top = int(labels[np.argmax(V[T][:, :, 2].min(axis=1))])
+    bad = suspects(built, V, T, labels, list(range(6)), 0.2)
+    assert list(bad) == [top]
+    assert "from the mesh" in bad[top]
+    assert suspects(built, V, T, labels, list(range(6)), 0.6) != bad  # within the bound: not it
+
+
+def test_a_face_that_was_cut_in_two_is_named():
+    def face(*xy):
+        p = BRepBuilderAPI_MakePolygon()
+        for a, b in xy:
+            p.Add(gp_Pnt(a, b, 0.0))
+        p.Close()
+        return BRepBuilderAPI_MakeFace(p.Wire()).Face()
+
+    a, b = face((0, 0), (4, 0), (4, 4), (0, 4)), face((4, 0), (9, 0), (9, 4), (4, 4))
+    b1, b2 = face((4, 0), (6, 0), (6, 4), (4, 4)), face((6, 0), (9, 0), (9, 4), (6, 4))
+    assert lost_faces([a, b], [b1, a, b2]) == [1]
+    assert lost_faces([a, b], [b, a]) == []
+
+
+def _dome(n: int = 24, R: float = 60.0):
+    """A square cap of a sphere, split into two regions along its middle."""
+    g = np.linspace(-12.0, 12.0, n + 1)
+    V = np.array([(x, y, np.sqrt(R * R - x * x - y * y)) for x in g for y in g])
+    T = []
+    for i in range(n):
+        for j in range(n):
+            a = i * (n + 1) + j
+            T += [(a, a + n + 1, a + n + 2), (a, a + n + 2, a + 1)]
+    T = np.array(T)
+    return V, T, (V[T].mean(axis=1)[:, 0] > 0).astype(int)
+
+
+def _sphere(R: float, dz: float = 0.0):
+    return ("sphere", {"c": np.array([0.0, 0.0, dz]), "R": R})
+
+
+def test_two_fits_of_one_surface_have_no_determined_boundary_and_two_faces_have():
+    V, T, labels = _dome()
+    near = undetermined(V, T, labels, {0: _sphere(60.0), 1: _sphere(60.6, -0.6)}, 0, TAU)
+    assert set(near) == {1}
+    assert 24.0 <= near[1] < 24.3  # the length of the (slightly curved) boundary
+    box = _box()
+    V, T, labels = _mesh(box)
+    top, side = (
+        int(labels[np.argmax(V[T][:, :, 2].min(axis=1))]),
+        int(labels[np.argmax(V[T][:, :, 0].min(axis=1))]),
+    )
+    planes = {
+        top: ("plane", {"n": np.array([0.0, 0, 1]), "d": 10.0}),
+        side: ("plane", {"n": np.array([1.0, 0, 0]), "d": 20.0}),
+    }
+    assert undetermined(V, T, labels, planes, top, TAU) == {}
+
+
+def test_pieces_of_one_surface_are_joined_and_only_with_the_regions_allowed():
+    V, T, labels = _dome()
+    table = build_edge_table(V, T)
+    repair = Repair(table, np.full(len(table.tri), SHARP + 1) == SHARP, TAU, 0.01)
+    fits = {0: _sphere(60.0), 1: _sphere(60.6, -0.6)}
+    assert repair.merge(V, T, labels, fits, 0, set()) is None
+    new, (kind, _), gone = repair.merge(V, T, labels, fits, 0, {1})
+    assert kind == "bspline"
+    assert gone == [1]
+    assert set(np.unique(new)) == {0}

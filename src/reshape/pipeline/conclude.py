@@ -40,7 +40,7 @@ from ..validation import check_step_roundtrip, evaluate_strict
 from ..validation.deviation import DeviationReport
 from ..validation.selfint_rel import RelativeS4
 from ..validation.summary import ValidationSummary
-from .acceptance import accuracy_outcome, local_issue, result_class
+from .acceptance import accuracy_outcome, boundary_issue, local_issue, result_class
 from .job import JobLayout
 from .resources import StageRecorder
 from .result import Status
@@ -187,6 +187,8 @@ def conclude(
         )
     out.verdicts["step_roundtrip"] = ("pass" if rt.passed and not rt.inconclusive
                                       else ("inconclusive" if rt.passed else "fail"))  # fmt: skip
+    if (gap := boundary_issue(rt.boundary, tc.target_mm, out.verdicts)) is not None:
+        ctx.diagnostics.add(gap)
     if layout is not None:
         out.outputs.update({"step": step_path, "brep": brep_path})
 
@@ -198,7 +200,7 @@ def conclude(
     elif acc == "local":
         out.status = Status.SUCCESS_WITH_WARNINGS  # valid, verified, local deviation
     elif verdict is Verdict.PASS:
-        out.status = Status.SUCCESS
+        out.status = Status.SUCCESS if gap is None else Status.SUCCESS_WITH_WARNINGS
     else:
         out.status = Status.NOT_RESOLVABLE
     out.verdicts["result_class"] = result_class(out.verdicts, acc)

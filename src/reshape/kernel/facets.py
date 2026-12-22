@@ -60,7 +60,10 @@ class Facets:
             v0, v1 = self.vertex(k[0]), self.vertex(k[1])
             if k[0] == k[1] or np.linalg.norm(self.pos[k[0]] - self.pos[k[1]]) < 1e-9:
                 raise ValueError(f"degenerate facet edge {k}")
-            self.edges[k] = BRepBuilderAPI_MakeEdge(v0, v1).Edge()
+            mk = BRepBuilderAPI_MakeEdge(v0, v1)
+            if not mk.IsDone():  # ends moved to one point (OpenCascade's 1e-7 mm)
+                raise ValueError(f"degenerate facet edge {k}")
+            self.edges[k] = mk.Edge()
         e = self.edges[k]
         return e if a < b else e.Reversed()
 

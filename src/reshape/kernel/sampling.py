@@ -13,11 +13,14 @@ import math
 
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
+from OCC.Core.BRepGProp import brepgprop
 from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
 from OCC.Core.gp import gp_Pnt, gp_Vec
+from OCC.Core.GProp import GProp_GProps
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
 from OCC.Core.TopAbs import TopAbs_REVERSED
 
+from ..core.errors import KernelError
 from .guard import occ_guard
 from .shapes import ShapeHandle
 from .tessellate import tessellate
@@ -119,7 +122,39 @@ def tessellation_points(handle: ShapeHandle, spacing_mm: float,
 MAX_SUBDIVISION = 64  # a tessellation triangle is cut into at most this many rows
 
 
-__all__ = ["area_samples", "tessellation_points"]
+def face_measures(handle: ShapeHandle) -> tuple[np.ndarray, np.ndarray]:
+    """Area and centroid of every face."""
+    idx = handle.index
+    area, mid = np.zeros(len(idx.faces)), np.zeros((len(idx.faces), 3))
+    with occ_guard("face_measures"):
+        for k in range(len(idx.faces)):
+            props = GProp_GProps()
+            brepgprop.SurfaceProperties(idx.face(idx.faces[k]), props)
+            area[k] = props.Mass()
+            mid[k] = props.CentreOfMass().Coord()
+    return area, mid
+
+
+def sample_faces(
+    handle: ShapeHandle, faces: list[int], spacing_mm: float, deflection_mm: float
+) -> tuple[np.ndarray, np.ndarray, list[int]]:
+    """``tessellation_points`` of each of ``faces`` (0-based) on its own: ``(points, face of each
+    point, faces without a tessellation)``. One bad face does not hide the others."""
+    idx = handle.index
+    pts, lab, bare = [np.zeros((0, 3))], [np.zeros(0, np.int64)], []
+    for k in faces:
+        try:
+            one = ShapeHandle.from_shape(idx.face(idx.faces[k]), "face")
+            P, _ = tessellation_points(one, spacing_mm, deflection_mm)
+        except KernelError:
+            bare.append(k)
+            continue
+        pts.append(P)
+        lab.append(np.full(len(P), k))
+    return np.concatenate(pts), np.concatenate(lab), bare
+
+
+__all__ = ["area_samples", "face_measures", "sample_faces", "tessellation_points"]
 
 
 def local_maxima(

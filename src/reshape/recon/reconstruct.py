@@ -34,6 +34,7 @@ from ..kernel.sampling import area_samples
 from ..kernel.tangency import Moved
 from ..validation.planar_si import absolute_s4
 from ..validation.selfint import CLEAR, INTERSECTING
+from .blame import suspects
 from .boundary import network_curves
 from .edges import INTERIOR, SHARP
 from .intent import infer_intent, sharp_shares, to_graph
@@ -194,15 +195,33 @@ def checked_solid(
     regular trimming on the cone, a patch through the same points has one), and only then is
     demoted. Every failure is classified (``failure_class``) in ``info["assembly_feedback"]``
     with the curves of its region that no surface pair can close (``boundary``: proven). The
-    Retopology workspace keeps its regions as drawn."""
+    Retopology workspace keeps its regions as drawn.
+
+    Report 39, priority 3: a solid that is built but refused (invalid, inside out, away from the
+    mesh, of another volume) is taken apart (``blame.suspects``); the regions whose faces carry
+    the defect are changed in the same way and the rest is assembled again."""
     fits, free = dict(fits), list(free)
     labels = np.asarray(labels).copy()
     demoted: list[int] = []
+    most = max(MAX_DEMOTED, int(DEMOTED_SHARE * len(fits)))
     feedback: list[dict[str, Any]] = []
     moved = Moved()
 
-    def change(r: int, why: str) -> None:
-        """Dissolve, refit or demote region ``r``."""
+    def join(r: int, allowed, note: dict[str, Any]) -> bool:
+        """Region ``r`` and neighbours of ``allowed`` on one B-spline."""
+        nonlocal labels
+        got = repair.merge(V, T, labels, fits, r, allowed) if repair is not None else None
+        if got is None:
+            return False
+        labels, fits[r], gone = got
+        for q in gone:
+            del fits[q]
+        note["action"] = f"one B-spline with {gone}"
+        return True
+
+    def change(r: int, why: str, others) -> None:
+        """Dissolve region ``r``, else a B-spline with failing neighbours (``others``), of its
+        own or with any neighbour but a plane, else demote it."""
         nonlocal labels, free
         kind = fits[r][0]
         note = {"region": r, "kind": kind, "reason": why[:160]}
@@ -218,15 +237,25 @@ def checked_solid(
             labels = new
             del fits[r]
             return
+        if join(r, {q for q in others if q in fits}, note):
+            return
         g = None if repair is None or kind == BSPLINE else repair.refit(labels, r)
         if g is not None:
             note["action"] = "B-spline"
             fits[r] = g
             return
+        if join(r, {q for q, f in fits.items() if f[0] != "plane"}, note):
+            return
         note["action"] = "demoted"
         demoted.append(r)
         del fits[r]
         free = [*free, r]
+
+    # a mixed solid has no facet allowance: its faceted part is the mesh itself, and a fitted face
+    # that needs the allowance makes it less accurate than the faceted solid it replaces
+    # (measured: ABC parts 0.13-0.38 mm from the true part)
+    def bound() -> float:
+        return DEVIATION_TOLS * fit_tol_mm + (0.0 if free else (facet_cap_mm or 0.0))
 
     while True:  # the regions whose faces cannot be built are changed, then all is retried
         try:
@@ -238,57 +267,60 @@ def checked_solid(
         except (ValueError, RuntimeError, IndexError, ReShapeError) as exc:  # faceted
             msg = exc.issue.message if isinstance(exc, ReShapeError) else str(exc)
             handle, binfo = None, {"failed": f"{type(exc).__name__}: {msg}"}
-        r = binfo.get("failed_region")
-        if handle is not None or r is None or len(demoted) >= MAX_DEMOTED or len(fits) < 2:
+        failing = dict(binfo.get("failed_regions") or {})
+        if handle is None and not failing and binfo.get("failed_region") is not None:
+            failing = {int(binfo["failed_region"]): binfo.get("failed", "")}
+        if handle is not None:  # built: is it the part?
+            binfo.update(solid_defect(handle, V, T, bound()))
+            if "failed" not in binfo:
+                break
+            # not every surface is given up for it: the faces that carry the defect answer
+            failing = suspects(handle, V, T, labels, sorted(fits), bound()) if repair else {}
+            feedback.append({"solid": binfo["failed"], "suspects": sorted(failing)})
+            handle = None
+        if not failing or len(demoted) >= most or len(fits) < 2:
             break
         beside = neighbour_regions(T, labels)
         settled: set[int] = set()  # the regions a change of this attempt touched
-        failing = binfo.get("failed_regions") or {int(r): binfo.get("failed", "")}
         for q, why in failing.items():
-            if q in settled or len(demoted) >= MAX_DEMOTED or len(fits) < 2:
+            if (q in settled or q not in fits
+                    or len(demoted) >= most or len(fits) < 2):  # fmt: skip
                 continue
             settled |= {q} | beside.get(q, set())
-            change(q, str(why))
+            change(q, str(why), set(failing) - {q})
     if repair is not None:
         repair.labels = labels
     binfo["demoted_regions"] = demoted
     binfo["assembly_feedback"] = feedback
-    if handle is not None and not analyzer_report(handle).valid:
-        binfo["failed"] = "the analytic solid is not valid (BRepCheck)"
-        handle = None
-    if handle is not None:  # S3: one closed solid, a far point outside it (not inside out
-        # or folded through itself, which BRepCheck does not see)
-        so = solid_report(handle)
-        if not (so.n_solids == 1 and all(so.shells_closed) and so.far_point_outside):
-            binfo["failed"] = "the analytic solid is not one closed solid with its outside out"
-            handle = None
-    if handle is not None:
-        # a mixed solid has no facet allowance: its faceted part is the mesh itself, and a
-        # fitted face that needs the allowance makes it less accurate than the faceted
-        # solid it replaces (measured: ABC parts 0.13-0.38 mm from the true part)
-        bound = DEVIATION_TOLS * fit_tol_mm + (0.0 if free else (facet_cap_mm or 0.0))
-        try:
-            dev = mesh_distance(handle, V, T, DEVIATION_SHARE * bound)
-        except ReShapeError as exc:  # a face without a tessellation is no usable face
-            dev = float("inf")
-            binfo["failed"] = f"the solid cannot be tessellated: {exc.issue.message}"
-            handle = None
-        binfo["mesh_distance_mm"] = dev
-        # beyond the bound a face extends past what its region's points hold
-        if handle is not None and dev > bound:
-            binfo["failed"] = (f"the analytic solid is {dev:.3g} mm from the mesh "
-                               f"(at most {bound:.3g} mm)")  # fmt: skip
-            handle = None
-    if handle is not None:  # and holds all of it: a face that misses a strip of its region
-        # is still within ``AREA_REL`` and on the mesh; the volumes differ by more than
-        # the mesh's area times the bound
-        dv, allow = volume_gap(handle, V, T), mesh_area(V, T) * bound
-        binfo["volume_gap_mm3"] = dv
-        if dv > allow:
-            binfo["failed"] = (f"the analytic solid's volume differs from the mesh's by "
-                               f"{dv:.4g} mm^3 (at most {allow:.4g})")  # fmt: skip
-            handle = None
     return handle, binfo, fits, free
+
+
+def solid_defect(handle: ShapeHandle, V: np.ndarray, T: np.ndarray, bound: float) -> dict[str, Any]:
+    """What was measured of a built solid and, under ``failed``, the first thing that keeps it
+    from being the meshed part within ``bound`` (mm)."""
+    if not analyzer_report(handle).valid:
+        return {"failed": "the analytic solid is not valid (BRepCheck)"}
+    # S3: one closed solid, a far point outside it (not inside out or folded through itself,
+    # which BRepCheck does not see)
+    so = solid_report(handle)
+    if not (so.n_solids == 1 and all(so.shells_closed) and so.far_point_outside):
+        return {"failed": "the analytic solid is not one closed solid with its outside out"}
+    try:
+        dev = mesh_distance(handle, V, T, DEVIATION_SHARE * bound)
+    except ReShapeError as exc:  # a face without a tessellation is no usable face
+        return {"failed": f"the solid cannot be tessellated: {exc.issue.message}",
+                "mesh_distance_mm": float("inf")}  # fmt: skip
+    if dev > bound:  # a face extends past what its region's points hold
+        return {"failed": f"the analytic solid is {dev:.3g} mm from the mesh (at most "
+                          f"{bound:.3g} mm)", "mesh_distance_mm": dev}  # fmt: skip
+    # and holds all of it: a face that misses a strip of its region is still within ``AREA_REL``
+    # and on the mesh; the volumes differ by more than the mesh's area times the bound
+    dv, allow = volume_gap(handle, V, T), mesh_area(V, T) * bound
+    out: dict[str, Any] = {"mesh_distance_mm": dev, "volume_gap_mm3": dv}
+    if dv > allow:
+        out["failed"] = (f"the analytic solid's volume differs from the mesh's by {dv:.4g} mm^3 "
+                         f"(at most {allow:.4g})")  # fmt: skip
+    return out
 
 
 def neighbour_regions(T: np.ndarray, labels: np.ndarray) -> dict[int, set[int]]:
@@ -322,7 +354,9 @@ def chord_cap(sagitta_mm: float) -> float:
     return 2.0 * sagitta_mm + 1e-4
 
 
-MAX_DEMOTED = 8  # regions a mixed solid may leave faceted because their face failed
+# regions a mixed solid may leave faceted because their face failed: this many, or this share of
+# the fitted ones on a part with many (ABC 2562: 20 pieces of one freeform face in 87 regions)
+MAX_DEMOTED, DEMOTED_SHARE = 8, 0.35
 DEVIATION_TOLS = 4.0  # the analytic solid within this many fit tolerances (+ the facet cap)
 DEVIATION_SAMPLES = 20_000
 DEVIATION_SHARE = 0.1  # the sample tessellation's deflection, share of the bound

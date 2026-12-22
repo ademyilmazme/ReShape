@@ -41,7 +41,7 @@ from ..recon.reconstruct import chord_cap, design_intent, reconstruct, solid_che
 from ..reference.estimate import ShapeDeviation, sample_spacing, shape_measure
 from ..validation.roundtrip import check_step_roundtrip
 from ..validation.summary import ValidationSummary
-from .acceptance import accuracy_outcome, local_issue, result_class
+from .acceptance import accuracy_outcome, boundary_issue, local_issue, result_class
 from .accuracy import assess, unresolved_issue
 from .job import Job
 from .report import RunReport, environment_record
@@ -236,6 +236,10 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             status = Status.SUCCESS
         else:
             status = Status.NOT_RESOLVABLE
+        if (gap := boundary_issue(rt.boundary, tc.target_mm, verdicts)) is not None:
+            ctx.diagnostics.add(gap)
+            if status is Status.SUCCESS:
+                status = Status.SUCCESS_WITH_WARNINGS
         verdicts["result_class"] = result_class(verdicts, acc)
         if not failed and (vague := unresolved_issue(sections["accuracy"], tc)) is not None:
             ctx.diagnostics.add(vague)

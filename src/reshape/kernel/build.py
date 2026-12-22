@@ -66,6 +66,7 @@ from .buildface import (
     changed_face,
     face_area,
     invalid_faces,
+    lost_faces,
     pick_face,
     region_points,
     rim_axis,
@@ -533,10 +534,18 @@ def _solid(
             r = min(bad)
             return None, {**info, "failed": bad[r], "failed_region": r, "failed_regions": bad}
         n_fitted = len(faces)
-        for a, b, c in T[~np.isin(labels, list(fits))]:
-            f = facets.face(int(a), int(b), int(c))
+        for t in T[~np.isin(labels, list(fits))]:
+            try:
+                f = facets.face(*map(int, t))
+            except ValueError as exc:  # corners the regions beside it moved to one point
+                for r in _touching(T, labels, fits, t):
+                    bad.setdefault(r, f"facet beside region {r}: {exc}")
+                continue
             if f is not None:  # a degenerate triangle has no face
                 faces.append(f)
+        if bad:
+            r = min(bad)
+            return None, {**info, "failed": bad[r], "failed_region": r, "failed_regions": bad}
         sew = BRepBuilderAPI_Sewing(sew_tolerance_mm)
         for f in faces:
             sew.Add(f)
@@ -548,8 +557,11 @@ def _solid(
         if any(_closed_bspline(BRep_Tool.Surface(f)) for f in faces):
             built = _as_step(built, origin)
         if len(built.index.faces) != len(faces) or built.index.counts.get("shells") != 1:
-            return None, {**info, "failed": f"sewing kept {len(built.index.faces)} of "
-                                            f"{len(faces)} faces in one shell"}  # fmt: skip
+            why = f"sewing kept {len(built.index.faces)} of {len(faces)} faces in one shell"
+            lost = lost_faces(faces[:n_fitted], [built.index.face(e) for e in built.index.faces])
+            return None, {**info, "failed": why, "failed_regions": {
+                sorted(fits)[i]: f"{why}: that of region {sorted(fits)[i]} was cut or dropped"
+                for i in lost}}  # fmt: skip
         i = changed_face(faces[:n_fitted], [built.index.face(e) for e in built.index.faces])
         if i is not None:  # one face per fitted region, in the order of sorted(fits)
             r = sorted(fits)[i]
@@ -565,6 +577,12 @@ def _solid(
             of = invalid_faces(faces[:n_fitted], [built.index.face(e) for e in built.index.faces])
             info["invalid_regions"] = [sorted(fits)[i] for i in of]
         return built, info
+
+
+def _touching(T: np.ndarray, labels: np.ndarray, fits: dict, tri: np.ndarray) -> list[int]:
+    """The fitted regions with a corner of triangle ``tri``, the smallest first."""
+    near = np.unique(labels[np.isin(T, tri).any(axis=1)]).tolist()
+    return sorted((r for r in near if r in fits), key=lambda r: int((labels == r).sum()))
 
 
 __all__ = ["analytic_solid", "faceted_solid", "make_surface", "on_surfaces"]

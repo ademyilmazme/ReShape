@@ -25,8 +25,8 @@ from ..kernel.bezier import edge_wedge_deg
 from ..kernel.checks import face_vertices
 
 BAND_MIN_MM = 0.05  # smallest wide band
-# a patch is attributed within ``band - sag`` of the polyline (sag = band / 10), and one beyond
-# it must be ``clear_margin`` from the other face: from a nearly flat edge (sin(alpha / 2) ~ 1)
+# a patch is attributed within ``band - sag`` of the polyline (``band_sag``), and one beyond it
+# must be ``clear_margin`` from the other face: from a nearly flat edge (sin(alpha / 2) ~ 1)
 # that leaves an annulus that is neither, where subdivision never ends. The band is at least
 # (eps + clear_margin) / 0.75, so that band - 2 sag exceeds the margin
 BAND_SAG_ROOM = 0.75
@@ -41,6 +41,10 @@ SEGMENT_MM = 0.02  # shortest segments the shared boundary is cut into
 # far apart) and nothing more: what is clear beyond it is proven up to the B-Rep's tolerance
 TIGHT_MM = 5e-4  # smallest such band
 TOUCH_MM = 1e-5
+# sag of the polylines, a share of the band. What lies less than two of it from the band's rim is
+# neither attributed nor beyond (SimJEB 9: a contact 0.0104 mm from the edge, band 0.0113)
+SAG_SHARE = 64.0
+SAG_MIN_MM = 2e-5
 ALIGNED = 0.2  # a cell's lines follow the boundary when they cross it by less than this share
 
 
@@ -75,6 +79,12 @@ class Boundary:
         if self.band + cm > self.reach:
             return a.in_band[ia] & b.in_band[ib]
         return a.in_band[ia] | b.in_band[ib]
+
+    def beyond(self, d: np.ndarray) -> np.ndarray:
+        """Points at the distances ``d`` from the polylines that no cell within the band can hold
+        (``holds``: all of such a cell is within ``band - TOUCH_MM - sag`` of them): two faces
+        that touch there are never found apart."""
+        return d > self.band - TOUCH_MM - self.sag
 
     def _index(self, polys, spacing: float) -> None:
         cols: list[tuple] = []  # per edge: points, tangents, lengths, places, turning, ends
@@ -179,6 +189,11 @@ def hull_band(
     return min(cap, max(BAND_MIN_MM, band)), {"eps_mm": eps, "wedge_deg": min(wedges)}
 
 
+def band_sag(band: float) -> float:
+    """How far a shared edge may lie from its polyline when the band is ``band`` wide."""
+    return min(max(band / SAG_SHARE, SAG_MIN_MM), band / 10.0)
+
+
 def tight_band(binfo: dict) -> float:
     """The part around what two faces share inside which its tolerances leave their positions
     undefined: ``(eps + TOUCH_MM) / sin(alpha / 2)``."""
@@ -195,6 +210,7 @@ __all__ = [
     "VERTEX_BAND_MM",
     "Beside",
     "Boundary",
+    "band_sag",
     "hull_band",
     "tight_band",
 ]

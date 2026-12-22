@@ -23,11 +23,13 @@ its nature (a change of 1e-16 mm opens it); it stays a numerical finding and is 
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 import numpy as np
 
+from ..geometry.bernstein import restricted
 from ..kernel.bezier import FacePatches
-from .facenet import _hodographs, restricted
+from .facenet import _hodographs
 
 STEPS = 10  # Newton steps
 MEET_MM = 1e-7  # a computed common point: this close
@@ -35,10 +37,16 @@ ROUND = 1e-13  # bound of the relative rounding error of the evaluations below
 RADII = (1e-2, 1e-3, 1e-4, 1e-5, 1e-6)  # boxes tried, in parameters of the Bezier patch
 
 
+@lru_cache(maxsize=64)
+def _binomials(n: int) -> np.ndarray:
+    return np.array([math.comb(n, i) for i in range(n + 1)], float)
+
+
 def _basis(d: int, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Bernstein polynomials of degree ``d`` at ``t`` ``(M,)`` and their derivatives."""
     def b(n):
-        return np.stack([math.comb(n, i) * t**i * (1.0 - t) ** (n - i) for i in range(n + 1)], 1)
+        i = np.arange(n + 1)
+        return _binomials(n) * t[:, None] ** i * (1.0 - t)[:, None] ** (n - i)
 
     low = np.pad(b(d - 1), ((0, 0), (1, 1)))
     return b(d), d * (low[:, :-1] - low[:, 1:])
@@ -59,8 +67,10 @@ def common_points(PA: np.ndarray, PB: np.ndarray):
     x = np.full((len(PA), 4), 0.5)
     for _ in range(STEPS):
         (a, au, av), (b, bu, bv) = frames(PA, x[:, 0], x[:, 1]), frames(PB, x[:, 2], x[:, 3])
-        J = np.stack([au, av, -bu, -bv], 2)
+        J, old = np.stack([au, av, -bu, -bv], 2), x
         x = np.clip(x - np.einsum("mij,mj->mi", np.linalg.pinv(J, rcond=1e-9), a - b), 0.0, 1.0)
+        if np.abs(x - old).max() < 1e-15:
+            break
     a, b = frames(PA, x[:, 0], x[:, 1])[0], frames(PB, x[:, 2], x[:, 3])[0]
     return x, a, np.linalg.norm(a - b, axis=1)
 

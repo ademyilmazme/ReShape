@@ -3,8 +3,7 @@ pairs (``hullsep``, 1.1), and their report sections.
 
 1.5 (``exact_stages``): they run *before* the sampled frozen-rule fallback, on everything the
 earlier stages left undecided, followed by the witness search (``witness``) on the pairs they
-leave open; the fallback only sees what is still open (``hull_after_fallback``: the 1.2 order,
-kept for callers)."""
+leave open; the fallback only sees what is still open."""
 
 from __future__ import annotations
 
@@ -20,89 +19,22 @@ INCONCLUSIVE = "inconclusive"
 INTERSECTING = "intersecting"
 
 
-def hull_after_fallback(
-    result,
-    rel,
-    S,
-    fb: dict,
-    adjacent,
-    p,
-    cancel,
-    res_tol,
-    d,
-    contacts: list,
-    adj_info: dict,
-    fallback_pairs=(),
-    fallback_faces=(),
-) -> tuple[str, dict]:
-    """The exact stages after the sampled fallback (``fallback_faces`` and ``fallback_pairs``:
-    what it was given).
-
-    - Its open faces (all it was given when its time cap stopped it) go to the within-face test
-      (``facesep``, 1.2), its open pairs to ``hull_stage`` (1.1).
-    - 1.2: **every adjacent pair** it was given goes to ``hull_stage`` as well, also when the
-      fallback cleared it: its sampled rule attributes contacts near a shared edge to the edge
-      and can miss a fold that crosses the other face there (constructed case
-      ``top_fold_over_edge``).
-
-    The verdict is ``clear`` when every one of them is decided (cleared, or reference contacts:
-    added to ``contacts``), else ``inconclusive``. An ``intersecting`` fallback verdict (a
-    witness) is never touched."""
-    hull = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [], "faces": None,
-            "reference_contacts": [], "budget_skipped": 0, "seconds": 0.0}  # fmt: skip
-    verdict = fb["verdict"]
-    if verdict not in (CLEAR, INCONCLUSIVE):
-        return verdict, hull
-    comps = fb.get("components") or []
-    complete = comps and len(comps) == fb.get("n_faces_checked", 0) + fb.get("n_pairs_checked", 0)
-    if verdict == CLEAR:
-        open_faces, open_pairs = [], []
-    elif complete:
-        open_faces = [int(c[0][1]) for c in comps if c[0][0] == "face" and c[1] != CLEAR]
-        open_pairs = [
-            (int(c[0][1]), int(c[0][2])) for c in comps if c[0][0] == "pair" and c[1] != CLEAR
-        ]
-    elif fallback_pairs or fallback_faces:  # capped: every component it was given
-        open_faces, open_pairs = list(fallback_faces), list(fallback_pairs)
-    else:
-        return verdict, hull
-    open_pairs = sorted(set(open_pairs) | {ij for ij in fallback_pairs if ij in adjacent})
-    if not open_faces and not open_pairs:
-        return verdict, hull
-    if open_faces:
-        faces = hull["faces"] = face_stage(result, rel.base, open_faces, p.clear_margin, d, cancel)
-        hull["seconds"] = faces["seconds"]
-        contacts += faces["reference_contacts"]
-        if faces["open"]:
-            return INCONCLUSIVE, hull
-    if not open_pairs:
-        return CLEAR, hull
-    adj = [ij for ij in open_pairs if ij in adjacent]
-    non = [ij for ij in open_pairs if ij not in adjacent]
-    pairs = hull_stage(result, rel, S, non, adj, p, cancel, res_tol, d)
-    pairs["seconds"] += hull["seconds"]
-    hull.update(pairs)
-    done = set(hull["non_adjacent_cleared"]) | set(hull["adjacent_cleared"])
-    ref = {tuple(int(x) - 1 for x in c["faces"]) for c in hull["reference_contacts"]}
-    contacts += hull["reference_contacts"]
-    adj_info["reference_contacts"] = adj_info.get("reference_contacts", 0) + len(ref)
-    return (CLEAR if all(ij in done or ij in ref for ij in open_pairs) else INCONCLUSIVE), hull
-
-
 def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list, adj_info: dict,
                  und_pairs, und_adj, und_faces, fallback_time_s: float, hs=None,
                  geo=None, base_geo=None,
-                 ref_touching=frozenset()) -> tuple[str, dict]:  # fmt: skip
+                 touching=lambda faces, pairs: frozenset()) -> tuple[str, dict]:  # fmt: skip
     """The exact stages first (1.5): ``facesep`` for the undecided faces, ``hull_stage`` for
     the undecided pairs (both with the reference attribution of D2: ``contacts``), the witness
     search on the pairs left open, then the sampled frozen rule (``restricted_check``) on what
     is still open: its witnesses count, its ``clear`` counts for non-adjacent pairs and faces
     (estimated) but never for adjacent pairs (it attributes contacts near a shared edge to the
-    edge: 1.2) nor for pairs with a certified near-contact. ``ref_touching``: components
-    (``("face", k)``, ``("pair", i, j)``) with a contact on the reference: judged by region like
-    the others, but not by the fallback, whose witness could not be told from that contact
-    (``base_geo``: the base's geometry, ``witness.reference_gap``). Verdict: ``intersecting``
-    with a witness, ``clear`` when nothing is open, else ``inconclusive``."""
+    edge: 1.2) nor for pairs with a certified near-contact. ``touching(faces, pairs)``: those of
+    the open components (``("face", k)``, ``("pair", i, j)``) with a contact on the reference,
+    which are not given to the fallback: its witness could not be told from that contact
+    (``base_geo``: the base's geometry, ``witness.reference_gap``). Until report 37 that was
+    asked of every component the sampled tests had left undecided, before the exact stages: up
+    to half of the check's time, for components that turned out clear. Verdict:
+    ``intersecting`` with a witness, ``clear`` when nothing is open, else ``inconclusive``."""
     t0 = time.perf_counter()
     cm = p.clear_margin
     hull = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [], "faces": None,
@@ -137,6 +69,8 @@ def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts: list
     certified = {tuple(int(x) - 1 for x in w["pair"]) for w in witnesses} | set(wit["near"])
     t3 = time.perf_counter()
     certified |= {tuple(int(x) - 1 for x in w["pair"]) for w in wit["inherited"]}
+    ref_touching = frozenset() if witnesses else touching(
+        open_faces, [ij for ij in open_pairs if ij in adjacent])
     fb_faces = [] if witnesses else [k for k in open_faces if ("face", k) not in ref_touching]
     fb_pairs = [] if witnesses else [ij for ij in open_pairs if ij not in certified
                                      and ("pair", *ij) not in ref_touching]  # fmt: skip
@@ -230,4 +164,4 @@ def _faces_summary(faces: dict | None) -> dict | None:
             "budget_skipped": faces["budget_skipped"], "seconds": faces["seconds"]}  # fmt: skip
 
 
-__all__ = ["exact_stages", "hull_after_fallback", "hull_basis", "hull_summary"]
+__all__ = ["exact_stages", "hull_basis", "hull_summary"]

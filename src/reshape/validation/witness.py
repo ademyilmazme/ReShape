@@ -208,7 +208,7 @@ def _search(geo, edges, i, j, seeds, bound, band, p, out):
         rb = None
         if bound is not None:
             rb = min(polyline_distance(bound, x), polyline_distance(bound, y))
-            if not rb > band + band / 10.0:
+            if not rb > band + SAG_MM:
                 continue
         at = [(k, e) for k, e in ((i, edges.beside(i, x)), (j, edges.beside(j, y)))
               if e is not None]  # fmt: skip

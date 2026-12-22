@@ -302,26 +302,27 @@ def _morph_check(result, rel, p, cancel, fallback_time_s, out, t0):
     face_info, und_faces, face_decided = face_stage_early(
         rel, S, L, p, ref["plane"], M, LB, res_geo, _ref_geo(rel), cancel
     )
-    # reference contacts of adjacent pairs and faces: the frozen rule on the base finds a
-    # verified witness (touching away from the shared boundary). Reported, and the component
-    # stays under examination (S4-A): the exact stages attribute an open region to the
-    # reference only where the reference is open too, so the same faces driven through each
-    # other elsewhere are found
-    touching: set[tuple] = set()
-    ref_c = ref_components(rel, und_faces, und_adj, p, cancel)
-    ids = rel.base.index.faces
-    for key, (status, margin, how) in sorted(ref_c.items()):
-        if status != INTERSECTING:
-            continue
-        i, j = (key[1], key[1]) if key[0] == "face" else key[1:]
-        contacts.append({"pair": [ids[i], ids[j]], "faces": [i + 1, j + 1], "adjacent": True,
-                         "d_ref_mm": float(margin or 0.0), "how": how})  # fmt: skip
-        info = face_info if key[0] == "face" else adj_info
-        info["reference_contacts"] = info.get("reference_contacts", 0) + 1
-        touching.add(key)
     adj_info["undecided"] = len(und_adj)
     face_info["undecided"] = len(und_faces)
     t5 = time.perf_counter()
+
+    def touching(faces, pairs) -> set[tuple]:
+        """Reference contacts among the adjacent pairs and faces that the exact stages leave
+        open: the frozen rule on the base finds a verified witness (touching away from the
+        shared boundary). Reported, and no more than that (S4-A): the component stays open."""
+        out, ids = set(), rel.base.index.faces
+        for key, (status, margin, how) in sorted(
+                ref_components(rel, faces, pairs, p, cancel).items()):  # fmt: skip
+            if status != INTERSECTING:
+                continue
+            i, j = (key[1], key[1]) if key[0] == "face" else key[1:]
+            contacts.append({"pair": [ids[i], ids[j]], "faces": [i + 1, j + 1], "adjacent": True,
+                             "d_ref_mm": float(margin or 0.0), "how": how})  # fmt: skip
+            info = face_info if key[0] == "face" else adj_info
+            info["reference_contacts"] = info.get("reference_contacts", 0) + 1
+            out.add(key)
+        return out
+
     verdict, ex = exact_stages(result, rel, S, adjacent, p, cancel, res_tol, d, contacts,
                                adj_info, und_pairs, und_adj, und_faces, fallback_time_s, hs,
                                res_geo, _base_geo(rel), touching)  # fmt: skip

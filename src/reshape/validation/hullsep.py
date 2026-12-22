@@ -50,6 +50,7 @@ from ..kernel.bezier import (
     shared_vertex_points,
 )
 from ..kernel.curvehull import edge_polyline
+from . import curvedsep
 from .hullcells import _Cells, _separated, cut_choice, halve, separation
 from .meeting import MEET_MM, common_points, in_cells, value
 from .sharedband import (
@@ -57,6 +58,7 @@ from .sharedband import (
     BAND_SAG_ROOM,
     TOUCH_MM,
     Boundary,
+    band_sag,
     hull_band,
     tight_band,
 )
@@ -99,28 +101,34 @@ def _candidates(A: _Cells, B: _Cells, cm: float) -> tuple[np.ndarray, np.ndarray
     return np.concatenate(out_a), np.concatenate(out_b)
 
 
-def _meeting(A: _Cells, B: _Cells, fa, fb, ia, ib, boundary: Boundary | None) -> dict | None:
-    """A computed common point of the two faces among the smallest open pairs (``meeting``):
-    inside both trimmed faces and beyond the band of what they share. No subdivision separates
-    the pair then."""
+def _meeting(A: _Cells, B: _Cells, fa, fb, ia, ib, cm: float,
+             boundary: Boundary | None) -> dict | None:  # fmt: skip
+    """Two computed points of the two faces (``meeting``), from the smallest open pairs, that are
+    closer than the faces have to be there: ``cm``, or ``TOUCH_MM`` near what they share. Both are
+    beyond the band of that, and in their trimmed faces or on their trimming curves (``inside``:
+    which). No subdivision separates the pair then: the cells that hold the points are never
+    dropped, and never that far apart."""
     pick = np.argsort(np.maximum(A.diag[ia], B.diag[ib]), kind="stable")[:MEET_PAIRS]
     ia, ib = ia[pick], ib[pick]
     x, pts, dist = common_points(A.P[ia], B.P[ib])
-    ok = dist <= MEET_MM
+    d = np.full(len(ia), np.inf) if boundary is None else boundary.distance(pts)
+    need = cm if boundary is None else np.where(d > boundary.reach + boundary.sag, cm, TOUCH_MM)
+    ok, inside = dist < need * (1.0 - 1e-6), np.ones(len(ia), bool)
+    if boundary is not None:
+        ok &= boundary.beyond(d)
     where = []
     for C, f, k, c in ((A, fa, ia, 0), (B, fb, ib, 2)):
         rect = in_cells(C.rect[k], x[:, c : c + 2])
-        ok &= domain_state(rect, C.perr[k], f)[1]
+        keep, free = domain_state(rect, C.perr[k], f)
+        ok, inside = ok & keep, inside & free
         where.append(f.native(rect)[:, ::2])
-    d = np.full(len(ia), np.inf)
-    if boundary is not None:
-        d = boundary.distance(pts)
-        ok &= d > boundary.band + 2.0 * boundary.sag
     if not ok.any():
         return None
-    k = int(np.argmax(np.where(ok, d if boundary is not None else -dist, -np.inf)))
+    # a common point rather than a close one, inside rather than on a curve, far from the boundary
+    k = max(np.flatnonzero(ok), key=lambda n: (dist[n] <= MEET_MM, inside[n],
+                                               -dist[n] if boundary is None else d[n]))  # fmt: skip
     out = {"point": pts[k].tolist(), "uv": [*where[0][k].tolist(), *where[1][k].tolist()],
-           "distance_mm": float(dist[k])}  # fmt: skip
+           "distance_mm": float(dist[k]), "inside": bool(inside[k])}  # fmt: skip
     return out if boundary is None else {**out, "boundary_mm": float(d[k])}
 
 
@@ -140,13 +148,13 @@ def _refine(
     within ``work_cap`` work units (separation tests + 1 per child patch; ``info["work"]``). 1.5:
     ``extra(A, B, ia, ib)`` may decide further pairs (a relative bound: ``localbound``); how
     many it closed is ``info["extra_closed"]``; open pairs leave seeds (``info["seeds"]``:
-    rectangle centres in each face's (u, v)) for the witness search. ``meet``: stop at a common
-    point of the two faces beyond their shared boundary (``info["meeting"]``)."""
+    rectangle centres in each face's (u, v)) for the witness search. ``meet``: stop at two
+    points of the faces that rule out a pass (``_meeting``: ``info["meeting"]``)."""
     ia, ib = _candidates(A, B, cm)
     info: dict = {"rounds": 0, "pairs_tested": 0, "work": 0, "extra_closed": 0}
     if boundary is not None:
         info.update(near_apart=0, banded=0)
-    sides = None
+    sides, quadrics = None, curvedsep.Quadrics()
     for rnd in range(MAX_ROUNDS + 1):
         if len(ia):
             sep, axis = separation(A, B, ia, ib, cm)
@@ -157,17 +165,24 @@ def _refine(
                 more = extra(A, B, ia[rest], ib[rest])
                 sep[rest[more]] = True
                 info["extra_closed"] += int(more.sum())
-            keep = ~sep
+            keep, need = ~sep, np.full(len(ia), cm)
             if boundary is not None and keep.any():
                 sides = boundary.beside(A), boundary.beside(B)
                 # beside what two faces share no clearance can hold; there they must not touch
                 near = np.flatnonzero(keep & sides[0].near[ia] & sides[1].near[ib])
+                need[near] = TOUCH_MM
                 apart = _separated(A, B, ia[near], ib[near], TOUCH_MM)
                 info["near_apart"] += int(apart.sum())
                 keep[near[apart]] = False
                 band = keep & boundary.holds(*sides, ia, ib, cm)
                 info["banded"] += int(band.sum())
                 keep &= ~band
+            if quadrics.due(rnd, int(keep.sum()), info["work"]):  # thin curved walls
+                rest = np.flatnonzero(keep)
+                bent = quadrics.apart(A.P, B.P, ia[rest], ib[rest], need[rest])
+                keep[rest[bent]] = False
+                info["work"] += curvedsep.WORK * len(rest)
+                info["quadrics"] = quadrics.settled
             ia, ib, axis = ia[keep], ib[keep], axis[keep]
         info["rounds"] = rnd
         if not len(ia):
@@ -176,9 +191,11 @@ def _refine(
         over = info["work"] + len(ia) * 4 > work_cap  # the next round's splits and tests
         late = time.perf_counter() > deadline
         if meet and (rnd % MEET_EVERY == MEET_EVERY - 1 or tiny):
-            found = _meeting(A, B, fa, fb, ia, ib, boundary)
+            found = _meeting(A, B, fa, fb, ia, ib, cm, boundary)
             if found is not None:
-                info.update(why="the faces have a common point", meeting=found,
+                gap = found["distance_mm"]
+                info.update(why="the faces have a common point" if gap <= MEET_MM else
+                            f"the faces are {gap:.2g} mm apart at one place", meeting=found,
                             open_pairs=len(ia), seeds=[found["uv"]])  # fmt: skip
                 return UNDECIDED, info
         if rnd == MAX_ROUNDS or len(ia) * 2 > MAX_ACTIVE or tiny or over or late:
@@ -272,7 +289,7 @@ class HullSeparation:
             return UNDECIDED, {"why": "no Bezier form (conversion failed or weight <= 0)"}
         boundary = None
         if band is not None:
-            sag = band / 10.0
+            sag = band_sag(band)
             try:
                 pts = [self._edge(e, sag) for e in edges]
             except ValueError as exc:
@@ -379,7 +396,8 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, d, hs=Non
                 out["band_max_mm"] = max(out["band_max_mm"], band or 0.0)
                 continue
             out["bands"][(i, j)] = None if band is None else (band, max(band, wide))
-            if kind == "non_adjacent" and not new:
+            if kind == "non_adjacent" and not (
+                new and info["meeting"]["distance_mm"] < TOUCH_MM):  # fmt: skip
                 # S4-A: two questions, do they meet and are they apart enough. Apart by less
                 # than the margin is no pass, but no contact either
                 left_work = max(min(HULL_PAIR_WORK, HULL_WORK - out["work"]), 0)

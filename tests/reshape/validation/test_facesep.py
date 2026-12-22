@@ -24,9 +24,10 @@ from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
 
 from reshape.geometry.bernstein import hodographs
 from reshape.kernel import ShapeHandle
-from reshape.validation.exact import hull_after_fallback
+from reshape.validation.exact import exact_stages
 from reshape.validation.facesep import cones, face_injective
 from reshape.validation.hullsep import CLEAR, UNDECIDED
+from reshape.validation.selfint import SIParams
 
 CM = 1e-3
 
@@ -237,35 +238,32 @@ def test_random_plane_maps_are_clear_only_without_a_fold():
     assert min(seen.values()) >= 5, seen
 
 
+def _stages(result, base):
+    """The exact stages for one undecided face: verdict, report, reference contacts."""
+    rel, contacts = SimpleNamespace(base=base, cache={"adj": ({}, {})}), []
+    p = SIParams(clear_margin=CM)
+    verdict, out = exact_stages(result, rel, None, set(), p, lambda: None, {}, np.zeros(1),
+                                contacts, {}, [], [], [0], 20.0)  # fmt: skip
+    return verdict, out, contacts
+
+
 @pytest.mark.parametrize(("rows", "expected"), [
     ([(0, 0), (2, 2), (4, 2), (6, 0)], CLEAR),
-    ([(0, 0), (6, 4), (-3, 4), (3, 0)], "inconclusive"),
+    ([(0, 0), (6, 4), (-3, 4), (3, 0)], "intersecting"),
 ])  # fmt: skip
-def test_fallback_faces_go_to_the_exact_stage(rows, expected):
+def test_undecided_faces_go_to_the_exact_stage(rows, expected):
     # the base (what the result is an image of) is the clean face: a crossing of the result is
     # not one the reference already has (D2)
-    h = _bezier_face(rows)
-    fb = {"verdict": "inconclusive", "components": [(("face", 0), "inconclusive", None, "")],
-          "n_faces_checked": 1, "n_pairs_checked": 0}  # fmt: skip
-    rel = SimpleNamespace(base=_bezier_face([(0, 0), (2, 2), (4, 2), (6, 0)]),
-                          cache={"adj": ({}, {})})  # fmt: skip
-    p = SimpleNamespace(clear_margin=CM, rho_h=1.0)
-    contacts: list = []
-    verdict, hull = hull_after_fallback(h, rel, None, fb, set(), p, lambda: None, {},
-                                        np.zeros(1), contacts, {})  # fmt: skip
+    verdict, out, contacts = _stages(_bezier_face(rows),
+                                     _bezier_face([(0, 0), (2, 2), (4, 2), (6, 0)]))  # fmt: skip
     assert verdict == expected
-    assert hull["faces"]["cleared"] == ([0] if expected == CLEAR else [])
+    assert out["hull"]["faces"]["cleared"] == ([0] if expected == CLEAR else [])
+    assert not contacts
 
 
 def test_a_crossing_the_base_face_has_as_well_is_a_reference_contact():
     h = _bezier_face([(0, 0), (6, 4), (-3, 4), (3, 0)])
-    fb = {"verdict": "inconclusive", "components": [(("face", 0), "inconclusive", None, "")],
-          "n_faces_checked": 1, "n_pairs_checked": 0}  # fmt: skip
-    rel = SimpleNamespace(base=h, cache={"adj": ({}, {})})
-    p = SimpleNamespace(clear_margin=CM, rho_h=1.0)
-    contacts: list = []
-    verdict, hull = hull_after_fallback(h, rel, None, fb, set(), p, lambda: None, {},
-                                        np.zeros(1), contacts, {})  # fmt: skip
+    verdict, _, contacts = _stages(h, h)
     assert verdict == CLEAR
     assert [c["faces"] for c in contacts] == [[1, 1]]
     assert contacts[0]["d_ref_mm"] == CM  # read by the S4 warning (SimJEB 275 crashed on it)

@@ -73,6 +73,10 @@ def _segments_hit(r: np.ndarray, seg: np.ndarray, grow: np.ndarray) -> np.ndarra
     rectangle inflated by the segment's ``grow``)?"""
     out = np.zeros(len(r), bool)
     lo, hi = seg.min(1) - grow[:, None], seg.max(1) + grow[:, None]
+    # the rectangles often lie in one corner of the face: only the segments near any of them
+    near = np.flatnonzero((lo[:, 0] <= r[:, 1].max()) & (hi[:, 0] >= r[:, 0].min())
+                          & (lo[:, 1] <= r[:, 3].max()) & (hi[:, 1] >= r[:, 2].min()))  # fmt: skip
+    lo, hi, seg, grow = lo[near], hi[near], seg[near], grow[near]
     step = max(1, CHUNK // max(len(seg), 1))
     for s0 in range(0, len(r), step):
         rr = r[s0 : s0 + step]

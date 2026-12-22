@@ -254,7 +254,7 @@ def run_transfer(
         plans = revert(plans, set(bad), {k: f"its morphed edges lie {s:.3g} mm from the refit "
                                             f"(> {EDGE_SHARE * target_mm:.3g} mm)"
                                          for k, s in bad.items()})  # fmt: skip
-    network = MorphNetwork(model, curves, edges, d_v, assoc, U, target_mm)
+    network = MorphNetwork(model, curves, edges, d_v, assoc, U, target_mm, ambient)
     skeleton, plans, net_rounds = network.skeleton(plans)
     keep = kept(plans)
     bounds = _Boundaries(model, curves, edges, d_v, keep)

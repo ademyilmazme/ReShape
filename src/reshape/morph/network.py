@@ -28,6 +28,7 @@ from ..kernel import vertex_positions
 from ..kernel.convert import EdgeCurve, NurbsModel, pcurve_uv
 from ..surfnet import (
     Clearance,
+    Conformed,
     Contact,
     Data,
     EdgeInput,
@@ -41,6 +42,7 @@ from ..surfnet import (
 from ..surfnet.skeleton import graded
 from .associate import Association
 from .edges import EdgeMorph
+from .faces import moved_by_field
 from .plan import EDGE_SHARE, FacePlan, adjusted, kept, revert
 
 N_TRACE = 65  # uniform parameters of an edge on a face (closer ones are added at the ends)
@@ -67,8 +69,10 @@ class MorphNetwork:
         assoc: Association,
         U: np.ndarray,
         target_mm: float,
+        ambient: Callable[[np.ndarray], np.ndarray] | None = None,
     ) -> None:
         self.model, self.curves, self.assoc, self.U = model, curves, assoc, U
+        self.ambient = ambient
         self.share = EDGE_SHARE * target_mm
         self.budget = 0.5 * self.share  # each of the two faces of an edge gets half
         self.fit_tol = 1e-3 * target_mm
@@ -218,6 +222,15 @@ class MorphNetwork:
                                  check))  # fmt: skip
         return out
 
+    def _conform(
+        self, k: int, nominal: Patch, start: Patch, traces: list[Trace], fit_lim_mm: float
+    ) -> Conformed:
+        rows = self.assoc.rows_of(k, training=True)
+        uv = self.assoc.uv[rows]
+        moved = start.evaluate(uv[:, 0], uv[:, 1]) - nominal.evaluate(uv[:, 0], uv[:, 1])
+        data = Data(uv, self.U[self.assoc.node[rows]] - moved, fit_lim_mm)
+        return conform(nominal, start, traces, data)
+
     def follow(
         self,
         sk: Skeleton,
@@ -239,16 +252,35 @@ class MorphNetwork:
                 continue
             if cancel_check is not None:
                 cancel_check()
-            rows = self.assoc.rows_of(k, training=True)
-            uv = self.assoc.uv[rows]
-            moved = mor[k].evaluate(uv[:, 0], uv[:, 1]) - nom[k].evaluate(uv[:, 0], uv[:, 1])
-            data = Data(uv, self.U[self.assoc.node[rows]] - moved, fit_lim_mm)
-            c = conform(nom[k], mor[k], self._traces(sk, k, at), data)
+            traces = self._traces(sk, k, at)
+            c = self._conform(k, nom[k], mor[k], traces, fit_lim_mm)
+            if c.info.get("folded_after", c.info.get("folded_before", 0.0)) > 0.0:
+                # the data and edges of a strip lie on its two sides and say nothing about the
+                # slope across it, which the fit then takes from their noise (SimJEB 220, face
+                # 474: 0.5 mm wide, poles moved by 118 mm in a field of 3 mm): start from the
+                # field itself and correct that
+                start = moved_by_field(nom[k], self.ambient)
+                if start is not None:
+                    c = _less_folded(c, self._conform(k, nom[k], start, traces, fit_lim_mm))
             nom[k], mor[k] = c.nominal, c.solved
             status[str(c.status)] = status.get(str(c.status), 0) + 1
             if c.status != Status.WITHIN:
                 faces[k + 1] = {"status": str(c.status), **c.info}
         return tuple(nom), tuple(mor), {"status": status, "faces": faces}
+
+
+def _less_folded(c: Conformed, field: Conformed) -> Conformed:
+    """``field`` (a correction started from the displacement field) instead of ``c`` when it is
+    accurate and less folded, or no more folded and closer to its edges."""
+    if field.status not in (Status.CORRECTED, Status.WITHIN, Status.NOT_CONVERGED):
+        return c
+    fold = [x.info.get("folded_after", x.info.get("folded_before", 0.0)) for x in (c, field)]
+    miss = [x.info["violation_after"] if x.status != Status.FOLD else x.info["violation_before"]
+            for x in (c, field)]  # fmt: skip
+    if fold[1] < fold[0] and miss[1] <= max(miss[0], 1.0):
+        field.info["from_field"] = True
+        return field
+    return c
 
 
 __all__ = ["MorphNetwork"]

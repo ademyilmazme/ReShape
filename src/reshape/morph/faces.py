@@ -162,6 +162,22 @@ class _Solve:
         return max(self.eq21 / fit_lim, self.bmax / bnd_lim)
 
 
+def field_moves(patch: Patch, red: np.ndarray, ambient) -> np.ndarray | None:
+    """What the field of the training nodes does to the (tied) poles, taken at their Greville
+    points (``solve.pole_prior``)."""
+    gu = np.clip(greville(patch.uknots, patch.p), *patch.u_range)
+    gv = np.clip(greville(patch.vknots, patch.q), *patch.v_range)
+    g = np.array(np.meshgrid(gu, gv, indexing="ij")).reshape(2, -1).T
+    return pole_prior(patch.evaluate(g[:, 0], g[:, 1]), red, ambient)
+
+
+def moved_by_field(patch: Patch, ambient) -> Patch | None:
+    """``patch`` moved by the field alone: no data fitted, so nothing swings between them."""
+    red = pole_ties(patch)
+    x = field_moves(patch, red, ambient)
+    return None if x is None else patch.with_poles(patch.poles + x[red].reshape(patch.poles.shape))
+
+
 def _solve(patch: Patch, uv, U, boundaries, ambient, fit_lim, bnd_lim) -> _Solve:
     """One edge-first solve of a face on a given net, with its measured errors."""
     red = pole_ties(patch)
@@ -176,10 +192,7 @@ def _solve(patch: Patch, uv, U, boundaries, ambient, fit_lim, bnd_lim) -> _Solve
         d = np.vstack([b.target[b.colloc] for b in bnds])
     else:
         C, d = np.zeros((0, T.shape[1])), np.zeros((0, 3))
-    gu = np.clip(greville(patch.uknots, patch.p), *patch.u_range)
-    gv = np.clip(greville(patch.vknots, patch.q), *patch.v_range)
-    g = np.array(np.meshgrid(gu, gv, indexing="ij")).reshape(2, -1).T
-    prior = pole_prior(patch.evaluate(g[:, 0], g[:, 1]), red, ambient)
+    prior = field_moves(patch, red, ambient)
     x, sinfo = lsqi(A, Bv, C, d, prior=prior, fit_sigma=DISC * fit_lim,
                     bnd_disc=bnd_lim, n_rows=len(uv_all),
                     S=second_differences(patch.nu, patch.nv) @ T, fit_lim=fit_lim,

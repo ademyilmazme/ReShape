@@ -3,9 +3,9 @@
 A reference whose shell is open cannot give a solid, whatever the morph does. ``join_open_edges``
 handles the one case that is a matter of bookkeeping only: two open edges that are the same curve
 within the tolerances the file already states, stored twice instead of shared (SimJEB 630: edges
-123 and 186, 0.19 mm long, 0.00002 mm apart, on the only two faces with a free boundary). They
-become one edge, a closed shell becomes a solid, and no tolerance is raised beyond the ones of
-the two edges. Any other opening is a missing or incompatible piece of the reference and is
+123 and 186, 0.19 mm long, less than 1e-11 mm apart, on the only two faces with a free boundary).
+They become one edge, a closed shell becomes a solid, and no tolerance is raised beyond the ones
+of the two edges. Any other opening is a missing or incompatible piece of the reference and is
 reported, not closed."""
 
 from __future__ import annotations

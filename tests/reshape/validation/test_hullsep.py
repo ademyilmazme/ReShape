@@ -187,3 +187,21 @@ def test_non_adjacent_reference_contact_is_reported_not_raised():
     assert rc["adjacent"] is False
     assert rc["faces"] == [i + 1, j + 1]
     assert "clear margin" in rc["how"]
+
+
+def test_separate_shared_edges_have_no_boundary_between_them():
+    # two shared edges 10 mm apart: a patch midway between them is not at the shared boundary
+    # (joined end to end, the edges had a straight segment through it)
+    from reshape.validation.hullsep import _Boundary, _Cells
+
+    edges = [np.array([[0.0, 0, 0], [0.0, 5, 0]]), np.array([[10.0, 5, 0], [10.0, 0, 0]])]
+    b = _Boundary(edges, 0.005, 0.05)
+
+    def patch(x, y):
+        g = np.array([[[x + a, y + c, 0.0, 1.0] for c in (0.0, 0.01)] for a in (0.0, 0.01)])
+        return _Cells.of(g[None], np.array([[0.0, 1, 0, 1]]), np.zeros((1, 2)))
+
+    first = np.array([0])
+    assert b.in_band(patch(0.0, 2.0), first).all()  # on the first edge
+    assert b.in_band(patch(9.99, 2.0), first).all()  # on the second
+    assert not b.in_band(patch(5.0, 5.0), first).any()  # on the segment that is no edge

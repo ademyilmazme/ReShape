@@ -141,14 +141,19 @@ def _children(P: np.ndarray, rect: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 class _Boundary:
-    """Shared edges and vertices of an adjacent pair as a dense point set (kd-tree)."""
+    """Shared edges and vertices of an adjacent pair as a dense point set (kd-tree). Each edge
+    is its own polyline and each vertex its own point: joined end to end (as until 1.4), two
+    separate shared edges had a straight segment between them, and an intersection along it
+    was attributed to the shared boundary (S4-A)."""
 
-    def __init__(self, pts: np.ndarray, sag: float, band: float) -> None:
+    def __init__(self, polys: list[np.ndarray], sag: float, band: float) -> None:
         spacing = band / 8.0
-        dense = [pts[:1]]
-        for a, b in zip(pts[:-1], pts[1:], strict=True):
-            n = max(1, int(np.ceil(np.linalg.norm(b - a) / spacing)))
-            dense.append(a + np.linspace(0.0, 1.0, n + 1)[1:, None] * (b - a))
+        dense = []
+        for pts in polys:
+            dense.append(pts[:1])
+            for a, b in zip(pts[:-1], pts[1:], strict=True):
+                n = max(1, int(np.ceil(np.linalg.norm(b - a) / spacing)))
+                dense.append(a + np.linspace(0.0, 1.0, n + 1)[1:, None] * (b - a))
         self.tree = cKDTree(np.vstack(dense))
         self.sag, self.band = sag, band
 
@@ -365,7 +370,7 @@ class HullSeparation:
             pts += [np.asarray(v, float).reshape(1, 3) for v in vertices]
             if not pts:
                 return UNDECIDED, {"why": "adjacent pair without a shared boundary"}
-            boundary = _Boundary(np.vstack(pts), sag, band)
+            boundary = _Boundary(pts, sag, band)
         try:
             status, info = _refine(fi[1], fj[1], fi[0], fj[0], cm, boundary,
                                    time.perf_counter() + time_cap_s, work_cap)  # fmt: skip

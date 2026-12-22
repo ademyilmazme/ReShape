@@ -35,6 +35,7 @@ from OCC.Core.TopTools import TopTools_IndexedDataMapOfShapeListOfShape, TopTool
 
 from ..mesh.spatial import closest_points_on_triangles
 from .arrangement_surfaces import Surface
+from .pinch import fillet_meets_pinch
 
 TANGENT_DEG = 4.0
 BLEND_SPAN_DEG = 170.0
@@ -283,6 +284,8 @@ def _fillet(shape, items):
     try:
         for rad, e in items:
             mk.Add(rad, e)
+        if fillet_meets_pinch(mk, shape):  # OpenCascade would end the process
+            return None
         mk.Build()
         if not mk.IsDone():
             return None

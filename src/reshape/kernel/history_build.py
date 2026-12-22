@@ -45,6 +45,7 @@ from OCC.Core.TopoDS import topods
 from ..ir.history import FeatureHistory, HistoryFeature, Sketch
 from .checks import analyzer_report
 from .guard import occ_guard
+from .pinch import fillet_meets_pinch
 from .queries import BRepDistance, area, volume
 from .sampling import area_samples
 from .shapes import ShapeHandle
@@ -177,6 +178,8 @@ def _fillet(body, f: HistoryFeature, tol: float):
         if edge is None:
             raise ReplayError(f.id, f"edge through {np.round(e['mid'], 3).tolist()} not found")
         mk.Add(float(f.params["radius"]), edge)
+    if fillet_meets_pinch(mk, body):
+        raise ReplayError(f.id, "a filleted edge ends where two corners touch at a point")
     mk.Build()
     if not mk.IsDone():
         raise ReplayError(f.id, "BRepFilletAPI_MakeFillet failed")

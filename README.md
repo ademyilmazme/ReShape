@@ -183,19 +183,19 @@ The smoke tests in `tests/` build their geometry in code (a 40×30×20 box with
 an R5 through-hole). They don't use the benchmark datasets, and they write
 files only to pytest's temporary directories.
 
-Temporary worktrees do not belong beside the repository. This makes one in the system's temporary
-folder, runs a command in it and removes it (it stays only if it holds uncommitted files):
-
-```powershell
-python scripts/temp_worktree.py HEAD -- python -m pytest -q tests/architecture
-```
-
 | Module | Covers |
 |---|---|
 | `test_occ_kernel.py` | Imports and versions (pythonocc, conda record, loaded `TKernel.dll`, STEP header); solid creation; boolean cut; `BRepCheck` validity; volume and area against closed-form values; STEP write and re-read; binary STL with controlled deflection. |
 | `test_trimesh_mesh.py` | STL import, vertex and face access, face normals, face adjacency, watertightness, winding consistency, Euler characteristic, and mesh volume and area against the B-Rep within deflection-derived bounds. |
 | `test_numerics.py` | Linear solves, eigendecomposition, linear least squares (NumPy and SciPy), SVD plane fit, nonlinear sphere fit (`scipy.optimize.least_squares`). |
 | `test_visualization.py` | `QApplication`; pythonocc `Display` with the PySide6 backend; OCCT offscreen rendering; native OCCT viewer embedded in a PySide6 widget, rendered and captured. |
+
+Temporary worktrees do not belong beside the repository. This makes one in the system's temporary
+folder, runs a command in it and removes it (it stays only if it holds uncommitted files):
+
+```powershell
+python scripts/temp_worktree.py HEAD -- python -m pytest -q tests/architecture
+```
 
 `test_native_viewer_in_pyside6_widget` is marked `gui`. It opens a 480×360
 window for about a second. Use `python -m pytest -m "not gui"` to skip it

@@ -23,11 +23,11 @@ from OCC.Core.TopoDS import topods
 from reshape.core.tolerance import ErrorBudget
 from reshape.kernel import ShapeHandle, tessellate
 from reshape.mesh.stl import mesh_sagitta, read_stl
+from reshape.recon.network import Network, PatchSpec, curves
 from reshape.recon.reconstruct import chord_cap, reconstruct
 from reshape.recon.regions import find_regions
 from reshape.retopo.build import build_solid, deviation
 from reshape.retopo.fit import fit_regions, load_fit, save_fit, tolerances
-from reshape.retopo.network import Network, PatchSpec, curves
 
 TOL = 0.10
 

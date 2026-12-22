@@ -5,7 +5,7 @@ solid by Mode 1's own builder, and its deviation from the mesh measured. Front e
 through ``reshape.api``. (The boundary curves of a network: ``network.curves``; the module
 ``curves`` holds picking and paths on the mesh.)"""
 
-from .network import (
+from ..recon.network import (
     CONTINUITY,
     DEFAULT_TOL_MM,
     KINDS,

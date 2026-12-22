@@ -33,9 +33,9 @@ from scipy.sparse.csgraph import connected_components
 from ..core.tolerance import ErrorBudget
 from ..mesh.stl import mesh_sagitta
 from ..recon.edges import SHARP
+from ..recon.network import CONTINUITY, KINDS, Network, PatchSpec
 from ..recon.reconstruct import chord_cap
 from ..recon.regions import find_regions
-from .network import CONTINUITY, KINDS, Network, PatchSpec
 
 # -- mesh topology (vectorised) ---------------------------------------------------------------
 

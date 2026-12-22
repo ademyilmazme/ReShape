@@ -25,7 +25,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from .network import Network, boundary_edges
+from ..recon.network import Network, boundary_edges
 
 SPANS = (1e-6, 0.5, np.inf)  # the section's reach beyond the segment, tried in turn
 SNAP = 1e-3  # a pick within this share of its triangle's size of a vertex or edge lands on it

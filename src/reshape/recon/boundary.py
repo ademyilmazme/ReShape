@@ -36,6 +36,7 @@ from typing import Any
 import numpy as np
 
 from . import fits as F
+from .network import Network, curves
 from .seamhold import surface_frames
 
 G1_DEG = 2.0
@@ -121,8 +122,6 @@ def network_curves(V: np.ndarray, T: np.ndarray, labels: np.ndarray, fits: dict,
     ``only`` when given;
     ``reach_mm``: how far a trimming curve may lie from the mesh boundary (default 1.5 median
     edges of the boundary, the uncertainty of a region boundary: ``evidence``)."""
-    from ..retopo.network import Network, curves
-
     out = []
     for c in curves(Network(V, T, np.asarray(labels, np.int64))):
         if (c.regions[0] not in fits or c.regions[1] not in fits

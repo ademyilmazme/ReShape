@@ -46,9 +46,9 @@ from ..recon.creases import confirm_creases
 from ..recon.edges import SHARP, classify_ta
 from ..recon.groupspline import freeform_fit, tube_fit
 from ..recon.meshgraph import EdgeTable, build_edge_table
+from ..recon.network import Network
 from ..recon.reconstruct import chord_cap
 from ..recon.segment import BSPLINE, SegParams, _Ctx, _simplest
-from .network import Network
 
 CACHE_VERSION = 2  # bump when a fitter changes: older cached fits are then not read
 ANALYTIC = F.TYPE_ORDER

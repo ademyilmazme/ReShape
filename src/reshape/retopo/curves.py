@@ -30,8 +30,8 @@ from scipy.sparse.csgraph import dijkstra
 
 from ..geometry.curvefit import fit_curve
 from ..mesh.spatial import TriangleIndex
+from ..recon.network import Network
 from .edit import regions_at
-from .network import Network
 
 SAMPLES_PER_EDGE = 4  # display points per mesh edge of a smoothed chain
 MAX_SAMPLES = 4001

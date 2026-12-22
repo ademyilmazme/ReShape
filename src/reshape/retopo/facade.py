@@ -25,7 +25,7 @@ from typing import Any
 
 import numpy as np
 
-from .network import (
+from ..recon.network import (
     DEFAULT_TOL_MM,
     History,
     Network,

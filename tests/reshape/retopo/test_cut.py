@@ -8,11 +8,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from reshape.recon.network import Network, check, edge_pairs
 from reshape.retopo.curves import pick
 from reshape.retopo.cut import cut_curve, insert_point
 from reshape.retopo.edit import split_region
 from reshape.retopo.fit import region_key
-from reshape.retopo.network import Network, check, edge_pairs
 
 
 def _closed_and_wound(net: Network) -> None:

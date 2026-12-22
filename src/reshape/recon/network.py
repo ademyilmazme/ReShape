@@ -1,5 +1,5 @@
-"""The patch network of the Retopology workspace (report 34): a closed triangle mesh divided into
-regions, each the data of one surface patch, and the boundary curves between them.
+"""The patch network (Mode 1 and the Retopology workspace, report 34): a closed triangle mesh
+divided into regions, each the data of one surface patch, and the boundary curves between them.
 
 The state the user edits is small and canonical:
 

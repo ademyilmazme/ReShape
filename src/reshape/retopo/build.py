@@ -49,10 +49,10 @@ from ..kernel.facegeom import edge_points
 from ..kernel.projection import edge_continuity
 from ..mesh import TriangleIndex
 from ..recon.edges import SHARP
+from ..recon.network import Curve, Network, curves
 from ..recon.reconstruct import checked_solid
 from ..recon.seamhold import held_tangent, normal_angles, surface_frames
 from .fit import MeshContext, RegionFit, accepted, mesh_context, tolerances
-from .network import Curve, Network, curves
 
 G1_MIN_DEG = 0.05  # a G1 curve this close to tangent already is left as it is
 SAMPLE_SHARE = 0.5  # boundary samples of a G1 refit at most this share of the pole spacing apart

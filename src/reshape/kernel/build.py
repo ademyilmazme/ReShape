@@ -59,6 +59,7 @@ from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import TopoDS_Shell, topods
 
+from .borders import border_loops, border_segments, region_borders
 from .buildface import (
     AREA_REL,
     _closed_bspline,
@@ -222,68 +223,10 @@ def make_surface(kind: str, g: dict, P: np.ndarray, xdir: np.ndarray | None = No
     raise ValueError(f"no surface for {kind!r}")
 
 
-def _loops(T: np.ndarray, labels: np.ndarray, region: int) -> list[list[tuple[int, int, int]]]:
-    """Boundary loops of a region as (vertex, next vertex, neighbour label) half-edges, in the
-    triangles' orientation (material on the left for an outward-oriented mesh)."""
-    opp: dict[tuple[int, int], int] = {}
-    for t, (a, b, c) in enumerate(T):
-        for x, y in ((a, b), (b, c), (c, a)):
-            opp[(int(x), int(y))] = t
-    nxt: dict[int, tuple[int, int]] = {}
-    for t in np.flatnonzero(labels == region):
-        a, b, c = (int(x) for x in T[t])
-        for x, y in ((a, b), (b, c), (c, a)):
-            o = opp.get((y, x))
-            if o is None or labels[o] != region:
-                nxt[x] = (y, -1 if o is None else int(labels[o]))
-    loops, seen = [], set()
-    for start in sorted(nxt):
-        if start in seen:
-            continue
-        loop, v = [], start
-        while v not in seen and v in nxt:
-            seen.add(v)
-            w, nb = nxt[v]
-            loop.append((v, w, nb))
-            v = w
-        loops.append(loop)
-    return loops
-
-
-def _start_key(v: int) -> int:
-    """Order of the possible start vertices of a closed boundary edge: a fixed scramble of the
-    vertex index. The smallest index itself would put the starts of the two circles of a band
-    face (a cylinder between two closed edges) on one line: a tessellation numbers the original
-    seam's vertices first. ``ShapeFix_Face`` closes such a face with a seam through one start
-    vertex, which then split the other circle a fraction of a micrometre from its start: sewing
-    made that piece a degenerated edge, and a STEP file has none (the edge was lost in the
-    round trip)."""
-    return (int(v) * 2654435761) % 4294967296
-
-
-def _segments(loop: list[tuple[int, int, int]]) -> list[tuple[list[int], int]]:
-    """Split a loop where the neighbour changes: (vertex chain, neighbour) segments. A loop with
-    one neighbour is one closed segment starting at the vertex of smallest ``_start_key`` (the
-    same vertex from both faces of the edge)."""
-    nbs = [h[2] for h in loop]
-    cut = [i for i in range(len(loop)) if nbs[i] != nbs[i - 1]]
-    if not cut:
-        k = int(np.argmin([_start_key(h[0]) for h in loop]))
-        rot = loop[k:] + loop[:k]
-        return [([h[0] for h in rot] + [rot[0][0]], nbs[0])]
-    segs = []
-    for j, i0 in enumerate(cut):
-        i1 = cut[(j + 1) % len(cut)]
-        idx = list(range(i0, i1 if i1 > i0 else i1 + len(loop)))
-        chain = [loop[i % len(loop)][0] for i in idx] + [loop[i1 % len(loop)][0]]
-        segs.append((chain, nbs[i0]))
-    return segs
-
-
 def _rim_axis(g: dict, V: np.ndarray, loops) -> np.ndarray | None:
     """Polar axis of a sphere region whose every loop is one closed edge on a circle
     (``buildface.rim_axis``), else ``None``."""
-    segs = [_segments(loop) for loop in loops]
+    segs = [border_segments(loop) for loop in loops]
     if not segs or any(len(s) != 1 for s in segs):
         return None
     return rim_axis(np.asarray(g["c"], float), [V[s[0][0][:-1]] for s in segs])
@@ -302,7 +245,7 @@ def _split_chains(V, loops, fits):
             continue
         sp_ = g["split"]
         for loop in ls:
-            for chain, nb in _segments(loop):
+            for chain, nb in border_segments(loop):
                 if nb != sp_["twin"]:
                     continue
                 fs = g["surface"]
@@ -424,14 +367,15 @@ def analytic_solid(
     info: dict[str, Any] = {"n_regions": len(fits)}
     with occ_guard("analytic_solid"):
         pts_of = {r: region_points(k, V, T[labels == r]) for r, (k, _g) in fits.items()}
-        loops = {r: _loops(T, labels, r) for r in fits}
+        borders = region_borders(T, labels)
+        loops = {r: border_loops(borders.get(r, {})) for r in fits}
         fits = {r: (k, {**g, "axis": _rim_axis(g, V, loops[r])}) if k == "sphere" else (k, g)
                 for r, (k, g) in fits.items()}  # fmt: skip
         surf = {r: make_surface(k, g, pts_of[r]) for r, (k, g) in fits.items()}
         corner_regions: dict[int, set[int]] = {}
         for r, ls in loops.items():
             for loop in ls:
-                for chain, nb in _segments(loop):
+                for chain, nb in border_segments(loop):
                     for v in (chain[0], chain[-1]):
                         corner_regions.setdefault(v, set()).update({r, nb})
         iso_chains, iso_corner = _split_chains(V, loops, fits)
@@ -518,7 +462,7 @@ def analytic_solid(
 
         def region_wire(r, loop):
             mw = BRepBuilderAPI_MakeWire()
-            for chain, nb in _segments(loop):
+            for chain, nb in border_segments(loop):
                 if nb in fits:
                     mw.Add(topods.Edge(edge(chain, r, nb)))
                     continue

@@ -52,7 +52,7 @@ SPLIT_SEEDS = 12  # seeds per round when an unexplained region is split
 UNEXPLAINED_FIXED = 100.0  # an unexplained region's fixed cost (parameters): a partial solid
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class Patch:
     atoms: frozenset
     tris: np.ndarray

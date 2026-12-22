@@ -24,17 +24,21 @@ intersection (parabola fits as above, along the intersection curve).
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import lru_cache
 
 import numpy as np
 from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
 from OCC.Core.GeomLProp import GeomLProp_SLProps
-from OCC.Core.gp import gp_Dir, gp_Pnt
+from OCC.Core.gp import gp_Dir, gp_Pnt, gp_Vec
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
 
 TANGENT_DEG = 10.0  # normals within this angle (either sign): the surfaces meet tangentially
 SEARCH_MM = 0.75  # largest move across the contact curve
 STEPS_MM = (0.2, 0.05, 0.01, 0.002)  # sample spacing of the successive parabola fits
 TANGENT_GAP_MM = 1e-3  # the point found is used when it is this close to both surfaces
+NEAR_MM = 0.5  # a point this close to the last one projected starts from its foot
+NEWTON_STEPS = 12
+FOOT_MM = 1e-11  # last Newton step along the surface
 
 
 def is_tangent(n1: np.ndarray, n2: np.ndarray) -> bool:
@@ -119,23 +123,82 @@ def tangent_corner(surfs, p: np.ndarray, project: Callable, settle: Callable
     return x if abs(gap(x)) <= TANGENT_GAP_MM else None
 
 
+class _Foot:
+    """Nearest points on one surface (which is not changed any more).
+
+    OpenCascade's projection searches a grid of the whole surface for every point: on a fitted
+    B-spline of a hundred by a hundred poles that took most of a Mode 1 reconstruction. The points
+    asked for come one after the other along an edge or towards a corner, so on a spline the
+    foot is found by Newton's method from the last one, and by the search only where that does
+    not converge inside the surface or the point is not close to the last."""
+
+    def __init__(self, surf) -> None:
+        self.surf = surf
+        self.search = GeomAPI_ProjectPointOnSurf()
+        self.search.Init(surf, *surf.Bounds())
+        self.local = surf.DynamicType().Name() in ("Geom_BSplineSurface", "Geom_BezierSurface")
+        self.last: tuple[np.ndarray, float, float] | None = None
+
+    def _frame(self, u: float, v: float) -> list[np.ndarray]:
+        p, d = gp_Pnt(), [gp_Vec() for _ in range(5)]
+        self.surf.D2(u, v, p, *d)
+        return [np.array(x.Coord()) for x in (p, *d)]
+
+    def _newton(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+        """Foot and normal from the last foot, or ``None``."""
+        if self.last is None or np.linalg.norm(p - self.last[0]) > NEAR_MM:
+            return None
+        u, v = self.last[1:]
+        u0, u1, v0, v1 = self.surf.Bounds()
+        for _ in range(NEWTON_STEPS):
+            q, su, sv, suu, svv, suv = self._frame(u, v)
+            d = q - p
+            a, b, c = su @ su + d @ suu, su @ sv + d @ suv, sv @ sv + d @ svv
+            det = a * c - b * b
+            if not (a > 0.0 and det > 1e-12 * a * abs(c)):  # not a strict minimum
+                return None
+            gu, gv = d @ su, d @ sv
+            du, dv = (b * gv - c * gu) / det, (b * gu - a * gv) / det
+            if abs(du) * np.linalg.norm(su) + abs(dv) * np.linalg.norm(sv) < FOOT_MM:
+                n = np.cross(su, sv)
+                self.last = p, u, v
+                return q, n / np.linalg.norm(n)
+            u, v = u + du, v + dv
+            if not (u0 <= u <= u1 and v0 <= v <= v1):
+                return None
+        return None
+
+    def __call__(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        p = np.asarray(p, float).copy()
+        at = self._newton(p) if self.local else None
+        if at is not None:
+            return at
+        self.search.Perform(gp_Pnt(*p))
+        if self.search.NbPoints() > 0:
+            u, v = self.search.LowerDistanceParameters()
+            q, found = self.search.NearestPoint(), True
+        else:
+            uv = ShapeAnalysis_Surface(self.surf).ValueOfUV(gp_Pnt(*p), 1e-9)
+            u, v = uv.X(), uv.Y()
+            q, found = self.surf.Value(u, v), False
+        self.last = (p, u, v) if found else None
+        props = GeomLProp_SLProps(self.surf, u, v, 1, 1e-9)
+        if not props.IsNormalDefined() and not found:
+            raise ValueError("projection failed")
+        n = props.Normal() if props.IsNormalDefined() else gp_Dir(0, 0, 1)
+        return np.array(q.Coord()), np.array(n.Coord())
+
+
+@lru_cache(maxsize=128)
+def _foot(surf) -> _Foot:
+    return _Foot(surf)
+
+
 def project_point(surf, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Nearest point on ``surf`` and the unit normal there. Where no orthogonal projection
     exists (the nearest point is on the boundary of a bounded surface, e.g. a B-spline's
     domain edge), ``ShapeAnalysis_Surface`` gives the nearest point including the boundary."""
-    pr = GeomAPI_ProjectPointOnSurf(gp_Pnt(*np.asarray(p, float)), surf)
-    if pr.NbPoints() > 0:
-        u, v = pr.LowerDistanceParameters()
-        q = pr.NearestPoint()
-    else:
-        uv = ShapeAnalysis_Surface(surf).ValueOfUV(gp_Pnt(*np.asarray(p, float)), 1e-9)
-        u, v = uv.X(), uv.Y()
-        q = surf.Value(u, v)
-    props = GeomLProp_SLProps(surf, u, v, 1, 1e-9)
-    if not props.IsNormalDefined() and pr.NbPoints() == 0:
-        raise ValueError("projection failed")
-    n = props.Normal() if props.IsNormalDefined() else gp_Dir(0, 0, 1)
-    return np.array(q.Coord()), np.array(n.Coord())
+    return _foot(surf)(p)
 
 
 def on_surfaces(surfs, p0: np.ndarray, iterations: int = 30) -> np.ndarray:

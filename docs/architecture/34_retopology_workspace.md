@@ -65,7 +65,7 @@ General-purpose and standalone: no geometry-specific workarounds, no new runtime
 
 ## 4. Design
 
-### 4.1 Data model (`reshape.retopo.network`, OCC-free)
+### 4.1 Data model (`reshape.recon.network`, OCC-free)
 
 - **Mesh**: the input triangles (read-only), with `MeshCtx`.
 - **Region**: a set of triangles with an id, a lock flag and a surface specification (kind,
@@ -166,7 +166,7 @@ pipeline rather than two:
 - **Curves are derived, not stored.** The state the user edits is the region label of every
   triangle, the extra topology vertices (mesh vertex ids on region boundaries), the surface asked
   for per region and the continuity asked for per neighbouring pair
-  (`reshape.retopo.network.Network`). Boundary curves are computed from it: the mesh edges between
+  (`reshape.recon.network.Network`). Boundary curves are computed from it: the mesh edges between
   two regions, chained and split at junctions (where three or more regions meet) and at the user's
   vertices. Two neighbouring patches therefore share every boundary curve by construction, and no
   edit can leave a curve that bounds nothing or a loop that does not close. `check` lists any
@@ -197,7 +197,7 @@ Module map:
 
 | module | content |
 |---|---|
-| `reshape/retopo/network.py` | `Network`, `PatchSpec`, derived curves, junctions, `check`, `History` (undo/redo), versions as `.npz` + `.json` |
+| `reshape/recon/network.py` | `Network`, `PatchSpec`, derived curves, junctions, `check`, `History` (undo/redo), versions as `.npz` + `.json` |
 | `reshape/retopo/edit.py` | import of Mode 1's segmentation; merge, split along a path, brush (assign triangles), add/move/remove vertices, surface and continuity choices |
 | `reshape/retopo/curves.py` | picking with a view ray, paths on the mesh's edges, smoothed display curves |
 | `reshape/retopo/cut.py` | curves projected exactly: clicks inserted, the mesh cut along plane sections between them |

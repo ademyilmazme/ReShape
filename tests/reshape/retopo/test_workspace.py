@@ -13,6 +13,7 @@ import numpy as np
 from reshape.api import mesh_segmentation
 from reshape.mesh.stl import mesh_sagitta, read_stl
 from reshape.pipeline.mode1 import facet_cap
+from reshape.recon.network import Network, check, load
 from reshape.recon.reconstruct import chord_cap
 from reshape.retopo import facade
 from reshape.retopo.curves import path, pick, vertex_normals
@@ -33,7 +34,6 @@ from reshape.retopo.edit import (
     set_spec,
     split_region,
 )
-from reshape.retopo.network import Network, check, load
 
 ABC = "step_abc_00002286_72d1dd9f30ff49aeb51e1cd1_000_coarse.stl"  # 7364 triangles, 70 regions
 LARGE = "fe_simjeb_148.stl"  # 102 032 triangles

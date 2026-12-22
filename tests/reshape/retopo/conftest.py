@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from reshape.retopo.network import Network
+from reshape.recon.network import Network
 
 ROOT = Path(__file__).resolve().parents[3]
 MESHES = (

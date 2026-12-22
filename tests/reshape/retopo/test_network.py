@@ -1,10 +1,10 @@
-"""The Retopology patch network (``retopo.network``): derived curves, invariants, history, files."""
+"""The Retopology patch network (``recon.network``): derived curves, invariants, history, files."""
 
 from __future__ import annotations
 
 import numpy as np
 
-from reshape.retopo.network import (
+from reshape.recon.network import (
     History,
     Network,
     PatchSpec,

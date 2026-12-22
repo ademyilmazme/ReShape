@@ -8,6 +8,15 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from reshape.recon.network import (
+    Network,
+    PatchSpec,
+    check,
+    curves,
+    edge_pairs,
+    junctions,
+    topology_vertices,
+)
 from reshape.retopo.curves import path
 from reshape.retopo.edit import (
     _relabel_pieces,
@@ -22,15 +31,6 @@ from reshape.retopo.edit import (
     set_continuity,
     set_spec,
     split_region,
-)
-from reshape.retopo.network import (
-    Network,
-    PatchSpec,
-    check,
-    curves,
-    edge_pairs,
-    junctions,
-    topology_vertices,
 )
 
 TOP, Y0, X0, X1 = 5, 2, 0, 1  # box faces z = 10, y = 0, x = 0, x = 30 (grid 3.75 x 2.5 x 1.25)

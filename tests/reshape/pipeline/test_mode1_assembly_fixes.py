@@ -13,7 +13,7 @@ from rsbench.deform import UniformExpansion, make_mode2_input
 
 from reshape.api import Status, reconstruct_mesh
 from reshape.kernel import read_brep
-from reshape.kernel.build import _segments, _start_key
+from reshape.kernel.borders import border_segments, start_key
 from reshape.kernel.seam import seam_direction, sphere_axis
 
 
@@ -33,16 +33,16 @@ def _degenerated(shape) -> int:
 
 def test_a_closed_boundary_edge_starts_at_the_same_scrambled_vertex_from_both_sides():
     loop = [(v, w, 7) for v, w in zip(range(10, 20), [*range(11, 20), 10], strict=True)]
-    ((chain, nb),) = _segments(loop)
-    start = min(range(10, 20), key=_start_key)
+    ((chain, nb),) = border_segments(loop)
+    start = min(range(10, 20), key=start_key)
     assert nb == 7
     assert chain[0] == chain[-1] == start
     back = [(w, v, 3) for v, w, _ in reversed(loop)]  # the neighbour's loop: other direction
-    ((chain2, _),) = _segments(back)
+    ((chain2, _),) = border_segments(back)
     assert chain2[0] == start
     assert min(tuple(chain), tuple(reversed(chain))) == min(tuple(chain2), tuple(reversed(chain2)))
     # the starts of two circles numbered alike (seam vertices first) are not on one line
-    assert min(range(0, 50), key=_start_key) != 0 or min(range(50, 100), key=_start_key) != 50
+    assert min(range(0, 50), key=start_key) != 0 or min(range(50, 100), key=start_key) != 50
 
 
 def test_the_seam_goes_into_the_largest_gap_between_the_corners():

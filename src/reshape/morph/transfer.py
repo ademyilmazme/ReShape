@@ -34,13 +34,16 @@ from .associate import Association
 from .edges import EdgeMorph, kept_face_shifts, morph_edges, vertex_displacements
 from .faces import Boundary, FaceMorph, clamped, g1_correct, n_samples, solve_face
 from .plan import EDGE_SHARE, KEEP, MORPH, FacePlan, kept, revert
-from .solve import local_affine_field
+from .solve import POLE_TIE_MM, local_affine_field
 
 N_PROBE = 129  # pcurve probe samples for the collocation count
 # an end span this narrow gets no poles of its own: a boundary residual within its budget
 # (0.0125 mm at 0.10 mm) would tilt a strip of 0.25 mm by 3 degrees and one of microns by 90
 END_SLIVER_MM = 0.25
 END_SLIVER_TOL_MM = 1e-6  # and only if the surface stays the same to this bound
+# a pole or a closed seam stays the end of its surface when a trimming curve passes it by no more
+# than this share of the end span (extrapolated there: the basis grows by less than a percent)
+TIED_OVERSHOOT = 1e-3
 
 
 def training_field(model: NurbsModel, assoc: Association, U: np.ndarray):
@@ -168,11 +171,26 @@ class _Boundaries:
         return out
 
 
+def _tied_ends(patch: Patch) -> tuple[bool, bool, bool, bool]:
+    """Which ends (u low, u high, v low, v high) of a clamped patch hold poles that the morph moves
+    together (``solve.pole_ties``): a collapsed side, or the two sides of a closed one."""
+    P, out = patch.poles, []
+    for X in (P, np.swapaxes(P, 0, 1)):
+        closed = float(np.abs(X[0] - X[-1]).max()) < POLE_TIE_MM
+        out += [closed or float(np.ptp(x, axis=0).max()) < POLE_TIE_MM for x in (X[0], X[-1])]
+    return tuple(out)
+
+
 def _covering(model: NurbsModel, k: int, bounds: _Boundaries) -> Patch:
     """Face ``k``'s patch on a box that contains its trimming curves (exact extension, non-
     periodic directions): a pcurve outside the box is evaluated by extrapolation, where the
     displacement of a refined boundary span grows without bound (SimJEB 248: 2.3e5 mm). End
-    spans narrower than ``END_SLIVER_MM`` give way to their neighbour's polynomial."""
+    spans narrower than ``END_SLIVER_MM`` give way to their neighbour's polynomial.
+
+    A pole is not extended for a curve that passes it by a rounding error: the new end row would
+    lie just beyond the pole, its points no longer coincide, and the morph moves each on its own.
+    SimJEB 148, face 263: a pcurve 1e-4 below v = 0 (3e-5 mm) opened the tip into a curled edge
+    0.0025 mm long, with normals that turn by 178 degrees."""
     patch = model.patches[k]
     axes = "".join(a for a, per in zip("uv", model.periods[k], strict=True) if not per)
     full = clamped(patch)
@@ -183,11 +201,19 @@ def _covering(model: NurbsModel, k: int, bounds: _Boundaries) -> Patch:
     (u0, u1), (v0, v1) = patch.u_range, patch.v_range
     per_u, per_v = model.periods[k]
     eps = 1e-9 * max(u1 - u0, v1 - v0, 1.0)
+    base = clamped(patch)
+    tied = _tied_ends(base)
+    for c, (lo, hi, knots) in enumerate(((lo_u, hi_u, base.uknots), (lo_v, hi_v, base.vknots))):
+        k0, k1 = knots[0], knots[-1]
+        inner = knots[(knots > k0) & (knots < k1)]
+        first, last = (inner[0], inner[-1]) if len(inner) else (k1, k0)
+        lo = k0 if tied[2 * c] and k0 - lo <= TIED_OVERSHOOT * (first - k0) else lo
+        hi = k1 if tied[2 * c + 1] and hi - k1 <= TIED_OVERSHOOT * (k1 - last) else hi
+        lo_u, hi_u, lo_v, hi_v = (lo, hi, lo_v, hi_v) if c == 0 else (lo_u, hi_u, lo, hi)
     need_u = not per_u and (lo_u < u0 - eps or hi_u > u1 + eps)
     need_v = not per_v and (lo_v < v0 - eps or hi_v > v1 + eps)
     if not (need_u or need_v):
         return patch
-    base = clamped(patch)
     return extend_domain(base, lo_u if need_u else u0, hi_u if need_u else u1,
                          lo_v if need_v else v0, hi_v if need_v else v1)  # fmt: skip
 

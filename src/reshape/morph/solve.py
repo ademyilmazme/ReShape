@@ -27,7 +27,7 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
 
-from ..geometry.bspline import Patch, distinct_spans, greville
+from ..geometry.bspline import Patch, greville
 
 RCOND = 1e-8  # fallback TSVD cut (rows unknown); the data stage uses ``gaun_rcond``
 FLT_EPSILON = 2.0**-23  # single-precision machine epsilon (C ``FLT_EPSILON``), Gaun Eq. 20
@@ -35,11 +35,12 @@ RCOND_C = 1e-6  # TSVD cut of the shared-boundary stage: a pole whose influence 
 #               is below 1e-6 of the strongest is left to the data stage instead of being
 #               driven to a large value to meet the boundary
 CLAMP_FLOOR_MM = 1e-3  # least widening of the local affine field's clamp (``local_affine_field``)
+POLE_TIE_MM = 1e-9  # poles this close coincide (``pole_ties``)
 QR_CHUNK = 4096  # rows per block of the chunked QR (``r_factor``)
 COVERAGE = 0.5  # a pole is determined by the data if one point sees half its basis peak
 
 
-def pole_ties(patch: Patch, tol: float = 1e-9) -> np.ndarray:
+def pole_ties(patch: Patch, tol: float = POLE_TIE_MM) -> np.ndarray:
     """Reduced index per pole: seam rows that coincide and collapsed rows move together."""
     nu, nv = patch.nu, patch.nv
     P = patch.poles

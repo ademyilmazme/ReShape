@@ -34,6 +34,7 @@ from OCC.Core.TopoDS import topods
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
 from ..core.errors import KernelError
+from ..geometry.bernstein import restricted
 from .curvehull import pcurve_chords
 from .guard import _kernel_error, occ_guard
 from .shapes import ShapeHandle
@@ -47,6 +48,8 @@ PIECE = 0.125 * math.pi  # largest periodic piece converted at once (positive we
 PARAM_SAMPLES = 33  # per direction, measuring the conversion's parametrisation error
 PARAM_SAFETY = 1.5
 CLOSE_GAP_REL = 1e-3  # largest gap between consecutive pcurves closed, of the (u, v) ranges
+FLAT_WEIGHT = 1e-12  # weights equal to this are one: moves a surface by as little of its size
+EXTEND_REL = 0.5  # a trimming curve beyond a spline surface's range, of the end patch's width
 COVER_TOL_REL = 1e-4  # pcurve overshoot of the patch cover accepted, of the (u, v) span
 ARC_ERROR = 1e-9  # radians or mm: rounding of the closed form of a rational arc's angle
 PARAM_DEGENERATE_REL = 1e-4  # a parameter direction this much slower than its fastest collapses
@@ -261,6 +264,31 @@ def _bezier(bs, k: int, max_patches: int) -> tuple[np.ndarray, np.ndarray]:
                     ctrl[n, a, b] = (w * p.X(), w * p.Y(), w * p.Z(), w)
             rect[n] = (uk[i - 1], uk[i], vk[j - 1], vk[j])
             n += 1
+    w = ctrl[..., 3:]
+    if np.ptp(w) <= FLAT_WEIGHT * np.abs(w).max():  # polynomial but for rounding
+        ctrl = np.concatenate([ctrl[..., :3] / w, np.ones_like(w)], axis=-1)
+    return ctrl, rect
+
+
+def _extended(ctrl: np.ndarray, rect: np.ndarray, bounds):
+    """The patches of a spline surface over ``bounds``, where a trimming curve leaves the
+    surface's range: a STEP reader that projects an edge anew overshoots by the edge's
+    tolerance (SimJEB 148, face 108: 0.6 % in v). OpenCascade evaluates the surface there with the
+    polynomials of its last span, so the end patches go on, up to ``EXTEND_REL`` of their width.
+    Until report 37 such a face was examined without its trimming."""
+    for c, sign in ((0, -1), (1, 1), (2, -1), (3, 1)):
+        last = sign * (sign * rect[:, c]).max()
+        over = sign * (bounds[c] - last)
+        end = np.flatnonzero(rect[:, c] == last)
+        w = rect[end, c | 1] - rect[end, c & 2]
+        if not over > 1e-12 * abs(bounds[c | 1] - bounds[c & 2]) or (over > EXTEND_REL * w).any():
+            continue
+        t, one = over / w, np.ones(len(end))
+        a, b = (-t, one) if sign < 0 else (0.0 * one, one + t)
+        ext = restricted(ctrl[end], 1 + c // 2, a, b)
+        if (ext[..., 3] > 0.0).all():
+            ctrl, rect = ctrl.copy(), rect.copy()
+            ctrl[end], rect[end, c] = ext, bounds[c]
     return ctrl, rect
 
 
@@ -281,6 +309,13 @@ def face_patches(handle: ShapeHandle, k: int, max_patches: int = 40000) -> FaceP
         arcs: tuple[np.ndarray | None, np.ndarray | None] = (None, None)
         if bspline:
             c, r = _bezier(_bspline_over_bounds(surface, u0, u1, v0, v1), k, max_patches)
+            if not (surface.IsUPeriodic() or surface.IsVPeriodic()):
+                own = _trim_segments(face, (u0, u1, v0, v1))[0]
+                if len(own):  # ``UVBounds`` cuts some curves off at the surface's range
+                    (a0, b0), (a1, b1) = own.min((0, 1)), own.max((0, 1))
+                    u0, u1, v0, v1 = (float(x) for x in (min(u0, a0), max(u1, a1), min(v0, b0),
+                                                         max(v1, b1)))  # fmt: skip
+                c, r = _extended(c, r, (u0, u1, v0, v1))
             parts = [(c, r, np.zeros((len(r), 2)))]
         else:
             parts = []

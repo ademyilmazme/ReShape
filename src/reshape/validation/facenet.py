@@ -38,7 +38,7 @@ import math
 
 import numpy as np
 
-from ..geometry.bernstein import product
+from ..geometry.bernstein import product, restricted
 from ..kernel.bezier import FacePatches
 
 ANGLE_EPS = 1e-9  # radians (or sines), floating-point margin of the cone conditions
@@ -110,31 +110,14 @@ def one_to_one(U: _Cones, V: _Cones) -> np.ndarray:
     return ok | ((_fanned(U, V) | _fanned(V, U)) & ~U.bad & ~V.bad)
 
 
-def restricted(P: np.ndarray, axis: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """The nets ``P`` ``(M, p, q, 4)`` on the parts ``[a, b]`` (one per net) of their unit
-    interval along ``axis`` (1 or 2): de Casteljau at ``b``, then at ``a / b``."""
-    Q = np.moveaxis(P, axis, 1)
-
-    def split(Q, t, left):
-        t = t.reshape(-1, 1, 1, 1)
-        cur, out = Q, [Q[:, 0] if left else Q[:, -1]]
-        for _ in range(Q.shape[1] - 1):
-            cur = (1.0 - t) * cur[:, :-1] + t * cur[:, 1:]
-            out.append(cur[:, 0] if left else cur[:, -1])
-        return np.stack(out if left else out[::-1], axis=1)
-
-    if (b < 1.0).any():
-        Q = split(Q, b, True)
-    if (a > 0.0).any():
-        Q = split(Q, a / b, False)
-    return np.moveaxis(Q, 1, axis)
-
-
-def _hodographs(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """``geometry.bernstein.hodographs`` with the coefficients still in rows and columns."""
+def _hodographs(P: np.ndarray, rational: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    """``geometry.bernstein.hodographs`` with the coefficients still in rows and columns. Not
+    ``rational`` (all weights 1): the derivatives themselves, of lower degree."""
     X, w = P[..., :3], P[..., 3]
-    Xu, wu = np.diff(X, axis=1), np.diff(w, axis=1)
-    Xv, wv = np.diff(X, axis=2), np.diff(w, axis=2)
+    Xu, Xv = np.diff(X, axis=1), np.diff(X, axis=2)
+    if not rational:
+        return Xu, Xv
+    wu, wv = np.diff(w, axis=1), np.diff(w, axis=2)
     return product(Xu, w) - product(X, wu), product(Xv, w) - product(X, wv)
 
 
@@ -146,6 +129,7 @@ class FaceNet:
         self.at = np.empty((self.ni, self.nj), int)
         self.at[GI, GJ] = np.arange(len(GI))
         self.P = fp.ctrl
+        self.rational = bool((fp.ctrl[..., 3] != 1.0).any())
         self.ub = np.r_[fp.rect[self.at[:, 0], 0], fp.rect[self.at[-1, 0], 1]]
         self.vb = np.r_[fp.rect[self.at[0], 2], fp.rect[self.at[0, -1], 3]]
         self.perr = fp.perr.max(0)
@@ -204,7 +188,7 @@ class FaceNet:
     def cones(self, g: np.ndarray) -> tuple[_Cones, _Cones]:
         """The cones of ``S_u`` and ``S_v`` over every rectangle of ``g``."""
         P, ends, _, start = self.pieces(g)
-        Hu, Hv = _hodographs(P)
+        Hu, Hv = _hodographs(P, self.rational)
         su, sv = np.zeros(Hu.shape[:3], bool), np.zeros(Hv.shape[:3], bool)
         has = [p is not None for p in self.poles]
         if has[2]:
@@ -253,4 +237,4 @@ class FaceNet:
         return ok
 
 
-__all__ = ["ANGLE_EPS", "FaceNet", "cones", "one_to_one", "restricted"]
+__all__ = ["ANGLE_EPS", "FaceNet", "cones", "one_to_one"]

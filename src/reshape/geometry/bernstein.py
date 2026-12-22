@@ -30,6 +30,27 @@ def product(F: np.ndarray, G: np.ndarray) -> np.ndarray:
     return H / (du[:, None] * dv[None, :]).reshape(1, m + p + 1, n + q + 1, *([1] * len(extra)))
 
 
+def restricted(P: np.ndarray, axis: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """The nets ``P`` ``(M, p, q, 4)`` on the parts ``[a, b]`` (one per net) of their unit
+    interval along ``axis`` (1 or 2): de Casteljau at ``b``, then at ``a / b``. Beyond the unit
+    interval the patch's polynomials go on."""
+    Q = np.moveaxis(P, axis, 1)
+
+    def split(Q, t, left):
+        t = t.reshape(-1, 1, 1, 1)
+        cur, out = Q, [Q[:, 0] if left else Q[:, -1]]
+        for _ in range(Q.shape[1] - 1):
+            cur = (1.0 - t) * cur[:, :-1] + t * cur[:, 1:]
+            out.append(cur[:, 0] if left else cur[:, -1])
+        return np.stack(out if left else out[::-1], axis=1)
+
+    if (b != 1.0).any():
+        Q = split(Q, b, True)
+    if (a != 0.0).any():
+        Q = split(Q, a / b, False)
+    return np.moveaxis(Q, 1, axis)
+
+
 def hodographs(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Coefficients ``(N, K, 3)`` spanning the directions of ``S_u`` and of ``S_v`` of rational
     Bezier patches ``P`` ``(N, a, b, 4)`` (homogeneous: ``w x, w y, w z, w``)."""
@@ -42,4 +63,4 @@ def hodographs(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return Au.reshape(len(P), -1, 3), Av.reshape(len(P), -1, 3)
 
 
-__all__ = ["hodographs", "product"]
+__all__ = ["hodographs", "product", "restricted"]

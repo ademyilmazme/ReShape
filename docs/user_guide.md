@@ -60,7 +60,12 @@ reshape-adapters nx --step job1/outputs/result.step --out part.prt --features --
   sharp feature edges anchor the estimated field; facets are weighted by their chordal error, so
   coarse STLs bias the result less. A target finer than the STL's faceting is
   `not_resolvable`.
-- **Mode 1.** `--design-intent` adds relations, features and a replay check, and writes
+- **Mode 1 accuracy.** The original CAD is not an input, so accuracy against it is only estimated,
+  never certified. A solid built from the facets is at distance zero from the mesh and still as
+  far from the part as the mesh is. The output lists the quantities one by one: distance to the
+  mesh, discretisation uncertainty of the mesh, estimated distance to the original CAD, certified
+  accuracy. See [report 38](architecture/38_accuracy_certification.md).
+- **Mode 1 options.** `--design-intent` adds relations, features and a replay check, and writes
   `outputs/feature_graph.json` when verified, and `outputs/feature_history.json` (see
   [Siemens NX](#siemens-nx)).
 
@@ -243,7 +248,7 @@ changes only what you touch. Design notes: [report 34](architecture/34_retopolog
 | `success_with_warnings` | 4 | valid, verified solid; deviations above the target are local (at most 5 % of the judged points); delivered as `result.step` with a `VALIDATION.LOCAL_DEVIATION` warning |
 | `failed` | 1 | an invalid solid (S1-S3, S5), a confirmed self-intersection (S4 witness), a failed STEP round trip, an edge gap beyond the target, or a deviation above the target that is not local; outputs carry a `partial_` prefix |
 | `inconclusive` | 3 | unverified: the solid is exported, but a check could not be decided (usually self-interference, S4) or the validation budget (`--validation-timeout-s`) ended; never a success |
-| `not_resolvable` | 3 | the target is below what the inputs can resolve (the floor); try a coarser tier |
+| `not_resolvable` | 3 | valid solid, delivered as `result.step`, but its accuracy cannot be verified: the target is below what the inputs can resolve, or (Mode 1) the mesh is too coarse to tell. Use a finer mesh or a coarser tier |
 | `cancelled` | 130 | cancelled by the user |
 
 Acceptance (1.4): the default target is 0.10 mm in all three modes. A run is judged on the
@@ -327,5 +332,6 @@ installation, or `UGII_BASE_DIR`). Every run has a hard timeout (300 s for the f
   tree) was verified with NX 2506.
 
 Measured results and open limitations: [release benchmark](architecture/35_release_benchmark.md),
-[Mode 1 segmentation](architecture/36_global_segmentation.md) and
-[self-intersection check](architecture/37_certified_s4.md).
+[Mode 1 segmentation](architecture/36_global_segmentation.md),
+[self-intersection check](architecture/37_certified_s4.md) and
+[accuracy of Mode 1 results](architecture/38_accuracy_certification.md).

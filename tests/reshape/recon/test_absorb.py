@@ -51,3 +51,62 @@ def test_the_pieces_of_a_narrow_strip_are_one_cylinder():
     assert len(side) == 1
     assert kinds2[int(side[0])] == "cylinder"
     assert set(np.unique(lab[n_side:])) == {48, 49}  # the end disks keep their planes
+
+
+def _wave_with_a_hole():
+    """A smooth sheet no analytic surface holds, a patch in its middle cut out as a region of its
+    own (as an exact face is): the rest has no surface."""
+    from reshape.recon import fits as F
+
+    x, y = np.linspace(0.0, 10.0, 25), np.linspace(0.0, 8.0, 21)
+    X, Y = np.meshgrid(x, y, indexing="ij")
+    V = np.column_stack([X.ravel(), Y.ravel(), (0.4 * np.sin(0.7 * X) * np.cos(0.5 * Y)).ravel()])
+    T = []
+    for i in range(24):
+        for j in range(20):
+            a, b, c, d = i * 21 + j, (i + 1) * 21 + j, (i + 1) * 21 + j + 1, i * 21 + j + 1
+            T += [(a, b, c), (a, c, d)]
+    T = np.array(T)
+    c = V[T].mean(axis=1)
+    labels = ((np.abs(c[:, 0] - 5.0) > 1.5) | (np.abs(c[:, 1] - 4.0) > 1.2)).astype(np.int64)
+    piece = F.Fit("cylinder", {"a": np.array([1.0, 0, 0]), "p0": np.zeros(3), "R": 1.0}, 0.0, 0.0)
+    return V, T, labels, {0: "cylinder", 1: "freeform"}, {0: piece, 1: None}
+
+
+def _reunited(V, T, labels, types, fits, smooth=None, fit=None):
+    from reshape.recon import workclock
+    from reshape.recon.absorb import reunite
+    from reshape.recon.segment import _freeform
+
+    table = build_edge_table(V, T)
+    params = SegParams(tau_mm=0.02, facet_cap_mm=0.05, freeform_fit=True)
+    none = np.zeros(table.n_edges, bool)
+    smooth = ~none if smooth is None else smooth(table)
+    return reunite(_Ctx(table, params.facet_cap_mm), table, labels, types, fits, params, none,
+                   smooth, fit or _freeform, workclock.now() + 1000.0)  # fmt: skip
+
+
+def test_a_smooth_group_without_its_exact_faces_surface_is_fitted_as_a_whole():
+    V, T, labels, types, fits = _wave_with_a_hole()
+    lab, kinds, fits2, n = _reunited(V, T, labels, types, fits)
+    assert n == 1
+    assert kinds == {0: "bspline"}
+    assert not lab.any()
+    assert np.abs(fits2[0].params["surface"].distance(V)).max() <= 0.02
+    assert types == {0: "cylinder", 1: "freeform"}  # the first network's, untouched
+
+
+def test_only_a_group_with_an_unfitted_region_and_a_fitting_surface_is_reunited():
+    V, T, labels, types, fits = _wave_with_a_hole()
+    # every region has its surface: nothing to repair
+    done = {0: fits[0], 1: fits[0]}
+    assert _reunited(V, T, labels, {0: "cylinder", 1: "cylinder"}, done)[3] == 0
+    # the two regions are separate smooth groups
+    apart = _reunited(V, T, labels, types, fits,
+                      lambda t: labels[t.tri[:, 0]] == labels[t.tri[:, 1]])  # fmt: skip
+    assert apart[3] == 0
+    np.testing.assert_array_equal(apart[0], labels)
+    # no surface holds the whole within the tolerance: nothing is forced
+    refused = _reunited(V, T, labels, types, fits, fit=lambda *_a: None)
+    assert refused[3] == 0
+    assert refused[1] == types

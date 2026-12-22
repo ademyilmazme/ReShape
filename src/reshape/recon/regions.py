@@ -12,16 +12,27 @@ The inspection view and the solid are built from the same ``Regions``.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
 
 from . import fits as F
+from . import workclock
+from .absorb import reunite
 from .creases import confirm_creases
 from .edges import INTERIOR, SHARP, TANGENT, classify_ta
 from .meshgraph import EdgeTable, build_edge_table
-from .segment import BSPLINE, FREEFORM, Groups, SegParams, _Ctx, group_regions, join_groups
+from .segment import (
+    BSPLINE,
+    FREEFORM,
+    Groups,
+    SegParams,
+    _Ctx,
+    _freeform,
+    group_regions,
+    join_groups,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +103,8 @@ def find_regions(
     select_from: Regions | None = None,
 ) -> Regions:
     """The regions of the segmentation; with ``select_from`` (its result on this mesh, with the
-    same options), the network of least description length made from the same groups."""
+    same options), the network of least description length made from the same groups, those left
+    without a surface fitted as a whole first (``absorb.reunite``)."""
     cancel = cancel_check or (lambda: None)
     params = SegParams(tau_mm=fit_tol_mm, facet_cap_mm=facet_cap_mm, freeform_fit=freeform,
                        global_select=select_from is not None)  # fmt: skip
@@ -108,7 +120,15 @@ def find_regions(
         cancel()
     else:
         table, edge_label, groups = select_from.table, select_from.edge_label, select_from.groups
+        *parts, n = reunite(groups.ctx, table, groups.labels, groups.types, groups.fits, params,
+                            edge_label == SHARP, edge_label == INTERIOR, _freeform,
+                            workclock.now() + params.select_work,
+                            untried=groups.info["timed_out"])  # fmt: skip
+        groups = replace(groups, labels=parts[0], types=parts[1], fits=parts[2],
+                         info={**groups.info, "n_groups_reunited": n})  # fmt: skip
     labels, types, seg = join_groups(groups, table, params, edge_label == SHARP)
+    if seg.get("n_groups_reunited"):
+        seg["global_select"]["changed"] = True
     cancel()
     fits, free, errors = _accepted(seg.pop("fits"), types, table, labels, fit_tol_mm,
                                    facet_cap_mm)  # fmt: skip

@@ -150,7 +150,7 @@ def settle(shape, faces, pairs, p, cancel) -> dict:
     rel = SimpleNamespace(base=shape, cache={"adj": adj}, loose=nothing)
     hs = HullSeparation(shape)
     hull = hull_stage(shape, rel, dict.fromkeys(nothing, near), sorted(set(pairs) - beside),
-                      sorted(beside), p, cancel, res_tol, hs)  # fmt: skip
+                      sorted(beside), p, cancel, res_tol, hs, lone=True)  # fmt: skip
     seeds, bands = hull.pop("seeds"), hull.pop("bands")
     done = set(hull["non_adjacent_cleared"]) | set(hull["adjacent_cleared"])
     open_pairs = [ij for ij in sorted(pairs) if ij not in done]

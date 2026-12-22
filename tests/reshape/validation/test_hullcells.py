@@ -157,3 +157,28 @@ def test_a_contact_close_beside_the_shared_edge_is_not_passed():
             assert rec["faces"] == [1, 2]
             assert rec["meeting"]["point"][0] == pytest.approx(0.02, abs=1e-6)
             assert rec["meeting"]["reference_gap_mm"] > 1e-3
+
+
+def test_the_last_open_pair_may_use_what_the_others_left(monkeypatch):
+    # report 38: the limit per pair protects the other pairs; for the only one left, what counts
+    # is the limit of the whole check, and beyond that nothing is passed
+    from reshape.validation import hullsep
+
+    res = _corner(lambda x: 2.0 * x * (x + 0.05))
+    rel = SimpleNamespace(cache={"adj": SIGeometry(res).adjacency()}, base=res,
+                          loose=frozenset((0, 1)))  # fmt: skip
+    p = SimpleNamespace(clear_margin=1e-3, rho_h=1.0)
+
+    def check(times=1, **kw):
+        return hull_stage(res, rel, None, [], times * [(0, 1)], p, lambda: None, {}, **kw)
+
+    needs = check()["work"]
+    monkeypatch.setattr(hullsep, "FIRST_WORK", needs // 8)
+    monkeypatch.setattr(hullsep, "HULL_PAIR_WORK", needs // 3)
+    capped = check()
+    assert not capped["adjacent_cleared"]
+    assert capped["open"][0]["why"] == "work cap"
+    assert check(lone=True)["adjacent_cleared"] == [(0, 1)]
+    assert not check(times=2, lone=True)["adjacent_cleared"]  # two are left
+    monkeypatch.setattr(hullsep, "HULL_WORK", needs // 2)
+    assert not check(lone=True)["adjacent_cleared"]

@@ -417,6 +417,7 @@ affected cases, from a clean export of the changed code.
   report 36.
 - **Item 4, chordal floor:** a curvature-based classification of chordal excess was written
   and unit-tested but is not wired into Mode 1. It is kept out of the repository until it is.
+  *Update:* done with another estimate, [report 38](38_accuracy_certification.md).
 
 ## Limitations
 

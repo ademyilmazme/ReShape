@@ -355,12 +355,16 @@ def judged_pair_edges(rel) -> dict[tuple[int, int], list[int]]:
     return pair_edges if m is None else {ij: [m[e] for e in es] for ij, es in pair_edges.items()}
 
 
-def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, hs=None) -> dict:
+def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, hs=None,
+               lone=False) -> dict:  # fmt: skip
     """Exact hull separation (``hullsep``) of the undecided non-adjacent and adjacent pairs on
     the result; returns the decided pairs and a summary. Within ``HULL_WORK`` work units
     (``HULL_PAIR_WORK`` per pair, the base test of a pair included): deterministic, so the
     verdict does not depend on the machine's load; ``HULL_BACKSTOP_S`` only guards the wall time.
     Every pair is given ``FIRST_WORK`` first; those that need more come after all others.
+    ``lone``: a pair that is then the only one left may use all that is left of ``HULL_WORK``; the
+    limit per pair is there for the others (report 38: the more accurate a shared edge, the
+    closer to it the faces have to be separated).
 
     Adjacent pairs are tested with the band their shared edges' own tolerances leave undefined
     (``sharedband.tight_band``). A pair that is open with it is not clear: no wider band passes it
@@ -381,16 +385,19 @@ def hull_stage(result, rel, S, und_pairs, und_adj, p, cancel, res_tol, hs=None) 
     out = stage.out
     jobs = [("non_adjacent", *ij) for ij in und_pairs] + [("adjacent", *ij) for ij in und_adj]
     for most in (FIRST_WORK, HULL_PAIR_WORK):
-        again = []
+        again, last = [], lone and most > FIRST_WORK
         for kind, i, j in jobs:
             cancel()
             left = HULL_BACKSTOP_S - (time.perf_counter() - t0)
             if out["work"] >= HULL_WORK or left <= 0:
                 out["budget_skipped"] += 1
                 out["backstop_reached"] = out.get("backstop_reached", False) or left <= 0
-            elif not stage.decide(kind, i, j, most, min(HULL_PAIR_S, max(left, 1.0))):
+            elif not stage.decide(kind, i, j, HULL_WORK if last else most,
+                                  max(left, 1.0) if last else min(HULL_PAIR_S, max(left, 1.0))
+                                  ):  # fmt: skip
                 again.append((kind, i, j))
         jobs = again
+        lone = lone and len(jobs) == 1
     out["seconds"] = time.perf_counter() - t0
     return out
 

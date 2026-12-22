@@ -29,8 +29,11 @@ desktop GUI (`ReShape.exe` on Windows, `run.bat` or `reshape-gui` from source):
 
 - Mode 1 returns a valid solid for 106 of the 114 meshes. 87 of them are complete CAD solids, the others
   keep facets where no surface was found.
-- Three faceted Mode 1 successes are more than 0.10 mm from the true part (up to 0.45 mm): the
-  chord error of their mesh is underestimated.
+- Three of the Mode 1 successes in this table were wrong: faceted solids 0.16 to 0.45 mm from the
+  true part. They are now reported as "mesh too coarse to tell"
+  ([report 38](docs/architecture/38_accuracy_certification.md)). The table is from before that fix.
+- Mode 1 never certifies accuracy against the original CAD, which it does not have. It reports an
+  estimate, separate from the distance to the mesh.
 - Mode 3 is inconclusive mostly where two faces meet within the tolerance of an edge beside them.
   ReShape does not pass such a place, and does not call it an intersection.
 
@@ -47,7 +50,8 @@ against the tolerance, undoable and checked again before export
 Mode 1 finds the exact analytic faces of a mesh before it groups the rest
 ([report 36](docs/architecture/36_global_segmentation.md)). The self-intersection check decides by
 bounds on the exact surfaces and says which decisions are estimates
-([report 37](docs/architecture/37_certified_s4.md)).
+([report 37](docs/architecture/37_certified_s4.md)). A Mode 1 result is no longer called accurate because
+it matches a coarse mesh ([report 38](docs/architecture/38_accuracy_certification.md)).
 
 Results and limits: [1.1 report](docs/architecture/24_v1_1_report.md),
 [Phase 5 report](docs/architecture/21_phase5_report.md),
@@ -256,7 +260,7 @@ print(result.status, [i.code for i in result.issues])
 | 0 | `success`: S1-S6, STEP round trip and accuracy at the target pass | file passed all checks |
 | 1 | `failed`: invalid solid, confirmed self-intersection, failed round trip or non-local deviation (partial outputs carry a `partial_` prefix) | a check failed |
 | 2 | usage error | usage error |
-| 3 | `not_resolvable` (target below the achievability floor) or `inconclusive` (S4 undecided); results are kept, never reported as success | - |
+| 3 | `not_resolvable` (target below the achievability floor, or a Mode 1 mesh too coarse to verify it) or `inconclusive` (S4 undecided); results are kept, never reported as success | - |
 | 4 | `success_with_warnings`: valid and verified, deviation above the target only locally (at most 5 % of the judged points) | - |
 | 130 | cancelled | - |
 

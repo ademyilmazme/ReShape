@@ -435,7 +435,8 @@ SimJEB 205 (0.156 mm, 0.2 %). All three are faceted. A faceted solid is the mesh
 measured deviation is zero, and the estimate of the mesh's own chord error leaves out edges sharper
 than 15 degrees. In Report 35 the bracket was held back by an undecided S4, not by its accuracy, and the
 other two ran into the time limit. The estimates are 0.097, 0.076 and 0.033 mm; the sharper edges give up
-to 0.69, 0.22 and 0.13 mm. This gap in the accuracy verdict is open: Report 35, roadmap item 4.
+to 0.69, 0.22 and 0.13 mm. This gap in the accuracy verdict is closed since: the three are
+`not_resolvable` ([report 38](38_accuracy_certification.md)). The tables here are from before.
 
 ### 15.3 S4 and the STEP file
 
@@ -554,7 +555,8 @@ coarse, run again, keep their status, faces and true error. The rows of all eigh
 solids.
 
 The tables above are of the campaign as it ran, without this fix. One complete solid of Report 35
-remains lost, Fusion 116576 fine (Report 36, section 4.6).
+remains lost, Fusion 116576 fine; [report 38](38_accuracy_certification.md), section 6, has its cause and
+repair.
 
 ## 16. What is not proven, and limits
 
@@ -566,9 +568,9 @@ remains lost, Fusion 116576 fine (Report 36, section 4.6).
   the result the faces do meet (16 to within rounding, one to 2e-7 mm), so none of the 17 is
   passed. A remedy belongs in the morph, not in the check: hold the gap of such faces while fitting.
   The campaign of section 15 adds SimJEB 55, 280 and 518 and two cases of a Mode 2 bracket.
-- **Accuracy of faceted results.** The chord error of a mesh is estimated from edges up to 15 degrees. On
-  coarse fillets it comes out too low, and a faceted solid can then count as a success although it
-  is more than 0.10 mm from the true part (section 15.2).
+- **Accuracy of faceted results.** In this campaign a faceted solid could count as a success although
+  it is more than 0.10 mm from the true part (section 15.2). Fixed in
+  [report 38](38_accuracy_certification.md); accuracy against the original stays an estimate.
 - **Rounding.** Interval arithmetic is used only to prove crossings (section 8). The separation tests are
   ordinary floating point against margins of 1e-5 mm and more, close to a corner down to 1e-9 mm. At
   coordinates of 1 m, a few hundred operations are off by about 1e-11 mm. That is an estimate of

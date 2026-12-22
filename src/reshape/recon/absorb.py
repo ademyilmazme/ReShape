@@ -11,6 +11,11 @@ between fillets. Each such region, smallest first:
    (vertices within the tolerance, facets consistent).
 
 Nothing is accepted that a fit test rejects; a region nothing holds stays without a fit.
+
+``reunite`` (report 38), for the second network only: the exact faces are cut out of a smooth
+group before it is fitted, and what they leave, a band with a hole for each of them, can be out of
+reach of one surface that holds the whole group (Fusion 116576: 0.037 mm as a whole, 0.117 mm
+with 42 holes; the parameters of the holed band are distorted round every hole).
 """
 
 from __future__ import annotations
@@ -19,6 +24,8 @@ from collections import Counter
 from typing import Any
 
 import numpy as np
+import scipy.sparse as sp
+from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
 from . import workclock
@@ -178,4 +185,54 @@ def absorb_regions(ctx, table, labels, types, fits, params, deadline, freeform_f
     return remap[lab], out_types, out_fits, n
 
 
-__all__ = ["absorb_free", "absorb_parts", "absorb_regions", "leftover_splines"]
+def reunite(ctx, table, labels, types, fits, params, sharp, smooth, freeform_fit, deadline,
+            untried=False):  # fmt: skip
+    """Each smooth group (the triangles joined by the edges ``smooth``) that holds a region
+    without a surface beside fitted ones, with all of the regions that touch it, as one B-spline
+    where that holds them all (accepted like any group's); the unfitted regions beside it join it
+    where it holds them. ``untried``: the work budget ended before every group had been fitted,
+    so a group of one region is tried too. Returns the labels (numbered without gaps), types,
+    fits and the number of groups reunited."""
+    if not params.freeform_fit or FREEFORM not in types.values():
+        return labels, types, fits, 0
+    a, b = table.tri[smooth].T
+    g = sp.coo_matrix((np.ones(len(a)), (a, b)), shape=(ctx.m, ctx.m))
+    group = connected_components(g, directed=False)[1]
+    free = np.isin(labels, [r for r, k in types.items() if k == FREEFORM])
+    labels, types, fits, n = labels.copy(), dict(types), dict(fits), 0
+    for q in np.unique(group[free]).tolist():
+        if workclock.now() > deadline:
+            break
+        regions = np.unique(labels[group == q]).tolist()
+        if len(regions) < 2 - untried or any(r not in types for r in regions):
+            continue  # one region: already fitted as it is, in vain; or in a group reunited
+        inside = np.isin(labels, regions)
+        crease = np.flatnonzero(sharp & inside[table.tri].all(axis=1))
+        ff = freeform_fit(ctx, table, np.flatnonzero(inside), crease, params)
+        if ff is None or ff[1].split_u is not None:
+            continue
+        for r in regions:
+            del types[r], fits[r]
+        new = int(labels.max()) + 1
+        labels[inside], types[new], fits[new] = new, BSPLINE, ff[0]
+        n += 1
+    if not n:
+        return labels, types, fits, 0
+    keep = sorted(types)
+    new_id = {r: i for i, r in enumerate(keep)}
+    out = {}
+    for r in keep:
+        f = fits[r]
+        if f is not None and "split" in f.params:
+            part = f.params["split"]
+            f = F.Fit(f.kind, {**f.params, "split": {**part, "twin": new_id[part["twin"]]}},
+                      f.max_resid, f.rms)  # fmt: skip
+        out[new_id[r]] = f
+    labels, types = np.searchsorted(keep, labels), {new_id[r]: types[r] for r in keep}
+    # a few triangles cut off beside it by a facet's angle: to the surface where it holds them
+    labels, types, out, _k = absorb_regions(ctx, table, labels, types, out, params, deadline,
+                                            None)  # fmt: skip
+    return labels, types, out, n
+
+
+__all__ = ["absorb_free", "absorb_parts", "absorb_regions", "leftover_splines", "reunite"]

@@ -47,6 +47,10 @@ and $\delta_{\text{tess}}=0$. Sampling uncertainty enters the interval, not the 
 computed at the start of the run and reported, so a user sees immediately when a target cannot
 be verified (e.g. a float32 STL 50 m from the origin cannot resolve 0.001 mm).
 
+In Mode 1 the floor is not enough: it can miss coarse fillets. A result that follows facets whose
+estimated chord error is above $\tau$ is `NOT_RESOLVABLE` as well
+([38](38_accuracy_certification.md)).
+
 ## 3. Error budget
 
 The verdict is always taken on the **measured end-to-end error**, never on a sum of

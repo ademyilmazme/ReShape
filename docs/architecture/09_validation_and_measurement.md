@@ -196,6 +196,13 @@ dense check at the finest tier.
 | UB ≤ target, UB heuristic | `PASS` | `estimated`, with the bracket |
 | LB ≤ target < UB | `INCONCLUSIVE` | bracket; refine or report |
 
+Mode 1 measures against the mesh, not against the original part. There the verdict also takes the
+mesh's own chord error into account ([38 §4](38_accuracy_certification.md)):
+- a `PASS` becomes `NOT_RESOLVABLE` where the result follows facets that may be off by more than
+  the target;
+- a `FAIL` of complete CAD becomes `NOT_RESOLVABLE` where the vertices hold the target and only
+  the facets, by their own chord error, do not.
+
 A run's status uses these verdicts ([03 §9](03_data_models_and_contracts.md)):
 - `SUCCESS` needs `PASS`; its basis is always shown;
 - a job option `require_certified_accuracy` accepts only rigorous bases;

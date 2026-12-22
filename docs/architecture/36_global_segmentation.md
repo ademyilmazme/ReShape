@@ -482,4 +482,8 @@ new network finds the relief's cylinders and tori. What lies between them (61 % 
 boundaries) has no single surface within the tolerance (0.114 mm where 0.05 mm is allowed), so no
 complete solid follows.
 
+*Correction ([report 38](38_accuracy_certification.md), section 6):* this is only the second cause. The
+search for exact faces had also used up the work budget, so the 61 % was never fitted. The
+whole relief is now fitted as one surface again when no complete solid results otherwise.
+
 The all-mode comparison of Report 37 repeats the whole set with these changes.

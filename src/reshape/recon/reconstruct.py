@@ -31,10 +31,11 @@ from ..kernel import BRepDistance, ShapeHandle, analyzer_report, closure_report,
 from ..kernel.arrangement import arrangement_solid
 from ..kernel.build import analytic_solid, faceted_solid
 from ..kernel.sampling import area_samples
+from ..kernel.stated import stated
 from ..kernel.tangency import Moved
 from ..validation.planar_si import absolute_s4
 from ..validation.selfint import CLEAR, INTERSECTING
-from .blame import suspects
+from .blame import off_triangles, suspects
 from .boundary import network_curves
 from .edges import INTERIOR, SHARP
 from .intent import infer_intent, sharp_shares, to_graph
@@ -199,18 +200,22 @@ def checked_solid(
 
     Report 39, priority 3: a solid that is built but refused (invalid, inside out, away from the
     mesh, of another volume) is taken apart (``blame.suspects``); the regions whose faces carry
-    the defect are changed in the same way and the rest is assembled again."""
+    the defect are changed in the same way and the rest is assembled again. The attempts are
+    counted against the size of the mesh (``ATTEMPT_WORK``: the same on every machine); the last
+    ones demote what fails without trying other surfaces, and a solid still missing then is a
+    stop of the computation, not a proof that there is none (``info["stopped"]``)."""
     fits, free = dict(fits), list(free)
     labels = np.asarray(labels).copy()
     demoted: list[int] = []
     most = max(MAX_DEMOTED, int(DEMOTED_SHARE * len(fits)))
     feedback: list[dict[str, Any]] = []
     moved = Moved()
+    attempts, last = 0, int(np.clip(ATTEMPT_WORK // max(len(T), 1), *ATTEMPTS))
 
     def join(r: int, allowed, note: dict[str, Any]) -> bool:
         """Region ``r`` and neighbours of ``allowed`` on one B-spline."""
         nonlocal labels
-        got = repair.merge(V, T, labels, fits, r, allowed) if repair is not None else None
+        got = repair.merge(V, T, labels, fits, r, allowed)
         if got is None:
             return False
         labels, fits[r], gone = got
@@ -231,20 +236,21 @@ def checked_solid(
                                                        only=r) if c.status == "incompatible"]
             note.update(failure=failure_class(why, bool(apart)), incompatible_with=[
                 a + b - r for a, b in apart])  # fmt: skip
-        new = None if repair is None else repair.dissolve(V, T, labels, fits, r)
+        late = repair is None or attempts > last - LATE
+        new = None if late else repair.dissolve(V, T, labels, fits, r)
         if new is not None:
             note["action"] = f"dissolved into {np.unique(new[labels == r]).tolist()}"
             labels = new
             del fits[r]
             return
-        if join(r, {q for q in others if q in fits}, note):
+        if not late and join(r, {q for q in others if q in fits}, note):
             return
-        g = None if repair is None or kind == BSPLINE else repair.refit(labels, r)
+        g = None if late or kind == BSPLINE else repair.refit(labels, r)
         if g is not None:
             note["action"] = "B-spline"
             fits[r] = g
             return
-        if join(r, {q for q, f in fits.items() if f[0] != "plane"}, note):
+        if not late and join(r, {q for q, f in fits.items() if f[0] != "plane"}, note):
             return
         note["action"] = "demoted"
         demoted.append(r)
@@ -257,7 +263,25 @@ def checked_solid(
     def bound() -> float:
         return DEVIATION_TOLS * fit_tol_mm + (0.0 if free else (facet_cap_mm or 0.0))
 
+    off: dict[int, tuple] = {}  # per region: its fit, its size and its ``off_triangles``
     while True:  # the regions whose faces cannot be built are changed, then all is retried
+        if free and repair is not None:
+            # a surface that leaves its own triangles by more than the bound has no face within
+            # it: the region is faceted before anything is built with it
+            for r in sorted(fits):
+                tris, was = T[labels == r], off.get(r)
+                if was is None or was[0] is not fits[r] or was[1] != len(tris):
+                    off[r] = (fits[r], len(tris), off_triangles(V, tris, fits[r]))
+                if (gap := off[r][2]) > bound() and len(fits) > 1:
+                    feedback.append({
+                        "region": r, "kind": fits[r][0], "failure": "mesh_chord",
+                        "reason": f"its surface lies {gap:.3g} mm from its own triangles "
+                                  f"(at most {bound():.3g} mm)",
+                        "incompatible_with": [], "action": "demoted"})  # fmt: skip
+                    demoted.append(r)
+                    free.append(r)
+                    del fits[r]
+                    most += 1  # known before anything was tried
         try:
             handle, ainfo = arrangement_solid(V, T, labels, fits, tol_mm=fit_tol_mm,
                                               sew_tolerance_mm=sew_tol_mm,
@@ -280,6 +304,10 @@ def checked_solid(
             handle = None
         if not failing or len(demoted) >= most or len(fits) < 2:
             break
+        attempts += 1
+        if attempts >= last:
+            binfo["stopped"] = f"work budget: {attempts} attempts on {len(T)} triangles"
+            break
         beside = neighbour_regions(T, labels)
         settled: set[int] = set()  # the regions a change of this attempt touched
         for q, why in failing.items():
@@ -288,6 +316,8 @@ def checked_solid(
                 continue
             settled |= {q} | beside.get(q, set())
             change(q, str(why), set(failing) - {q})
+    if handle is not None:  # edges and vertices state the distances proven of them, no more or less
+        handle, binfo["tolerances"] = stated(handle, max_pieces=STATED_PIECES)
     if repair is not None:
         repair.labels = labels
     binfo["demoted_regions"] = demoted
@@ -357,6 +387,10 @@ def chord_cap(sagitta_mm: float) -> float:
 # regions a mixed solid may leave faceted because their face failed: this many, or this share of
 # the fitted ones on a part with many (ABC 2562: 20 pieces of one freeform face in 87 regions)
 MAX_DEMOTED, DEMOTED_SHARE = 8, 0.35
+# attempts to assemble one part: this many triangles built in all (300 000 are some minutes), within
+# these limits; the last ``LATE`` changes only demote
+ATTEMPT_WORK, ATTEMPTS, LATE = 300_000, (5, 14), 2
+STATED_PIECES = 60_000  # polynomial pieces of edges examined for their stated tolerances
 DEVIATION_TOLS = 4.0  # the analytic solid within this many fit tolerances (+ the facet cap)
 DEVIATION_SAMPLES = 20_000
 DEVIATION_SHARE = 0.1  # the sample tessellation's deflection, share of the bound

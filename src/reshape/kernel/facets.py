@@ -7,11 +7,14 @@ faces are merged (``ShapeUpgrade_UnifySameDomain``). Valid for a closed, consist
 
 ``Facets``: the segments and vertices of a mixed solid's faceted regions, keyed by mesh vertex
 (pair), so that a fitted face bordering a faceted region and the facets along that border
-share the same edges (a polyline on the fitted face's side): nothing is sewn by tolerance.
+share the same edges (a polyline on the fitted face's side): nothing is sewn by tolerance. Along
+a curved face the polyline gets points on the face between the mesh vertices (``bend``), and the
+facets beside it become fans over them (``faces``).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -31,6 +34,7 @@ from OCC.Core.TopoDS import TopoDS_Shell, topods
 from .guard import occ_guard
 from .shapes import ShapeHandle
 
+MAX_BEND = 16  # pieces of one mesh edge along a fitted face
 
 def _pnt(p) -> gp_Pnt:
     return gp_Pnt(float(p[0]), float(p[1]), float(p[2]))
@@ -44,6 +48,8 @@ class Facets:
         self.pos: dict[int, np.ndarray] = {}
         self.vtx: dict[int, Any] = {}
         self.edges: dict[tuple[int, int], Any] = {}
+        self.inner: dict[tuple[int, int], list[int]] = {}  # points placed on an edge, in order
+        self._next = len(V)
 
     def vertex(self, v: int, p: np.ndarray | None = None, shape: Any = None):
         """The vertex of mesh vertex ``v`` (first placement wins: at ``p``, else the mesh)."""
@@ -53,6 +59,9 @@ class Facets:
             self.vtx[v] = (shape if shape is not None
                            else BRepBuilderAPI_MakeVertex(_pnt(q)).Vertex())  # fmt: skip
         return self.vtx[v]
+
+    def _at(self, v: int) -> np.ndarray:
+        return self.pos[v] if v in self.pos else self.V[v]
 
     def edge(self, a: int, b: int):
         k = (min(a, b), max(a, b))
@@ -67,15 +76,63 @@ class Facets:
         e = self.edges[k]
         return e if a < b else e.Reversed()
 
+    def bend(self, a: int, b: int, project: Callable, off_mm: float) -> None:
+        """Place points on mesh edge ``(a, b)``, on the surface of the fitted face beside it
+        (``project``: a point's foot), so that the polyline stays within ``off_mm`` of it. The
+        straight edge itself lies off a curved face by the chord error of the mesh, 0.37 mm on a
+        Fusion part: a gap that only a large edge tolerance hides (report 39)."""
+        k = (min(a, b), max(a, b))
+        if k in self.inner or a == b:
+            return
+        p, q = self._at(k[0]), self._at(k[1])
+        mid = 0.5 * (p + q)
+        off = float(np.linalg.norm(project(mid) - mid))
+        n = min(int(np.ceil(np.sqrt(off / off_mm))), MAX_BEND) if off < 0.5 * np.linalg.norm(
+            q - p) else 1  # fmt: skip
+        ids = []
+        for t in np.arange(1, n) / max(n, 1):
+            v, self._next = self._next, self._next + 1
+            self.vertex(v, project(p + t * (q - p)))
+            ids.append(v)
+        self.inner[k] = ids
+
+    def _along(self, a: int, b: int) -> list[int]:
+        """``a``, the points placed on edge ``(a, b)``, ``b``."""
+        ids = self.inner.get((min(a, b), max(a, b)), [])
+        return [a, *(ids if a < b else ids[::-1]), b]
+
     def polyline(self, chain: list[int]) -> list:
         """The segments along ``chain`` (mesh vertices, in order; a vertex repeated in a row, as
         a loop's closing vertex, makes no segment)."""
-        return [self.edge(int(a), int(b)) for a, b in zip(chain[:-1], chain[1:], strict=True)
-                if a != b]  # fmt: skip
+        out = []
+        for a, b in zip(chain[:-1], chain[1:], strict=True):
+            if a != b:
+                run = self._along(int(a), int(b))
+                out += [self.edge(x, y) for x, y in zip(run[:-1], run[1:], strict=True)]
+        return out
+
+    def faces(self, a: int, b: int, c: int) -> list:
+        """The planar faces of triangle (a, b, c): itself, or a fan over the points placed on its
+        edges (from the corner opposite the one edge that has some, else from its middle);
+        without degenerate ones."""
+        ring = [*self._along(a, b)[:-1], *self._along(b, c)[:-1], *self._along(c, a)[:-1]]
+        if len(ring) == 3:
+            return [f for f in (self.face(a, b, c),) if f is not None]
+        bent = [(x, y, z) for x, y, z in ((a, b, c), (b, c, a), (c, a, b))
+                if len(self._along(x, y)) > 2]  # fmt: skip
+        if len(bent) == 1:
+            x, y, tip = bent[0]
+            run = self._along(x, y)
+        else:
+            tip, self._next = self._next, self._next + 1
+            self.vertex(tip, np.mean([self._at(v) for v in (a, b, c)], axis=0))
+            run = [*ring, ring[0]]
+        fan = [self.face(p, q, tip) for p, q in zip(run[:-1], run[1:], strict=True)]
+        return [f for f in fan if f is not None]
 
     def face(self, a: int, b: int, c: int):
         """The planar face of triangle (a, b, c), or None if it is degenerate."""
-        p = np.array([self.pos.get(v, self.V[v]) for v in (a, b, c)])
+        p = np.array([self._at(v) for v in (a, b, c)])
         if len({a, b, c}) < 3 or np.linalg.norm(np.cross(p[1] - p[0], p[2] - p[0])) < 1e-12:
             return None
         mw = BRepBuilderAPI_MakeWire()

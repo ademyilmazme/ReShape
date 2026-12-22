@@ -24,6 +24,7 @@ from the fitted surface is the mesh's chordal error there: ``info["facet_edge_ma
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -472,8 +473,9 @@ def _solid(
                     q = np.roll(q, -int(np.argmin((t * np.roll(t, 1, axis=0)).sum(axis=1))), axis=0)
                     q, v0 = np.r_[q, q[:1]], BRepBuilderAPI_MakeVertex(_pnt(q[0])).Vertex()
                     v1 = v0
-                c = edge_curve(q, closed and not free, (surf[a], surf[b]), None if moved.plain(
-                    (a, b)) else lambda p: moved(surf, (a, b), p), free=free)  # fmt: skip
+                c = moved.curve((a, b), q, (closed, free), partial(
+                    edge_curve, q, closed and not free, (surf[a], surf[b]), None if moved.plain(
+                        (a, b)) else lambda p: moved(surf, (a, b), p), free=free))  # fmt: skip
                 # (the parameters are given: a closed curve's two ends are one vertex)
                 mk = c and BRepBuilderAPI_MakeEdge(c, v0, v1, c.FirstParameter(), c.LastParameter())
                 if mk and mk.IsDone():
@@ -493,6 +495,9 @@ def _solid(
                     continue
                 for v in chain[1:-1]:  # on the fitted surface, then shared with the facets
                     facets.vertex(int(v), moved(surf, (r,), V[v]))
+                for v, w in zip(chain[:-1], chain[1:], strict=True):
+                    facets.bend(int(v), int(w), lambda p: _project(surf[r], p)[0],
+                                sew_tolerance_mm)  # fmt: skip
                 for e in facets.polyline(chain):
                     mw.Add(topods.Edge(e))
             return mw
@@ -536,13 +541,10 @@ def _solid(
         n_fitted = len(faces)
         for t in T[~np.isin(labels, list(fits))]:
             try:
-                f = facets.face(*map(int, t))
+                faces += facets.faces(*map(int, t))
             except ValueError as exc:  # corners the regions beside it moved to one point
                 for r in _touching(T, labels, fits, t):
                     bad.setdefault(r, f"facet beside region {r}: {exc}")
-                continue
-            if f is not None:  # a degenerate triangle has no face
-                faces.append(f)
         if bad:
             r = min(bad)
             return None, {**info, "failed": bad[r], "failed_region": r, "failed_regions": bad}

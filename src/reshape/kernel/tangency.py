@@ -19,12 +19,22 @@ corner 1.2 mm beside the contact of a fillet refitted tangent to its plane, meas
 between the faces along the edge to it). ``tangent_corner`` puts it on the crossing surface
 and the first of the pair, where the distance to the second is extremal along their
 intersection (parabola fits as above, along the intersection curve).
+
+Two surfaces that nearly coincide where the mesh changes from one to the other (pieces of one
+freeform face, 1 degree apart) do cross, but anywhere: a fit error ``d`` moves the crossing by
+``d / sin(angle)``, 5 to 15 mm on an ABC part whose surfaces lie 0.05 mm from the mesh, and a
+third surface of the corner is left behind (0.37 mm on a Fusion part). ``least_move`` bounds the
+gap instead of closing it (report 39): the point nearest to the mesh vertex that is within
+``eps`` of every surface, with the smallest ``eps`` for which it is within ``REACH_MM``. The
+mesh vertex itself is one within the fit tolerance, so there always is one, and the edge's
+tolerance states what is left.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from functools import lru_cache
+from itertools import product
 
 import numpy as np
 from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
@@ -36,7 +46,11 @@ TANGENT_DEG = 10.0  # normals within this angle (either sign): the surfaces meet
 SEARCH_MM = 0.75  # largest move across the contact curve
 STEPS_MM = (0.2, 0.05, 0.01, 0.002)  # sample spacing of the successive parabola fits
 TANGENT_GAP_MM = 1e-3  # the point found is used when it is this close to both surfaces
+REACH_MM = 0.75  # a point moves at most this far from its mesh vertex to lie on its surfaces
+GAPS_MM = (1e-3, 2e-3, 5e-3, 0.01, 0.015, 0.02, 0.03, 0.04, 0.05, 0.075, 0.1)  # tried in turn
 NEAR_MM = 0.5  # a point this close to the last one projected starts from its foot
+FOOT_GAP_MM = 1e-6
+MAX_CORNER = 6  # surfaces at a corner whose bounds are enumerated
 NEWTON_STEPS = 12
 FOOT_MM = 1e-11  # last Newton step along the surface
 
@@ -120,7 +134,10 @@ def tangent_corner(surfs, p: np.ndarray, project: Callable, settle: Callable
         x = settle([s1, s3], x + s * d)
     if not np.isfinite(x).all() or np.linalg.norm(x - p) > SEARCH_MM:
         return None
-    return x if abs(gap(x)) <= TANGENT_GAP_MM else None
+    # the distance itself, not its part along the normal: beside the end of a bounded surface
+    # (a B-spline's domain) that part is zero at any distance
+    off = max(float(np.linalg.norm(x - project(s, x)[0])) for s in surfs)
+    return x if off <= TANGENT_GAP_MM else None
 
 
 class _Foot:
@@ -216,12 +233,16 @@ def on_surfaces(surfs, p0: np.ndarray, iterations: int = 30) -> np.ndarray:
         q = tangent_corner(surfs, p, project_point, lambda ss, x: _settle(ss, x, iterations))
         if q is not None:
             return q
-    return _settle(surfs, p, iterations)
+    x = _settle(surfs, p, iterations)
+    if np.linalg.norm(x - p) <= REACH_MM and _gap(surfs, x) <= max(_gap(surfs, p), FOOT_GAP_MM):
+        return x
+    return least_move(surfs, p)
 
 
 class Moved:
-    """``on_surfaces`` kept over the attempts to build one network: an attempt changes a few
-    regions, and the points on the others' surfaces are the same. A surface is known by the
+    """``on_surfaces`` and the edge curves (``curve``) kept over the attempts to build one
+    network: an attempt changes a few regions, and the points and curves on the others' surfaces
+    are the same (on SimJEB 205 the curves were half of the assembly). A surface is known by the
     parameters it was made from (``fits``: region -> (kind, parameters); the objects are held,
     so that no other gets their identity). ``plain``: regions whose edges keep the mesh vertices
     as their only points (``build.analytic_solid``)."""
@@ -231,6 +252,7 @@ class Moved:
         self._held: dict[int, object] = {}
         self._points: dict[tuple, np.ndarray] = {}
         self._name: dict[int, int] = {}
+        self._curves: dict[tuple, object] = {}
 
     def network(self, fits: dict[int, tuple[str, dict]]) -> None:
         """The regions' surfaces of the attempt that begins."""
@@ -246,12 +268,71 @@ class Moved:
         self._plain |= new
         return bool(new)
 
+    def curve(self, regions, pts: np.ndarray, how: tuple, make: Callable) -> object:
+        """``make()``, the curve between two regions through ``pts``: computed once for the same
+        surfaces, points and options (``how``)."""
+        key = (tuple(self._name[r] for r in regions), self.plain(regions), how, pts.tobytes())
+        if key not in self._curves:
+            self._curves[key] = make()
+        return self._curves[key]
+
     def __call__(self, surf: dict[int, object], regions, p: np.ndarray) -> np.ndarray:
         """``on_surfaces([surf[r] for r in regions], p)``."""
         key = (tuple(self._name[r] for r in regions), np.asarray(p, float).tobytes())
         if key not in self._points:
             self._points[key] = on_surfaces([surf[r] for r in regions], p)
         return self._points[key].copy()
+
+
+def _gap(surfs, p: np.ndarray) -> float:
+    """The largest distance of ``p`` from the surfaces."""
+    return max(float(np.linalg.norm(p - project_point(s, p)[0])) for s in surfs)
+
+
+def _nearest_within(N: np.ndarray, r: np.ndarray, eps: float) -> np.ndarray | None:
+    """The shortest ``y`` with ``|N y - r| <= eps`` in every row, ``None`` when there is none:
+    each row is free or at one of its two bounds (at most three at a bound), all tried."""
+    best = None
+    for side in product((0.0, -1.0, 1.0), repeat=len(r)):
+        on = np.flatnonzero(side)
+        if len(on) > 3:
+            continue
+        y = (np.linalg.lstsq(N[on], (r + eps * np.array(side))[on], rcond=1e-9)[0]
+             if len(on) else np.zeros(3))  # fmt: skip
+        if (np.abs(N @ y - r) <= eps * (1.0 + 1e-6) + 1e-12).all() and (
+            best is None or y @ y < best @ best
+        ):
+            best = y
+    return best
+
+
+def least_move(surfs, p0: np.ndarray, iterations: int = 12) -> np.ndarray:
+    """The point nearest to ``p0`` within ``eps`` of all ``surfs`` (module notes): ``p0`` itself
+    when none of ``GAPS_MM`` brings it closer to them within ``REACH_MM``."""
+    p0 = np.asarray(p0, float)
+    start = _gap(surfs, p0)
+    if len(surfs) > MAX_CORNER:
+        return p0
+    for eps in GAPS_MM:
+        if eps >= start:
+            break
+        p = p0.copy()
+        for _ in range(iterations):
+            feet = [project_point(s, p) for s in surfs]
+            N = np.array([n for _q, n in feet])
+            r = np.array([n @ (q - p0) for q, n in feet])
+            y = _nearest_within(N, r, eps)
+            if y is None or np.linalg.norm(y) > REACH_MM:
+                break
+            step = float(np.linalg.norm(p0 + y - p))
+            p = p0 + y
+            if step < 1e-9:
+                break
+        else:
+            y = None if _gap(surfs, p) > 1.05 * eps else p - p0
+        if y is not None and np.linalg.norm(p - p0) <= REACH_MM and _gap(surfs, p) <= 1.05 * eps:
+            return p
+    return p0.copy()
 
 
 def _settle(surfs, p0: np.ndarray, iterations: int) -> np.ndarray:

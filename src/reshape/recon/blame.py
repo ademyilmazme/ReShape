@@ -14,6 +14,7 @@ from scipy.spatial import cKDTree
 from ..kernel import ShapeHandle
 from ..kernel.consistency import shape_stage
 from ..kernel.sampling import face_measures, sample_faces
+from .fits import residuals
 
 AREA_OFF = 0.02  # a face whose area differs from its region's by more than this share is odd
 MAX_SUSPECTS = 6  # changed at a time, the worst first
@@ -30,6 +31,18 @@ def region_measures(
     A = np.array([area[labels == r].sum() for r in regions])
     C = np.array([(area[labels == r, None] * mid[labels == r]).sum(0) for r in regions])
     return A, C / np.maximum(A, 1e-300)[:, None]
+
+
+def off_triangles(V: np.ndarray, tris: np.ndarray, fit: tuple[str, dict]) -> float:
+    """How far a region's surface is from the region's own triangles: the largest distance of
+    their edge midpoints and centroids from it. The vertices are within the fit tolerance; between
+    them a surface can leave long triangles by any amount (0.94 mm over the 52 mm of a strip of
+    ABC 302), and no way of trimming it brings its face back onto the mesh."""
+    if fit[0] == "plane":
+        return 0.0
+    t = V[tris]
+    P = np.concatenate([0.5 * (t + np.roll(t, -1, axis=1)).reshape(-1, 3), t.mean(axis=1)])
+    return float(np.abs(residuals(*fit, np.unique(P, axis=0))).max())
 
 
 def faces_of_regions(
@@ -78,10 +91,9 @@ def suspects(
             r = region_of.get(int(name[1:]) - 1)
             if r is not None:
                 found.setdefault(r, f"{f.kind}: {f.entity}: {f.detail}"[:200])
-    n = len(handle.index.faces)
     spacing = max((float(region_measures(V, T, labels, regions)[0].sum()) / SAMPLES) ** 0.5, 1e-3)
     off_mm = 0.1 * bound_mm  # of the tessellation, added to its distances
-    points, owner, bare = sample_faces(handle, list(range(n)), spacing, off_mm)
+    points, owner, bare = sample_faces(handle, spacing, off_mm)
     for k in bare:
         if k in region_of:
             found.setdefault(region_of[k], "its face cannot be tessellated")
@@ -110,4 +122,4 @@ def _far(points, owner, region_of, V, T, labels, regions, d, bound_mm: float) ->
             for r in sorted(worst, key=lambda r: -worst[r])}  # fmt: skip
 
 
-__all__ = ["faces_of_regions", "suspects"]
+__all__ = ["faces_of_regions", "off_triangles", "suspects"]

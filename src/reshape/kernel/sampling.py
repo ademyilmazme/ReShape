@@ -97,21 +97,30 @@ def area_samples(
 def tessellation_points(handle: ShapeHandle, spacing_mm: float,
                         deflection_mm: float) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
     """Points about ``spacing_mm`` apart on every face of a tessellation of ``handle`` at
-    ``deflection_mm`` (its triangles subdivided on barycentric grids, not projected: each
-    point is within ``deflection_mm`` of its face), and their 0-based face indices. A cheap
+    ``deflection_mm`` (its triangles subdivided on barycentric grids, a needle on strips no
+    denser across than ``spacing_mm``; not projected: each point is within ``deflection_mm`` of
+    its face), and their 0-based face indices. A cheap
     stand-in for ``area_samples`` where a distance known to within the deflection will do."""
     if not spacing_mm > 0 or not deflection_mm > 0:
         raise ValueError("spacing_mm and deflection_mm must be positive")
     fm = tessellate(handle, deflection_mm, 0.2)
     t = fm.vertices[fm.triangles]  # (m, 3, 3)
-    longest = np.linalg.norm(t - np.roll(t, -1, axis=1), axis=2).max(axis=1)
-    k = np.clip(np.ceil(longest / spacing_mm), 1, MAX_SUBDIVISION).astype(np.int64)
+    side = np.linalg.norm(np.roll(t, 1, axis=1) - np.roll(t, -1, axis=1), axis=2)  # opposite i
+    apex = side.argmin(axis=1)  # a needle's far corner is opposite its shortest side
+    t = t[np.arange(len(t))[:, None], (apex[:, None] + np.arange(3)) % 3]
+    k, across = (np.clip(np.ceil(x / spacing_mm), 1, MAX_SUBDIVISION).astype(np.int64)
+                 for x in (side.max(axis=1), side.min(axis=1)))  # fmt: skip
+    across = np.where(2 * (across + 1) <= k + 1, across, 0)  # 0: the grid of a wide triangle
     pts, lab = [], []
-    for kk in np.unique(k):
-        sel = np.flatnonzero(k == kk)
-        i, j = np.meshgrid(np.arange(kk + 1), np.arange(kk + 1), indexing="ij")
-        keep = (i + j) <= kk
-        w = np.c_[i[keep], j[keep], kk - i[keep] - j[keep]] / float(kk)  # (g, 3)
+    for kk, nn in np.unique(np.c_[k, across], axis=0):
+        sel = np.flatnonzero((k == kk) & (across == nn))
+        i, j = np.meshgrid(np.arange(kk + 1), np.arange((nn or kk) + 1), indexing="ij")
+        if nn:  # rows from the far corner to the short side, each of the same few points
+            far, part = 1.0 - i.ravel() / kk, j.ravel() / nn
+            w = np.c_[far, (1.0 - far) * (1.0 - part), (1.0 - far) * part]
+        else:
+            keep = (i + j) <= kk
+            w = np.c_[i[keep], j[keep], kk - i[keep] - j[keep]] / float(kk)  # (g, 3)
         pts.append(np.einsum("gk,mkc->mgc", w, t[sel]).reshape(-1, 3))
         lab.append(np.repeat(fm.face_index[sel], len(w)))
     P, F = np.concatenate(pts), np.concatenate(lab)
@@ -136,13 +145,17 @@ def face_measures(handle: ShapeHandle) -> tuple[np.ndarray, np.ndarray]:
 
 
 def sample_faces(
-    handle: ShapeHandle, faces: list[int], spacing_mm: float, deflection_mm: float
+    handle: ShapeHandle, spacing_mm: float, deflection_mm: float
 ) -> tuple[np.ndarray, np.ndarray, list[int]]:
-    """``tessellation_points`` of each of ``faces`` (0-based) on its own: ``(points, face of each
-    point, faces without a tessellation)``. One bad face does not hide the others."""
-    idx = handle.index
+    """``tessellation_points`` where a face that cannot be tessellated does not hide the others:
+    ``(points, 0-based face of each point, faces without a tessellation)``. All at once when it
+    can be, else every face on its own (a mixed solid has thousands)."""
+    try:
+        return *tessellation_points(handle, spacing_mm, deflection_mm), []
+    except KernelError:
+        idx = handle.index
     pts, lab, bare = [np.zeros((0, 3))], [np.zeros(0, np.int64)], []
-    for k in faces:
+    for k in range(len(idx.faces)):
         try:
             one = ShapeHandle.from_shape(idx.face(idx.faces[k]), "face")
             P, _ = tessellation_points(one, spacing_mm, deflection_mm)

@@ -10,7 +10,7 @@ from OCC.Core.gp import gp_Pnt
 
 from reshape.kernel import ShapeHandle, tessellate
 from reshape.kernel.buildface import lost_faces
-from reshape.recon.blame import faces_of_regions, suspects
+from reshape.recon.blame import faces_of_regions, off_triangles, suspects
 from reshape.recon.boundary import undetermined
 from reshape.recon.edges import SHARP
 from reshape.recon.meshgraph import build_edge_table
@@ -106,3 +106,42 @@ def test_pieces_of_one_surface_are_joined_and_only_with_the_regions_allowed():
     assert kind == "bspline"
     assert gone == [1]
     assert set(np.unique(new)) == {0}
+
+
+def test_a_surface_that_leaves_its_own_triangles_is_known_before_anything_is_built():
+    """The vertices of a long triangle lie on the ball, its middle 0.6 mm inside it."""
+    a = 0.35
+    V = 10.0 * np.array([[np.cos(t) * np.cos(s), np.sin(t) * np.cos(s), np.sin(s)]
+                         for t, s in ((-a, 0.0), (a, 0.0), (a, 0.02), (-a, 0.02))])  # fmt: skip
+    T = np.array([[0, 1, 2], [0, 2, 3]])
+    ball = ("sphere", {"c": np.zeros(3), "R": 10.0})
+    assert abs(off_triangles(V, T, ball) - 10.0 * (1.0 - np.cos(a))) < 5e-3
+    assert off_triangles(V, T, ("plane", {})) == 0.0
+
+
+def test_the_attempts_of_one_part_are_limited(monkeypatch):
+    """A solid that never comes is a stop of the computation, and says so."""
+    from reshape.recon import reconstruct as R
+
+    V, T, labels = _mesh(_box())
+    fits = {r: ("plane", _plane(V, T, labels, r))
+            for r in range(6)}  # fmt: skip
+    built = []
+
+    def refuse(V_, T_, labels_, fits_, **_kw):
+        built.append(len(fits_))
+        return None, {"labels": {"failed": "no", "failed_regions": {min(fits_): "no"}}}
+
+    monkeypatch.setattr(R, "arrangement_solid", refuse)
+    monkeypatch.setattr(R, "ATTEMPTS", (3, 3))
+    h, info, _, _ = R.checked_solid(V, T, labels, fits, [], fit_tol_mm=TAU, sew_tol_mm=0.02)
+    assert h is None
+    assert len(built) == 3
+    assert info["stopped"].startswith("work budget: 3 attempts")
+
+
+def _plane(V, T, labels, r):
+    a, b, c = V[T[labels == r][0]]
+    n = np.cross(b - a, c - a)
+    n /= np.linalg.norm(n)
+    return {"n": n, "d": float(n @ a)}

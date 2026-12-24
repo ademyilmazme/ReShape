@@ -19,6 +19,12 @@ _register(
     "in the mesh first.",
 )
 _register(
+    "MESH.SEVERAL_BODIES",
+    "the mesh holds several separate bodies",
+    "Mode 1 builds one solid. Save each body as a file of its own (one may lie loose in a cavity "
+    "of another) and run them one by one.",
+)
+_register(
     "BREP.FACETED_FALLBACK",
     "no analytic solid; the result is the faceted solid (coplanar facets merged)",
     "Freeform regions or a failed assembly: the solid is valid and follows the mesh, but its "
@@ -72,10 +78,52 @@ _register(
     "use the Repair workspace.",
 )
 _register(
+    "REFERENCE.NON_MANIFOLD_EDGE",
+    "edges of the reference bound more than two faces",
+    "The faces do not enclose one body there (S2). Split the listed edges in the CAD system, or "
+    "remove the faces inside the part.",
+)
+_register(
+    "REFERENCE.LOOSE_EDGES",
+    "edges of the reference lie beside the faces they bound; where possible the run starts from a "
+    "copy on which they lie where the faces meet",
+    "No vertex was moved by more than the tolerance the file states for it, and no edge by more "
+    "than twice its own, or 0.002 mm where it states less than 0.001 mm; the ends of an edge go "
+    "with its vertices. An edge that is still apart lies between two faces that do not meet "
+    "there: that gap is in the CAD file.",
+)
+_register(
+    "REFERENCE.INEXACT_COPY",
+    "faces or edges of the reference have no exact B-spline form",
+    "The morph starts from a copy that is off by the distance in the message there. An offset "
+    "surface that turns sharply is the usual cause: replace it by a B-spline surface in the CAD "
+    "system if the distance matters.",
+)
+_register(
+    "REFERENCE.PINCHED_VERTEX",
+    "separate corners of the reference touch at a single point",
+    "The solid is not a manifold there; many CAD operations (fillets above all) fail at such a "
+    "point. Move one of the two features apart if that was not intended.",
+)
+_register(
+    "VALIDATION.SHARED_BOUNDARY_UNPROVEN",
+    "it is not proven for every edge that it lies on its faces within the target",
+    "The report section 'roundtrip' (shared_boundary) counts the edges that were only sampled, or "
+    "bounded above the target. No gap was found; the statement is just weaker than for a proven "
+    "result.",
+)
+_register(
     "VALIDATION.SHARED_BOUNDARY_GAP",
     "an edge lies farther from one of its faces than the target",
-    "Proven somewhere on the edge named in the report section 'shared_boundary', although the "
+    "Proven on the edge named in the report section 'roundtrip' (shared_boundary), although the "
     "edge's own tolerance may state less: inspect the edge before use.",
+)
+_register(
+    "MORPH.SMOOTH_EDGE_KINKED",
+    "edges that are smooth in the reference have a visible kink in the result",
+    "Both faces are within the target there. Displacements that are noisy, or that bend sharply "
+    "within a few nodes, cannot be followed without it; the report section 'deviation' lists the "
+    "angle of every smooth edge (consistency, g1_normal_jump).",
 )
 _register(
     "MORPH.NETWORK_INCONSISTENT",

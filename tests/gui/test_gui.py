@@ -697,6 +697,15 @@ def test_summary_accuracy_failure_suggests_a_coarser_tier():
     assert any("meets coarse" in line for line in lines)
 
 
+def test_summary_names_the_first_inconsistent_stage():
+    first = {"stage": "converted", "kinds": ["topology"], "entities": ["F3"], "count": 1,
+             "detail": "NotClosed"}  # fmt: skip
+    sections = {"network_consistency": {"first_unresolved": first}}
+    lines = summary_lines(_result("failed", {**_PASS, "S1": "fail"}, sections=sections))
+    assert lines[-2] == "first inconsistent stage: converted (topology): F3: NotClosed"
+    assert lines[-1].startswith("suggested action")
+
+
 def test_summary_deciding_order_and_codes():
     assert deciding_criterion(_result("failed", issues=["RESOURCE.TIME_BUDGET"])) == "time budget"
     assert deciding_criterion(_result("failed", issues=["INTERNAL.X"])) == "internal error"
@@ -708,6 +717,15 @@ def test_summary_deciding_order_and_codes():
     assert best_tier(r) is None
     assert "best tier passed: none" in summary_lines(r)
     assert deciding_criterion(_result("cancelled")) == "other"
+    for cls, reason in (
+        ("local_deviation", "local deviation above the target"),
+        ("shared_boundary_gap", "gap at a shared edge"),
+        ("shared_boundary_unproven", "not proven for every shared edge"),
+    ):
+        v = {**_PASS, "accuracy_target": "pass", "accuracy_coarse": "pass", "result_class": cls}
+        lines = summary_lines(_result("success_with_warnings", v))
+        assert lines[1].startswith(f"deciding criterion: {reason}")
+        assert "report.json" in lines[-1]
     assert verdict_rows(_result("cancelled"))[0][2] == "not run"
 
 

@@ -61,7 +61,7 @@ def test_all_faces_follow_one_skeleton_and_the_shape_needs_no_wide_tolerance(rou
     assert keep  # at least one analytic face survives the field
     assert max(tr.skeleton.discrepancy().values(), default=0.0) <= 0.025
     assert set(tr.info["network"]["status"]) <= {"within", "corrected"}
-    up = update_geometry(model, tr.morphed, fit_tol_mm=1e-4, analytic=keep, skeleton=tr.skeleton)
+    up = update_geometry(model, tr.morphed, tr.skeleton, fit_tol_mm=1e-4, analytic=keep)
     assert up.report["readback"]["changed"] == 0
     assert up.report["shared_entities"].startswith("solved skeleton")
     assert up.report["edge_tolerance_max_mm"] <= 0.025

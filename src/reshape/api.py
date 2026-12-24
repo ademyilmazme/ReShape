@@ -197,8 +197,8 @@ def reconstruct_mesh(
     otherwise (``BREP.FACETED_FALLBACK``). The accuracy claim is the two-sided distance to the
     mesh. ``design_intent`` adds relations (axis alignment, parallelism, coaxiality, equal
     radii), features (holes, fillets, circular patterns) and a replay check; the constrained solid
-    is delivered with ``feature_graph.json`` when it stays within the target of the As-Is solid.
-    Other arguments as ``morph_cad``."""
+    is delivered with ``feature_graph.json`` when it stays within the target of the As-Is solid
+    and its edges lie as close to its faces. Other arguments as ``morph_cad``."""
     opts = _options(options, "unknown", "unspecified")
     job = Job(
         reference=None,
@@ -305,7 +305,8 @@ def mesh_segmentation(
     (``recon.regions.MeshSegmentation``: the mesh in mm, the region of each triangle, per
     region its surface type, triangles, area and fitting error, the sharp, tangent and region
     boundary edges). Same tolerance as a Mode 1 run at ``tolerance``; ``unit_factor`` converts
-    the STL's unit to mm. Raises ``ValueError`` for an unreadable or open mesh."""
+    the STL's unit to mm. Raises ``ValueError`` for an unreadable or open mesh and for one with
+    several bodies."""
     import time
 
     from .core.config import Mode3Options
@@ -317,6 +318,8 @@ def mesh_segmentation(
     stl = read_stl(_path(mesh_file, "mesh_file"), unit_factor)
     if not (stl.watertight and stl.winding_consistent):
         raise ValueError("the mesh is not closed and consistently oriented")
+    if stl.n_bodies > 1:
+        raise ValueError(f"the mesh holds {stl.n_bodies} separate bodies: save each as a file")
     tc = mesh_tolerance(stl, _tolerance(tolerance), Mode3Options())
     check = None if cancel is None else (lambda: cancel.check("segmentation"))
     regions = find_regions(stl.vertices, stl.triangles, fit_tol_mm=tc.surface_budget_mm,
@@ -487,7 +490,43 @@ def accuracy_lines(result: RunResult) -> list[str]:
     return accuracy.accuracy_lines(sections.get("accuracy") or {})
 
 
-__all__ += ["accuracy_lines", "classify"]
+_WARNINGS = {  # by the result class: the reason of a valid result with warnings, what to do
+    "local_deviation": (
+        "local deviation above the target",
+        "look at the places above the target (report.json, deviation) before use",
+    ),
+    "shared_boundary_gap": (
+        "gap at a shared edge",
+        "inspect the edge named in report.json (roundtrip, shared_boundary) before use",
+    ),
+    "shared_boundary_unproven": (
+        "not proven for every shared edge that it lies on its faces",
+        "no gap was found: report.json (roundtrip, shared_boundary) counts the edges that were "
+        "only sampled or not examined",
+    ),
+}
+
+
+def warning_reason(result: RunResult) -> tuple[str, str]:
+    """Why a run ended ``success_with_warnings`` and what to do, for summaries and front ends."""
+    verdicts = getattr(getattr(result, "report", None), "verdicts", None) or {}
+    return _WARNINGS.get(verdicts.get("result_class"), _WARNINGS["local_deviation"])
+
+
+def consistency_line(result: RunResult) -> str | None:
+    """The first stage at which something did not fit together and stayed so (report 39), its
+    kind, the first entity and how many more there are; ``None`` where nothing is open."""
+    sections = getattr(getattr(result, "report", None), "sections", None) or {}
+    first = (sections.get("network_consistency") or {}).get("first_unresolved")
+    if not first:
+        return None
+    more = first["count"] - 1
+    return (f"first inconsistent stage: {first['stage']} ({', '.join(first['kinds'])}): "
+            f"{first['entities'][0]}: {first['detail']}"
+            + (f" (and {more} more)" if more else ""))  # fmt: skip
+
+
+__all__ += ["accuracy_lines", "classify", "consistency_line", "warning_reason"]
 
 
 def export_bodies(

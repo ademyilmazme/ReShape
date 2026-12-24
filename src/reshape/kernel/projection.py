@@ -28,10 +28,17 @@ from OCC.Core.ShapeAnalysis import ShapeAnalysis_Edge
 from OCC.Core.TopAbs import TopAbs_FORWARD, TopAbs_IN, TopAbs_ON, TopAbs_REVERSED
 from OCC.Core.TopoDS import topods
 
+from ..geometry.boxes import Near, neighbours
+from ..geometry.bspline import Patch
 from .convert import NurbsModel, pcurve_uv, stored_pcurves
+from .extent import boxes
 from .guard import occ_guard
-from .queries import Projectors, _box_lower_bound, _entity_box
+from .queries import Projectors
 from .shapes import ShapeHandle
+
+FLAT = 1e-12  # of its sides: how far a patch of four poles may be from a parallelogram
+BESIDE = 1e-9  # of its box: a foot may be outside by that much
+_INSIDE = (TopAbs_IN, TopAbs_ON)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -51,6 +58,42 @@ class Projection:
     e_t: np.ndarray  # (r,) foot parameter on the edge
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _Flat:
+    """A patch that maps its box linearly onto a plane."""
+
+    origin: np.ndarray  # at the lower corner of the box
+    lo: np.ndarray
+    size: np.ndarray
+    along: np.ndarray  # (3, 2): derivatives by u and v
+    speed: np.ndarray  # their lengths
+    back: np.ndarray  # (2, 3): its pseudo-inverse
+
+    def foot(self, x, room_mm: float) -> tuple[float, tuple[float, float] | None]:
+        """Distance and parameters of the foot of ``x``; ``None`` where it is outside the box by
+        more than ``room_mm``."""
+        d = np.asarray(x) - self.origin
+        at = self.back @ d
+        room = BESIDE * self.size + room_mm / self.speed
+        if (np.abs(at - 0.5 * self.size) > 0.5 * self.size + room).any():
+            return np.inf, None
+        at = np.clip(at, 0.0, self.size)
+        u, v = (self.lo + at).tolist()
+        return float(np.linalg.norm(d - self.along @ at)), (u, v)
+
+
+def _flat(p: Patch) -> _Flat | None:
+    if (p.p, p.q) != (1, 1) or p.poles.shape[:2] != (2, 2) or np.ptp(p.weights) > 0.0:
+        return None
+    (a, b), (c, d) = p.poles
+    if np.abs(a - b - c + d).max() > FLAT * max(np.linalg.norm(c - a), np.linalg.norm(b - a)):
+        return None
+    lo, hi = np.array([p.u_range, p.v_range]).T
+    along = np.column_stack([c - a, b - a]) / (hi - lo)
+    speed = np.linalg.norm(along, axis=0)
+    return _Flat(a, lo, hi - lo, along, speed, np.linalg.pinv(along))
+
+
 class FaceProjector:
     """Exact projection of points onto the faces of a ``NurbsModel``."""
 
@@ -59,38 +102,46 @@ class FaceProjector:
         idx = model.handle.index
         self._surf, self._cls = [], []
         with occ_guard("projector_init"):
-            f_lo, f_hi = [], []
-            for k in range(len(idx.faces)):
-                face = model.face(k)
+            faces = [model.face(k) for k in range(len(idx.faces))]
+            for face in faces:
                 self._surf.append(BRep_Tool.Surface(face))
                 fwd = topods.Face(face.Oriented(TopAbs_FORWARD))
                 self._cls.append(BRepTopAdaptor_FClass2d(fwd, 1e-9))
-                lo, hi = _entity_box(face, box_gap_mm)
-                f_lo.append(lo)
-                f_hi.append(hi)
-            self._edges, e_lo, e_hi = [], [], []
-            for e, faces in enumerate(idx.edge_faces):
-                if not faces or any(idx.flags[(e, f)].degenerate for f in faces):
+            self._edges, edges = [], []
+            for e, sides in enumerate(idx.edge_faces):
+                if not sides or any(idx.flags[(e, f)].degenerate for f in sides):
                     continue
                 edge = model.edge(e)
                 ad = BRepAdaptor_Curve(edge)
-                self._edges.append((e, ad, ad.FirstParameter(), ad.LastParameter(), faces))
-                lo, hi = _entity_box(edge, box_gap_mm)
-                e_lo.append(lo)
-                e_hi.append(hi)
-        self._f_lo, self._f_hi = np.array(f_lo).reshape(-1, 3), np.array(f_hi).reshape(-1, 3)
-        self._e_lo, self._e_hi = np.array(e_lo).reshape(-1, 3), np.array(e_hi).reshape(-1, 3)
-        self._proj = Projectors(self._surf, [x[1:4] for x in self._edges])
+                self._edges.append((e, ad, ad.FirstParameter(), ad.LastParameter(), sides))
+                edges.append(edge)
+            of_face, of_edge = boxes(faces, edges, box_gap_mm)
+        both = np.concatenate([of_edge, of_face])  # of the edges, then of the faces
+        self._lo, self._hi = both[:, 0], both[:, 1]
+        self._proj = Projectors(faces, self._surf, [x[1:4] for x in self._edges])
+        self._flat = {k: f for k, p in enumerate(model.patches) if (f := _flat(p)) is not None}
 
-    def _interior(self, k: int, p: gp_Pnt) -> tuple[float, tuple[float, float] | None]:
+    def _interior(
+        self, k: int, p: gp_Pnt, most: float, border_mm: float
+    ) -> tuple[float, tuple[float, float] | None]:
+        """Distance and parameters of the nearest foot inside face ``k``, if not above ``most``.
+        A point closer than ``border_mm`` to the border of the face has its foot there: the trim
+        test would say so too, but is slow just there (2.7 ms in a face with 170 edges)."""
+
+        def inside(u: float, v: float) -> bool:
+            return border_mm > 0.0 or self._cls[k].Perform(gp_Pnt2d(u, v), True) in _INSIDE
+
+        if k in self._flat:
+            d, uv = self._flat[k].foot(p.Coord(), border_mm)
+            return (d, uv) if uv is not None and d <= most and inside(*uv) else (np.inf, None)
         proj = self._proj.surface(k, p)
         best, uv = np.inf, None
         for i in range(1, proj.NbPoints() + 1):
             d = proj.Distance(i)
-            if d >= best:
+            if d >= best or d > most:
                 continue
             u, v = proj.Parameters(i)
-            if self._cls[k].Perform(gp_Pnt2d(u, v), True) in (TopAbs_IN, TopAbs_ON):
+            if inside(u, v):
                 best, uv = d, (u, v)
         return best, uv
 
@@ -109,6 +160,31 @@ class FaceProjector:
                     best, tb = d, ext.Point(i).Parameter()
         return best, tb
 
+    def _feet(self, x: np.ndarray, near: Near, tie_mm: float):
+        """The distance of ``x`` from the nearest face or edge, and the feet on all that are
+        less than twice as far: ``{face: (distance, (u, v))}`` and ``{edge: (distance, t)}``."""
+        p = gp_Pnt(*map(float, x))
+        on_faces: dict[int, tuple[float, tuple[float, float]]] = {}
+        on_edges: dict[int, tuple[float, float]] = {}
+        beside: set[int] = set()  # the faces of the edges it lies on
+        best = np.inf
+
+        def limit() -> float:
+            return 2.0 * best + tie_mm
+
+        for i in near.first(x, limit):
+            k = i - len(self._edges)
+            if k < 0:
+                on_edges[i] = d, _ = self._edge(i, p)
+                if d <= tie_mm:
+                    beside.update(self._edges[i][4])
+            else:
+                d, uv = self._interior(k, p, limit(), tie_mm if k in beside else 0.0)
+                if uv is not None:
+                    on_faces[k] = (d, uv)
+            best = min(best, d)
+        return best, on_faces, on_edges
+
     def _box_uv(self, k: int, uv: np.ndarray) -> np.ndarray:
         from .convert import box_shift
 
@@ -126,44 +202,32 @@ class FaceProjector:
     ) -> Projection:
         """Associate every point with each face whose exact distance is within
         ``d_min + max(tie_mm, d_min)`` (``d_min`` = distance to the nearest face or edge).
-        Points farther than ``max_mm`` from every face stay unassociated."""
+        Points farther than ``max_mm`` from every face stay unassociated. The rows come in the
+        order of the points."""
         pts = np.asarray(points, float).reshape(-1, 3)
-        rows: list[tuple[int, int, float, float, float, bool]] = []
-        efeet: list[tuple[int, int, float]] = []
+        found: dict[int, tuple[Any, ...]] = {}
         nearest = np.full(len(pts), np.inf)
         with occ_guard("node_projection"):
-            for i, x in enumerate(pts):
-                if cancel_check is not None and i % 64 == 0:
+            for group in neighbours(pts):
+                if cancel_check is not None:
                     cancel_check()
-                p = gp_Pnt(*map(float, x))
-                lb_f = _box_lower_bound(x, self._f_lo, self._f_hi)
-                lb_e = _box_lower_bound(x, self._e_lo, self._e_hi) if len(self._edges) else lb_f[:0]
-                found_f: dict[int, tuple[float, tuple[float, float]]] = {}
-                found_e: dict[int, tuple[float, float]] = {}
-                best = np.inf
-                for k in np.argsort(lb_f, kind="stable"):
-                    if lb_f[k] > 2.0 * best + tie_mm:
-                        break
-                    d, uv = self._interior(int(k), p)
-                    if uv is not None:
-                        found_f[int(k)] = (d, uv)
-                        best = min(best, d)
-                for j in np.argsort(lb_e, kind="stable"):
-                    if lb_e[j] > 2.0 * best + tie_mm:
-                        break
-                    d, t = self._edge(int(j), p)
-                    found_e[int(j)] = (d, t)
-                    best = min(best, d)
-                nearest[i] = best
+                near = Near(self._lo, self._hi, pts[group])
+                for i in group.tolist():
+                    nearest[i], *found[i] = self._feet(pts[i], near, tie_mm)
+            rows: list[tuple[int, int, float, float, float, bool]] = []
+            efeet: list[tuple[int, int, float]] = []
+            for i in range(len(pts)):
+                best = nearest[i]
                 if not np.isfinite(best) or best > max_mm:
                     continue
                 lim = best + max(tie_mm, best)
+                on_faces, on_edges = found[i]
                 taken: set[int] = set()
-                for k, (d, uv) in found_f.items():
+                for k, (d, uv) in on_faces.items():
                     if d <= lim:
                         rows.append((i, k, uv[0], uv[1], d, False))
                         taken.add(k)
-                for j, (d, t) in found_e.items():
+                for j, (d, t) in on_edges.items():
                     if d > lim:
                         continue
                     e, faces = self._edges[j][0], self._edges[j][4]
@@ -210,16 +274,22 @@ def surface_points(handle: ShapeHandle, face: np.ndarray, uv: np.ndarray) -> np.
 def inside_faces(handle: ShapeHandle, face: np.ndarray, uv: np.ndarray) -> np.ndarray:
     """Per point: does ``(u, v)`` lie inside (or on) the trimmed face ``face[i]`` of a result
     shape (``BRepTopAdaptor_FClass2d`` on the exact face)? Used to make a point of a face's
-    surface an upper bound of a distance to the B-Rep (``morph.associate.node_targets``)."""
+    surface an upper bound of a distance to the B-Rep (``morph.associate.node_targets``).
+    Parameters that are not finite are outside: the kernel moves them into the period of the
+    surface in a loop that never ends."""
     out = np.zeros(len(face), bool)
+    finite = np.isfinite(uv).all(axis=1).tolist()
     with occ_guard("inside_faces"):
         cls: dict[int, Any] = {}
         for i, (k, (u, v)) in enumerate(zip(face.tolist(), uv.tolist(), strict=True)):
+            if not finite[i]:
+                continue
             if k not in cls:
                 f = handle.index.face(handle.index.faces[k])
                 cls[k] = BRepTopAdaptor_FClass2d(topods.Face(f.Oriented(TopAbs_FORWARD)), 1e-9)
-            out[i] = cls[k].Perform(gp_Pnt2d(float(u), float(v)), True) in (TopAbs_IN, TopAbs_ON)
+            out[i] = cls[k].Perform(gp_Pnt2d(float(u), float(v)), True) in _INSIDE
     return out
+
 
 def edge_curve_deviation(handle: ShapeHandle, n_ctrl=(23, 47, 101, 257)) -> dict[int, float]:
     """Per non-degenerate edge: max over adjacent faces of the distance between the edge's 3D

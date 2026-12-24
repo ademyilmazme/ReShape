@@ -265,7 +265,8 @@ A wall thinner than the margin, or crossed, is never passed (`test_curvedsep`).
 solid is closed with its outside out. The inequality `|r + d| >= mu |r|` compares a distance on the
 reference with the difference of the displacements. The relative check already uses it in the
 form `|d(x) - d(y)| <= delta`, `|r| - delta >= margin`, per pair of Bezier cells
-(`validation/localbound.py`). The proposal's version multiplies both sides out in one Bernstein
+(`validation/localbound.py`, removed with [report 39](39_surface_network.md), section 9: every pair is
+now decided on the result itself). The proposal's version multiplies both sides out in one Bernstein
 basis of four parameters. It is sharper only where the displacement varies strongly within a
 cell and the wall is thin, and those pairs are decided on the result itself by the quadrics. It
 was not implemented.
@@ -311,7 +312,8 @@ survive such a shift. Otherwise the re-imported shape is examined itself.
   3 million per pair and 15 million per check. Before, a few hopeless pairs used up the budget of
   the rest: SimJEB 55 had 48 open pairs and now has 4.
 - **No clock decides.** Budgets count separation tests and cells. The wall clock is a backstop that the
-  report names when it is reached.
+  report names when it is reached. (In fact the clock could be reached first: 60 s per pair. Report 39,
+  section 9.8, raised it.)
 - **Exact stages before sampling.** The sampled rule and the search for contacts on the reference are
   asked only about what the exact stages leave open. That search used to take up to half of the
   time, mostly for pairs that turned out clear.
@@ -320,7 +322,8 @@ survive such a shift. Otherwise the re-imported shape is examined itself.
 - **Faces:** the depth of the recursion is counted per rectangle, not for the whole face.
 - **All adjacent pairs exactly?** Pairs that the sampled wedge test decides are reported as `estimated`.
   Deciding all of them exactly costs about 0.2 s per pair, about two minutes on a part like SimJEB
-  417. That is not the default, and the report keeps the two kinds apart.
+  417. That is not the default, and the report keeps the two kinds apart. (Since
+  [report 39](39_surface_network.md) all of them are decided exactly, and the sampled test clears nothing.)
 
 ## 13. Adversarial tests
 

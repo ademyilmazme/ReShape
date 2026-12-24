@@ -1,13 +1,10 @@
-"""Pcurves of the ``NurbsConvert`` copy that contradict their edge (P5.2), split from
-``kernel.convert``.
+"""Pcurves of the reference that contradict their edge, on its B-spline copy (P5.2).
 
 The morph keeps the stored pcurves of its faces (fixed material points, the S4 premise), so a
-pcurve that disagrees with its edge becomes the morphed face boundary. Three repairs, all on the
-converted copy only (the reference is never touched), all measured and kept only where they
-are better: ``restore_bspline_pcurves`` (the reference's own pcurve back on a face whose
-B-spline surface the conversion copied unchanged), ``repair_pcurves`` (re-projection of a
-pcurve that deviates from its 3D curve by more than the reference tolerance of the edge) and
-``join_collapsed_sides`` (the pcurve of a degenerate edge ends where its neighbours end).
+pcurve that disagrees with its edge becomes the morphed face boundary. ``repair_pcurves``: a pcurve
+that is much farther from its 3D curve than the reference states is projected again, on the
+converted copy only (the reference is never touched), measured and kept only where it is better.
+What lies within the file's own, loose tolerance is up to ``kernel.settle``.
 """
 
 from __future__ import annotations
@@ -15,8 +12,7 @@ from __future__ import annotations
 import numpy as np
 from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
-from OCC.Core.Geom import Geom_BSplineSurface
-from OCC.Core.Geom2d import Geom2d_BSplineCurve, Geom2d_Curve
+from OCC.Core.Geom2d import Geom2d_BSplineCurve
 from OCC.Core.Geom2dAPI import Geom2dAPI_Interpolate
 from OCC.Core.gp import gp_Pnt2d
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Edge, ShapeAnalysis_Surface
@@ -27,7 +23,10 @@ from OCC.Core.TopExp import topexp
 from OCC.Core.TopoDS import topods
 
 from ..geometry.bspline import Patch
-from .convert import bspline_of_face, geom_to_patch, set_tolerance, stored_pcurves
+from ..surfnet.settle import LOOSE_MM
+from . import splines
+from .certify import proven_gap
+from .convert import bspline_of_face, geom_to_patch, set_tolerance
 from .guard import occ_guard
 from .shapes import ShapeHandle
 
@@ -35,7 +34,9 @@ N_REPAIR = (129, 513)  # projected samples of a re-derived pcurve (``repair_pcur
 N_CHECK = 385  # check parameters of a pcurve (mostly off the interpolation nodes)
 GAIN = 0.8  # a re-derived pcurve replaces the stored one only if 20 % closer
 N_QUICK = 257  # quick screen of every pcurve (``CheckSameParameter``)
-QUICK_SHARE = 0.5  # screened out below this share of the reference edge tolerance
+FIT_MM = 1e-5  # a re-derived pcurve this close needs no more samples
+CONTRADICTS = 2.0  # times the reference tolerance: a pcurve farther off is not what it states
+CLOSE = 0.999  # a tolerance this near to the deviation gets a margin: other points see more
 
 
 def _interp_2d(t: np.ndarray, uv: np.ndarray):
@@ -66,8 +67,7 @@ def _hull_excess(pc, a: float, b: float, box) -> float:
     """Upper bound of how far a pcurve leaves the box: its B-spline poles (convex hull), else
     33 samples."""
     if pc.IsKind("Geom2d_BSplineCurve"):
-        bs = Geom2d_BSplineCurve.DownCast(pc)
-        uv = np.array([bs.Pole(i).Coord() for i in range(1, bs.NbPoles() + 1)])
+        uv = splines.poles(Geom2d_BSplineCurve.DownCast(pc))
     else:
         uv = np.array([pc.Value(float(x)).Coord() for x in np.linspace(a, b, 33)])
     return _box_excess(uv, box)
@@ -107,13 +107,14 @@ def _repair_one(
     """Re-project one pcurve if it contradicts its edge; ``None`` if it stays."""
     old, a, b = BRep_Tool.CurveOnSurface(fwd, face)
     box = (*patch.u_range, *patch.v_range)
-    if quick <= QUICK_SHARE * ref_tol and _hull_excess(old, a, b, box) <= 1e-9:
-        return None  # quick screen: well inside the reference tolerance and the box
+    enough = max(CONTRADICTS * ref_tol, LOOSE_MM)
+    if quick <= 0.5 * enough and _hull_excess(old, a, b, box) <= 1e-9:
+        return None  # quick screen: well inside, and inside the box
     curve = BRepAdaptor_Curve(fwd)
     tc = np.linspace(a, b, N_CHECK)  # thirds of the 129-grid: off the interpolation nodes
     pc_pts = np.array([curve.Value(float(x)).Coord() for x in tc])
     dev_old, excess = _deviation(sae, fwd, face, old, patch, tc, pc_pts)
-    if dev_old <= ref_tol:  # includes the clipped evaluation: a box excess that matters
+    if dev_old <= enough:  # includes the clipped evaluation: a box excess that matters
         return None
     surf = BRep_Tool.Surface(face)
     sas = ShapeAnalysis_Surface(surf)
@@ -150,7 +151,7 @@ def _repair_one(
         dev_new, exc_new = _deviation(sae, fwd, face, new, patch, tc, pc_pts)
         if dev_new < GAIN * (best[0] if best else dev_old):
             best = (dev_new, new, n, exc_new)
-        if best is None or best[0] <= max(ref_tol, 1.25 * gap):
+        if best is None or best[0] <= max(ref_tol, 1.25 * gap, FIT_MM):
             break  # good enough, or no gain from the coarse projection: the surface is that far
     if best is None:  # no better: the stored pcurve stays
         bld.UpdateEdge(edge, old, face, tol_now)
@@ -168,162 +169,34 @@ def _repair_one(
     }
 
 
-def _same_bspline(a, b) -> bool:
-    """Two faces carry the same B-spline surface (poles, weights, knots, degrees)."""
-    sa, sb = BRep_Tool.Surface(a), BRep_Tool.Surface(b)
-    if not (sa.IsKind("Geom_BSplineSurface") and sb.IsKind("Geom_BSplineSurface")):
-        return False
-    sa, sb = Geom_BSplineSurface.DownCast(sa), Geom_BSplineSurface.DownCast(sb)
-    (pa, per_a), (pb, per_b) = geom_to_patch(sa), geom_to_patch(sb)
-    return (
-        per_a == per_b
-        and (pa.p, pa.q) == (pb.p, pb.q)
-        and pa.poles.shape == pb.poles.shape
-        and np.array_equal(pa.uknots, pb.uknots)
-        and np.array_equal(pa.vknots, pb.vknots)
-        and np.array_equal(pa.weights, pb.weights)
-        and np.array_equal(pa.poles, pb.poles)
-    )
-
-
-def _rederive_with_ends(
-    sae, bld, fwd, edge, face, pc, a, b, end0, end1, ref_tol: float
-) -> bool:
-    """Pcurve of an edge whose 3D curve ``NurbsConvert`` reparametrised, on an unchanged
-    B-spline surface: the 3D curve projected at ``N_REPAIR[0]`` parameters (seeded with the
-    converted pcurve), the ends put at the reference pcurve's ends (where the wire closes in the
-    parameter plane: SimJEB 9, face 272, an end had moved from u = 0.134 to 0.014). Kept only
-    if its ends moved and its 3D deviation is within the reference tolerance of the edge, or not
-    larger than the converted pcurve's (SimJEB 270, face 372: 0.0036 mm with the ends that close
-    the wire, 0.0024 mm with an end 0.1 off in v; the reference allows 0.0059 mm)."""
-    p0, p1 = pc.Value(float(a)), pc.Value(float(b))
-    if p0.Distance(end0) <= 1e-9 and p1.Distance(end1) <= 1e-9:
-        return False
-    curve = BRepAdaptor_Curve(fwd)
-    sas = ShapeAnalysis_Surface(BRep_Tool.Surface(face))
-    t = np.linspace(a, b, N_REPAIR[0])
-    uv = np.array([sas.NextValueOfUV(pc.Value(float(x)), curve.Value(float(x)), 1e-9, 1.0).Coord()
-                   for x in t])  # fmt: skip
-    uv[0], uv[-1] = end0.Coord(), end1.Coord()
-    try:
-        new = _interp_2d(t, uv)
-    except RuntimeError:
-        new = None
-    if new is None:
-        return False
-    tol = BRep_Tool.Tolerance(edge)
-    dev_old = float(sae.CheckSameParameter(fwd, face, N_CHECK)[1])
-    bld.UpdateEdge(edge, new, face, tol)
-    bld.Range(edge, face, a, b)
-    if float(sae.CheckSameParameter(fwd, face, N_CHECK)[1]) <= max(dev_old, ref_tol, 1e-7) * 1.0001:
-        return True
-    bld.UpdateEdge(edge, pc, face, tol)
-    bld.Range(edge, face, a, b)
-    return False
-
-
-def restore_bspline_pcurves(conv: ShapeHandle, reference: ShapeHandle) -> list[str]:
-    """Put the reference's own pcurves back on faces whose B-spline surface ``NurbsConvert``
-    copied unchanged (P5.2, SimJEB 275).
-
-    ``NurbsConvert`` re-approximates the pcurves even of a face that already is a B-spline;
-    on 275 (faces 223, 230) the approximation moved the end of two pcurves by 0.1-0.19 in v
-    (10-19 % of the parameter range) where the surface is nearly degenerate, so the 3D
-    deviation stayed below 0.008 mm but the wire no longer closed in the face's parameter
-    plane: the converted copy, and every result, failed BRepCheck (``NotClosed (in
-    context)``), although the reference is valid. On the same surface the reference pcurve is
-    exact, so it is restored (non-seam, non-degenerate edges with the same parameter range;
-    edge tolerance measured again). Returns the restored ``edge/face`` ids."""
-    idx, ridx = conv.index, reference.index
-    sae = ShapeAnalysis_Edge()
-    bld = BRep_Builder()
-    out: list[str] = []
-    same: dict[int, bool] = {}
-    with occ_guard("restore_pcurves"):
-        for e, faces in enumerate(idx.edge_faces):
-            if len(faces) != 2 or any(idx.flags[(e, f)].degenerate or idx.flags[(e, f)].seam
-                                      for f in faces):  # fmt: skip
-                continue
-            edge = idx.edge(idx.edges[e])
-            fwd = topods.Edge(edge.Oriented(TopAbs_FORWARD))
-            rfwd = topods.Edge(ridx.edge(ridx.edges[e]).Oriented(TopAbs_FORWARD))
-            ref_tol = max(BRep_Tool.Tolerance(ridx.edge(ridx.edges[e])), 1e-7)
-            changed = False
-            for f in faces:
-                face, rface = idx.face(idx.faces[f]), ridx.face(ridx.faces[f])
-                if f not in same:
-                    same[f] = _same_bspline(face, rface)
-                if not same[f]:
-                    continue
-                pc, a, b = BRep_Tool.CurveOnSurface(fwd, face)
-                rpc, ra, rb = BRep_Tool.CurveOnSurface(rfwd, rface)
-                if rpc is None:
-                    continue
-                if abs(a - ra) > 1e-12 or abs(b - rb) > 1e-12:  # 3D curve reparametrised
-                    if _rederive_with_ends(sae, bld, fwd, edge, face, pc, a, b,
-                                           rpc.Value(ra), rpc.Value(rb), ref_tol):  # fmt: skip
-                        out.append(f"{idx.edges[e]}/{idx.faces[f]}")
-                        changed = True
-                    continue
-                t = np.linspace(a, b, 17)
-                d = max(pc.Value(float(x)).Distance(rpc.Value(float(x))) for x in t)
-                if d <= 1e-9:
-                    continue
-                dev_conv = float(sae.CheckSameParameter(fwd, face, N_CHECK)[1])
-                tol = BRep_Tool.Tolerance(edge)
-                bld.UpdateEdge(edge, Geom2d_Curve.DownCast(rpc.Copy()), face, tol)
-                bld.Range(edge, face, a, b)
-                if float(sae.CheckSameParameter(fwd, face, N_CHECK)[1]) > max(
-                    2.0 * dev_conv, ref_tol
-                ):
-                    # same range, other parametrisation of the 3D curve: the reference pcurve
-                    # does not fit it; re-derive with the reference ends instead
-                    bld.UpdateEdge(edge, pc, face, tol)
-                    bld.Range(edge, face, a, b)
-                    if not _rederive_with_ends(sae, bld, fwd, edge, face, pc, a, b,
-                                               rpc.Value(ra), rpc.Value(rb), ref_tol):  # fmt: skip
-                        continue
-                out.append(f"{idx.edges[e]}/{idx.faces[f]}")
-                changed = True
-            if changed:
-                dev = max(float(sae.CheckSameParameter(fwd, idx.face(idx.faces[f]),
-                                                       N_CHECK)[1]) for f in faces)  # fmt: skip
-                set_tolerance(edge, max(1e-7, dev * 1.02 + 1e-8))
-    return out
-
-
 def repair_pcurves(conv: ShapeHandle, reference: ShapeHandle) -> dict[str, dict[str, float]]:
     """Re-project the pcurves of the converted copy that contradict their edge (P5.2).
 
-    ``NurbsConvert`` re-approximates every pcurve, and the reference's own pcurves can be
+    The copy carries the reference's own pcurves over (``kernel.exactcopy``), and those can be
     coarse: on SimJEB the stored pcurve of a face deviated from the 3D edge curve by up to
-    0.14 mm (459, 417; the reference tolerance 0.005-0.009 mm) and by 28.6 mm (9: ``E133`` on
-    face 21, edge tolerance raised to 28.96 mm by the conversion), while the 3D curve lies on the
+    0.14 mm (459, 417; the reference tolerance 0.005-0.009 mm), while the 3D curve lies on the
     face's surface within the reference tolerance. A pcurve may also leave the surface's
     parameter box, where OCC extrapolates the surface but the morph (``Patch``) clips (u, v).
     The morph keeps the stored pcurves of its faces (fixed material points), so such a pcurve
     becomes the morphed face boundary and the measured result tolerance inherits the defect.
 
-    Periodic faces are repaired as well (report 29: SimJEB 9's ``E133`` lies on a converted
-    periodic cylinder, which was skipped): there the projected samples are unwrapped along the
-    edge and shifted by whole periods into the box. For a non-seam, non-degenerate edge whose
-    stored pcurve deviates
-    from the 3D curve by more than the reference tolerance of the edge (``CheckSameParameter``,
-    ``N_REPAIR`` points, and the clipped evaluation), or leaves the box: the 3D curve is projected
-    onto the surface at ``N_REPAIR`` edge parameters (seeded with the old pcurve, clipped to the
-    box), interpolated, and kept only if its measured deviation is smaller. The edge tolerance
-    becomes the measured deviation (only on the converted copy; the reference is never touched).
-    Returns ``{edge id: {face, old_mm, new_mm}}``."""
+    For a non-seam, non-degenerate edge whose stored pcurve deviates from the 3D curve by more
+    than ``CONTRADICTS`` times the reference tolerance of the edge and more than ``LOOSE_MM``
+    (``CheckSameParameter``, and the clipped evaluation): the 3D curve is projected onto the surface
+    at ``N_REPAIR`` edge parameters (seeded with the old pcurve, clipped to the box; on a periodic
+    face unwrapped along the edge and shifted by whole periods into it), interpolated, and kept
+    only if its measured deviation is smaller. The edge tolerance becomes the proven deviation
+    (only on the converted copy). Returns ``{edge id: {face, old_mm, new_mm}}``."""
     idx, ridx = conv.index, reference.index
     sae = ShapeAnalysis_Edge()
     bld = BRep_Builder()
     out: dict[str, dict[str, float]] = {}
     patches: dict[int, tuple[Patch, tuple]] = {}
+    surfaces: dict[int, tuple] = {}
     touched: set[int] = set()
     with occ_guard("repair_pcurves"):
         for e, faces in enumerate(idx.edge_faces):
-            if len(faces) != 2 or any(idx.flags[(e, f)].degenerate or idx.flags[(e, f)].seam
-                                      for f in faces):  # fmt: skip
+            if any(idx.flags[(e, f)].degenerate for f in faces):
                 continue
             edge = idx.edge(idx.edges[e])
             fwd = topods.Edge(edge.Oriented(TopAbs_FORWARD))
@@ -331,7 +204,8 @@ def repair_pcurves(conv: ShapeHandle, reference: ShapeHandle) -> dict[str, dict[
             changed = False
             quick = [float(sae.CheckSameParameter(fwd, idx.face(idx.faces[f]), N_QUICK)[1])
                      for f in faces]  # fmt: skip
-            for f, dev_quick in zip(faces, quick, strict=True):
+            single = len(faces) == 2 and not any(idx.flags[(e, f)].seam for f in faces)
+            for f, dev_quick in zip(faces, quick, strict=True) if single else ():
                 face = idx.face(idx.faces[f])
                 if f not in patches:
                     patches[f] = geom_to_patch(bspline_of_face(face))
@@ -340,88 +214,60 @@ def repair_pcurves(conv: ShapeHandle, reference: ShapeHandle) -> dict[str, dict[
                 if info is not None:
                     out.setdefault(idx.edges[e], {})[f"F{f + 1}"] = info
                     changed = True
-            # a tolerance below the measured deviation is wrong as well: the reference can state
-            # one (SimJEB 220, E1816: 0.001562 for 0.001567 mm) and the converted surface moves
-            # the check points of BRepCheck onto the difference
-            if changed or max(quick) > BRep_Tool.Tolerance(edge):
-                dev = max(float(sae.CheckSameParameter(fwd, idx.face(idx.faces[f]),
-                                                       N_CHECK)[1]) for f in faces)  # fmt: skip
-                set_tolerance(edge, max(1e-7, dev * 1.02 + 1e-8))
+            # a tolerance below the deviation is wrong as well: the reference can state one
+            # (SimJEB 220, E1816: 0.001562 for 0.001567 mm) or exactly what its writer measured
+            # (ABC 9070), and the kernel measures the copy at other points
+            if changed or max(quick, default=0.0) > CLOSE * BRep_Tool.Tolerance(edge):
+                set_tolerance(edge, _needed(idx, e, sae, surfaces if changed else None))
                 touched.update(_ends(idx, fwd))
-        # NurbsConvert raised the vertices of a bad pcurve as well (SimJEB 9: V43 and V123 to
-        # 28.96 mm): a repaired edge's vertices take their measured need
-        if touched:  # each edge's end vertices once, not per touched vertex
-            ends = {}
-            for e in range(len(idx.edges)):
-                fwd = topods.Edge(idx.edge(idx.edges[e]).Oriented(TopAbs_FORWARD))
-                v0, v1 = _ends(idx, fwd)
-                for v in {v0, v1} & touched:
-                    ends.setdefault(v, []).append((e, fwd, v0, v1))
-        for v in sorted(touched):
-            vert = idx.vertex(idx.vertices[v])
-            need = _vertex_need(idx, v, vert, ends.get(v, []))
-            set_tolerance(vert, max(1e-7, need * 1.02 + 1e-8))
+        _measure_vertices(idx, touched)
     return out
 
 
-def join_collapsed_sides(conv: ShapeHandle) -> list[str]:
-    """Let the pcurve of every degenerate edge start and end where its neighbours end (report 39).
+def _needed(idx, e: int, sae, surfaces: dict[int, tuple] | None) -> float:
+    """The tolerance an edge needs: its proven distance from its images (``certify.proven_gap``),
+    without a proof, or without ``surfaces`` for one, the measured one and a margin."""
+    gap = proven_gap(idx, e, surfaces) if surfaces is not None else None
+    if gap is None:
+        fwd = topods.Edge(idx.edge(idx.edges[e]).Oriented(TopAbs_FORWARD))
+        gap = 1e-8 + 1.02 * max(
+            float(sae.CheckSameParameter(fwd, idx.face(idx.faces[f]), N_CHECK)[1])
+            for f in idx.edge_faces[e]
+        )
+    return max(1e-7, gap)
 
-    A degenerate edge runs along a side of the surface that is one point in space (a pole, the tip
-    of a fillet), so its pcurve has no 3D image to agree with: only the wire asks something of it.
-    ``NurbsConvert`` moves the end of a neighbouring pcurve along that side (SimJEB 270, face 128:
-    u = 0.459 to 0.504 at the pole of a sphere) without changing any 3D distance, and the wire no
-    longer closes in the parameter plane. The segment is moved only if all of it still lies at
-    the vertex (within the vertex tolerance). Returns the changed ``edge/face`` ids."""
-    idx = conv.index
-    bld = BRep_Builder()
-    out: list[str] = []
-    of_face: dict[int, list[int]] = {}
-    for e, faces in enumerate(idx.edge_faces):
-        for f in set(faces):
-            of_face.setdefault(f, []).append(e)
-    with occ_guard("join_collapsed_sides"):
-        for f, edges in sorted(of_face.items()):
-            flat = [e for e in edges if idx.flags[(e, f)].degenerate]
-            if not flat:
-                continue
-            face = idx.face(idx.faces[f])
-            surf = BRep_Tool.Surface(face)
-            ends: dict[int, list[np.ndarray]] = {}  # vertex -> pcurve ends of the other edges
-            for e in set(edges) - set(flat):
-                fwd = topods.Edge(idx.edge(idx.edges[e]).Oriented(TopAbs_FORWARD))
-                pcs, (a, b) = stored_pcurves(fwd, face)
-                for pc in pcs:
-                    for v, x in zip(_ends(idx, fwd), (a, b), strict=True):
-                        ends.setdefault(v, []).append(np.array(pc.Value(float(x)).Coord()))
-            for e in flat:
-                edge = idx.edge(idx.edges[e])
-                fwd = topods.Edge(edge.Oriented(TopAbs_FORWARD))
-                pcs, (a, b) = stored_pcurves(fwd, face)
-                v = _ends(idx, fwd)[0]
-                near = ends.get(v, [])
-                if len(pcs) != 1 or len(near) < 2:
-                    continue
-                p = np.array([pcs[0].Value(float(x)).Coord() for x in (a, b)])
-                # the two different neighbour ends that change the segment least
-                cost, i, j = min((np.linalg.norm(p[0] - near[i]) + np.linalg.norm(p[1] - near[j]),
-                                  i, j) for i in range(len(near)) for j in range(len(near))
-                                 if i != j)  # fmt: skip
-                q = np.array([near[i], near[j]])
-                if cost <= 1e-9 or np.linalg.norm(q[1] - q[0]) <= 1e-9:
-                    continue
-                vert = idx.vertex(idx.vertices[v])
-                at = np.array(BRep_Tool.Pnt(vert).Coord())
-                along = q[0] + np.linspace(0, 1, 17)[:, None] * (q[1] - q[0])
-                off = max(float(np.linalg.norm(np.array(surf.Value(*map(float, x)).Coord()) - at))
-                          for x in along)  # fmt: skip
-                if off > max(BRep_Tool.Tolerance(vert), 1e-7):
-                    continue
-                line = _interp_2d(np.array([a, b]), q)
-                bld.UpdateEdge(edge, line, face, BRep_Tool.Tolerance(edge))
-                bld.Range(edge, face, a, b)
-                out.append(f"{idx.edges[e]}/{idx.faces[f]}")
-    return out
+
+def _measure_vertices(idx, touched: set[int]) -> None:
+    """The measured tolerance for these vertices, never less than that of an edge ending there."""
+    ends: dict[int, list] = {}
+    if touched:  # each edge's end vertices once, not per touched vertex
+        for e in range(len(idx.edges)):
+            fwd = topods.Edge(idx.edge(idx.edges[e]).Oriented(TopAbs_FORWARD))
+            v0, v1 = _ends(idx, fwd)
+            for v in {v0, v1} & touched:
+                ends.setdefault(v, []).append((e, fwd, v0, v1))
+    for v in sorted(touched):
+        vert = idx.vertex(idx.vertices[v])
+        need = _vertex_need(idx, v, vert, ends.get(v, []))
+        edges = max((BRep_Tool.Tolerance(fwd) for _, fwd, *_ in ends.get(v, [])), default=0.0)
+        set_tolerance(vert, max(1e-7, need * 1.02 + 1e-8, edges))
+
+
+def measure_tolerances(
+    handle: ShapeHandle, edges, vertices=(), known: dict[int, float] | None = None
+) -> None:
+    """Edges whose geometry was replaced get the tolerance they need, and so do their ends.
+    ``known``: what some of these edges need; it gets what the others do."""
+    idx, sae = handle.index, ShapeAnalysis_Edge()
+    surfaces: dict[int, tuple] = {}
+    touched, known = set(vertices), {} if known is None else known
+    for e in edges:
+        fwd = topods.Edge(idx.edge(idx.edges[e]).Oriented(TopAbs_FORWARD))
+        if e not in known:
+            known[e] = _needed(idx, e, sae, surfaces)
+        set_tolerance(fwd, known[e])
+        touched.update(_ends(idx, fwd))
+    _measure_vertices(idx, touched)
 
 
 def _ends(idx, fwd) -> tuple[int, int]:
@@ -452,4 +298,4 @@ def _vertex_need(idx, v: int, vert, edges) -> float:
     return need
 
 
-__all__ = ["join_collapsed_sides", "repair_pcurves", "restore_bspline_pcurves"]
+__all__ = ["measure_tolerances", "repair_pcurves"]

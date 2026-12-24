@@ -1,5 +1,5 @@
 # ruff: noqa: PT018, PT011
-"""VS5 hardening: S6 against the reference, the two robustness fallbacks, and issue codes that
+"""VS5 hardening: S6 against the reference, the robustness fallbacks, and issue codes that
 had no test (INVALID_SHAPE, accuracy issues, WRITE_FAILED, the two new fallback codes)."""
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ from reshape.core.tolerance import (
     floor,
 )
 from reshape.kernel import ShapeHandle, entity_tolerances, tessellate, write_brep
-from reshape.kernel.update import fit_edge_curve
 from reshape.pipeline.conclude import _accuracy_issue
+from reshape.surfnet.skeleton import interpolate
 from reshape.validation import evaluate_strict
 
 # the package ``reshape.kernel`` exports a function ``tessellate``: get the module explicitly
@@ -112,6 +112,38 @@ def test_tessellation_retries_with_a_larger_angle_and_reports_it(monkeypatch, pa
     assert mesh.linear_deflection_mm == 0.1  # the linear deflection is never relaxed
 
 
+def test_tessellation_retries_finer_when_no_angle_helps(monkeypatch, part_handle):
+    """A face of SimJEB 205 has a triangulation at 0.05 and at 0.01 mm, and none at 0.02 mm at any
+    angle: a valid surface was given up for it (report 39)."""
+    real = tess_mod._tessellate_once
+
+    def flaky(shape, lin, ang, parallel):
+        if lin > 0.03:
+            raise KernelError.create("KERNEL.TESSELLATION_FAILED", "face 3 has no triangulation")
+        return real(shape, lin, ang, parallel)
+
+    monkeypatch.setattr(tess_mod, "_tessellate_once", flaky)
+    mesh = tessellate(part_handle, 0.1, 0.2)
+    assert mesh.linear_deflection_mm == 0.025
+    assert mesh.requested_angular_rad == mesh.angular_deflection_rad == 0.2
+
+
+def test_the_sampled_check_retries_finer_too(monkeypatch, part_handle):
+    from reshape.kernel.selfint import SIGeometry
+
+    real, used = SIGeometry._tessellate_once, []
+
+    def flaky(self, lin, ang):
+        used.append((lin, ang))
+        return None if lin > 0.06 else real(self, lin, ang)
+
+    monkeypatch.setattr(SIGeometry, "_tessellate_once", flaky)
+    geo = SIGeometry(part_handle)
+    assert len(geo.tessellate(0.1, 0.35)) == geo.n_faces
+    assert used == [(0.1, 0.35), (0.1, 0.5), (0.1, 1.0), (0.05, 0.35)]
+    assert geo.tessellation_angle_rad == 0.35
+
+
 def test_tessellation_still_fails_when_no_angle_works(monkeypatch, part_handle):
     def broken(*a, **k):
         raise KernelError.create("KERNEL.TESSELLATION_FAILED", "face 3 has no triangulation")
@@ -138,20 +170,25 @@ def test_the_nodal_check_reports_the_tessellation_fallback(monkeypatch, part_ste
     assert report.passed  # the checks themselves are unchanged
 
 
-def test_edge_fit_falls_back_to_fewer_samples_when_interpolation_fails():
-    T = np.linspace(0.0, 0.028, 257)
-    Q = np.stack([T, np.zeros_like(T), np.zeros_like(T)], axis=1)
-    Q[100:110] = Q[100]  # coincident points: GeomAPI_Interpolate rejects them at step 1, 2, 4
-    curve, dev, note = fit_edge_curve(T, Q, 1e-5)
-    assert curve is not None and note.startswith("interpolation through every")
-    assert dev == pytest.approx(0.0, abs=1e-3)  # measured, never assumed; enters the tolerance
+def test_a_very_short_edge_with_coincident_points_gets_a_curve():
+    """SimJEB 183, edge E982 (0.028 mm): consecutive points coincide once the ends are moved onto
+    the vertices. ``GeomAPI_Interpolate`` refused them; the skeleton's curve passes through."""
+
+    def points(t):
+        x = np.where((t > 0.011) & (t < 0.012), 0.011, t)
+        return np.stack([x, np.zeros_like(x), np.zeros_like(x)], axis=1)
+
+    curve, dev = interpolate(points, 0.0, 0.028, 0.028, 1e-5)
+    s = np.linspace(0.0, 0.028, 401)
+    off = float(np.linalg.norm(curve.evaluate(s) - points(s), axis=1).max())
+    assert off < 1e-3 and dev < 1e-3  # measured, never assumed; enters the tolerance
 
 
-def test_edge_fit_regular_edge_has_no_note():
-    T = np.linspace(0.0, 10.0, 257)
-    Q = np.stack([T, np.sin(T), np.zeros_like(T)], axis=1)
-    _, dev, note = fit_edge_curve(T, Q, 1e-3)
-    assert note == "" and dev < 1e-3
+def test_a_regular_edge_is_interpolated_within_the_tolerance():
+    curve, dev = interpolate(lambda t: np.stack([t, np.sin(t), np.zeros_like(t)], axis=1),
+                             0.0, 10.0, 12.0, 1e-3)  # fmt: skip
+    s = np.linspace(0.0, 10.0, 1001)
+    assert dev < 1e-3 and np.abs(curve.evaluate(s)[:, 1] - np.sin(s)).max() < 1.5e-3
 
 
 # -- issue codes that had no test ---------------------------------------------------------------

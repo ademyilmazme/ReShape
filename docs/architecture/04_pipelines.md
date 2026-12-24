@@ -180,9 +180,9 @@ flowchart TD
     C --> D[morph.associate: exact projection → face, u, v<br/>edge and vertex nodes shared]
     D --> E[morph.transfer: displacement at nodes,<br/>interpolated samples flagged, hold-out set]
     E --> F[morph.plan per face:<br/>affine_exact / keep_analytic / morph_bspline]
-    F --> G[morph.solve: joint control-point LSQ<br/>G0/G1 edge coupling, smoothing, refinement]
-    G --> H[morph.update: one 3D curve per edge, vertices,<br/>pcurves kept or re-projected]
-    H --> I[kernel.update: topology-preserving geometry replacement]
+    F --> G[morph.edges, morph.faces: prediction<br/>vertices, edge curves, faces]
+    G --> H[morph.network: the surface network<br/>skeleton, analytic faces, corrections]
+    H --> I[kernel.update: the solved geometry put into<br/>OpenCascade as it is, read back, edges proven]
     I --> J[validation.strict + accuracy vs field + held-out nodes]
     J --> K[export STEP + report with semantics and direction]
 ```
@@ -195,7 +195,7 @@ flowchart TD
 | affine test | least-squares affine fit of the whole field; if the residual is within the budget, the exact path transforms the shape (`BRepBuilderAPI_Transform` for rigid and uniform scale, which keeps analytic types; `GTransform` otherwise) | E8: exact affine transforms; analytic types preserved |
 | face plan | *keep_analytic* if a free analytic refit to the displaced face (dense samples of the transferred field, not only nodes) has max error ≤ its budget share, and its boundary is compatible with the neighbours' new edges; else *morph_bspline*. As-Is: never constrained to nominal parameters | requirement 5.2; 02 §9.5; E8 (refit wrong for bending/torsion: Hausdorff 0.28 vs 0.009 mm, so the test must reject it) |
 | solve | fixed $(u,v)$ least squares; QR + truncated SVD (small) or sparse regularised normal equations (large); second-difference smoothing 0.01–0.1; knot refinement to about 4 nodes per pole | E8: smoothing required (TSVD alone diverged to 515 mm) |
-| edge coupling | joint penalty (G0 rows on shared edges and seams, linearised G1 rows across nominally G1 edges) including edges between a B-spline face and a kept analytic face | E8: gaps 7.6e-5 vs 0.016 mm uncoupled |
+| surface network | since report 39, in place of the joint penalty of E8: shared vertices and edge curves are fixed first, analytic faces that meet are changed together, B-spline faces are corrected only where they miss an edge by more than its budget ([39](39_surface_network.md), section 4) | report 39 |
 | update | topology-preserving geometry replacement ([06 §3](06_brep_reconstruction_strategy.md)) | Phase 3 probe |
 | hold-out | 10–20 % of nodes withheld from the solve; error at held-out nodes reported as transfer accuracy | E8: SimJEB 0.1–0.3 % of the displacement |
 

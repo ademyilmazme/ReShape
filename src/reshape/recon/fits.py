@@ -1,13 +1,13 @@
 """Simple analytic fits on exact mesh vertices: plane, sphere, cylinder, cone, torus.
 
 Seeds are closed-form (SVD, algebraic sphere, Gauss-map axis, Pluecker axis of the normal
-lines); cylinder, cone and torus are then refined by Levenberg-Marquardt on the exact
-orthogonal distance. A fit is accepted by the caller through the maximum vertex distance.
-Types are ordered by parameter count: plane (3) < sphere (4) < cylinder (5) < cone (6) <
-torus (7). ``choose`` takes the simplest accepted type unless a richer one fits at least
-``BETTER`` times closer while the simplest is not already within ``EXACT_FRACTION`` of the
-tolerance: a short cylindrical band (a ring's wall) also passes as a sphere through its
-equator, but the cylinder is the surface.
+lines, those of the facets and those of the vertices); cylinder, cone and torus are then refined
+by Levenberg-Marquardt on the exact orthogonal distance. A fit is accepted by the caller through
+the maximum vertex distance. Types are ordered by parameter count: plane (3) < sphere (4) <
+cylinder (5) < cone (6) < torus (7). ``choose`` takes the simplest accepted type unless a richer
+one fits at least ``BETTER`` times closer while the simplest is not already within
+``EXACT_FRACTION`` of the tolerance: a short cylindrical band (a ring's wall) also passes as a
+sphere through its equator, but the cylinder is the surface.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from . import workclock
 TYPE_ORDER = ("plane", "sphere", "cylinder", "cone", "torus")
 EXACT_FRACTION = 0.1  # a fit this far inside the tolerance is taken as the surface
 BETTER = 10.0  # a richer type wins when its largest vertex distance is this many times smaller
+FOUND = 1e-6  # of a patch's size: a torus this close is the surface, no other start is tried
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,31 +268,49 @@ def fit_cone(P, FN, TC, init=None, refine=True):
     return best
 
 
-def fit_torus(P, VN, init=None, refine=True):
-    if init is not None:  # warm start from a fit of an overlapping patch
-        return _torus_from(P, np.asarray(init["c"], float), np.asarray(init["a"], float),
-                           float(init["R"]), float(init["r"]), refine)  # fmt: skip
-    if VN is None or len(VN) < 8:
-        return None
+def _torus_of_normals(P, X, N):
+    """``(centre, axis, R, r)`` of the torus through ``P`` with the normals ``N`` at ``X``, or
+    ``None``. The normals of a surface of revolution all meet its axis: a linear condition on
+    the axis' line coordinates; its profile through ``P`` is then a circle."""
     c0 = P.mean(axis=0)
-    q = P - c0
-    rows = np.c_[np.cross(q, VN), VN]
-    _, _, vt = np.linalg.svd(rows, full_matrices=False)
-    sol = vt[-1]
-    a, m = sol[:3], sol[3:]
-    na = np.linalg.norm(a)
+    size = float(np.abs(P - c0).max())  # (a small patch far from 1 mm across, too)
+    if size <= 0 or len(N) < 6:
+        return None
+    q, x = (P - c0) / size, (X - c0) / size
+    sol = np.linalg.svd(np.c_[np.cross(x, N), N], full_matrices=False)[2][-1]
+    na = np.linalg.norm(sol[:3])
     if na < 1e-9:
         return None
-    a = a / na
-    m = m / na
+    a, m = sol[:3] / na, sol[3:] / na
     cax = np.cross(a, m)  # closest point of the axis to the (centred) origin
     z = (q - cax) @ a
     rho = np.linalg.norm((q - cax) - np.outer(z, a), axis=1)
     cx, cy, r = _circle_kasa(rho, z)
     if r <= 0 or cx <= 0:
         return None
-    cen = c0 + cax + cy * a
-    return _torus_from(P, cen, a, float(cx), r, refine)
+    return c0 + size * (cax + cy * a), a, size * float(cx), size * r
+
+
+def fit_torus(P, FN, TC, VN, init=None, refine=True):
+    """Two starts, each with half of the evaluations. The facets' normals at ``TC``
+    (``meshctx.middles``) lead a patch of twelve facets to its torus: 115 of 135 patches on the
+    tori of Fusion 116576, where the vertices' normals, one-sided on most of so small a patch,
+    lead 6. On an uneven mesh, or one with noise, those are the better ones."""
+    if init is not None:  # warm start from a fit of an overlapping patch
+        return _torus_from(P, np.asarray(init["c"], float), np.asarray(init["a"], float),
+                           float(init["R"]), float(init["r"]), refine)  # fmt: skip
+    if VN is None or len(VN) < 8:
+        return None
+    half = refine and (120 if refine is True else int(refine)) // 2
+    best, exact = None, FOUND * float(np.ptp(P, axis=0).max())
+    for X, N in ((TC, FN), (P, VN)):
+        start = _torus_of_normals(P, X, N)
+        f = None if start is None else _torus_from(P, *start, half)
+        if f is not None and (best is None or f.max_resid < best.max_resid):
+            best = f
+        if best is not None and best.max_resid <= exact:
+            break
+    return best
 
 
 def _torus_from(P, cen_, a_, R_, r_, refine=True):
@@ -321,6 +340,7 @@ def _stride(n: int, k: int) -> np.ndarray:
 def fit_type(kind, P, FN, TC, VN, W=None, init=None, refine=True):
     """Fit one type. Large regions are fitted on a deterministic subsample (at most
     ``MAX_FIT_POINTS`` vertices / triangles) and the residual is then evaluated on all vertices.
+    ``FN``, ``TC``: the facets' normals and the points they belong to; ``VN``: the vertices'.
     ``W``: per-vertex areas (a plane is fitted area-weighted). ``init``: parameters of the same
     type fitted to an overlapping patch, the start of the refinement (a warm start).
     ``refine``: a number bounds the refinement's evaluations (data exact on its surface
@@ -344,7 +364,7 @@ def fit_type(kind, P, FN, TC, VN, W=None, init=None, refine=True):
     elif kind == "cone":
         f = fit_cone(Ps, FNs, TCs, init, refine)
     else:
-        f = fit_torus(Ps, VNs, init, refine)
+        f = fit_torus(Ps, FNs, TCs, VNs, init, refine)
     if f is None or not sub:
         return f
     return _finish(kind, f.params, P)

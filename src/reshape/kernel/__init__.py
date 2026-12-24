@@ -33,6 +33,8 @@ from .io import (
     write_step,
 )
 from .queries import (
+    MASS_EPS,
+    MASS_FINE_EPS,
     BoundingBox,
     BRepDistance,
     DistanceResult,
@@ -56,6 +58,8 @@ from .transform import TransformResult, similarity_transform
 from .version import occt_version, versions
 
 __all__ = [
+    "MASS_EPS",
+    "MASS_FINE_EPS",
     "AnalyzerReport",
     "ClosureReport",
     "SelfInterferenceResult",

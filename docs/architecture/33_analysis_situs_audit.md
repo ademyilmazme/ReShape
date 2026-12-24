@@ -5221,7 +5221,7 @@ and a few representative geometries; no full benchmark), and what was tried and 
 | 8 | checks memoised per handle: one validity analysis per edit; vertex map in `repair_pcurves` | 322 affected tests pass | a32be83 |
 | 9 | `lsqi` reduces the multiplier-independent rows once | max diff 3.2e-13 mm on 18 SimJEB calls; 222 -> 32 ms per call (SimJEB 22) | 35d95be |
 | 10 | closed-form distances to bare planes, cylinders, spheres, tori (cones keep OCC) | agree with OCC to 2e-14 mm; minor saving (OCC is ~8 us/point on these) | 3775985 |
-| 11 | OCC's parallel BRepCheck and self-interference analysis | identical statuses and interferences; BRepCheck 2-3x faster | 517681d |
+| 11 | OCC's parallel BRepCheck and self-interference analysis | identical statuses and interferences; BRepCheck 2-3x faster. *Withdrawn for BRepCheck in report 39 (section 10): with several threads it called a sound solid invalid in 22 of 3600 checks* | 517681d |
 | 17 | exact thin-plate energy (`geometry.energy`) | Gram error < 1e-12, affine energy zero; **not wired into the fitters**: as their smoothing it worsened the HPT vane 1 tube (47 x 18 -> 76 x 28 poles, facet points 0.072 -> 0.249 mm), a bracket and one morph face (0.063 -> 0.131 mm); used by Fair Face and Untrim | a25d81a |
 | 18 | exact concatenation of G1 edge chains before the refit (Remove Extra Edges, seam joins) | SimJEB 22: 33 runs joined exactly, change 0.044 -> 0.0007 mm, edge tolerance 0.043 -> 0.019 mm | b4020ed |
 | 19 | constrained least-squares chain curves (ends exact by elimination, exact bending term, parameter correction) | HPT vane 1 coarse: change 0.146 -> 0.024 mm, edge tolerance 0.063 -> 0.027 mm; faceted prisms 2-3x lower tolerances | 2c4d919 |

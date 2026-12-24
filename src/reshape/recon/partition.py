@@ -99,10 +99,10 @@ def refine(ctx, table, labels: np.ndarray, types: dict, fits: dict, params, cap:
                 fits[reg] = f
         labels = new
         moved_total += n_moved
-    return (*_compact(labels, types, fits), moved_total)
+    return (*compact(labels, types, fits), moved_total)
 
 
-def _compact(labels: np.ndarray, types: dict, fits: dict):
+def compact(labels: np.ndarray, types: dict, fits: dict):
     """Drop regions left without triangles; renumber (and the twins of split B-splines)."""
     present = np.unique(labels)
     if len(present) == len(types):
@@ -122,4 +122,4 @@ def _compact(labels: np.ndarray, types: dict, fits: dict):
     return remap[labels], out_types, out_fits
 
 
-__all__ = ["refine"]
+__all__ = ["GAIN", "compact", "refine"]

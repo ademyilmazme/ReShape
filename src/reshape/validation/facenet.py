@@ -141,9 +141,20 @@ class FaceNet:
         self.tol = WRAP_REL * (float(np.linalg.norm(flat.max(0) - flat.min(0))) or 1.0)
         first, last = X[self.at[0]][:, 0], X[self.at[-1]][:, -1]  # (nj, q, 3): sides u = 0, 1
         low, high = X[self.at[:, 0]][:, :, 0], X[self.at[:, -1]][:, :, -1]  # sides v = 0, 1
-        seam = max(self.tol, SEAM_MM)
-        self.wu = self.ni > 1 and bool(np.abs(first - last).max() <= seam)
-        self.wv = self.nj > 1 and bool(np.abs(low - high).max() <= seam)
+        seam = max(self.tol, SEAM_MM)  # also where one patch goes all the way round
+        # where the face goes a little farther than one turn it is closed as well: ``together`` goes
+        # back by the surplus then, so two places of the rectangle are still parted by a way along
+        # u and one along v, each to one side, or they are the same place of the surface
+        self.wu, self.wv = (bool(np.abs(a - b).max() <= seam) or more > 0.0
+                            for a, b, more in ((first, last, fp.surplus[0]),
+                                               (low, high, fp.surplus[1])))  # fmt: skip
+        # Lengths along u and v (``way``) are in patches. In such a face they are in parameters: the
+        # surplus is made of patches of its own, each as long as any other one then. ``turn``: once
+        # round it (seen on a twisted pipe: a surplus of 1e-4 made the way across the seam as long
+        # as the one all round)
+        self.turn = tuple(b[-1] - b[0] - more if more > 0.0 else n for n, b, more in
+                          ((self.ni, self.ub, fp.surplus[0]), (self.nj, self.vb, fp.surplus[1]))
+                          )  # fmt: skip
         self.poles = [self._pole(side) for side in (first, last, low, high)]
         self.apexes = [p for p in self.poles if p is not None]
 
@@ -170,6 +181,17 @@ class FaceNet:
                 out[:, col] = b[k] + (g[:, col] - k) * (b[k + 1] - b[k])
         return out
 
+    def way(self, g: np.ndarray) -> np.ndarray:
+        """How long the rectangles ``g`` (which may run beyond a closed seam) are along u and along
+        v ``(n, 2)``."""
+        out = g[:, 1::2] - g[:, ::2]
+        for d, (n, b) in enumerate(((self.ni, self.ub), (self.nj, self.vb))):
+            if self.fp.surplus[d] > 0.0:
+                past, at = g[:, 2 * d + 1] > n, np.arange(n + 1.0)
+                end = np.interp(g[:, 2 * d + 1] - n * past, at, b) + self.turn[d] * past
+                out[:, d] = end - np.interp(g[:, 2 * d], at, b)
+        return out
+
     def pieces(self, g: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """The parts of the patches in the rectangles ``g`` (which may run beyond a closed seam):
         their nets, their columns and rows, and the first piece of every rectangle."""
@@ -189,9 +211,9 @@ class FaceNet:
                          (j == 0) & (c == 0), (j == self.nj - 1) & (d == 1)], 1)  # fmt: skip
         return P, ends, r, start
 
-    def cones(self, g: np.ndarray) -> tuple[_Cones, _Cones]:
-        """The cones of ``S_u`` and ``S_v`` over every rectangle of ``g``."""
-        P, ends, _, start = self.pieces(g)
+    def _rates(self, P: np.ndarray, ends: np.ndarray) -> tuple:
+        """The coefficients of ``S_u`` and ``S_v`` of the nets ``P``, and which of each are nothing
+        but rounding, as they belong to a side that is a pole (``ends``: of ``pieces``)."""
         Hu, Hv = _hodographs(P, self.rational)
         su, sv = np.zeros(Hu.shape[:3], bool), np.zeros(Hv.shape[:3], bool)
         has = [p is not None for p in self.poles]
@@ -203,9 +225,29 @@ class FaceNet:
             sv[ends[:, 0], 0] = True
         if has[1]:
             sv[ends[:, 1], -1] = True
+        return (Hu, su), (Hv, sv)
+
+    def cones(self, g: np.ndarray) -> tuple[_Cones, _Cones]:
+        """The cones of ``S_u`` and ``S_v`` over every rectangle of ``g``."""
+        P, ends, _, start = self.pieces(g)
         M = len(P)
-        return (_Cones(Hu.reshape(M, -1, 3), su.reshape(M, -1), start),
-                _Cones(Hv.reshape(M, -1, 3), sv.reshape(M, -1), start))  # fmt: skip
+        return tuple(_Cones(H.reshape(M, -1, 3), skip.reshape(M, -1), start)
+                     for H, skip in self._rates(P, ends))  # fmt: skip
+
+    def turns(self, g: np.ndarray, P: np.ndarray) -> np.ndarray:
+        """Per rectangle of one patch (``P``: their nets) the largest angle between the first and
+        the last tangents along u and along v."""
+        ends = np.stack([g[:, 0] == 0, g[:, 1] == self.ni, g[:, 2] == 0, g[:, 3] == self.nj], 1)
+        out = np.zeros((len(P), 2))
+        for H, skip in self._rates(P, ends):
+            n = np.where(skip, 0.0, np.linalg.norm(H, axis=-1))
+            U = H / np.where(n > 0, n, 1.0)[..., None]
+            for ax in (1, 2):
+                a, b = np.take(U, 0, ax), np.take(U, -1, ax)
+                t = np.arccos(np.clip(np.einsum("mkj,mkj->mk", a, b), -1.0, 1.0))
+                t[(np.take(n, 0, ax) == 0) | (np.take(n, -1, ax) == 0)] = 0.0
+                out[:, ax - 1] = np.maximum(out[:, ax - 1], t.max(1))
+        return out
 
     def one_to_one(self, g: np.ndarray) -> np.ndarray:
         return one_to_one(*self.cones(g)) if len(g) else np.zeros(0, bool)
@@ -213,15 +255,16 @@ class FaceNet:
     def together(self, ga: np.ndarray, gb: np.ndarray) -> np.ndarray:
         """The rectangle around both, the short way round a closed seam."""
         out = np.empty_like(ga)
+        for c in (0, 2):
+            out[:, c] = np.minimum(ga[:, c], gb[:, c])
+            out[:, c + 1] = np.maximum(ga[:, c + 1], gb[:, c + 1])
         for c, n, wrap in ((0, self.ni, self.wu), (2, self.nj, self.wv)):
-            lo, hi = np.minimum(ga[:, c], gb[:, c]), np.maximum(ga[:, c + 1], gb[:, c + 1])
             if wrap:
-                a_first = ga[:, c] <= gb[:, c]
-                far0 = np.where(a_first, gb[:, c], ga[:, c])
-                near1 = np.where(a_first, ga[:, c + 1], gb[:, c + 1]) + n
-                short = near1 - far0 < hi - lo
-                lo, hi = np.where(short, far0, lo), np.where(short, near1, hi)
-            out[:, c], out[:, c + 1] = lo, hi
+                a_first, across = ga[:, c] <= gb[:, c], out.copy()
+                across[:, c] = np.where(a_first, gb[:, c], ga[:, c])
+                across[:, c + 1] = np.where(a_first, ga[:, c + 1], gb[:, c + 1]) + n
+                short = self.way(across)[:, c // 2] < self.way(out)[:, c // 2]
+                out[short] = across[short]
         return out
 
     def around_pole(self, Xa: np.ndarray, Xb: np.ndarray) -> np.ndarray:

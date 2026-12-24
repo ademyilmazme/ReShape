@@ -20,16 +20,18 @@ from .api import (
     accuracy_lines,
     check_nodal_file,
     classify,
+    consistency_line,
     morph_cad,
     morph_to_mesh,
     reconstruct_mesh,
+    warning_reason,
 )
 from .core.config import ConfigError, FieldSemantics
 from .core.tolerance import DEFAULT_TIER, TIERS_MM, ToleranceSpec
 from .pipeline import RunResult, Status
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_NOT_RESOLVABLE, EXIT_CANCELLED = 0, 1, 2, 3, 130
-EXIT_WARNINGS = 4  # success with warnings: valid geometry, local deviations above the target
+EXIT_WARNINGS = 4  # success with warnings: valid geometry, with a warning (``warning_reason``)
 _EXIT = {
     Status.SUCCESS: EXIT_OK,
     Status.SUCCESS_WITH_WARNINGS: EXIT_WARNINGS,
@@ -206,11 +208,12 @@ _GEOMETRY_ACTION = (
 
 def _deciding(result: RunResult) -> str | None:
     """The criterion that decides a non-successful run (first of: budgets, crash, nodal input,
-    floor, S1-S6, STEP round trip, accuracy); ``None`` for a successful run."""
+    the floor where no check failed, S1-S6, STEP round trip, accuracy); ``None`` for a successful
+    run."""
     if result.status is Status.SUCCESS:
         return None
     if result.status is Status.SUCCESS_WITH_WARNINGS:
-        return "local deviation above the target (warning)"
+        return f"{warning_reason(result)[0]} (warning)"
     codes = {i.code for i in result.issues}
     v = dict(getattr(getattr(result, "report", None), "verdicts", None) or {})
     if "RESOURCE.TIME_BUDGET" in codes:
@@ -222,7 +225,8 @@ def _deciding(result: RunResult) -> str | None:
     nodal = getattr(result, "nodal", None)
     if nodal is not None and not nodal.passed:
         return "nodal input"
-    if v.get("accuracy_target") == "not_resolvable":
+    failed = any(v.get(c) == "fail" for c in (*_CRITERIA, "step_roundtrip"))
+    if v.get("accuracy_target") == "not_resolvable" and not failed:
         return "floor"
     for c in _CRITERIA:
         if v.get(c) not in (None, "pass"):
@@ -234,23 +238,26 @@ def _deciding(result: RunResult) -> str | None:
     return "other"
 
 
+def _s6_mm(criteria: list[dict]) -> float | None:
+    """What S6 judges: the largest increase over the reference's entity tolerances, without a
+    reference (Mode 1) the largest entity tolerance."""
+    d = next((c.get("details") or {} for c in criteria if c.get("id") == "S6"), {})
+    own = [d[k] for k in ("vertex_max_mm", "edge_max_mm", "face_max_mm") if k in d]
+    return d.get("excess_max_mm", max(own, default=None))
+
+
 def _best_tier(result: RunResult) -> str | None:
     """Finest named tier whose accuracy verdict passes while S1-S5 and the STEP round trip pass
-    and the S6 tolerance increase stays within that tier; ``None`` if there is none."""
+    and the tolerance that S6 judges stays within that tier; ``None`` if there is none."""
     v = dict(getattr(getattr(result, "report", None), "verdicts", None) or {})
     if any(v.get(c, "pass") != "pass" for c in _CRITERIA[:5]) or v.get("step_roundtrip") != "pass":
         return None
     sections = getattr(getattr(result, "report", None), "sections", None) or {}
     crit = (sections.get("strict_validation") or {}).get("criteria") or []
-    s6 = next((c for c in crit if c.get("id") == "S6"), {})
-    excess = (s6.get("details") or {}).get("excess_max_mm")
+    tol = _s6_mm(crit)
     for name, mm in sorted(TIERS_MM.items(), key=lambda kv: kv[1]):
-        # S6 is absent where there is no reference (Mode 1)
-        s6_ok = (  # report 29: an entity tolerance is judged against the target itself
-            excess <= mm
-            if isinstance(excess, int | float)
-            else v.get("S6", "pass") == "pass"
-        )
+        # report 29: an entity tolerance is judged against the target itself
+        s6_ok = tol <= mm if isinstance(tol, int | float) else v.get("S6", "pass") == "pass"
         if v.get(f"accuracy_{name}") == "pass" and s6_ok:
             return name
     return None
@@ -274,10 +281,14 @@ def _summary_lines(result: RunResult) -> list[str]:
             action = "use a finer mesh, or a target that this mesh resolves"
         elif deciding in ("accuracy", "S6") and best is not None:
             action = f"the result meets {best}: re-run with --tier {best} to accept it there"
+        elif result.status is Status.SUCCESS_WITH_WARNINGS:
+            action = warning_reason(result)[1]
         elif deciding in _CRITERIA:
             action = _ACTIONS.get(deciding, _GEOMETRY_ACTION)
         else:
             action = _ACTIONS.get(deciding, "see the issues above and report.json")
+        if where := consistency_line(result):
+            lines.append(f"  {where}")
         lines.append(f"  suggested action: {action}")
     return lines
 

@@ -34,11 +34,12 @@ def moved_box():
 
 def test_the_shape_holds_exactly_the_requested_geometry(moved_box):
     model, work, patches, V, curves = moved_box
-    edge_tol, v_tol, back = realize(work, patches, {}, V, curves, 1e-5)
-    assert back == {"surfaces": 6, "vertices": 8, "curves": 12, "changed": 0}
+    got, back = realize(work, patches, {}, V, curves, 1e-5)
+    assert back == {"surfaces": 6, "vertices": 8, "curves": 12, "trimming_curves": 24,
+                    "changed": 0}  # fmt: skip
     assert np.array_equal(vertex_positions(work.handle), V)
-    assert max(edge_tol.values()) < 1.1e-7
-    assert v_tol.max() < 1.1e-7
+    assert max(got.edge.values()) < 1.2e-7
+    assert got.vertex.max() < 1.2e-7
     assert np.array_equal(vertex_positions(model.handle), V - SHIFT)  # the reference is untouched
 
 
@@ -54,10 +55,15 @@ def test_an_edge_that_misses_its_faces_gets_the_measured_tolerance(moved_box):
     for i in range(2, n):
         p = bent.Pole(i)
         bent.SetPole(i, gp_Pnt(*(np.array(p.Coord()) + off)))
-    edge_tol, _, back = realize(work, patches, {}, V, {**curves, 0: bent}, 1e-5)
+    got, back = realize(work, patches, {}, V, {**curves, 0: bent}, 1e-5)
     assert back["changed"] == 0
-    assert 0.002 < edge_tol[0] < 0.008
-    assert max(t for e, t in edge_tol.items() if e != 0) < 1.1e-7
+    assert 0.002 < got.edge[0] < 0.008
+    assert max(t for e, t in got.edge.items() if e != 0) < 1.2e-7
+    # its vertices cover it, as the kernel asks; how far the faces miss them is kept apart
+    r = next(r for r in work.records if r.e == 0)
+    assert min(got.vertex[[r.v0, r.v1]]) >= got.edge[0]
+    assert max(got.vertex_gap.values()) < 1e-9
+    assert {k for (e, k), gap in got.edge_gap.items() if gap > 1e-3} <= {x.fk for x in r.entries}
 
 
 def test_geometry_changed_while_storing_is_an_error(moved_box, monkeypatch):

@@ -11,6 +11,8 @@ from pathlib import Path
 import numpy as np
 import trimesh
 
+from .bodies import count_bodies
+
 SHARP_RAD = np.radians(15.0)  # dihedral angles above this are feature edges, not curvature
 
 
@@ -27,6 +29,7 @@ class StlMesh:
     sagitta_mm: float  # estimated chordal error of the faceting (feature edges excluded)
     watertight: bool = False  # every edge shared by exactly two triangles
     winding_consistent: bool = False
+    n_bodies: int = 1  # separate bodies of a closed mesh (``bodies``)
     flipped: bool = False  # triangles reversed so that the enclosed volume is positive
     facet_sag: np.ndarray | None = None  # (m,) per-facet chordal estimate (1.1)
     vertex_normals: np.ndarray | None = None  # (n, 3) area-weighted unit normals (1.1)
@@ -41,6 +44,7 @@ class StlMesh:
                 "binary": self.binary, "n_vertices": int(len(self.vertices)),
                 "n_triangles": int(self.n_triangles), "quantisation_mm": self.quantisation_mm,
                 "watertight": self.watertight, "winding_consistent": self.winding_consistent,
+                "n_bodies": self.n_bodies,
                 "flipped_to_outward": self.flipped,
                 "sagitta_estimate_mm": self.sagitta_mm,
                 "sagitta_method": "99.5th percentile over adjacent facets (0 < dihedral < 15 "
@@ -162,6 +166,7 @@ def read_stl(path: str | Path, unit_factor: float = 1.0) -> StlMesh:
         sagitta_mm=_sagitta(m),
         watertight=watertight,
         winding_consistent=winding,
+        n_bodies=count_bodies(m) if watertight and winding else 1,
         flipped=flipped,
         facet_sag=facet_sagitta(m),
         vertex_normals=np.asarray(m.vertex_normals, float),

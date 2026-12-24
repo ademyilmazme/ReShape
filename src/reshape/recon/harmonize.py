@@ -133,7 +133,8 @@ class _Joint:
             line = tangent_points(frames[a], frames[b], P, min(REACH_MM, REACH_SHARE * radius))
             ok = line.found & (np.abs(line.gap) <= GAP_TOLS * self.tau)
             if ok.mean() >= FOUND and ok.sum() > 1:
-                out[key] = Contact((a, b), line.points[ok], np.full(int(ok.sum()), EPS_MM))
+                out[key] = Contact((a, b), line.points[ok], np.full(int(ok.sum()), EPS_MM),
+                                   smooth=((a, b),), angle=EPS_MM)  # fmt: skip
                 touch.add(frozenset((a, b)))
         for key, (rs, p) in self.corners.items():
             # of surfaces that touch each other there one is enough: the line holds the others

@@ -9,8 +9,7 @@ relates them, per curve:
 - ``trim_curve``: each chain vertex moved to a common point of both surfaces by Gauss-Newton on
   their signed distances ``(f_A, f_B) = 0`` (least-norm steps: the nearest common point; where
   the surfaces are nearly tangent only the common normal is followed, the contact's position
-  along the surface being undetermined). ``shift_mm``: how far the discrete boundary lies from
-  it; ``gap_mm``: what is left of the two distances there;
+  along the surface being undetermined);
 - ``continuity``: ``G1`` when the surfaces' normals agree there within ``G1_DEG``, else ``G0``;
 - ``status``: ``compatible`` (a common curve within ``delta`` of both surfaces was found),
   ``incompatible`` (**proven**: none exists near the boundary) or ``unresolved``.
@@ -30,8 +29,7 @@ surfaces have no edge there. A failed assembly without such a proof is a numeric
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from typing import Any
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -48,13 +46,7 @@ ANALYTIC = F.TYPE_ORDER
 @dataclass(frozen=True, slots=True)
 class NetworkCurve:
     regions: tuple[int, int]
-    n_vertices: int
-    closed: bool
-    length_mm: float
-    angle_deg: float  # median angle between the surfaces' normal lines along the curve
     continuity: str  # G0 | G1
-    shift_mm: float  # largest distance from the mesh boundary to the common curve
-    gap_mm: float  # largest distance of the common curve from either surface
     status: str  # compatible | incompatible | unresolved
 
 
@@ -138,9 +130,7 @@ def network_curves(V: np.ndarray, T: np.ndarray, labels: np.ndarray, fits: dict,
         status = ("compatible" if met else "incompatible"
                   if no_common_point(a, b, P, rho, delta_mm).any() else "unresolved")  # fmt: skip
         angle = float(np.degrees(np.median(ang)))
-        out.append(NetworkCurve(c.regions, len(c.chain), c.closed, float(seg.sum()), angle,
-                                "G1" if angle <= G1_DEG else "G0", float(shift.max()),
-                                float(gap.max()), status))  # fmt: skip
+        out.append(NetworkCurve(c.regions, "G1" if angle <= G1_DEG else "G0", status))
     return out
 
 
@@ -179,15 +169,4 @@ def undetermined(V: np.ndarray, T: np.ndarray, labels: np.ndarray, fits: dict, r
     return out
 
 
-def summary(curves: list[NetworkCurve]) -> dict[str, Any]:
-    """Counts by continuity and status, and the curves that are not compatible."""
-    count: dict[str, int] = {}
-    for c in curves:
-        for k in (c.continuity, c.status):
-            count[k] = count.get(k, 0) + 1
-    return {"n_curves": len(curves), **count,
-            "not_compatible": [asdict(c) for c in curves if c.status != "compatible"][:50]}
-
-
-__all__ = ["NetworkCurve", "network_curves", "no_common_point", "summary", "trim_curve",
-           "undetermined"]  # fmt: skip
+__all__ = ["NetworkCurve", "network_curves", "no_common_point", "trim_curve", "undetermined"]

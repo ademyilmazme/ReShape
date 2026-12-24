@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 
 from reshape.recon import fits as F
 from reshape.recon.meshgraph import build_edge_table
-from reshape.recon.sortout import sort_out
+from reshape.recon.sortout import _Mesh, one_piece, sort_out
 
 TAU, ROWS, DEPTH = 0.05, 4, 6.0
 
@@ -95,7 +97,7 @@ def test_stand_ins_for_one_freeform_face_are_joined_and_only_when_one_surface_ho
 
     def join(trial, r):
         asked.append(np.flatnonzero(trial == r))
-        return "bspline", {"surface": None}
+        return "bspline", {"surface": SimpleNamespace(closed=True)}
 
     got, out, info = _run(V, T, labels, fits, join)
     assert info["unsound"] == 3
@@ -159,7 +161,7 @@ def test_facets_of_a_tube_that_are_exactly_planes_join_it():
 
     def join(trial, r):
         asked.append(np.flatnonzero(trial == r))
-        return "bspline", {"surface": None}
+        return "bspline", {"surface": SimpleNamespace(closed=True)}
 
     got, _out, info = _run(V, T, labels, fits, join)
     tube = np.flatnonzero(seg < 12)
@@ -173,3 +175,38 @@ def test_facets_of_a_tube_that_are_exactly_planes_join_it():
     assert [len(a) for a in asked] == [len(tube), len(tube) - 4]
     assert np.array_equal(got, labels)
     assert all(out[r] is fits[r] for r in fits)
+
+
+def _pieces(V, T, labels, fits):
+    table = build_edge_table(V, T)
+    return one_piece(_Mesh(table, np.zeros(len(table.edges), bool), 0.05), labels, fits)
+
+
+def test_a_region_is_one_piece_across_its_edges():
+    """Two squares of one region that meet in a vertex are two regions on the same surface; what
+    is left on both sides of them is in two pieces as well."""
+    V, T, seg = _swept(np.array([[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [6.0, 0.0]]))
+    row = np.arange(len(T)) // (2 * 3)
+    labels = np.zeros(len(T), int)
+    labels[(row == 0) & (seg == 0) | (row == 1) & (seg == 1)] = 1  # joined at a corner
+    labels[(row == 2) & (seg == 2)] = 2
+    plane = _fit("plane", V, T, labels == 0)
+    out, fits = _pieces(V, T, labels, {0: plane, 1: plane})  # (no surface for region 2)
+    assert set(np.unique(out).tolist()) == set(range(5))
+    one, other = (np.unique(out[(row == k) & (seg == k)]).tolist() for k in (0, 1))
+    assert len(one) == len(other) == 1
+    assert one != other
+    assert fits[one[0]] is fits[other[0]] is plane
+    assert sorted(fits) == [0, 1, 3, 4]
+    assert np.array_equal(out == 2, labels == 2)
+
+
+def test_the_halves_of_a_wrapped_surface_are_not_parted():
+    """They refer to each other by their numbers."""
+    V, T, seg = _swept(np.array([[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [6.0, 0.0]]))
+    labels = (seg == 1).astype(int)
+    k, g = _fit("plane", V, T, labels == 0)
+    half = (k, {**g, "split": {"u": 0.5, "twin": 1, "side": 1}})
+    out, fits = _pieces(V, T, labels, {0: half, 1: (k, g)})
+    assert np.array_equal(out, labels)
+    assert fits[0] is half

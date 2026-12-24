@@ -7,6 +7,7 @@ import math
 import numpy as np
 import pytest
 from OCC.Core.BRep import BRep_Builder, BRep_Tool
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCC.Core.BRepPrimAPI import (
     BRepPrimAPI_MakeBox,
@@ -15,15 +16,16 @@ from OCC.Core.BRepPrimAPI import (
 )
 from OCC.Core.BRepTools import BRepTools_ReShape
 from OCC.Core.GCE2d import GCE2d_MakeSegment
-from OCC.Core.gp import gp_Pnt2d
-from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD
+from OCC.Core.gp import gp_Pnt, gp_Pnt2d, gp_Trsf, gp_Vec
+from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD, TopAbs_SHELL
 from OCC.Core.TopExp import TopExp_Explorer
-from OCC.Core.TopoDS import TopoDS_Shell, topods
+from OCC.Core.TopLoc import TopLoc_Location
+from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Shell, TopoDS_Solid, topods
 
 from reshape.kernel import ShapeHandle, analyzer_report, tolerance_report, vertex_positions
 from reshape.kernel.consistency import loop_gaps, shape_stage
-from reshape.kernel.pcurves import join_collapsed_sides
 from reshape.kernel.preflight import join_open_edges, open_edges, same_curve_pairs
+from reshape.kernel.queries import volume
 from reshape.surfnet.diagnose import Kind
 
 
@@ -80,6 +82,85 @@ def test_an_edge_stored_twice_is_shared_again_and_the_shell_becomes_a_solid():
                        np.sort(vertex_positions(given), axis=0), atol=0)  # fmt: skip
 
 
+def _box(corner, size):
+    return BRepPrimAPI_MakeBox(gp_Pnt(*corner), *size).Shape()
+
+
+def _solid(*shells):
+    out, bld = TopoDS_Solid(), BRep_Builder()
+    bld.MakeSolid(out)
+    for shell in shells:
+        bld.Add(out, shell)
+    return out
+
+
+def _shells(shape) -> list:
+    out, ex = [], TopExp_Explorer(shape, TopAbs_SHELL)
+    while ex.More():
+        out.append(ex.Current())
+        ex.Next()
+    return out
+
+
+def _doubled(shell):
+    """The shell with one of its edges stored twice, on the same side of its faces."""
+    return _shell(shell).shape.Oriented(shell.Orientation())
+
+
+@pytest.mark.parametrize("which", ["outer", "cavity"])
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_solid_keeps_its_cavity(which, turned):
+    """The two closed shells came back without a solid, and every result of the part failed S3."""
+    cut = BRepAlgoAPI_Cut(_box((0, 0, 0), (30.0, 30.0, 30.0)), _box((10, 10, 10), (5.0, 5.0, 5.0)))
+    outer, cavity = _shells(cut.Shape())
+    shells = (_doubled(outer), cavity) if which == "outer" else (outer, _doubled(cavity))
+    given = ShapeHandle.from_shape(_solid(*(s.Reversed() if turned else s for s in shells)), "void")
+    joined, report = join_open_edges(given)
+    assert len(report["joined"]) == 1
+    assert joined.index.counts == {"faces": 12, "edges": 24, "vertices": 16, "shells": 2,
+                                   "solids": 1}  # fmt: skip
+    assert analyzer_report(joined).valid
+    assert volume(joined) == pytest.approx(27000.0 - 125.0)  # the cavity is empty
+
+
+@pytest.mark.parametrize("where", ["cavity", "beside"])
+def test_a_ball_keeps_its_shell_of_one_face(where):
+    """The sewing gives such a face back without its shell: nothing was joined."""
+    box, size = _box((0, 0, 0), (40.0, 40.0, 40.0)), 4.0 / 3.0 * math.pi * 9.0**3
+    if where == "cavity":
+        cut = BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeSphere(gp_Pnt(20, 20, 20), 9.0).Shape())
+        outer, ball = _shells(cut.Shape())
+        part, solids, size = _solid(_doubled(outer), ball), 1, -size
+    else:
+        part, solids, bld = TopoDS_Compound(), 2, BRep_Builder()
+        bld.MakeCompound(part)
+        bld.Add(part, BRepPrimAPI_MakeSphere(gp_Pnt(70, 0, 0), 9.0).Shape())
+        bld.Add(part, _solid(_doubled(_shells(box)[0])))
+    joined, report = join_open_edges(ShapeHandle.from_shape(part, "ball"))
+    assert len(report["joined"]) == 1
+    assert joined.index.counts["solids"] == solids
+    assert joined.index.counts["shells"] == 2
+    assert analyzer_report(joined).valid
+    assert volume(joined) == pytest.approx(40.0**3 + size)
+
+
+def test_every_body_of_a_part_stays_a_solid():
+    """Two placements of one body whose shell has a doubled edge, and a sound one."""
+    body = _solid(_doubled(_shells(_box((0, 0, 0), (10.0, 8.0, 6.0)))[0]))
+    there = gp_Trsf()
+    there.SetTranslation(gp_Vec(40.0, 0.0, 0.0))
+    part, bld = TopoDS_Compound(), BRep_Builder()
+    bld.MakeCompound(part)
+    for x in (body, body.Located(TopLoc_Location(there)), _box((80, 0, 0), (5.0, 5.0, 5.0))):
+        bld.Add(part, x)
+    joined, report = join_open_edges(ShapeHandle.from_shape(part, "three"))
+    assert len(report["joined"]) == 2
+    assert joined.index.counts["solids"] == joined.index.counts["shells"] == 3
+    assert open_edges(joined) == []
+    assert analyzer_report(joined).valid
+    assert volume(joined) == pytest.approx(2 * 480.0 + 125.0)
+
+
 def test_a_missing_face_is_reported_and_not_closed():
     given = _shell(BRepPrimAPI_MakeBox(10.0, 8.0, 6.0).Shape(), split=False, drop=2)
     same, report = join_open_edges(given)
@@ -103,7 +184,7 @@ def test_two_arcs_of_one_circle_are_not_the_same_edge():
 @pytest.fixture
 def sphere_with_a_moved_pole():
     """A quarter sphere whose degenerate edge no longer starts where the wire arrives: what the
-    conversion to B-splines does to a pole (SimJEB 270, face 128)."""
+    kernel's own conversion to B-splines does to a pole (SimJEB 270, face 128)."""
     h = ShapeHandle.from_shape(
         BRepPrimAPI_MakeSphere(5.0, 0.0, math.pi / 2, math.pi / 2).Shape(), "octant"
     )
@@ -121,7 +202,7 @@ def sphere_with_a_moved_pole():
     return ShapeHandle.from_shape(h.shape, "moved"), k
 
 
-def test_a_loop_open_at_a_collapsed_side_is_measured_and_closed(sphere_with_a_moved_pole):
+def test_a_loop_open_at_a_collapsed_side_is_measured(sphere_with_a_moved_pole):
     h, k = sphere_with_a_moved_pole
     gaps = loop_gaps(h, k)
     assert len(gaps) == 1
@@ -130,8 +211,3 @@ def test_a_loop_open_at_a_collapsed_side_is_measured_and_closed(sphere_with_a_mo
     assert gap < 1e-9  # no distance in space: only the wire is open
     stage = shape_stage("converted", h)
     assert Kind.TRIMMING in {f.kind for f in stage.open()}
-    assert len(join_collapsed_sides(h)) == 1
-    closed = ShapeHandle.from_shape(h.shape, "closed")
-    assert loop_gaps(closed, k) == []
-    assert analyzer_report(closed).valid
-    assert join_collapsed_sides(closed) == []

@@ -7,6 +7,12 @@ Sharp and tangent edges (``edges.classify_ta``, sharp ones confirmed by the shap
 re-tested on its whole region (vertices within the tolerance, facets consistent with the mesh's
 faceting error), and a region that fails gets the simplest type that passes or none (freeform).
 The inspection view and the solid are built from the same ``Regions``.
+
+A strip of facets between two arcs shows one curvature only. A sphere goes through its vertices
+whatever it was cut from, and has fewer parameters than the cone, so the two sides of a V-groove
+were spheres, as were the 45 degree chamfers of a disk with noise in its vertices (radius 119). A
+cylinder or cone that is as close to the vertices, and closer to the facets, is the surface
+(``_shown``): its straight lines are in the mesh.
 """
 
 from __future__ import annotations
@@ -22,7 +28,10 @@ from . import workclock
 from .absorb import reunite
 from .creases import confirm_creases
 from .edges import INTERIOR, SHARP, TANGENT, classify_ta
+from .merge import TOLD
+from .meshctx import DOUBLY_CURVED, INNER
 from .meshgraph import EdgeTable, build_edge_table
+from .misfit import PARAMETERS
 from .segment import (
     BSPLINE,
     FREEFORM,
@@ -33,6 +42,7 @@ from .segment import (
     group_regions,
     join_groups,
 )
+from .sortout import ALIKE
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,12 +62,28 @@ class Regions:
     errors: dict[int, tuple[float, float]]
     groups: Groups
 
-    @property
-    def max_residual(self) -> dict[str, float]:
-        out: dict[str, float] = {}
-        for r, (kind, _g) in self.fits.items():
-            out[kind] = max(out.get(kind, 0.0), self.errors[r][0])
-        return out
+
+def _shown(ctx, f, tris: np.ndarray, tol: float):
+    """``f``, or the cylinder or cone the region ``tris`` is on as closely when ``f`` is a sphere
+    or a torus and the mesh shows one curvature only (module notes)."""
+    if f.kind not in DOUBLY_CURVED or ctx.inner_vertices(tris) >= INNER:
+        return f
+    _, P, FN, TC, VN = ctx.region_data(tris)
+    W = ctx.weights(tris)
+
+    def near(g) -> bool:  # (of noise the largest value says less than the mean one)
+        return g.max_resid <= tol and (g.rms <= ALIKE * f.rms
+                                       or g.max_resid <= F.EXACT_FRACTION * tol)  # fmt: skip
+
+    def far(g) -> float:
+        return float(F.facet_distance(g.kind, g.params, ctx.V, ctx.T[tris]).max())
+
+    for kind in ("cylinder", "cone"):
+        g = F.fit_type(kind, P, FN, TC, VN, W) if len(P) >= PARAMETERS[kind] + TOLD else None
+        if (g is not None and near(g) and far(g) <= far(f)
+                and ctx.facet_ok(kind, g.params, tris, tol).all()):  # fmt: skip
+            return g
+    return f
 
 
 def _accepted(seg_fits: dict, types: dict, table: EdgeTable, labels: np.ndarray, tol: float,
@@ -87,6 +113,7 @@ def _accepted(seg_fits: dict, types: dict, table: EdgeTable, labels: np.ndarray,
             if not ok or f is None:
                 free.append(r)
                 continue
+        f = _shown(ctx, f, tris, tol)
         fits[r] = (f.kind, f.params)
         errors[r] = (float(f.max_resid), float(f.rms))
     return fits, free, errors

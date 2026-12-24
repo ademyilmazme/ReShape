@@ -3,13 +3,28 @@ later passes may do with an exact face (report 39)."""
 
 from __future__ import annotations
 
-import numpy as np
+import dataclasses
+from pathlib import Path
 
+import numpy as np
+import pytest
+import trimesh
+from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
+from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeFillet
+from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCC.Core.TopAbs import TopAbs_EDGE
+from OCC.Core.TopExp import TopExp_Explorer
+from OCC.Core.TopoDS import topods
+from scipy.spatial import cKDTree
+
+from reshape.kernel import ShapeHandle, analyzer_report, tessellate, vertex_positions
+from reshape.mesh.stl import read_stl
 from reshape.recon import workclock
 from reshape.recon.exactsplit import LEVELS, LOOSE, _Search, exact_faces
 from reshape.recon.fits import fit_type
-from reshape.recon.meshctx import MeshCtx
+from reshape.recon.meshctx import MeshCtx, on_two_lines
 from reshape.recon.meshgraph import build_edge_table
+from reshape.recon.reconstruct import checked_solid
 from reshape.recon.regions import find_regions
 from reshape.recon.segment import SegParams
 
@@ -123,3 +138,186 @@ def test_two_planes_that_nearly_continue_each_other_stay_two_faces():
     assert len(np.unique(reg.labels)) == 7  # one fewer when the merge was judged by the tolerance
     for s in np.unique(seg):
         assert len(np.unique(reg.labels[seg == s])) == 1
+
+
+def _pin(flat: float, r: float, n: int = 24, rows: int = 6):
+    """A round pin (radius ``flat + r``, 10 mm long) whose upper end is rounded with radius ``r``
+    round a flat disc of radius ``flat``; per triangle: 0 bottom, 1 side, 2 rounding, 3 disc."""
+    b = np.linspace(0.0, 0.5 * np.pi, rows + 1)
+    return _turned_pin([(flat + r * np.cos(t), 10.0 + r * np.sin(t)) for t in b], n)
+
+
+def _turned_pin(end, n: int):
+    """A pin whose upper end has the circles ``(radius, z)`` of ``end`` from its rim to the disc."""
+    a = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+    rings = [(end[0][0], 0.0), *end]
+    V = [[rho * np.cos(t), rho * np.sin(t), z] for rho, z in rings for t in a]
+    T, face = [], []
+    for k in range(len(rings) - 1):
+        for i in range(n):
+            p, q = k * n + i, k * n + (i + 1) % n
+            T += [[p, q, q + n], [p, q + n, p + n]]
+            face += [min(k + 1, 2)] * 2
+    top = (len(rings) - 1) * n
+    for i in range(1, n - 1):
+        T += [[0, i + 1, i], [top, top + i, top + i + 1]]
+        face += [0, 3]
+    return np.array(V), np.array(T), np.array(face)
+
+
+def test_the_disc_at_the_end_of_a_pin_is_no_part_of_the_rounding():
+    """Its circle and the next one are exactly on a sphere, and all circles on the torus."""
+    V, T, face = _pin(0.5, 1.5)
+    faces, left, _ = _exact(V, T)
+    assert not len(left)
+    assert sorted(kind for _t, kind, _f in faces) == ["cylinder", "plane", "plane", "torus"]
+    for tris, _kind, _f in faces:
+        k = face[tris[0]]
+        assert np.array_equal(np.sort(tris), np.flatnonzero(face == k))
+
+
+def test_a_facet_of_many_vertices_is_a_plane_whatever_goes_on_from_it():
+    """A disc of 24 vertices that a freeform dome goes on from at a shallow angle: no curved face
+    and no crease holds its rim, but no strip of a curved face has so many corners."""
+    x = np.linspace(10.0, 3.0, 12)
+    dome = [(r, 10.0 + 4.0 * (1.0 - (r / 10.0) ** 2.6) ** 0.4) for r in x]
+    V, T, face = _turned_pin(dome, 24)
+    slope = np.degrees(np.arctan2(dome[-1][1] - dome[-2][1], dome[-2][0] - dome[-1][0]))
+    assert slope < 15.0
+    faces, _left, _ = _exact(V, T)
+    disc = [kind for tris, kind, _f in faces if np.isin(np.flatnonzero(face == 3), tris).all()]
+    assert disc == ["plane"]
+
+
+def test_no_later_pass_gives_the_disc_to_the_rounding_either():
+    """Its vertices are exactly on the torus; closed over its axis, that is no face of it."""
+    V, T, face = _pin(0.5, 1.5)
+    reg = find_regions(V, T, fit_tol_mm=TAU, facet_cap_mm=0.05)
+    disc = np.unique(reg.labels[face == 3])
+    assert len(disc) == 1
+    assert (reg.labels == disc[0]).sum() == (face == 3).sum()
+    assert reg.fits[int(disc[0])][0] == "plane"
+    assert reg.fits[int(reg.labels[face == 2][0])][0] == "torus"
+
+
+@pytest.mark.slow
+def test_noise_makes_no_flats():
+    """Of the facets of a noisy cone a tenth lie in one plane with others by chance: they stay on
+    the cone."""
+    n, rows = 120, 4
+    a = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+    rings = [(40.0 - 2.5 * k, 2.0 * k) for k in range(rows + 1)]
+    V = np.array([[r * np.cos(t), r * np.sin(t), z] for r, z in rings for t in a])
+    T = []
+    for k in range(rows):
+        for i in range(n):
+            p, q = k * n + i, k * n + (i + 1) % n
+            T += [[p, q, q + n], [p, q + n, p + n]]
+    side, top = len(T), rows * n
+    for i in range(1, n - 1):
+        T += [[0, i + 1, i], [top, top + i, top + i + 1]]
+    V = V + 0.002 * np.random.default_rng(0).standard_normal(V.shape)
+    reg = find_regions(V, np.array(T), fit_tol_mm=TAU, facet_cap_mm=0.05)
+    on = np.unique(reg.labels[:side])
+    assert len(on) == 1
+    assert reg.fits[int(on[0])][0] == "cone"
+
+
+def test_points_on_two_lines():
+    x = np.linspace(0.0, 5.0, 6)
+    a, b = np.column_stack([x, 0 * x, 0 * x]), np.column_stack([x, 0 * x + 1, 0 * x])
+    slanted = np.column_stack([x, 1.0 + 0.3 * x, 0 * x])
+    ring = np.radians(np.arange(5) * 72.0)
+    for other in (b, slanted, a[:1] + [0, 1, 0]):
+        both = np.vstack([a, other])
+        for shift in range(3):  # whatever the first three points are
+            assert on_two_lines(np.roll(both, shift, axis=0), 1e-6)
+    assert on_two_lines(np.vstack([b[:2], a]), 1e-6)
+    assert not on_two_lines(np.column_stack([np.cos(ring), np.sin(ring), 0 * ring]), 1e-6)
+    assert not on_two_lines(np.vstack([a, b, [[2.0, 0.5, 0.0]]]), 1e-6)
+
+
+@pytest.mark.parametrize(("centre", "kind"), [(0.0, "sphere"), (6.0, "torus")])
+def test_the_row_of_a_sphere_is_a_sphere_with_its_neighbours(centre, kind):
+    """The row on both sides of the equator, of a sphere as of a torus, is exactly a cylinder. With
+    its next rows it was tried as a torus only, which held those of a sphere with a major radius
+    of 0, and has no face (ABC 2556)."""
+    a, u = np.radians(np.arange(-37.5, 38.0, 15.0)), np.radians(np.arange(0.0, 360.0, 15.0))
+    n = len(u)
+    V = np.array([[(centre + 5.0 * np.cos(b)) * np.cos(t), (centre + 5.0 * np.cos(b)) * np.sin(t),
+                   5.0 * np.sin(b)] for b in a for t in u])  # fmt: skip
+    T = np.array([t for k in range(5) for i in range(n) for t in (
+        [k * n + i, k * n + (i + 1) % n, (k + 1) * n + (i + 1) % n],
+        [k * n + i, (k + 1) * n + (i + 1) % n, (k + 1) * n + i])])  # fmt: skip
+    table = build_edge_table(V, T)
+    params = SegParams(tau_mm=TAU, facet_cap_mm=0.05)
+    s = _Search(MeshCtx(table, 0.05), table, np.arange(len(T)), params)
+    fine = dataclasses.replace(params, tau_mm=LEVELS[0] * TAU)
+    row = np.arange(2 * 2 * n, 3 * 2 * n)
+    _, P, FN, TC, VN = s.ctx.region_data(row)
+    cylinder = fit_type("cylinder", P, FN, TC, VN)
+    assert cylinder.max_resid < 1e-9
+    wide, fit = s.torus_of_row(row, cylinder, fine)
+    assert len(wide) == 3 * len(row)
+    assert fit.kind == kind
+    assert abs(fit.params["R"] - (centre or 5.0)) < 1e-6
+
+
+def _box(radii: tuple[float, float, float], angle: float, path: Path):
+    """A box with all its edges rounded, with one radius per direction, as an STL holds it:
+    ``(vertices, triangles, face of each triangle)``."""
+    box = BRepPrimAPI_MakeBox(30.0, 22.0, 14.0).Shape()
+    mk, ex, seen = BRepFilletAPI_MakeFillet(box), TopExp_Explorer(box, TopAbs_EDGE), set()
+    while ex.More():
+        e = topods.Edge(ex.Current())
+        ex.Next()
+        c = BRepAdaptor_Curve(e)
+        a, b = (np.array(c.Value(t).Coord()) for t in (c.FirstParameter(), c.LastParameter()))
+        if tuple(np.round(a + b, 6)) not in seen:
+            seen.add(tuple(np.round(a + b, 6)))
+            mk.Add(radii[int(np.abs(b - a).argmax())], e)
+    mesh = tessellate(ShapeHandle.from_shape(mk.Shape(), "box"), 0.05, angle)
+    trimesh.Trimesh(mesh.vertices, mesh.triangles, process=False).export(path)
+    stl = read_stl(path, 1.0)
+    at = cKDTree(mesh.vertices[mesh.triangles].mean(axis=1))
+    of = np.asarray(mesh.face_index)[at.query(stl.vertices[stl.triangles].mean(axis=1))[1]]
+    return stl.vertices, stl.triangles, of
+
+
+@pytest.mark.parametrize("angle", [0.1, 0.35])
+def test_the_faces_of_a_box_with_rounded_edges(angle, tmp_path):
+    V, T, of = _box((3.0, 3.0, 3.0), angle, tmp_path / "box.stl")
+    faces, left, _band = _exact(V, T)
+    assert len(left) <= 8  # the triangle at the pole of a corner is a facet of its own
+    kinds = [k for _t, k, _f in faces]
+    assert [kinds.count(k) for k in ("plane", "cylinder", "sphere", "torus")] == [6, 12, 8, 0]
+    for tris, _k, _f in faces:
+        assert len(np.unique(of[tris])) == 1
+
+
+@pytest.mark.slow
+def test_a_box_with_edges_of_three_radii(tmp_path):
+    """The corners are no spheres, and leave the cylinders beside them so slowly that some of
+    their facets are on these as well. The cylinders were refused for them, the planes with them,
+    and everything became two B-splines, 0.3 mm off the part. And where a plane, a cylinder and
+    the B-spline of a corner are tangent, the three surfaces do not say where they meet: the
+    corners slid along the contact by up to 0.1 mm, and the outlines crossed themselves."""
+    V, T, of = _box((3.0, 2.0, 1.5), 0.35, tmp_path / "box.stl")
+    r = find_regions(V, T, fit_tol_mm=TAU, facet_cap_mm=0.24)
+    kinds = [r.fits[q][0] for q in np.unique(r.labels).tolist()]
+    assert [kinds.count(k) for k in ("plane", "cylinder", "bspline")] == [6, 12, 8]
+    for q in np.unique(r.labels).tolist():
+        n = np.bincount(of[r.labels == q])
+        assert n.sum() - n.max() <= 2
+        assert n.max() >= (of == n.argmax()).sum() - 2
+    solid, info, kept, free = checked_solid(V, T, r.labels, r.fits, r.free, fit_tol_mm=TAU,
+                                            sew_tol_mm=0.01, facet_cap_mm=0.24)  # fmt: skip
+    assert solid is not None
+    assert not free
+    assert len(solid.index.faces) == len(kept) == 26
+    assert analyzer_report(solid).valid
+    assert info["edge_gap_mm"] <= 0.25 * TAU
+    # every corner of the solid is a point of the mesh, but for the width of a contact: so far
+    # beside it a plane and the largest cylinder are still within 1e-4 mm of each other
+    corner = vertex_positions(solid)
+    assert cKDTree(V).query(corner)[0].max() < np.sqrt(2.0 * 3.0 * 1e-4)

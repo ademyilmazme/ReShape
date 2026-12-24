@@ -104,9 +104,18 @@ prism with 16 faces: complete CAD, distance zero to the mesh, 0.19 mm off. It wa
 eleven or more vertices between planes now counts as a possible coarse cylinder, and the result is
 `not_resolvable`.
 
+That rule held only for meshes with two rows of vertices, as a later review showed
+([report 39](39_surface_network.md)). Strips of like width that turn the same way (flat ones, or the
+cones between the rings of a turned part) now never vouch for themselves if they begin as an arc
+does, are three equal ones in a row, or are four or more, however many vertices they have
+(`recon/strips.py`). An octagonal bar is the same mesh as a pin of eight strips, so it is
+`not_resolvable` too; a hexagonal one is not. One strip between two faces is taken for a chamfer. The
+report says how many of these there are, since a fillet of one strip looks the same.
+
 **What the printed estimate assumes.** For a CAD result, the estimated distance to the original holds only
 if the fitted surfaces are the part's own. Vertices can lie on another surface as well: the coarse shaft is
-estimated at 0 mm and is 0.05 mm off. The output states this condition.
+estimated at 0 mm and is 0.05 mm off. The output states this condition. Where the vertices do not vouch
+for a surface, the estimate is the chord error of its facets.
 
 ## 5. Results at 0.10 mm
 

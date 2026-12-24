@@ -29,10 +29,12 @@ from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
 from . import workclock
+from .meshctx import COPLANAR_RAD
 from .meshgraph import EdgeTable
 
 FREEFORM, BSPLINE = "freeform", "bspline"
 MAX_COMPONENT = 64  # unfitted regions fitted together at most
+FACE_EDGE_DEG = 30.0  # planes meeting at less may be the quads of a coarse curved strip
 
 
 def _adjacency(table: EdgeTable, labels: np.ndarray) -> dict[int, Counter]:
@@ -135,6 +137,34 @@ def absorb_free(ctx, table: EdgeTable, labels: np.ndarray, kinds: dict, fits: di
     return labels, kinds, fits, n
 
 
+def planar_faces(ctx, table, tris: np.ndarray, params):
+    """A region without a surface, as the planar faces it is made of: its coplanar pieces, each
+    with more vertices than a plane needs and exactly on its plane, every two that touch
+    meeting at ``FACE_EDGE_DEG`` or more. ``None`` unless that is all of it. (ABC 1496, 2062,
+    2316: chamfer faces of two triangles at 45 to 60 degrees, below the classifier's crease
+    angle and too few triangles for a seed.)"""
+    inside = np.zeros(ctx.m, bool)
+    inside[tris] = True
+    e = np.flatnonzero(inside[table.tri[:, 0]] & inside[table.tri[:, 1]])
+    flat = table.alpha[e] <= COPLANAR_RAD
+    if (table.alpha[e][~flat] < np.radians(FACE_EDGE_DEG)).any():
+        return None
+    at = np.full(ctx.m, -1)
+    at[tris] = np.arange(len(tris))
+    i, j = at[table.tri[e[flat]]].T
+    g = sp.coo_matrix((np.ones(len(i)), (i, j)), shape=(len(tris), len(tris)))
+    n, comp = connected_components(g, directed=False)
+    out = []
+    for k in range(n):
+        reg = tris[comp == k]
+        _, P, FN, TC, VN = ctx.region_data(reg)
+        f = F.fit_type("plane", P, FN, TC, VN, ctx.weights(reg)) if len(P) > 3 else None
+        if f is None or f.max_resid > F.EXACT_FRACTION * params.tau_mm:
+            return None
+        out.append((reg, "plane", f))
+    return out
+
+
 def leftover_splines(ctx, table, parts, params, deadline, freeform_fit):
     """Leftovers of an analytic split without a fit: one B-spline each, if any fits."""
     done = []
@@ -235,4 +265,11 @@ def reunite(ctx, table, labels, types, fits, params, sharp, smooth, freeform_fit
     return labels, types, out, n
 
 
-__all__ = ["absorb_free", "absorb_parts", "absorb_regions", "leftover_splines", "reunite"]
+__all__ = [
+    "absorb_free",
+    "absorb_parts",
+    "absorb_regions",
+    "leftover_splines",
+    "planar_faces",
+    "reunite",
+]

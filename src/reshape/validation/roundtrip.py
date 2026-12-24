@@ -8,9 +8,12 @@ The result is written as STEP (mm), read back, and compared with the in-memory r
 - relative volume and area difference (stated integrator precision);
 - the maximum vertex position difference, vertices matched by ``MapShapes`` order. The match is
   verified: if the order does not reproduce positions within the limit, vertices are matched by
-  nearest neighbour instead and the method is recorded.
+  nearest neighbour instead and the method is recorded;
+- how far the surface of every face lies from that of the same face in memory (report 39,
+  ``surfaces``). Where the order of the entities is not reproduced, the faces are told by the
+  middles of their edges.
 
-Passing needs vertex deviation <= ``LIMIT_MM`` (1e-6 mm) and no failing criterion; an
+Passing needs vertex and surface deviations <= ``LIMIT_MM`` (1e-6 mm) and no failing criterion; an
 ``inconclusive`` S4 on the re-imported shape is reported (``inconclusive``), not a failure.
 Volume and area must agree within ``max(1e-6 relative, A t)`` and ``max(1e-6 relative, L t)``
 with ``t`` the largest entity tolerance of the in-memory result, ``A`` its area and ``L`` its
@@ -20,12 +23,9 @@ The vertex comparison is exact at the vertices; it is not a distance between the
 between vertices (no sampling is claimed).
 
 P5.1: with a relative S4 context the re-imported shape is judged relative to the same base,
-reusing the reference-side work; per face, the measured in-memory vs re-imported surface
-deviation (pole difference of identical B-spline structures, exact; else a (u, v) grid,
-sampled) plus the largest re-imported edge tolerance of the face (trimming boundary) is added
-to ``delta``. A similarity result becomes the base of its own round trip. If the entity order
-is not reproduced (vertex positions in order, incidences, wires), the absolute check runs
-instead (``s4_mode`` says which).
+reusing the reference-side work. A similarity result becomes the base of its own round trip. If
+the entity order is not reproduced (vertex positions in order, incidences, wires), the absolute
+check runs instead (``s4_mode`` says which).
 
 Report 35: the STEP reader may add degenerate edges where a B-spline face collapses to a pole
 (no geometry; S5 already leaves them out). They no longer force the absolute check: the other
@@ -38,7 +38,14 @@ of revolution) counts as unchanged in S5 when the re-imported surface is within 
 
 Report 39: every edge of the re-imported shape is bounded against its faces over its whole
 length (``kernel.certify``, section ``shared_boundary``); the edge tolerances a STEP reader
-assigns come from a few points and are often smaller than the distance between them.
+assigns come from a few points and are often smaller than the distance between them. S4 therefore
+reads the re-imported shape with the proven distances as its tolerances (``kernel.stated``, no
+geometry changes; ``s4_tolerances``): with the reader's it asked more beside some edges than of
+the shape that was written. The reader also fits many trimming curves anew, within the precision
+the file declares: mostly only their parameter, but a few run up to a hundredth of a millimetre
+beside the written ones or stop short of the corner. The faces it left as they were (``_unchanged``,
+64 to 98 % of them on 16 SimJEB results) keep what S4 showed of them; the others and their pairs
+are examined again.
 """
 
 from __future__ import annotations
@@ -49,17 +56,22 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from ..core.errors import KernelError
 from ..core.issues import Issue, Severity
 from ..kernel import (
+    MASS_EPS,
+    MASS_FINE_EPS,
     ShapeHandle,
     StepWriteInfo,
     area_precision,
     bounding_box,
     edge_length,
     entity_tolerances,
+    mass_memo,
     read_step,
     tolerance_report,
     topology_signature,
@@ -68,10 +80,16 @@ from ..kernel import (
     write_step,
 )
 from ..kernel.certify import boundary_spans, span_summary
-from ..kernel.facegeom import face_pair_deviation, surface_deviation, trim_deviation
+from ..kernel.facegeom import (
+    edge_points,
+    face_pair_deviation,
+    surface_deviation,
+    surface_distance,
+    trim_change,
+)
+from ..kernel.stated import stated
 from .exact import settle
 from .hullsep import CLEAR
-from .motion import ESTIMATED
 from .selfint import SIParams
 from .selfint_rel import RelativeS4, rebased
 from .sharedband import TOUCH_MM
@@ -101,6 +119,9 @@ class RoundtripReport:
     s4_mode: str = "absolute"  # "relative" (P5.1) or why the absolute check ran
     representation: tuple = ()  # report 35: face types the exchange changed, surface verified
     boundary: dict[str, Any] | None = None  # report 39: every edge of the re-imported shape
+    s4_tolerances: dict[str, Any] | None = None  # report 39: the reader's -> the proven ones
+    mass_eps: float = MASS_EPS  # the relative precision of the integrals of volume and area
+    surfaces: dict[str, Any] | None = None  # report 39: every surface against the one in memory
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -119,11 +140,14 @@ class RoundtripReport:
             "volume_rel_diff": self.volume_rel_diff,
             "area_rel_diff": self.area_rel_diff,
             "mass_rel_limit_volume_area": list(self.mass_limits),
+            "integrator_eps_relative": self.mass_eps,
             "reasons": list(self.reasons),
             "inconclusive_criteria": list(self.inconclusive),
             "s4_mode": self.s4_mode,
             "representation_changed": list(self.representation),
             "shared_boundary": self.boundary,
+            "s4_tolerances": self.s4_tolerances,
+            "surfaces": self.surfaces,
         }
 
 
@@ -140,7 +164,8 @@ def _vertex_deviation(a: np.ndarray, b: np.ndarray) -> tuple[float, str]:
 
 
 CARRY_MM = 1e-7  # surface agreement (exact bound) for reusing S4 after the round trip
-TRIM_CARRY_MM = 0.25 * TOUCH_MM  # ... and of the trimming curves (sampled)
+TRIM_CARRY_MM = 0.25 * TOUCH_MM  # ... and of the trimming curves, sideways (sampled)
+END_CARRY_MM = 1e-3  # ... and of their ends: a chord that long is within 2.5e-6 mm of its arc
 TOL_GROWTH_MM = 2.5e-4  # edge tolerance growth allowed then (a quarter of the 1 um clear margin)
 
 
@@ -182,9 +207,24 @@ def edge_map_without_degenerate(a, b) -> tuple[tuple[int, ...] | None, tuple[int
     return tuple(m[x] for x in range(len(a.edge_flags))), added, ""
 
 
-def _carry_rule(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4, tol: dict, dev,
-                emap: tuple[int, ...] | None, added: tuple[int, ...]) -> bool:  # fmt: skip
-    """Is ``back`` the same shape as ``result`` within ``CARRY_MM`` (exact surface bound) with no
+def _unchanged(result: ShapeHandle, back: ShapeHandle, dev,
+               emap: tuple[int, ...] | None) -> frozenset[int]:  # fmt: skip
+    """Faces of ``back`` that are those of ``result``: the surface within ``CARRY_MM`` (exact
+    bound), the trimming curves within ``TRIM_CARRY_MM`` sideways, their ends within
+    ``END_CARRY_MM`` (both compared at points)."""
+    try:
+        aside, ends = trim_change(result, back, emap)
+    except KernelError:
+        return frozenset()
+    return frozenset(k for k, (d, basis) in enumerate(dev)
+                     if basis == "exact" and d <= CARRY_MM
+                     and aside[k] <= TRIM_CARRY_MM and ends[k] <= END_CARRY_MM)  # fmt: skip
+
+
+def _carry_rule(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4, tol: dict,
+                kept: frozenset[int], emap: tuple[int, ...] | None,
+                added: tuple[int, ...]) -> bool:  # fmt: skip
+    """Is ``back`` the same shape as ``result`` (every face ``_unchanged``) with no
     tolerance looser by more than ``TOL_GROWTH_MM``? Then S4 of ``result`` holds for ``back``:
     every pair it certified is ``clear_margin`` (4 x ``TOL_GROWTH_MM``) apart; a similarity's
     pairs closer than that are images of reference contacts (D2), so its scale must keep a
@@ -197,7 +237,7 @@ def _carry_rule(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4, tol: di
         scale = abs(float(np.linalg.det(np.asarray(rel.similarity, float)))) ** (1.0 / 3.0)
         if not scale * SIParams().clear_margin > 2.0 * (CARRY_MM + TOL_GROWTH_MM):
             return False
-    if not all(basis == "exact" and d <= CARRY_MM for d, basis in dev):
+    if len(kept) != len(result.index.faces):
         return False
     res_tol = entity_tolerances(result)
     rid, bid = result.index.edges, back.index.edges
@@ -213,8 +253,6 @@ def _carry_rule(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4, tol: di
                    for y in added for v in sig.edge_vertices[y]):  # fmt: skip
             return False
     try:
-        if not trim_deviation(result, back, emap).max(initial=0.0) <= TRIM_CARRY_MM:
-            return False
         opened = (rel.cache["s4_out"].get("hull") or {}).get("opened", [])
         return not opened or settle(back, [], [(i - 1, j - 1) for i, j in opened], SIParams(),
                                     lambda: None)["verdict"] == CLEAR  # fmt: skip
@@ -223,12 +261,12 @@ def _carry_rule(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4, tol: di
 
 
 def _relative_after_roundtrip(result: ShapeHandle, back: ShapeHandle, rel: RelativeS4,
-                              how: str) -> tuple[RelativeS4 | None, str]:  # fmt: skip
+                              how: str, dev) -> tuple[RelativeS4 | None, str]:  # fmt: skip
     """Context for ``back`` and ``"relative"``, or ``None`` and why the entity order is not
     shown to be reproduced (vertex positions in order, same incidences, wires, flags).
     Degenerate edges added by the STEP reader are left out of the comparison and the other
-    edges mapped (``RelativeS4.edge_map``; report 35)."""
-    if how != "mapshapes_order":
+    edges mapped (``RelativeS4.edge_map``; report 35). ``dev``: ``surface_deviation``."""
+    if dev is None:
         return None, f"absolute: vertex match {how}"
     a, b = topology_signature(result), topology_signature(back)
     emap: tuple[int, ...] | None = None
@@ -246,34 +284,24 @@ def _relative_after_roundtrip(result: ShapeHandle, back: ShapeHandle, rel: Relat
         f"relative: {len(added)} degenerate edge(s) added by the STEP reader left out, the "
         "other edges mapped")  # fmt: skip
     tol = entity_tolerances(back)
-    dev = surface_deviation(result, back)
-    idx = back.index
-    edge_tol = np.zeros(len(idx.faces))
-    for e, fs in enumerate(idx.edge_faces):
-        for f in fs:
-            edge_tol[f] = max(edge_tol[f], tol[idx.edges[e]])
+    kept = _unchanged(result, back, dev, emap)
     prev = rel.cache.get("s4_out") if rel.kind in ("morph", "similarity") else None
-    if prev is not None and _carry_rule(result, back, rel, tol, dev, emap, added):
+    if prev is not None and _carry_rule(result, back, rel, tol, kept, emap, added):
         rel.cache["carry_note"] = (
             f"STEP round trip: every re-imported surface lies within {CARRY_MM:g} mm of the "
             "in-memory one (exact bound: pole and knot rounding of the same B-spline, or frame "
             f"and radii of the same analytic type), its trimming curves within "
-            f"{TRIM_CARRY_MM:.2g} mm (compared at points) and no edge tolerance grew by more than "
+            f"{TRIM_CARRY_MM:.2g} mm (sideways, at points) and no edge tolerance grew by more than "
             f"{TOL_GROWTH_MM:g} mm (a quarter of the clear margin), so its S4 verdict is reused"
             + (f"; {len(added)} degenerate edge(s) added by the reader (no geometry), their "
                "vertex tolerances not looser" if added else "")
         )  # fmt: skip
         return dataclasses.replace(rel, carried=prev), mode
-    extra = np.array([d for d, _ in dev]) + edge_tol
     # another surface type or parametrisation: (u, v) does not name the same material point
     loose = frozenset(k for k, (d, _) in enumerate(dev) if not d <= TOL_GROWTH_MM)
-    basis = tuple(ESTIMATED for _ in dev)  # the edge-tolerance term is not exact
-    note = ("STEP round trip: surface deviation (pole difference or grid) + largest re-imported "
-            "edge tolerance of the face")  # fmt: skip
     if rel.kind == "similarity":
-        return rebased(result, extra, basis, note, emap, loose), mode
-    return dataclasses.replace(rel.with_extra(extra, basis, note), edge_map=emap,
-                               loose=loose), mode  # fmt: skip
+        return rebased(result, emap, loose), mode
+    return rel.read_again(emap, loose, kept), mode
 
 
 EXCHANGED_TYPES = {("torus", "revolution")}  # in memory -> re-imported, same surface
@@ -305,6 +333,7 @@ def _representation(result: ShapeHandle, back: ShapeHandle):
                           for k in ok]  # fmt: skip
 
 
+@mass_memo()
 def check_step_roundtrip(
     result: ShapeHandle, path: str | Path, *, cancel_check=None,
     s4_relative: RelativeS4 | None = None,
@@ -315,13 +344,17 @@ def check_step_roundtrip(
     info = write_step(result, path)
     back = read_step(path, stage="roundtrip").handle
     dev, how = _vertex_deviation(vertex_positions(result), vertex_positions(back))
+    in_order = how == "mapshapes_order" and len(result.index.faces) == len(back.index.faces)
+    moved = surface_deviation(result, back) if in_order else None
+    spans = _spans(back)
+    judged, proven = _proven(back, spans) if "S4" in criteria else (back, None)
     rel, s4_mode = None, "absolute"
     if s4_relative is not None:
-        rel, s4_mode = _relative_after_roundtrip(result, back, s4_relative, how)
+        rel, s4_mode = _relative_after_roundtrip(result, judged, s4_relative, how, moved)
     types, changed = _representation(result, back)
     strict = evaluate_strict(
         back, result, criteria=criteria, ordered_topology=False,
-        cancel_check=cancel_check, s4_relative=rel, surface_types=types,
+        cancel_check=cancel_check, s4_relative=rel, surface_types=types, s4_shape=judged,
     )  # fmt: skip
     # degenerate edges (a surface's pole, no geometry) may be added by the STEP reader: the counts
     # compared are those of the entities with geometry (``strict._canonical``)
@@ -331,12 +364,7 @@ def check_step_roundtrip(
         return c
 
     equal = _counts(back) == _counts(result)
-    v0, v1 = volume_precision(result).value, volume_precision(back).value
-    a0, a1 = area_precision(result).value, area_precision(back).value
-    dv, da = abs(v1 - v0) / abs(v0), abs(a1 - a0) / abs(a0)
-    t = tolerance_report(result).max_mm
-    lim_v = max(MASS_REL_LIMIT, a0 * t / abs(v0))
-    lim_a = max(MASS_REL_LIMIT, edge_length(result) * t / abs(a0))
+    (dv, da), (lim_v, lim_a), eps = _mass_change(result, back)
     reasons = []
     if strict.failed():
         reasons.append(f"strict predicate failed on the re-imported shape: {strict.failed()}")
@@ -344,6 +372,8 @@ def check_step_roundtrip(
         reasons.append(f"topology counts differ: {result.index.counts} vs {back.index.counts}")
     if not dev <= LIMIT_MM:
         reasons.append(f"vertex deviation {dev:.3g} mm > {LIMIT_MM:g} mm")
+    surfaces, off = _surfaces(result, back, moved)
+    reasons += off
     if dv > lim_v or da > lim_a:
         reasons.append(f"volume/area relative difference {dv:.3g}/{da:.3g} > {lim_v:.3g}/"
                        f"{lim_a:.3g}")  # fmt: skip
@@ -359,14 +389,87 @@ def check_step_roundtrip(
     return RoundtripReport(
         passed, info, strict, equal, result.index.counts, back.index.counts, dev, how, dv, da,
         tuple(reasons), issues, back, strict.inconclusive(), (lim_v, lim_a), s4_mode,
-        tuple(changed), _boundary(back) if "S1" in criteria else None,
+        tuple(changed), None if spans is None else span_summary(*spans), proven, eps, surfaces,
     )  # fmt: skip
 
 
-def _boundary(back: ShapeHandle) -> dict[str, Any] | None:
+def _same_faces(a: ShapeHandle, b: ShapeHandle) -> list[int] | None:
+    """The face of ``b`` that each face of ``a`` came back as, whatever the order: the one whose
+    edges have the same middles. ``None`` when these do not tell."""
+    mids, outlines = [], []
+    for h in (a, b):
+        sig, of = topology_signature(h), [[] for _ in h.index.faces]
+        for e, (faces, flags) in enumerate(zip(sig.edge_faces, sig.edge_flags, strict=True)):
+            if not _is_degenerate(flags):
+                for f in set(faces):
+                    of[f].append(len(mids))
+                mids.append(edge_points(h, e, 3)[1][1])
+        outlines.append(of)
+    n, near = len(mids), cKDTree(mids).query_pairs(LIMIT_MM, output_type="ndarray")
+    same = coo_matrix((np.ones(len(near)), (near[:, 0], near[:, 1])), (n, n))
+    name = connected_components(same, directed=False)[1]
+    here, there = ([tuple(sorted(name[of])) for of in x] for x in outlines)
+    found = {key: k for k, key in enumerate(there)}
+    match = [found.get(key, -1) for key in here]
+    return match if sorted(match) == list(range(len(there))) else None
+
+
+def _surfaces(result: ShapeHandle, back: ShapeHandle, moved) -> tuple[dict[str, Any], list[str]]:
+    """The section ``surfaces`` and what fails: a face farther than ``LIMIT_MM`` from the one that
+    was written. ``moved``: ``surface_deviation``, which compares equal parameters; what is
+    farther there is compared once more without them (``surface_distance``)."""
+    match = range(len(back.index.faces))
+    if moved is None:
+        match = _same_faces(result, back)
+        if match is None:
+            why = "another order, and the edges do not tell which face is which"
+            return {"compared": 0, "why": why}, []
+        moved = surface_deviation(result, back, match=match)
+    defl = 1e-3 * bounding_box(result).diagonal
+    moved = [x if x[0] <= LIMIT_MM else surface_distance(result, k, back, match[k], defl)
+             for k, x in enumerate(moved)]  # fmt: skip
+    off = np.array([d for d, _basis in moved])
+    k = int(np.argmax(off)) if len(off) else 0
+    out = {"compared": len(off), "max_mm": float(off.max(initial=0.0)), "face": k + 1,
+           "limit_mm": LIMIT_MM, "exact": sum(basis == "exact" for _, basis in moved)}  # fmt: skip
+    bad = np.flatnonzero(~(off <= LIMIT_MM))
+    why = [f"{len(bad)} face(s) of the re-imported shape lie off the written ones, face {k + 1} "
+           f"by up to {off[k]:.3g} mm > {LIMIT_MM:g} mm"] if len(bad) else []  # fmt: skip
+    return out, why
+
+
+def _mass_change(result: ShapeHandle, back: ShapeHandle):
+    """Relative differences of volume and area, what the stated tolerances allow for them, and the
+    precision of the integrals: the fine one where less than 100 times ``MASS_EPS`` is allowed."""
+
+    def mass(h: ShapeHandle, eps: float) -> tuple[float, float]:
+        return volume_precision(h, eps).value, area_precision(h, eps).value
+
+    eps, (v, a) = MASS_EPS, mass(result, MASS_EPS)
+    t = tolerance_report(result).max_mm
+    limits = (max(MASS_REL_LIMIT, a * t / abs(v)),
+              max(MASS_REL_LIMIT, edge_length(result) * t / abs(a)))  # fmt: skip
+    if min(limits) < 100.0 * eps:
+        eps = MASS_FINE_EPS
+        v, a = mass(result, eps)
+    w, b = mass(back, eps)
+    return (abs(w - v) / abs(v), abs(b - a) / abs(a)), limits, eps
+
+
+def _spans(back: ShapeHandle):
     """Every edge of the re-imported shape against its faces (``kernel.certify``); ``None`` when
     the kernel cannot read one of its curves (the other criteria stand on their own)."""
     try:
-        return span_summary(*boundary_spans(back))
+        return boundary_spans(back)
     except KernelError:
         return None
+
+
+def _proven(back: ShapeHandle, spans) -> tuple[ShapeHandle, dict[str, Any] | None]:
+    """``back`` with the proven distances as its tolerances, and what they changed."""
+    if spans is None:
+        return back, None
+    try:
+        return stated(back, spans=spans)
+    except KernelError:
+        return back, None

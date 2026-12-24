@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from reshape.api import ToleranceSpec, accuracy_lines
+from reshape.api import ToleranceSpec, accuracy_lines, consistency_line, warning_reason
 
 #: Tier names, finest first.
 TIER_NAMES = ("ultra", "high", "engineering", "standard", "coarse")
@@ -51,9 +51,12 @@ def _verdicts(result: Any) -> dict[str, Any]:
 
 
 def deciding_criterion(result: Any) -> str | None:
-    """The criterion that decides a non-successful run; ``None`` for a successful one."""
+    """The criterion that decides a non-successful run; ``None`` for a successful one. A check that
+    failed comes before what the input cannot show (the floor)."""
     if _status_value(result) == "success":
         return None
+    if _status_value(result) == "success_with_warnings":
+        return f"{warning_reason(result)[0]} (warning)"
     codes = {i.code for i in result.issues}
     v = _verdicts(result)
     if "RESOURCE.TIME_BUDGET" in codes:
@@ -65,7 +68,8 @@ def deciding_criterion(result: Any) -> str | None:
     nodal = getattr(result, "nodal", None)
     if nodal is not None and not nodal.passed:
         return "nodal input"
-    if v.get("accuracy_target") == "not_resolvable":
+    failed = any(v.get(c) == "fail" for c in (*_CRITERIA, "step_roundtrip"))
+    if v.get("accuracy_target") == "not_resolvable" and not failed:
         return "floor"
     for c in _CRITERIA:
         if v.get(c) not in (None, "pass"):
@@ -77,21 +81,28 @@ def deciding_criterion(result: Any) -> str | None:
     return "other"
 
 
+def _s6_mm(criteria: list[dict]) -> float | None:
+    """What S6 judges: the largest increase over the reference's entity tolerances, without a
+    reference (Mode 1) the largest entity tolerance."""
+    d = next((c.get("details") or {} for c in criteria if c.get("id") == "S6"), {})
+    own = [d[k] for k in ("vertex_max_mm", "edge_max_mm", "face_max_mm") if k in d]
+    return d.get("excess_max_mm", max(own, default=None))
+
+
 def best_tier(result: Any) -> str | None:
     """Finest named tier whose accuracy verdict passes while S1-S5 and the STEP round trip pass
-    and the S6 tolerance increase stays within a quarter of that tier; else ``None``."""
+    and the tolerance that S6 judges stays within that tier (as S6 itself); else ``None``."""
     v = _verdicts(result)
-    # S5 and S6 are absent where there is no reference (Mode 1)
+    # S5 is absent where there is no reference (Mode 1)
     if any(v.get(c, "pass") != "pass" for c in _CRITERIA[:5]) or v.get("step_roundtrip") != "pass":
         return None
     sections = getattr(getattr(result, "report", None), "sections", None) or {}
     crit = (sections.get("strict_validation") or {}).get("criteria") or []
-    s6 = next((c for c in crit if c.get("id") == "S6"), {})
-    excess = (s6.get("details") or {}).get("excess_max_mm")
+    tol = _s6_mm(crit)
     for name in TIER_NAMES:
         mm = ToleranceSpec.tier(name).absolute_mm
-        if isinstance(excess, int | float) and mm is not None:
-            s6_ok = excess <= 0.25 * mm
+        if isinstance(tol, int | float) and mm is not None:
+            s6_ok = tol <= mm
         else:
             s6_ok = v.get("S6", "pass") == "pass"
         if v.get(f"accuracy_{name}") == "pass" and s6_ok:
@@ -100,7 +111,8 @@ def best_tier(result: Any) -> str | None:
 
 
 def summary_lines(result: Any) -> list[str]:
-    """Status, deciding criterion, best tier passed and suggested action, one per line."""
+    """Status, deciding criterion, best tier passed, first inconsistent stage and suggested
+    action, one per line."""
     deciding = deciding_criterion(result)
     best = best_tier(result)
     lines = [f"status: {_status_value(result)}"]
@@ -117,10 +129,14 @@ def summary_lines(result: Any) -> list[str]:
             action = "use a finer mesh, or a target that this mesh resolves"
         elif deciding in ("accuracy", "S6") and best is not None:
             action = f"the result meets {best}: re-run with tier {best} to accept it there"
+        elif _status_value(result) == "success_with_warnings":
+            action = warning_reason(result)[1]
         elif deciding in _CRITERIA:
             action = _ACTIONS.get(deciding, _GEOMETRY_ACTION)
         else:
             action = _ACTIONS.get(deciding, "see the issues table and report.json")
+        if where := consistency_line(result):
+            lines.append(where)
         lines.append(f"suggested action: {action}")
     return lines
 

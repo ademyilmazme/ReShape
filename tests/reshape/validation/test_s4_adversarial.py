@@ -22,8 +22,7 @@ from OCC.Core.TopoDS import TopoDS_Compound
 
 from reshape.kernel import ShapeHandle
 from reshape.kernel.selfint import SIGeometry
-from reshape.validation.exact import exact_stages
-from reshape.validation.hullsep import HullSeparation
+from reshape.validation import exact, hullstage
 from reshape.validation.selfint import SIParams
 from reshape.validation.sharedband import TIGHT_MM, TOUCH_MM, Boundary, band_sag
 
@@ -77,11 +76,11 @@ def _cylinder(z: float, r: float = 2.0):
                                    1e-7).Face()  # fmt: skip
 
 
-def _judge(res: ShapeHandle, base: ShapeHandle, touching=lambda f, p: frozenset()):
+def _judge(res: ShapeHandle, base: ShapeHandle):
     rel = SimpleNamespace(cache={"adj": ({}, {})}, base=base)
-    return exact_stages(res, rel, None, set(), SIParams(clear_margin=CM), lambda: None, {}, [], {},
-                        [(0, 1)], [], [], 20.0, HullSeparation(res), SIGeometry(res),
-                        SIGeometry(base), touching)  # fmt: skip
+    out = exact.exact_check(res, rel, [], [(0, 1)], SIParams(clear_margin=CM), lambda: None, 20.0,
+                            base_geo=SIGeometry(base))  # fmt: skip
+    return out["verdict"], out
 
 
 def _bowl(z):
@@ -134,15 +133,22 @@ def test_the_trimming_curves_decide_where_the_faces_are(hole, verdict):
     assert got == verdict, out["reasons"]
 
 
-def test_the_reference_is_asked_only_about_what_the_exact_stages_leave_open():
+def test_the_sampled_rule_looks_only_at_what_is_left_open(monkeypatch):
     asked = []
 
-    def touching(faces, pairs):
+    def component_check(_shape, faces, pairs, *_a, **_k):
         asked.append((faces, pairs))
-        return frozenset()
+        return {("pair", *ij): ("clear", None, "") for ij in pairs}
 
-    _judge(_shape(_plane(), _bowl(0.5)), BASE, touching)
-    assert asked == [([], [])]
+    monkeypatch.setattr(exact, "component_check", component_check)
+    assert _judge(_shape(_plane(), _bowl(0.5)), BASE)[0] == "clear"
+    assert not asked
+    # the same pair without any work allowed: that samples find nothing does not clear it
+    monkeypatch.setattr(hullstage, "HULL_WORK", 0)
+    got, out = _judge(_shape(_plane(), _bowl(0.5)), BASE)
+    assert got == "inconclusive"
+    assert asked == [([], [(0, 1)])]
+    assert out["sampled_search"]["n_pairs_checked"] == 1
 
 
 def test_the_rule_that_stops_at_a_common_point_completes_the_one_that_passes():
@@ -153,4 +159,4 @@ def test_the_rule_that_stops_at_a_common_point_completes_the_one_that_passes():
         assert 0 < sag <= 0.1 * band
         b = Boundary([np.array([[0.0, 0, 0], [0, 5, 0]])], sag, band)
         d = np.array([0.5 * band, band - TOUCH_MM - 1.001 * sag, band - TOUCH_MM - 0.999 * sag])
-        assert b.beyond(d).tolist() == [False, False, True]
+        assert b.beyond(np.c_[d, np.full(3, 2.5), np.zeros(3)]).tolist() == [False, False, True]

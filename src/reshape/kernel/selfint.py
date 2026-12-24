@@ -1,5 +1,5 @@
-"""S4 kernel parts: the kernel self-interference analysis and the exact queries of the
-independent check.
+"""S4 kernel parts: the kernel self-interference analysis and the queries of the independent
+check on the exact geometry.
 
 ``check_self_interference`` runs ``BOPAlgo_ArgumentAnalyzer`` with *only* the self-interference
 mode switched on, every mode set through its **setter method** (assigning the wrapper's
@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Literal
+from itertools import combinations
+from typing import Literal, NamedTuple
 
 import numpy as np
 from OCC.Core.BOPAlgo import BOPAlgo_ArgumentAnalyzer
@@ -30,6 +31,7 @@ from OCC.Core.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_MakeVertex
 from OCC.Core.BRepExtrema import BRepExtrema_DistShapeShape
 from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
+from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
 from OCC.Core.Extrema import Extrema_ExtFlag_MIN
 from OCC.Core.GeomAbs import (
     GeomAbs_Cone,
@@ -38,16 +40,21 @@ from OCC.Core.GeomAbs import (
     GeomAbs_Sphere,
     GeomAbs_Torus,
 )
-from OCC.Core.gp import gp_Pnt, gp_Vec
-from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_REVERSED, TopAbs_VERTEX
+from OCC.Core.gp import gp_Pnt, gp_Pnt2d, gp_Vec
+from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_FORWARD, TopAbs_IN, TopAbs_REVERSED, TopAbs_VERTEX
 from OCC.Core.TopExp import topexp
 from OCC.Core.TopLoc import TopLoc_Location
+from OCC.Core.TopoDS import topods
 from OCC.Core.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
 
 from ..core.errors import KernelError
+from .bezier import face_patches
+from .checks import corners
 from .guard import check_done, occ_guard
 from .queries import bounding_box
+from .seams import TURN_REL
 from .shapes import ShapeHandle
+from .tessellate import LINEAR_FALLBACKS
 
 _MODES_OFF = (
     "SetArgumentTypeMode",
@@ -97,31 +104,38 @@ def check_self_interference(handle: ShapeHandle) -> SelfInterferenceResult:
     return SelfInterferenceResult("clear")
 
 
-# -- independent check: exact queries ------------------------------------------------------
+# -- independent check: queries on the exact geometry ----------------------------------------
 
 
-def _analytic_embedded(ad) -> bool:
-    """Plane, cylinder, cone, sphere, torus restricted to at most one period are embedded."""
+def _analytic_embedded(ad, once: tuple[bool, bool]) -> bool:
+    """Plane, cylinder, cone, sphere, torus are embedded where they go round their periods at most
+    ``once`` (in u, in v)."""
     t = ad.GetType()
-    tp = 2 * math.pi * (1 + 5e-3)  # seam pcurves of refits are slanted (study v3)
-    du = ad.LastUParameter() - ad.FirstUParameter()
-    dv = ad.LastVParameter() - ad.FirstVParameter()
     if t == GeomAbs_Plane:
         return True
     if t == GeomAbs_Cylinder:
-        return du <= tp and ad.Cylinder().Radius() > 1e-9
+        return once[0] and ad.Cylinder().Radius() > 1e-9
     if t == GeomAbs_Cone:
         c = ad.Cone()
         r0, sa = c.RefRadius(), c.SemiAngle()
         v0, v1 = ad.FirstVParameter(), ad.LastVParameter()
         radii = (r0 + v0 * math.sin(sa), r0 + v1 * math.sin(sa))
-        return du <= tp and min(radii) >= -1e-9 and max(radii) > 1e-9 and abs(sa) > 1e-9
+        return once[0] and min(radii) >= -1e-9 and max(radii) > 1e-9 and abs(sa) > 1e-9
     if t == GeomAbs_Sphere:
-        return du <= tp and ad.Sphere().Radius() > 1e-9
+        return once[0] and ad.Sphere().Radius() > 1e-9
     if t == GeomAbs_Torus:
         tor = ad.Torus()
-        return du <= tp and dv <= tp and tor.MajorRadius() > tor.MinorRadius() > 1e-9
+        return all(once) and tor.MajorRadius() > tor.MinorRadius() > 1e-9
     return False
+
+
+class Foot(NamedTuple):
+    """The point of a face nearest to another one."""
+
+    dist: float
+    point: np.ndarray
+    interior: bool  # inside the face, not on one of its edges, and
+    uv: tuple[float, float] | None  # the parameters there
 
 
 class SIGeometry:
@@ -137,6 +151,7 @@ class SIGeometry:
             self.ad = [BRepAdaptor_Surface(f, True) for f in self.faces]
             self.flip = [-1.0 if f.Orientation() == TopAbs_REVERSED else 1.0 for f in self.faces]
             self.diag = bounding_box(self.h).diagonal
+            self._trims: dict[int, BRepTopAdaptor_FClass2d] = {}
 
     @property
     def n_faces(self) -> int:
@@ -147,11 +162,13 @@ class SIGeometry:
 
         If the mesher leaves a face without triangulation the angular deflection is raised
         (0.5, then 1.0 rad; the linear deflection is not relaxed) and the value used is kept in
-        ``tessellation_angle_rad`` (reported in the S4 details by the caller).
+        ``tessellation_angle_rad`` (reported in the S4 details by the caller). When that does not
+        help either, the linear deflection is made finer (``tessellate``).
         """
         self.tessellation_angle_rad = ang
-        for a in (ang, *(x for x in (0.5, 1.0) if x > ang)):
-            out = self._tessellate_once(lin, a)
+        tries = [(lin, a) for a in (ang, *(x for x in (0.5, 1.0) if x > ang))]
+        for d, a in (*tries, *((part * lin, ang) for part in LINEAR_FALLBACKS)):
+            out = self._tessellate_once(d, a)
             if out is not None:
                 self.tessellation_angle_rad = a
                 return out
@@ -203,7 +220,21 @@ class SIGeometry:
                 ad.LastVParameter())  # fmt: skip
 
     def analytic_embedded(self, k: int) -> bool:
-        return _analytic_embedded(self.ad[k])
+        return _analytic_embedded(self.ad[k], (self._once(k, 0), self._once(k, 1)))
+
+    def _once(self, k: int, d: int) -> bool:
+        """Does face ``k`` go round its surface at most once in the direction ``d`` (0: u, 1: v)? By
+        its range; or, where that is longer than a turn, by its seams (``seams.surplus``)."""
+        ad, own = self.ad[k], self.bounds(k)[2 * d : 2 * d + 2]
+        if not (ad.IsVPeriodic if d else ad.IsUPeriodic)():
+            return True
+        turn = float((ad.VPeriod if d else ad.UPeriod)())
+        if own[1] - own[0] <= (1.0 + TURN_REL) * turn:
+            return True
+        try:
+            return not math.isnan(face_patches(self.h, k).surplus[d])
+        except KernelError:
+            return False
 
     def _closed(self, k: int, d: int) -> bool:
         u0, u1, v0, v1 = self.bounds(k)
@@ -214,7 +245,20 @@ class SIGeometry:
             pairs = [(ad.Value(u, v0), ad.Value(u, v1)) for u in np.linspace(u0, u1, 5)]
         return max(a.Distance(b) for a, b in pairs) < 1e-7
 
+    def once(self, k: int) -> bool:
+        """Does face ``k`` go round its surface at most once, in u and in v (``_once``)?"""
+        return self._once(k, 0) and self._once(k, 1)
+
+    def turns(self, k: int) -> tuple[float, float]:
+        """In u and in v the period of the surface where face ``k`` may go round it more than once
+        (0: it does not)."""
+        ad = self.ad[k]
+        return (0.0 if self._once(k, 0) else float(ad.UPeriod()),
+                0.0 if self._once(k, 1) else float(ad.VPeriod()))  # fmt: skip
+
     def period(self, k: int) -> tuple[float | None, float | None]:
+        """After how much of ``u`` and of ``v`` the same point of the surface comes again (``None``:
+        never)."""
         ad = self.ad[k]
         u0, u1, v0, v1 = self.bounds(k)
         pu = ad.UPeriod() if ad.IsUPeriodic() else ((u1 - u0) if self._closed(k, 0) else None)
@@ -232,22 +276,26 @@ class SIGeometry:
         return np.array(pts, float).reshape(-1, 3)
 
     def adjacency(self) -> tuple[dict[tuple[int, int], list[int]], dict[tuple[int, int], list]]:
-        """Face pairs sharing a non-degenerate edge (edge indices) or a vertex (points)."""
-        idx = self.h.index
+        """Face pairs sharing a non-degenerate edge (edge indices) or a corner (points), where an
+        edge that is no more than a point (``checks.corners``) is a corner."""
+        idx, (of, points) = self.h.index, corners(self.h)
         pair_edges: dict[tuple[int, int], list[int]] = {}
         for e, faces in enumerate(idx.edge_faces):
-            if len(faces) == 2 and not any(idx.flags[(e, f)].degenerate for f in faces):
+            if (len(faces) == 2 and e not in points
+                    and not any(idx.flags[(e, f)].degenerate for f in faces)):  # fmt: skip
                 pair_edges.setdefault((faces[0], faces[1]), []).append(e)
         vf = TopTools_IndexedDataMapOfShapeListOfShape()
-        pair_vertices: dict[tuple[int, int], list] = {}
+        around: dict[int, tuple[np.ndarray, set[int]]] = {}
         with occ_guard("selfint_adjacency"):
             topexp.MapShapesAndAncestors(self.h.shape, TopAbs_VERTEX, TopAbs_FACE, vf)
             for i in range(1, vf.Size() + 1):
-                p = np.array(BRep_Tool.Pnt(vf.FindKey(i)).Coord())
-                fs = sorted({idx.face_index(f) for f in vf.FindFromIndex(i)})
-                for a in range(len(fs)):
-                    for b in range(a + 1, len(fs)):
-                        pair_vertices.setdefault((fs[a], fs[b]), []).append(p)
+                (v,), p = idx.vertices_of(vf.FindKey(i)), BRep_Tool.Pnt(vf.FindKey(i)).Coord()
+                _, faces = around.setdefault(int(of[v]), (np.array(p), set()))
+                faces.update(idx.face_index(f) for f in vf.FindFromIndex(i))
+        pair_vertices: dict[tuple[int, int], list] = {}
+        for p, faces in around.values():
+            for ij in combinations(sorted(faces), 2):
+                pair_vertices.setdefault(ij, []).append(p)
         return pair_edges, pair_vertices
 
     def edge_points(self, e: int, spacing: float) -> np.ndarray:
@@ -260,32 +308,61 @@ class SIGeometry:
             return np.array([c.Value(float(x)).Coord() for x in np.linspace(t0, t1, n)])
 
     def face_distance(self, i: int, j: int) -> tuple[float, np.ndarray] | None:
-        """Exact minimum distance between faces ``i`` and ``j`` and a point on face ``i``."""
+        """The distance between faces ``i`` and ``j`` as the kernel finds it and a point on face
+        ``i``. It belongs to two points of the faces, so it is never too small; about one in 130
+        was a local minimum. Nothing may be called apart by it."""
         with occ_guard("selfint_exact_distance"):
             d = BRepExtrema_DistShapeShape(self.faces[i], self.faces[j], 1e-7, Extrema_ExtFlag_MIN)
             if not d.IsDone() or d.NbSolution() == 0:
                 return None
             return float(d.Value()), np.array(d.PointOnShape1(1).Coord())
 
-    def foot(self, k: int, p: np.ndarray) -> tuple[float, np.ndarray, bool] | None:
-        """Exact distance from ``p`` to face ``k``, the foot, and whether it is interior."""
+    def foot(self, k: int, p: np.ndarray, near=None) -> Foot | None:
+        """The point of face ``k`` nearest to ``p`` and its distance. The kernel searches a grid of
+        the surface and misses a foot on a narrow bump: for a point on the face it gave one
+        0.015 mm away. So a foot is looked for from the parameters ``near`` too (``None``: of no
+        known point), and taken when it is nearer."""
         with occ_guard("selfint_exact_distance"):
             v = BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, p))).Vertex()
             d = BRepExtrema_DistShapeShape(v, self.faces[k], 1e-7, Extrema_ExtFlag_MIN)
-            if not d.IsDone() or d.NbSolution() == 0:
-                return None
-            q = np.array(d.PointOnShape2(1).Coord())
-            return float(d.Value()), q, int(d.SupportTypeShape2(1)) == 2  # BRepExtrema_IsInFace
+            out = None
+            if d.IsDone() and d.NbSolution():
+                on = int(d.SupportTypeShape2(1)) == 2  # BRepExtrema_IsInFace
+                uv = tuple(map(float, d.ParOnFaceS2(1)[-2:])) if on else None
+                out = Foot(float(d.Value()), np.array(d.PointOnShape2(1).Coord()), on, uv)
+            other = None if near is None else self._foot_from(k, np.asarray(p, float), near)
+        return other if other is not None and (out is None or other.dist < out.dist) else out
 
-    def foot_uv(self, k: int, p: np.ndarray) -> tuple[float, float] | None:
-        """The parameters of ``foot`` on face ``k``, when it is interior."""
-        with occ_guard("selfint_exact_distance"):
-            v = BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, p))).Vertex()
-            d = BRepExtrema_DistShapeShape(v, self.faces[k], 1e-7, Extrema_ExtFlag_MIN)
-            if not d.IsDone() or d.NbSolution() == 0 or int(d.SupportTypeShape2(1)) != 2:
+    def _foot_from(self, k: int, p: np.ndarray, uv) -> Foot | None:
+        """The foot on face ``k`` that Newton's method finds from ``uv``, when it is inside."""
+        (u0, u1, v0, v1), ad = self.bounds(k), self.ad[k]
+        q, d = gp_Pnt(), [gp_Vec() for _ in range(5)]
+        u, v = map(float, uv)
+        for _ in range(12):
+            ad.D2(u, v, q, *d)
+            r = np.array(q.Coord()) - p
+            su, sv, suu, svv, suv = (np.array(x.Coord()) for x in d)
+            a, b, c = su @ su + r @ suu, su @ sv + r @ suv, sv @ sv + r @ svv
+            det = a * c - b * b
+            if not (a > 0.0 and det > 1e-12 * a * abs(c)):  # no strict minimum
                 return None
-            u, w = d.ParOnFaceS2(1)[-2:]
-            return float(u), float(w)
+            gu, gv = r @ su, r @ sv
+            du, dv = (b * gv - c * gu) / det, (b * gu - a * gv) / det
+            if abs(du) * np.linalg.norm(su) + abs(dv) * np.linalg.norm(sv) < 1e-11:
+                if not self.inside(k, u, v):
+                    return None
+                return Foot(float(np.linalg.norm(r)), np.array(q.Coord()), True, (u, v))
+            u, v = u + du, v + dv
+            if not (u0 <= u <= u1 and v0 <= v <= v1):
+                return None
+        return None
+
+    def inside(self, k: int, u: float, v: float) -> bool:
+        """Are the parameters inside the trimmed face ``k`` and on none of its trimming curves?"""
+        if k not in self._trims:
+            f = topods.Face(self.faces[k].Oriented(TopAbs_FORWARD))
+            self._trims[k] = BRepTopAdaptor_FClass2d(f, 1e-9)
+        return self._trims[k].Perform(gp_Pnt2d(u, v), True) == TopAbs_IN
 
     def value(self, k: int, u: float, v: float) -> np.ndarray:
         return np.array(self.ad[k].Value(float(u), float(v)).Coord())

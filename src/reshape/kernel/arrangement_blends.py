@@ -35,7 +35,7 @@ from OCC.Core.TopTools import TopTools_IndexedDataMapOfShapeListOfShape, TopTool
 
 from ..mesh.spatial import closest_points_on_triangles
 from .arrangement_surfaces import Surface
-from .pinch import fillet_ends_process
+from .pinch import filleted
 
 TANGENT_DEG = 4.0
 BLEND_SPAN_DEG = 170.0
@@ -284,15 +284,10 @@ def _fillet(shape, items):
     try:
         for rad, e in items:
             mk.Add(rad, e)
-        if fillet_ends_process(mk, shape):  # OpenCascade would end the process
-            return None
-        mk.Build()
-        if not mk.IsDone():
-            return None
-        out = mk.Shape()
+        out, _ = filleted(mk, shape)
     except RuntimeError:
         return None
-    return out if BRepCheck_Analyzer(out).IsValid() else None
+    return out if out is not None and BRepCheck_Analyzer(out).IsValid() else None
 
 
 def add_fillets(shape, mr: MeshRegions, blends: dict[int, Blend], ident: dict, key: dict,

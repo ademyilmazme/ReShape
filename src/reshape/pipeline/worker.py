@@ -15,8 +15,12 @@ the pipe carries events only. The supervisor:
   ``GetProcessMemoryInfo``), terminating the worker in both cases.
 
 BLAS threads are set per worker (``OPENBLAS_NUM_THREADS``, ``MKL_NUM_THREADS``) through the
-environment the child is spawned with. Fault hooks (``fault`` of the supervisor, tests only) are
-inert unless a test passes one explicitly; they fire inside the worker's cancel checks.
+environment the child is spawned with: one by default. The linear systems of a morph are many and
+small, and six threads took as long as one (SimJEB 248 and 459: 23 and 29 s for 22 and 31 s, with
+six times the processor time); with other jobs beside it they waited for each other ten times
+longer (307 s). One thread also gives the same digits in every run. Fault hooks (``fault`` of the
+supervisor, tests only) are inert unless a test passes one explicitly; they fire inside the
+worker's cancel checks.
 """
 
 from __future__ import annotations
@@ -35,8 +39,10 @@ from typing import Any
 
 from ..core.context import CancelToken, ProgressSink, RunContext
 from ..core.issues import DiagnosticsSink, Issue, Severity
+from ..core.tolerance import Verdict
 from ..validation.summary import ValidationSummary
 from ._jobobject import KillOnCloseJob
+from .acceptance import accuracy_outcome, result_class
 from .job import Job, JobLayout
 from .mode1 import run_mode1
 from .mode2 import run_mode2
@@ -341,7 +347,7 @@ class JobSupervisor:
         self._proc_pid = 0
 
     def _blas_threads(self) -> int:
-        return self.execution.blas_threads or max(1, (os.cpu_count() or 2) // 2)
+        return self.execution.blas_threads or 1
 
     def run(self) -> RunResult:
         layout = JobLayout(self.job.output_dir).ensure()  # type: ignore[arg-type]
@@ -511,20 +517,29 @@ class JobSupervisor:
     def _unverified(self, layout: JobLayout, cause: Issue, st: dict[str, Any]) -> RunResult | None:
         """The result of a run stopped by the validation budget: the provisional report (the
         accuracy and whatever checks completed), the remaining checks ``not_evaluated``, status
-        ``INCONCLUSIVE``; the geometry stays as ``unverified_result.brep``."""
+        ``INCONCLUSIVE`` (``FAILED`` when the accuracy or a check is known to fail); the geometry
+        stays as ``unverified_result.brep``."""
         prov = layout.root / PROVISIONAL
         if not prov.exists():
             return None
         report = RunReport.from_dict(json.loads(prov.read_text(encoding="utf-8")))
         verdicts = dict(report.verdicts)
-        for key in ("strict_predicate", "S1", "S2", "S3", "S4", "S5", "S6", "step_roundtrip"):
+        accuracy = "undecided"
+        if "accuracy_target" in verdicts:
+            share = report.sections.get("deviation", {}).get("share_of_nodes_above_target")
+            accuracy = accuracy_outcome(Verdict(verdicts["accuracy_target"]), share)
+        checks = ("strict_predicate", "S1", "S2", "S3", "S4", "S5", "S6", "step_roundtrip")
+        for key in ("accuracy_target", *checks, "shared_boundary"):
             verdicts.setdefault(key, "not_evaluated")
+        verdicts["result_class"] = result_class(verdicts, accuracy)
+        failed = "fail" in (accuracy, *(verdicts[k] for k in checks))
+        status = Status.FAILED if failed else Status.INCONCLUSIVE
         sections = {**report.sections,
                     "verification": {"completed": False, "stopped_in_stage": st["stage"],
                                      "validation_budget_s": self.execution.validation_timeout_s},
                     "worker": {"terminated_by_supervisor": True,
                                "elapsed_s": self.stats.get("elapsed_s")}}  # fmt: skip
-        report = replace(report, status=Status.INCONCLUSIVE.value, verdicts=verdicts,
+        report = replace(report, status=status.value, verdicts=verdicts,
                          issues=(*report.issues, cause), sections=sections,
                          peak_working_set_bytes=max(report.peak_working_set_bytes, st["peak"]))
         prov.unlink(missing_ok=True)
@@ -532,7 +547,7 @@ class JobSupervisor:
         layout.report_md.write_text(report.to_markdown(), encoding="utf-8")
         outputs: dict[str, Path] = {p.name: p for p in sorted(layout.outputs.glob("*"))}
         outputs.update({"report": layout.report_json, "report_md": layout.report_md})
-        return RunResult(Status.INCONCLUSIVE, outputs, ValidationSummary(verdicts, {}),
+        return RunResult(status, outputs, ValidationSummary(verdicts, {}),
                          (cause,), report)  # fmt: skip
 
     @staticmethod

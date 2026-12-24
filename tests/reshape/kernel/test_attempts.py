@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 import trimesh
+from OCC.Core.Geom import Geom_CylindricalSurface, Geom_Plane
+from OCC.Core.gp import gp_Ax3, gp_Dir, gp_Pnt
 
 from reshape.kernel import ShapeHandle, build, buildface, tangency
 from reshape.kernel.build import analytic_solid
@@ -93,3 +96,154 @@ def test_neighbour_regions():
     opposite = {r: q for r in fits for q in fits
                 if np.allclose(fits[r][1]["n"], -fits[q][1]["n"])}  # fmt: skip
     assert all(beside[r] == set(fits) - {r, opposite[r]} for r in fits)
+
+
+def test_the_skeleton_of_an_attempt_is_kept_for_the_next_ones():
+    """After ``keep`` the corners and edges are taken as they are, whatever the surfaces are."""
+    V, T, labels, fits = _cube()
+    moved = tangency.Moved()
+    a, _ = analytic_solid(V, T, labels, fits, sew_tolerance_mm=1e-4, moved=moved)
+    assert a is not None
+    assert len(moved.corners) == 8
+    assert len(moved.edges) == 12
+    moved.keep()
+    corners, edges = dict(moved.corners), dict(moved.edges)
+    n = fits[0][1]["n"]
+    fits[0] = ("plane", {"n": n, "d": 5.0 + 1e-5})  # one side moves outwards
+    b, _ = analytic_solid(V, T, labels, fits, sew_tolerance_mm=1e-3, moved=moved)
+    assert b is not None
+    assert all(np.array_equal(moved.corners[v], corners[v]) for v in corners)
+    assert all(moved.edges[c] is edges[c] for c in edges)
+    moved.keep(False)
+    analytic_solid(V, T, labels, fits, sew_tolerance_mm=1e-3, moved=moved)
+    out = max(float((p - corners[v]) @ n) for v, p in moved.corners.items())
+    assert abs(out - 1e-5) < 1e-9
+
+
+def _plane(*n: float, off: float = 0.0):
+    """The plane with the normal ``n``, ``off`` mm from the origin."""
+    n = np.array(n) / np.linalg.norm(n)
+    return Geom_Plane(gp_Pnt(*map(float, off * n)), gp_Dir(*map(float, n)))
+
+
+def test_where_the_vertices_are_exact_a_spline_does_not_place_an_edge():
+    """None where it moves the vertices by more than three times what it is off them, and with
+    ``by_mesh`` none at all."""
+    moved = tangency.Moved()
+    moved.network({0: ("plane", {}), 1: ("bspline", {}), 2: ("cylinder", {}), 3: ("bspline", {})})
+    surf = {0: _plane(0.0, 0.0, 1.0), 1: _plane(0.0, 0.05, 1.0, off=0.01), 2: _plane(1.0, 0.0, 0.0),
+            3: _plane(0.0, 1.0, 0.0, off=0.01)}  # fmt: skip
+    p = np.zeros((1, 3))
+    assert moved.placing(surf, [0, 1, 2], p) == [0, 1, 2]
+    moved.sagitta_mm = 0.02
+    assert moved.placing(surf, [0, 1, 2], p) == [0, 2]  # 1 is tangent to 0
+    assert moved.placing(surf, [2, 3], p) == [2, 3]  # they cross
+    assert moved.placing(surf, [1, 3], p) == [1, 3]
+    assert moved.placing(surf, [0, 2], p) == [0, 2]
+    moved.by_mesh = True
+    assert moved.placing(surf, [0, 1, 2], p) == [0, 2]
+    assert moved.placing(surf, [2, 3], p) == [2]
+    assert moved.placing(surf, [1, 3], p) == []
+
+
+@pytest.mark.parametrize(("angle", "says"), [(12.0, False), (45.0, True), (80.0, True)])
+def test_a_spline_across_the_contact_of_two_faces_places_their_corner_unless_flat(angle, says):
+    """A fillet on a plane, and a spline 0.01 mm off that meets their contact at an angle (Fusion
+    116576: at 19 degrees the corner went 0.49 mm along the contact)."""
+    a = np.radians(angle)
+    axis = gp_Ax3(gp_Pnt(0.0, 0.0, 3.0), gp_Dir(0.0, 1.0, 0.0))
+    surf = {0: _plane(0.0, 0.0, 1.0), 1: Geom_CylindricalSurface(axis, 3.0),
+            2: _plane(0.0, np.sin(a), np.cos(a), off=0.01)}  # fmt: skip
+    moved = tangency.Moved()
+    moved.network({0: ("plane", {}), 1: ("cylinder", {}), 2: ("bspline", {})})
+    moved.sagitta_mm = 0.02
+    p = np.zeros(3)
+    assert moved.placing(surf, [0, 1, 2], p[None]) == ([0, 1, 2] if says else [0, 1])
+    q = moved(surf, moved.placing(surf, [0, 1, 2], p[None]), p)
+    assert np.linalg.norm(q) < 0.031
+
+
+def test_the_inner_vertices_of_an_edge_say_whether_a_spline_places_it():
+    """A round face 0.01 mm off that leaves the plane it touches: where the two cross at 8 degrees
+    it moves a vertex by 0.07 mm. The ends are corners and are asked by themselves."""
+    axis = gp_Ax3(gp_Pnt(0.0, 0.0, 4.99), gp_Dir(1.0, 0.0, 0.0))
+    surf = {0: _plane(0.0, 0.0, 1.0), 1: Geom_CylindricalSurface(axis, 5.0)}
+    moved = tangency.Moved()
+    moved.network({0: ("plane", {}), 1: ("bspline", {})})
+    moved.sagitta_mm = 0.02
+
+    def says(*degrees):
+        a = np.radians(degrees)
+        up = np.c_[np.zeros(len(a)), 5.0 * np.sin(a), 5.0 - 5.0 * np.cos(a)]
+        return moved.placing(surf, (0, 1), up)
+
+    assert says(2, 8, 40, 60, 80) == [0]
+    assert says(2, 40, 60, 80) == [0, 1]
+
+
+def test_analytic_surfaces_that_miss_the_vertices_do_not_place_them_either():
+    """Two blends of SimJEB 205 moved the vertices between them by 0.70 mm. A fillet that holds the
+    vertices is the part's own, and its edge is where it touches the plane."""
+    surf = {0: _plane(0.0, 0.0, 1.0), 1: _plane(0.0, 0.05, 1.0, off=0.01), 2: _plane(1.0, 0.0, 0.0),
+            3: Geom_CylindricalSurface(gp_Ax3(gp_Pnt(0.0, 0.0, 5.0), gp_Dir(1.0, 0.0, 0.0)),
+                                       5.0)}  # fmt: skip
+    moved = tangency.Moved()
+    moved.network({r: ("plane" if r != 3 else "cylinder", {}) for r in surf})
+    p, beside = np.zeros((1, 3)), np.array([[0.0, 0.003, 0.0]])
+    assert moved.placing(surf, [0, 1], p) == [0, 1]
+    moved.sagitta_mm = 0.02
+    assert np.linalg.norm(moved(surf, [0, 3], beside[0]) - beside[0]) > 0.0025
+    for moved.by_mesh in (False, True):  # (there is no B-spline here)
+        assert moved.placing(surf, [0, 1], p) == []
+        assert moved.placing(surf, [0, 1, 2], p) == []
+        assert moved.placing(surf, [0, 2], p) == [0, 2]
+        assert moved.placing(surf, [0, 3], beside) == [0, 3]
+
+
+def _shaft(strips: int = 4, around: int = 32):
+    """A shaft of radius 10 with a fillet of radius 3 to a flange: the mesh, a region per face and
+    their surfaces, as ``fits`` has them."""
+    a = np.linspace(np.pi, 0.5 * np.pi, strips + 1)
+    fillet = np.c_[13.0 + 3.0 * np.cos(a), 10.0 + 3.0 * np.sin(a)]
+    rows = np.vstack([[[10.0, 0.0]], fillet, [[20.0, 13.0], [20.0, 18.0]]])
+    region = [1, *[2] * strips, 3, 4]
+    a = 2.0 * np.pi * np.arange(around) / around
+    V = [np.c_[x * np.cos(a), x * np.sin(a), np.full(around, z)] for x, z in rows]
+    V = np.vstack([*V, [[0.0, 0.0, 0.0], [0.0, 0.0, 18.0]]])
+    i, last = np.arange(around), (len(rows) - 1) * around
+    j = np.roll(i, -1)
+    T = [np.c_[np.full(around, len(V) - 2), j, i],
+         np.c_[np.full(around, len(V) - 1), last + i, last + j]]  # fmt: skip
+    labels = [0] * around + [5] * around
+    for k, r in enumerate(region):
+        s = k * around
+        T += [np.c_[s + i, s + j, s + around + j], np.c_[s + i, s + around + j, s + around + i]]
+        labels += [r] * (2 * around)
+    o, z = np.zeros(3), np.array([0.0, 0.0, 1.0])
+    fits = {0: ("plane", {"n": -z, "d": 0.0}), 1: ("cylinder", {"p0": o, "a": z, "R": 10.0}),
+            2: ("torus", {"c": 10.0 * z, "a": z, "R": 13.0, "r": 3.0}),
+            3: ("plane", {"n": -z, "d": -13.0}), 4: ("cylinder", {"p0": o, "a": z, "R": 20.0}),
+            5: ("plane", {"n": z, "d": 18.0})}  # fmt: skip
+    return V, np.vstack(T), np.array(labels), fits
+
+
+def test_a_closed_edge_through_the_vertices_of_the_mesh_is_closed():
+    """A fillet fitted 0.01 mm beside its place cuts the flange it should touch 0.23 mm from there.
+    The edges stay round the shaft where the mesh has them, and end where they began."""
+    V, T, labels, fits = _shaft()
+    fits[2] = "torus", {**fits[2][1], "c": np.array([0.0, 0.0, 10.01]), "R": 13.01}
+    moved = tangency.Moved()
+    moved.sagitta_mm = 0.05
+    solid, info = analytic_solid(V, T, labels, fits, sew_tolerance_mm=0.02, moved=moved)
+    assert solid is not None, info
+    assert not moved.plain(fits)  # no face had to be given up to plain edges for it
+    rings = {key: c for key, c in moved.edges.items() if len(key) > 30}
+    assert len(rings) == 5
+    for key, c in rings.items():
+        q = V[list(key)]
+        t = np.linspace(c.FirstParameter(), c.LastParameter(), 1601)
+        X = np.array([c.Value(float(x)).Coord() for x in t])
+        assert np.linalg.norm(X[0] - X[-1]) < 1e-9
+        assert max(np.linalg.norm(X - p, axis=1).min() for p in q) < 0.03
+        assert np.abs(X[:, 2] - q[0, 2]).max() < 0.011
+        assert np.abs(np.hypot(X[:, 0], X[:, 1]) - np.hypot(*q[0, :2])).max() < 0.011

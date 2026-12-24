@@ -217,18 +217,15 @@ def test_round_trip_edge_map_leaves_out_degenerate_edges_added_by_the_reader():
 
 
 def test_judged_shape_edges_are_read_through_the_edge_map(ref):
+    from reshape.validation.hullstage import judged_pair_edges
     from reshape.validation.selfint_rel import RelativeS4
 
     rel = RelativeS4("morph", ref, ref, edge_map=tuple(range(11, -1, -1)))
     rel.cache["adj"] = ({(0, 1): [0, 2]}, {})
-    assert rel.judged_pair_edges() == {(0, 1): [11, 9]}
-    tol = {e: float(k) for k, e in enumerate(ref.index.edges)}
-    keyed = rel.judged_tolerances(ref, tol)
-    assert keyed[ref.index.edges[0]] == 11.0 and keyed[ref.index.edges[11]] == 0.0
+    assert judged_pair_edges(rel) == {(0, 1): [11, 9]}
     plain = RelativeS4("morph", ref, ref)
     plain.cache["adj"] = rel.cache["adj"]
-    assert plain.judged_pair_edges() == {(0, 1): [0, 2]}
-    assert plain.judged_tolerances(ref, tol) is tol
+    assert judged_pair_edges(plain) == {(0, 1): [0, 2]}
 
 
 @pytest.mark.parametrize(("scale", "carried"), [(1.0, True), (0.4, False)])

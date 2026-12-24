@@ -93,11 +93,11 @@ upstream errors are visible downstream instead of compounding silently.
 
 ## 5. Kernel tolerances, sewing and healing
 
-- **Entity tolerances** are set from measured deviations, for example `ShapeAnalysis_Edge` or
-  `BRepLib.SameParameter` deviation of a 3D curve from its pcurves, or vertex-to-curve-end
-  distances. They are bounded below by $\varepsilon_k$. OCC tolerances only grow, so a value
-  above the budget share is an error (`BREP.ENTITY_TOL_EXCEEDED`), not something to accept
-  quietly.
+- **Entity tolerances** are set from measured deviations: of a 3D curve from its pcurves, of a
+  vertex from the ends of its curves. They are bounded below by $\varepsilon_k$ and are never less
+  than what the proof along the whole edge finds ([39](39_surface_network.md), section 6). They state
+  a deviation; none is raised to hide one. A value above the target fails (S6), one above the budget
+  share is a warning.
 - **Hierarchy:** OCC expects a vertex tolerance at least that of its edges and an edge
   tolerance at least that of its faces. The builders enforce this with
   `BRepLib.UpdateTolerances` after construction and report the resulting maxima.

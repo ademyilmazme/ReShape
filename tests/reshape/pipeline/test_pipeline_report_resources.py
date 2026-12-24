@@ -51,6 +51,20 @@ def test_report_roundtrips_as_json_and_renders_markdown():
     assert "none" in _report(issues=()).to_markdown()
 
 
+def test_the_file_is_standard_json_whatever_was_measured():
+    """An unbounded deviation or a solid that could not be meshed is ``null``, not ``Infinity``."""
+
+    def refuse(name):
+        raise AssertionError(name)
+
+    inf = float("inf")
+    rows = [(1.5, float("nan")), {"least": -inf, "s": "inf"}]
+    r = _report(sections={"a": {"most": inf, "n": 3, "ok": True, "rows": rows}})
+    got = json.loads(r.to_json(), parse_constant=refuse)["sections"]["a"]
+    assert got["rows"] == [[1.5, None], {"least": None, "s": "inf"}]
+    assert (got["most"], got["n"], got["ok"]) == (None, 3, True)
+
+
 def test_environment_record_has_versions():
     env = environment_record()
     for key in ("reshape", "python", "platform", "numpy", "scipy", "pythonocc-core", "occt"):

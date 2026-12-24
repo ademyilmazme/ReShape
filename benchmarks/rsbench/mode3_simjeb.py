@@ -37,6 +37,8 @@ from .deform import write_nodal_file
 from .manifest import split_of
 
 ROOT = Path(__file__).resolve().parents[2]
+#: the ReShape sources under test (a frozen copy while the working tree is being changed)
+SRC = Path(os.environ.get("RESHAPE_BENCH_SRC", str(ROOT / "src")))
 SJ = (
     Path(os.environ.get("RESHAPE_BENCH_DATA", str(ROOT / "data")))
     / "benchmarks"
@@ -159,7 +161,7 @@ def run_tree(cmd: list[str], timeout: float, env: dict[str, str]) -> subprocess.
 
 
 def _cli(args: list[str], timeout: float) -> subprocess.CompletedProcess:
-    env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+    env = {**os.environ, "PYTHONPATH": str(SRC)}
     return run_tree([sys.executable, "-m", "reshape", *args], timeout, env)
 
 

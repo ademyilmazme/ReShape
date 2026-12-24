@@ -23,7 +23,13 @@ from rtree import index as rtree_index
 from scipy.spatial import cKDTree
 
 METHODS = ("rtree", "kdtree")
-BATCH = 2048  # points per batch of ``TriangleIndex.nearest``
+BATCH = 2048  # points per batch of ``TriangleIndex.nearest`` and ``count_within``
+PAIRS = 1_000_000  # (point, triangle) pairs per evaluation in ``count_within``
+ALL_PAIRS = 20_000  # as many are all looked at, without a search
+PIECES = 500_000  # of the triangles for that search, at most
+THIN = 1e-4  # height over the longest side of a triangle. In thinner ones the signs that say where
+# the nearest point lies drown in rounding: on needles of 100 mm the distance was 1e-7 mm too large
+# at 1e-4, 0.003 mm at 1e-6 and 50 mm at 1e-8. With a look at the edges it is right to 4e-5 mm
 
 
 def _closest_on_segments(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -40,9 +46,9 @@ def closest_points_on_triangles(
 ) -> np.ndarray:
     """Closest point of triangle ``(a, b, c)`` to ``p``, elementwise over rows of (n, 3) arrays.
 
-    Vectorised region test of Ericson, Real-Time Collision Detection 5.1.5. Degenerate
-    (zero-area) triangles are segments: the region test is undefined for them (0/0), so the
-    best of their three edges is taken.
+    Vectorised region test of Ericson, Real-Time Collision Detection 5.1.5. For a ``THIN``
+    triangle its signs are rounding, and undefined (0/0) for one without an area: the best of its
+    inner point and the nearest ones on its three edges is taken.
     """
     ab, ac, ap = b - a, c - a, p - a
     d1, d2 = np.einsum("ij,ij->i", ab, ap), np.einsum("ij,ij->i", ac, ap)
@@ -67,18 +73,20 @@ def closest_points_on_triangles(
     result = np.where(((vc <= 0) & (d1 >= 0) & (d3 <= 0))[:, None], on_ab, result)
     result = np.where(((d3 >= 0) & (d4 <= d3))[:, None], b, result)
     result = np.where(((d1 <= 0) & (d2 <= 0))[:, None], a, result)
-    cross = np.cross(ab, ac)
-    sliver = (cross * cross).sum(axis=1) <= 1e-24 * (ab * ab).sum(axis=1) * (ac * ac).sum(axis=1)
-    bad = sliver | ~np.isfinite(result).all(axis=1)
-    if bad.any():  # degenerate triangle: it is a segment, take the best of its three edges
-        pb, ab_, bb, cb = p[bad], a[bad], b[bad], c[bad]
-        options = [
-            _closest_on_segments(pb, ab_, bb),
-            _closest_on_segments(pb, bb, cb),
-            _closest_on_segments(pb, cb, ab_),
-        ]
-        dist = np.stack([np.linalg.norm(o - pb, axis=1) for o in options])
-        result[bad] = np.stack(options)[dist.argmin(axis=0), np.arange(len(pb))]
+    bb, cc, bc = (np.einsum("ij,ij->i", x, y) for x, y in ((ab, ab), (ac, ac), (ab, ac)))
+    longest = np.maximum(np.maximum(bb, cc), bb + cc - 2.0 * bc)
+    thin = bb * cc - bc * bc <= (THIN * longest) ** 2  # height times longest side, squared
+    bad = np.flatnonzero(thin | ~np.isfinite(result).all(axis=1))
+    if len(bad):
+        q, A, B, C, AB, AC = (x[bad] for x in (p, a, b, c, ab, ac))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            v, w = (np.nan_to_num(x[bad] / denom[bad], posinf=0.0, neginf=0.0) for x in (vb, vc))
+        v = v.clip(0.0, 1.0)[:, None]  # inside the triangle, whatever the signs say
+        options = np.stack([A + AB * v + AC * np.clip(w[:, None], 0.0, 1.0 - v),
+                            _closest_on_segments(q, A, B), _closest_on_segments(q, B, C),
+                            _closest_on_segments(q, C, A)])  # fmt: skip
+        dist = np.linalg.norm(options - q, axis=2)
+        result[bad] = options[dist.argmin(axis=0), np.arange(len(bad))]
     return result
 
 
@@ -224,3 +232,58 @@ class TriangleIndex:
             j = int(d.argmin())
             distance[i], triangle[i], foot[i] = d[j], cand[j], q[j]
         return NearestResult(distance, triangle, foot)
+
+
+def count_within(pts: np.ndarray, t: np.ndarray, tol: float) -> int:
+    """How many points are within ``tol`` of one of the triangles ``t``. The triangles are cut
+    into pieces no larger than that: a point is within ``tol`` when the centre of a piece is, and
+    is not when none is within that and a piece's size. The exact distance is left for those in
+    between (SimJEB 394, a plate with 839 holes: triangles as long as the plate, and until report
+    39 each node was measured from all of those whose centre was within that length)."""
+    if len(pts) * len(t) <= ALL_PAIRS:
+        n, m = len(pts), len(t)
+        return int(_nearly(pts, t, np.repeat(np.arange(n), m), np.tile(np.arange(m), n), tol).sum())
+    centre, of, size = _pieces(t, 0.5 * tol)
+    tree, reach = cKDTree(centre), tol + size * (1.0 + 1e-9)
+    d = tree.query(pts, distance_upper_bound=reach)[0]
+    rest = pts[(d > tol) & np.isfinite(d)]
+    count = int((d <= tol).sum())
+    for s in range(0, len(rest), BATCH):
+        sub = rest[s : s + BATCH]
+        found = tree.query_ball_point(sub, reach)
+        node = np.repeat(np.arange(len(sub)), [len(x) for x in found])
+        pairs = np.unique(node * len(t) + of[np.concatenate(found).astype(np.int64)])
+        count += int(_nearly(sub, t, pairs // len(t), pairs % len(t), tol).sum())
+    return count
+
+
+def _nearly(pts: np.ndarray, t: np.ndarray, node, tri, tol: float) -> np.ndarray:
+    """Per point: is it within ``tol`` of one of the triangles it is paired with?"""
+    d = np.full(len(pts), np.inf)
+    for c in range(0, len(node), PAIRS):
+        nn, cc = node[c : c + PAIRS], tri[c : c + PAIRS]
+        q = closest_points_on_triangles(pts[nn], t[cc, 0], t[cc, 1], t[cc, 2])
+        np.minimum.at(d, nn, np.linalg.norm(q - pts[nn], axis=1))
+    return d <= tol
+
+
+def _pieces(t: np.ndarray, size: float) -> tuple[np.ndarray, np.ndarray, float]:
+    """The triangles cut across their longest sides until no corner is farther than ``size`` from
+    the centre of its piece: the centres, the triangle each belongs to, and the largest such
+    distance (more than ``size`` where that takes too many pieces)."""
+    of, centre, own, far, count = np.arange(len(t)), [], [], 0.0, 0
+    while len(t):
+        c = t.mean(axis=1)
+        r = np.linalg.norm(t - c[:, None], axis=2).max(axis=1)
+        done = (r <= size) | (count + 2 * len(t) > PIECES)
+        centre.append(c[done])
+        own.append(of[done])
+        far, count = max(far, float(r[done].max(initial=0.0))), count + int(done.sum())
+        t, of = t[~done], of[~done]
+        k = np.arange(len(t))
+        side = np.linalg.norm(t[:, [1, 2, 0]] - t, axis=2).argmax(axis=1)
+        a, b, c = (t[k, (side + n) % 3] for n in range(3))
+        m = 0.5 * (a + b)
+        t = np.concatenate([np.stack([a, m, c], axis=1), np.stack([m, b, c], axis=1)])
+        of = np.concatenate([of, of])
+    return np.concatenate(centre), np.concatenate(own), far

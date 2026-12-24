@@ -3,7 +3,10 @@
 ``boundary_spans`` reads the curves, pcurves and surfaces back from the shape (what a CAD system
 gets, not what the solver intended) and bounds the distance of each edge from each of its faces
 with ``surfnet.span``: *within* and *exceeds* are proven, *unresolved* is neither, *estimated*
-stands for a form the bound does not cover and is never counted as proven. It changes nothing."""
+stands for a form the bound does not cover and is never counted as proven. A degenerate edge has no
+curve; its image on the face has to stay at its vertex, over its complete length as well: where
+the side of a patch that is collapsed to a point has opened, the face has a hole. It changes
+nothing."""
 
 from __future__ import annotations
 
@@ -22,7 +25,10 @@ from OCC.Core.Geom import (
     Geom_ConicalSurface,
     Geom_CylindricalSurface,
     Geom_Ellipse,
+    Geom_Hyperbola,
     Geom_Line,
+    Geom_OffsetSurface,
+    Geom_Parabola,
     Geom_Plane,
     Geom_RectangularTrimmedSurface,
     Geom_SphericalSurface,
@@ -36,21 +42,25 @@ from OCC.Core.Geom2d import (
     Geom2d_BSplineCurve,
     Geom2d_Circle,
     Geom2d_Ellipse,
+    Geom2d_Hyperbola,
     Geom2d_Line,
+    Geom2d_Parabola,
     Geom2d_TrimmedCurve,
 )
 from OCC.Core.Geom2dConvert import geom2dconvert
 from OCC.Core.GeomConvert import geomconvert
+from OCC.Core.TopExp import topexp
 
-from ..geometry.bspline import Patch, extend_domain
+from ..geometry.bspline import clamp_and_elevate
 from ..surfnet.span import CurveForm, SpanBound, SpanStatus, SurfaceForm, span_bound
+from . import splines
 from .convert import geom_to_patch, stored_pcurves
 from .guard import occ_guard
 from .shapes import ShapeHandle
 
 N_ESTIMATE = 65
-MAX_PIECES = 600_000  # about two minutes (SimJEB 9, 371 faces: 250 000)
-OVERSHOOT = 0.02  # share of the parameter range
+MAX_PIECES = 1_000_000  # 100 s (SimJEB 9, 371 faces: 250 000; SimJEB 394, 2808 faces: 670 000)
+SAME_RANGE = 1e-9  # share of an edge's range its curves may state differently
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,15 +76,23 @@ def _xyz(p) -> np.ndarray:
 
 
 def _splined(c, dim: int) -> CurveForm:
-    if c.IsPeriodic():
+    period = float(c.Period()) if c.IsPeriodic() else None
+    if period:
         c = (Geom_BSplineCurve if dim == 3 else Geom2d_BSplineCurve).DownCast(c.Copy())
         c.SetNotPeriodic()
-    n = range(1, c.NbPoles() + 1)
-    knots = np.repeat([c.Knot(i) for i in range(1, c.NbKnots() + 1)],
-                      [c.Multiplicity(i) for i in range(1, c.NbKnots() + 1)])  # fmt: skip
-    return CurveForm("bspline", poles=np.array([_xyz(c.Pole(i)) for i in n]),
-                     weights=np.array([c.Weight(i) for i in n]),
-                     knots=knots, p=c.Degree())  # fmt: skip
+    return CurveForm("bspline", poles=splines.poles(c), weights=splines.weights(c),
+                     knots=splines.knots(c), p=c.Degree(), period=period)  # fmt: skip
+
+
+def _conic(c, kind: str) -> CurveForm:
+    """A hyperbola or parabola of the kernel (3D or in the parameter plane)."""
+    if kind == "parabola":
+        a, b = 0.25 / c.Focal(), 1.0
+    else:
+        a, b = c.MajorRadius(), c.MinorRadius()
+    ax = c.Position()
+    return CurveForm(kind, _xyz(ax.Location()), a * _xyz(ax.XDirection()),
+                     b * _xyz(ax.YDirection()))  # fmt: skip
 
 
 def curve_form(curve) -> CurveForm | None:
@@ -91,6 +109,9 @@ def curve_form(curve) -> CurveForm | None:
         ax = c.Position()
         return CurveForm("conic", _xyz(ax.Location()), a * _xyz(ax.XDirection()),
                          b * _xyz(ax.YDirection()))  # fmt: skip
+    if name in ("Geom_Hyperbola", "Geom_Parabola"):
+        cls = Geom_Hyperbola if name == "Geom_Hyperbola" else Geom_Parabola
+        return _conic(cls.DownCast(curve), name[5:].lower())
     if name == "Geom_BSplineCurve":
         return _splined(Geom_BSplineCurve.DownCast(curve), 3)
     if name == "Geom_BezierCurve":
@@ -112,6 +133,9 @@ def pcurve_form(curve) -> CurveForm | None:
         ax = c.Position()
         return CurveForm("conic", _xyz(ax.Location()), a * _xyz(ax.XDirection()),
                          b * _xyz(ax.YDirection()))  # fmt: skip
+    if name in ("Geom2d_Hyperbola", "Geom2d_Parabola"):
+        cls = Geom2d_Hyperbola if name == "Geom2d_Hyperbola" else Geom2d_Parabola
+        return _conic(cls.DownCast(curve), name[7:].lower())
     if name == "Geom2d_BSplineCurve":
         return _splined(Geom2d_BSplineCurve.DownCast(curve), 2)
     if name == "Geom2d_BezierCurve":
@@ -128,11 +152,9 @@ _ELEMENTARY = {
 }
 
 
-def surface_form(surface) -> tuple[SurfaceForm | None, tuple[float | None, float | None]]:
-    """A surface as ``surfnet.span`` takes it (``None`` for another kind) and the periods of a
-    periodic B-spline, whose pcurves may lie whole periods off its knots."""
+def surface_form(surface) -> SurfaceForm | None:
+    """A surface as ``surfnet.span`` takes it; ``None`` for another kind."""
     name = surface.DynamicType().Name()
-    off = (None, None)
     if name == "Geom_RectangularTrimmedSurface":
         return surface_form(Geom_RectangularTrimmedSurface.DownCast(surface).BasisSurface())
     if name in _ELEMENTARY:
@@ -147,89 +169,66 @@ def surface_form(surface) -> tuple[SurfaceForm | None, tuple[float | None, float
         elif kind == "torus":
             r1, r2 = s.MajorRadius(), s.MinorRadius()
         axes = (_xyz(d) for d in (ax.XDirection(), ax.YDirection(), ax.Direction()))
-        return SurfaceForm(kind, _xyz(ax.Location()), *axes, r1, r2, angle), off
+        return SurfaceForm(kind, _xyz(ax.Location()), *axes, r1, r2, angle)
     if name == "Geom_BSplineSurface":
-        s = Geom_BSplineSurface.DownCast(surface.Copy())
-        patch, periods = geom_to_patch(s)
-        return SurfaceForm("bspline", patch=patch), periods
+        patch, periods = geom_to_patch(Geom_BSplineSurface.DownCast(surface))
+        return SurfaceForm("bspline", patch=clamp_and_elevate(patch), periods=periods)
     if name == "Geom_BezierSurface":
         s = geomconvert.SurfaceToBSplineSurface(Geom_BezierSurface.DownCast(surface))
-        return SurfaceForm("bspline", patch=geom_to_patch(s)[0]), off
+        return SurfaceForm("bspline", patch=geom_to_patch(s)[0])
     if name == "Geom_SurfaceOfLinearExtrusion":
         s = Geom_SurfaceOfLinearExtrusion.DownCast(surface)
         c = curve_form(s.BasisCurve())
-        return c and SurfaceForm("extrusion", z=_xyz(s.Direction()), curve=c), off
+        return c and SurfaceForm("extrusion", z=_xyz(s.Direction()), curve=c)
     if name == "Geom_SurfaceOfRevolution":
         s = Geom_SurfaceOfRevolution.DownCast(surface)
         c, ax = curve_form(s.BasisCurve()), s.Axis()
         return c and SurfaceForm("revolution", o=_xyz(ax.Location()), z=_xyz(ax.Direction()),
-                                 curve=c), off  # fmt: skip
-    return None, off
+                                 curve=c)  # fmt: skip
+    if name == "Geom_OffsetSurface":  # of a plane, cylinder ...: another one
+        same = Geom_OffsetSurface.DownCast(surface).Surface()
+        return None if same is None else surface_form(same)
+    return None
 
 
-def _unrolled(
-    q: CurveForm, S: SurfaceForm, periods, t0: float, t1: float
-) -> tuple[CurveForm, SurfaceForm]:
-    """On a periodic B-spline surface: ``q`` moved by whole periods to start on its knots, and
-    the surface repeated once more where ``q`` runs across the seam (the kernel wraps the
-    parameter there)."""
-    if S.kind != "bspline" or not any(periods):
-        return q, S
-    uv = q.at(np.unique(np.clip(np.r_[np.linspace(t0, t1, N_ESTIMATE), q.breaks()], t0, t1)))[0]
-    shift, patch = np.zeros(2), S.patch
-    for i, (rng, per) in enumerate(zip((patch.u_range, patch.v_range), periods, strict=True)):
-        if per:
-            lo, hi = float(uv[:, i].min()), float(uv[:, i].max())
-            slack = 1e-6 * per  # a pcurve along the seam stays on it
-            shift[i] = -per * math.floor((lo - rng[0] + slack) / per)
-            if hi + shift[i] > rng[1] + slack:
-                patch = repeated(patch, i, per)
-    if shift.any():
-        q = (CurveForm("bspline", poles=q.poles + shift, weights=q.weights, knots=q.knots, p=q.p)
-             if q.kind == "bspline" else CurveForm(q.kind, q.o + shift, q.x, q.y))  # fmt: skip
-    return q, S if patch is S.patch else SurfaceForm("bspline", patch=patch)
-
-
-def repeated(patch: Patch, axis: int, period: float) -> Patch:
-    """A closed patch (clamped) followed by itself along ``axis``: over two periods."""
-    P, W = (patch.poles, patch.weights) if axis == 0 else (
-        patch.poles.swapaxes(0, 1), patch.weights.T)  # fmt: skip
-    k, p = (patch.uknots, patch.p) if axis == 0 else (patch.vknots, patch.q)
-    P, W = np.concatenate([P, P[1:]]), np.concatenate([W, W[1:]])
-    k = np.concatenate([k[:-1], k[p + 1 :] + period])
-    if axis == 0:
-        return Patch(P, W, k, patch.vknots, patch.p, patch.q)
-    return Patch(P.swapaxes(0, 1), W.T, patch.uknots, k, patch.p, patch.q)
-
-
-def _covering(q: CurveForm, S: SurfaceForm, t0: float, t1: float) -> SurfaceForm | None:
-    """``S`` with its end polynomials continued to all of ``q``, as the kernel evaluates a pcurve
-    that overshoots the knots (by up to ``OVERSHOOT`` of them; ``None`` beyond)."""
-    if S.kind != "bspline":
-        return S
-    (u0, u1), (v0, v1) = S.patch.u_range, S.patch.v_range
-    a, b = np.array([u0, v0]), np.array([u1, v1])
-    if q.kind == "bspline" and (q.poles >= a).all() and (q.poles <= b).all():
-        return S
-    cuts = np.unique(np.clip(np.r_[t0, q.breaks(), t1], t0, t1))
-    at = np.linspace(0.0, 1.0, 9)
-    box = q.at((cuts[:-1, None] + np.diff(cuts)[:, None] * at).ravel())[0]
-    lo, hi = box.min(axis=0), box.max(axis=0)
-    lo, hi = np.where(lo < a, lo - 0.25 * (a - lo), lo), np.where(hi > b, hi + 0.25 * (hi - b), hi)
-    if (lo >= a).all() and (hi <= b).all():
-        return S
-    if (np.maximum(a - lo, hi - b) > OVERSHOOT * (b - a)).any():
-        return None
-    lo, hi = np.minimum(lo, a), np.maximum(hi, b)
-    return SurfaceForm("bspline", patch=extend_domain(S.patch, lo[0], hi[0], lo[1], hi[1]))
-
-
-def _estimate(surface, pc, curve, t0: float, t1: float, why: str) -> SpanBound:
+def _estimate(surface, pc, at, t0: float, t1: float, why: str) -> SpanBound:
     worst = 0.0
     for t in np.linspace(t0, t1, N_ESTIMATE).tolist():
         uv = pc.Value(t)
-        worst = max(worst, surface.Value(uv.X(), uv.Y()).Distance(curve.Value(t)))
+        worst = max(worst, surface.Value(uv.X(), uv.Y()).Distance(at(t)))
     return SpanBound(SpanStatus.ESTIMATED, worst, math.inf, 0, why)
+
+
+def _edge_curve(edge):
+    """Per edge: ``(form, point at t, range, tolerance)`` of what its images are compared with, its
+    3D curve or the vertex of a degenerate one; ``None`` without either."""
+    if BRep_Tool.Degenerated(edge):
+        v = topexp.FirstVertex(edge)
+        if v.IsNull():
+            return None
+        p = BRep_Tool.Pnt(v)
+        return (CurveForm("line", _xyz(p), np.zeros(3)), lambda _t: p, None,
+                float(BRep_Tool.Tolerance(v)))  # fmt: skip
+    got = BRep_Tool.Curve(edge)
+    if len(got) != 3 or got[0] is None:
+        return None
+    return curve_form(got[0]), got[0].Value, got[1:], float(BRep_Tool.Tolerance(edge))
+
+
+def _use(surface, S: SurfaceForm | None, pc, edge) -> SpanBound:
+    """The bound of one pcurve ``pc = (curve, t0, t1)`` of an edge (``_edge_curve``)."""
+    if edge is None or pc[0] is None:
+        return SpanBound(SpanStatus.ESTIMATED, 0.0, math.inf, 0, "a curve is missing")
+    (C, at, span, tol), (curve, t0, t1) = edge, pc
+    q = pcurve_form(curve)
+    if S is None or C is None or q is None:
+        return _estimate(surface, curve, at, t0, t1, "a form without a bound")
+    if span and max(abs(span[0] - t0), abs(span[1] - t1)) > SAME_RANGE * max(t1 - t0, 1e-300):
+        return _estimate(surface, curve, at, t0, t1, "its curves state different ranges")
+    b = span_bound(S, q, C, t0, t1, tol)
+    if b.status is SpanStatus.ESTIMATED:
+        return _estimate(surface, curve, at, t0, t1, b.note)
+    return b
 
 
 def boundary_spans(
@@ -237,8 +236,8 @@ def boundary_spans(
 ) -> tuple[list[EdgeUse], int]:
     """The bound of every edge on every face it bounds (a seam twice), and the number of uses
     left out once ``max_pieces`` polynomial pieces were examined (a fixed amount of work, not of
-    time). Degenerate edges have no curve and are left to the vertices; edges without a 3D curve
-    are estimated as infinitely far."""
+    time). A degenerate edge is bounded against its vertex and that one's tolerance; an edge
+    without a 3D curve is estimated as infinitely far."""
     idx = handle.index
     out: list[EdgeUse] = []
     left = done = 0
@@ -246,40 +245,35 @@ def boundary_spans(
     with occ_guard("boundary_spans"):
         for e, faces in enumerate(idx.edge_faces):
             edge = idx.edge(idx.edges[e])
-            if BRep_Tool.Degenerated(edge):
-                continue
-            got = BRep_Tool.Curve(edge)
-            curve = got[0] if len(got) == 3 else None
-            tol = float(BRep_Tool.Tolerance(edge))
-            C = None if curve is None else curve_form(curve)
+            of = _edge_curve(edge)
+            tol = float(BRep_Tool.Tolerance(edge)) if of is None else of[3]
             for f in dict.fromkeys(faces):
                 if done > max_pieces:
                     left += 1
                     continue
-                face = idx.face(idx.faces[f])
-                if f not in surfaces:
-                    g = BRep_Tool.Surface(face)
-                    surfaces[f] = (g, *surface_form(g))
-                g, S, periods = surfaces[f]
-                pcs, (t0, t1) = stored_pcurves(edge, face)
-                for pc in pcs:
-                    if curve is None or pc is None:
-                        b = SpanBound(SpanStatus.ESTIMATED, 0.0, math.inf, 0, "a curve is missing")
-                    else:
-                        q = pcurve_form(pc)
-                        if S is None or C is None or q is None:
-                            b = _estimate(g, pc, curve, t0, t1, "a form without a bound")
-                        else:
-                            q, on = _unrolled(q, S, periods, t0, t1)
-                            on = _covering(q, on, t0, t1)
-                            b = None if on is None else span_bound(on, q, C, t0, t1, tol)
-                            if b is None or b.status is SpanStatus.ESTIMATED:
-                                b = _estimate(g, pc, curve, t0, t1,
-                                              "outside the surface's knots" if b is None
-                                              else b.note)  # fmt: skip
+                for b in _on_face(idx, edge, of, f, surfaces):
                     done += b.pieces
                     out.append(EdgeUse(str(idx.edges[e]), str(idx.faces[f]), tol, b))
     return out, left
+
+
+def _on_face(idx, edge, of, f: int, surfaces: dict[int, tuple]) -> list[SpanBound]:
+    face = idx.face(idx.faces[f])
+    if f not in surfaces:
+        g = BRep_Tool.Surface(face)
+        surfaces[f] = (g, surface_form(g))
+    pcs, (t0, t1) = stored_pcurves(edge, face)
+    return [_use(*surfaces[f], (pc, t0, t1), of) for pc in pcs]
+
+
+def proven_gap(idx, e: int, surfaces: dict[int, tuple]) -> float | None:
+    """The proven distance of one edge (0-based) from its images on all its faces, over its whole
+    length; ``None`` without a proof. ``surfaces`` keeps the forms of the faces between calls."""
+    edge = idx.edge(idx.edges[e])
+    of = _edge_curve(edge)
+    got = [b.upper_mm for f in dict.fromkeys(idx.edge_faces[e])
+           for b in _on_face(idx, edge, of, f, surfaces)]  # fmt: skip
+    return max(got) if got and all(map(math.isfinite, got)) else None
 
 
 def span_verdict(section: dict[str, Any], limit_mm: float) -> str:
@@ -329,5 +323,5 @@ def edge_gap(handle: ShapeHandle, *, max_pieces: int = MAX_PIECES) -> float:
     return math.inf if left else max((u.bound.upper_mm for u in uses), default=0.0)
 
 
-__all__ = ["EdgeUse", "boundary_spans", "curve_form", "edge_gap", "pcurve_form", "span_summary",
-           "span_verdict", "surface_form"]  # fmt: skip
+__all__ = ["EdgeUse", "boundary_spans", "curve_form", "edge_gap", "pcurve_form", "proven_gap",
+           "span_summary", "span_verdict", "surface_form"]  # fmt: skip

@@ -19,6 +19,7 @@ Contract of the modules behind it:
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,7 @@ from ..recon.network import (
     topology_vertices,
 )
 
+REPORT = ".report.json"  # the report of a build, beside the solid and beside an exported STEP file
 EDIT_OPERATIONS = ("merge_regions", "split_region", "assign_triangles", "add_corner",
                    "move_corner", "remove_corner", "set_spec", "set_continuity")  # fmt: skip
 
@@ -80,6 +82,8 @@ def start(
     stl = read_stl(Path(mesh_file), unit_factor)
     if not (stl.watertight and stl.winding_consistent):
         raise ValueError("the mesh is not closed and consistently oriented")
+    if stl.n_bodies > 1:
+        raise ValueError(f"the mesh holds {stl.n_bodies} separate bodies: save each as a file")
     found: list = []
     net = from_segmentation(stl.vertices, stl.triangles, float(tolerance_mm),
                             origin=str(mesh_file), regions=found)  # fmt: skip
@@ -157,11 +161,35 @@ def cut(net: Network, picks, region: int, *, first_on_boundary: bool = True,
 
 
 def export_step(brep_file: str | os.PathLike[str], step_file: str | os.PathLike[str]) -> str:
-    """The solid a ``build`` wrote, as STEP."""
-    from ..kernel import read_brep, write_step
+    """The solid a ``build`` wrote, as STEP. The file is read again and compared with the solid, as
+    that of a Mode 1 run is. What was found (``roundtrip``) goes beside it with the report of the
+    build (``NAME.report.json``)."""
+    from ..kernel import read_brep
+    from ..validation import check_step_roundtrip, evaluate_strict
 
-    write_step(read_brep(Path(brep_file)), Path(step_file))
+    solid = read_brep(Path(brep_file))
+    own = evaluate_strict(solid, None, criteria=("S1", "S2", "S3"), expected_solids=1)
+    sound = [c.id for c in own.criteria if c.passed]  # what the solid fails is not the file's fault
+    back = check_step_roundtrip(solid, Path(step_file), criteria=(*sound, "S5"))
+    report = Path(brep_file).with_suffix(REPORT)
+    said = json.loads(report.read_text(encoding="utf-8")) if report.exists() else {}
+    said["roundtrip"] = back.to_dict()
+    text = json.dumps(said, indent=1)
+    Path(step_file).with_suffix(REPORT).write_text(text, encoding="utf-8")
     return str(step_file)
+
+
+def _report(net: Network, out: dict[str, Any]) -> dict[str, Any]:
+    """What a build found, as a file can hold it: without the surfaces and with the deviation of
+    the mesh vertices summed up."""
+    kept = {k: v for k, v in out.items() if k not in ("fits", "deviation", "brep")}
+    fits = {r: {k: v for k, v in f.items() if k not in ("surface", "parameters")}
+            for r, f in out["fits"].items()}  # fmt: skip
+    said: dict[str, Any] = {"mesh": net.origin, "target_mm": net.tol_mm, **kept, "fits": fits}
+    if len(d := np.asarray(out.get("deviation", ()), float)):
+        said["deviation"] = {"max_mm": float(d.max()), "p95_mm": float(np.percentile(d, 95)),
+                             "share_above_target": float(np.mean(d > net.tol_mm))}  # fmt: skip
+    return said
 
 
 def _net(source: Network | str | os.PathLike[str]) -> Network:
@@ -209,7 +237,8 @@ def build(
 ) -> dict[str, Any]:
     """Fit the regions (``regions``: only those refitted; the others from the session's cache),
     build the solid, measure it. Returns per region its fit, the solid's checks, the continuity
-    across every curve, and the deviation of every mesh vertex from the solid."""
+    across every curve, and the deviation of every mesh vertex from the solid; the same without
+    the arrays is written beside ``out_brep`` (``.report.json``)."""
     from ..kernel import write_brep
     from .build import build_solid, deviation
     from .fit import fit_regions
@@ -223,6 +252,8 @@ def build(
         write_brep(handle, Path(out_brep))
         out["brep"] = str(out_brep)
         out["deviation"] = deviation(net, handle)
+    text = json.dumps(_report(net, out), indent=1)
+    Path(out_brep).with_suffix(REPORT).write_text(text, encoding="utf-8")
     return out
 
 

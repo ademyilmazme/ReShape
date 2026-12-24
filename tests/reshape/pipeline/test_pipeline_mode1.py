@@ -62,6 +62,26 @@ def test_an_open_mesh_is_rejected(tmp_path):
     assert r.issues_with("MESH.NOT_CLOSED")
 
 
+def test_a_mesh_with_several_bodies_is_rejected(tmp_path):
+    """One solid cannot hold them; a loose ball in a cavity used to be delivered as a success."""
+    import trimesh
+
+    from reshape.retopo import facade
+
+    wall = trimesh.creation.icosphere(subdivisions=2, radius=9.0)
+    wall.invert()
+    ball = trimesh.creation.icosphere(subdivisions=2, radius=4.0)
+    stl = tmp_path / "rattle.stl"
+    trimesh.util.concatenate([trimesh.creation.box((24.0,) * 3), wall, ball]).export(stl)
+    r = reconstruct_mesh(stl, output_dir=tmp_path / "out")
+    assert r.status is Status.FAILED
+    (issue,) = r.issues_with("MESH.SEVERAL_BODIES")
+    assert "2 separate bodies" in issue.message
+    assert set(r.outputs) == {"report", "report_md"}
+    with pytest.raises(ValueError, match="2 separate bodies"):
+        facade.start(stl, tmp_path / "session")
+
+
 def _wave_solid():
     pts = TColgp_Array1OfPnt(1, 5)
     for i, (x, y) in enumerate([(0, 0), (10, 4), (20, -3), (30, 5), (40, 0)]):
@@ -135,5 +155,7 @@ def test_a_mixed_solid_failing_its_accuracy_is_replaced_by_facets(tmp_path, monk
     rec = r.report.sections["reconstruction"]
     assert rec["level"] == "faceted"
     assert rec["mixed_rejected"] == "accuracy"
+    said = r.report.sections["network_consistency"]["first_unresolved"]
+    assert said["detail"] == "the mixed solid failed its accuracy"  # not of the mixed solid only
     assert r.report.verdicts["cad_reconstruction"] == "none"
     assert "BREP.FACETED_FALLBACK" in {i.code for i in r.issues}

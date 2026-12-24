@@ -32,7 +32,7 @@ from OCC.Core.TopAbs import (
     TopAbs_SOLID,
     TopAbs_VERTEX,
 )
-from OCC.Core.TopExp import topexp
+from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import TopoDS_Edge, TopoDS_Face, TopoDS_Shape, topods
 from OCC.Core.TopTools import (
     TopTools_IndexedDataMapOfShapeListOfShape,
@@ -69,6 +69,20 @@ class EdgeFaceFlags:
 
     seam: bool  # the edge is closed on the face (appears twice in its wires)
     degenerate: bool  # the edge has no 3D extent (pole of a sphere or cone apex)
+
+
+def seam_uses(edge, face) -> list:
+    """The uses ``face`` makes of an edge at the seam of its surface: two if the face closes on
+    itself there, one if it ends there. Two faces may share one closed surface and meet at its
+    seam: the kernel calls their edge closed on both. Empty for any other edge."""
+    if not BRep_Tool.IsClosed(edge, face):
+        return []
+    ex, out = TopExp_Explorer(face, TopAbs_EDGE), []
+    while ex.More():
+        if ex.Current().IsSame(edge):
+            out.append(topods.Edge(ex.Current()))
+        ex.Next()
+    return out
 
 
 def _map(shape: TopoDS_Shape, kind) -> TopTools_IndexedMapOfShape:
@@ -126,7 +140,7 @@ class TopologyIndex:
                 for fi in sorted(faces):
                     face = topods.Face(fmap.FindKey(fi + 1))
                     flags[(ei, fi)] = EdgeFaceFlags(
-                        seam=bool(BRep_Tool.IsClosed(edge, face)), degenerate=degenerate
+                        seam=len(seam_uses(edge, face)) > 1, degenerate=degenerate
                     )
                 edge_faces.append(tuple(sorted(faces)))
         return cls(
@@ -181,12 +195,24 @@ class TopologyIndex:
                 break
         raise KeyError("shape is not part of this TopologyIndex")
 
+    def _place(self, letters: str, sub_shape: TopoDS_Shape) -> int:
+        n = self._maps[letters].FindIndex(sub_shape)
+        if not n:
+            raise KeyError(f"{_KINDS[letters][0]}: shape is not part of this TopologyIndex")
+        return n - 1
+
     def face_index(self, face: TopoDS_Shape) -> int:
         """0-based index of ``face`` in ``faces`` (``KeyError`` if absent)."""
-        n = self._maps["F"].FindIndex(face)
-        if not n:
-            raise KeyError("face is not part of this TopologyIndex")
-        return n - 1
+        return self._place("F", face)
+
+    def edge_index(self, edge: TopoDS_Shape) -> int:
+        """0-based index of ``edge`` in ``edges`` (``KeyError`` if absent)."""
+        return self._place("E", edge)
+
+    def vertices_of(self, sub_shape: TopoDS_Shape) -> tuple[int, ...]:
+        """0-based indices in ``vertices`` of those of a face or an edge, ascending."""
+        own = _map(sub_shape, TopAbs_VERTEX)
+        return tuple(sorted(self._place("V", own.FindKey(i)) for i in range(1, own.Size() + 1)))
 
     # -- adjacency ---------------------------------------------------------------------------
     def adjacent_faces(self, edge_id: str) -> tuple[str, ...]:

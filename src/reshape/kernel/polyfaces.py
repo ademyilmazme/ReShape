@@ -9,6 +9,8 @@ Nodes are identified through the topology, never by coordinates: the nodes of an
 edge's polygon on each face's triangulation (the same discretisation on both faces), its end
 nodes are the edge's vertices, the other nodes belong to one face. Two triangles of different
 faces therefore share a node exactly when they meet at a vertex or a point of a shared edge.
+Vertices joined by an edge that is no more than a point are one node (``checks.corners``); how far
+they may lie apart counts as a tolerance of their faces.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopLoc import TopLoc_Location
 from OCC.Core.TopoDS import topods
 
+from .checks import POINT_MM, corners
 from .guard import check_done, occ_guard
 from .queries import bounding_box
 from .shapes import ShapeHandle
@@ -68,12 +71,15 @@ def polygon_faces(handle: ShapeHandle) -> PolygonFaces:
         hidx = h.index
         faces = [hidx.face(f) for f in hidx.faces]
         poly = np.array([_is_polygon(f) for f in faces], bool)
+        of = corners(h).of
+        many = np.bincount(of, minlength=len(of))[of] > 1  # vertices of a corner with several
         tol = np.zeros(n)
         for k, f in enumerate(faces):
             t = BRep_Tool.Tolerance(f)
             t = max([t] + [BRep_Tool.Tolerance(topods.Edge(e)) for e in _subshapes(f, TopAbs_EDGE)])
             tol[k] = max([t] + [BRep_Tool.Tolerance(topods.Vertex(v))
                                 for v in _subshapes(f, TopAbs_VERTEX)])  # fmt: skip
+            tol[k] += POINT_MM * bool(many[list(hidx.vertices_of(f))].any())
         if poly.any():  # straight edges and planes: any deflection gives the exact tiling
             BRepMesh_IncrementalMesh(h.shape, float(bounding_box(h).diagonal), False, 0.5, False)
         key_of: dict = {}
@@ -105,7 +111,8 @@ def polygon_faces(handle: ShapeHandle) -> PolygonFaces:
                 eid = hidx.id_of(ed)
                 ends = [np.array(BRep_Tool.Pnt(v).Coord())
                         for v in (topexp.FirstVertex(ed), topexp.LastVertex(ed))]  # fmt: skip
-                vids = [hidx.id_of(v) for v in (topexp.FirstVertex(ed), topexp.LastVertex(ed))]
+                vids = [int(of[hidx.vertices_of(v)[0]])
+                        for v in (topexp.FirstVertex(ed), topexp.LastVertex(ed))]  # fmt: skip
                 m = pol.NbNodes()
                 for j in range(1, m + 1):
                     i = pol.Node(j) - 1
@@ -127,6 +134,7 @@ def polygon_faces(handle: ShapeHandle) -> PolygonFaces:
                 if len(set(t3)) == 3:
                     tris.append(t3)
                     owner.append(int(k))
+        poly &= np.isin(np.arange(n), owner)  # not a face that is no more than a line
     return PolygonFaces(np.array(pts, float).reshape(-1, 3),
                         np.array(tris, np.int64).reshape(-1, 3), np.array(owner, np.int64), poly,
                         tol)  # fmt: skip

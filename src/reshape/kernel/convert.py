@@ -1,11 +1,11 @@
-"""``Geom_BSplineSurface`` <-> ``geometry.Patch`` and the NurbsConvert of a reference copy.
+"""``Geom_BSplineSurface`` <-> ``geometry.Patch`` and the reference as B-splines.
 
 Promoted from ``research/prototypes/morphing/nurbs.py`` (``geom_to_patch``, ``patch_to_geom``)
 and ``morph.py`` (conversion, ``_build_edges``), reviewed. Changes:
 
-- ``NurbsConvert`` runs on a deep copy of the reference (the prototype called
-  ``breptools.Clean`` and ``NurbsConvert`` on the reference itself); the entity order of the
-  converted shape is verified against the reference by ``MapShapes`` index: counts, edge-face
+- the conversion is our own and exact (``kernel.exactcopy``; the kernel's ``NurbsConvert``
+  projects every trimming curve anew) and works on a deep copy of the reference; the entity order
+  of the copy is verified against the reference by ``MapShapes`` index: counts, edge-face
   incidence with seam/degenerate flags, vertex positions and each face's parameter box;
 - the prototype projected edge samples onto the faces to find their (u, v). Here (u, v) come
   from the pcurves at the edge parameter (exact material points), shifted by whole periods
@@ -24,11 +24,12 @@ import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Any
 
 import numpy as np
 from OCC.Core.BRep import BRep_TEdge, BRep_Tool, BRep_TVertex
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
-from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_NurbsConvert
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCC.Core.BRepLib import breplib
 from OCC.Core.Geom import Geom_BSplineCurve, Geom_BSplineSurface
 from OCC.Core.GeomConvert import geomconvert
@@ -46,9 +47,11 @@ from OCC.Core.TopoDS import topods
 from ..core.errors import KernelError
 from ..geometry.bcurve import Curve
 from ..geometry.bspline import Patch, knot_tol
+from . import splines
 from .checks import vertex_positions
 from .guard import check_done, occ_guard
 from .shapes import ShapeHandle
+from .topology import seam_uses
 
 G1_ANGLE_RAD = math.radians(0.5)  # prototype ``g1_deg``
 _GEOMABS_G1 = 1  # GeomAbs_Shape: C0 = 0, G1 = 1, C1 = 2, ...
@@ -60,10 +63,9 @@ _GEOMABS_G1 = 1  # GeomAbs_Shape: C0 = 0, G1 = 1, C1 = 2, ...
 def bspline_of_face(face) -> Geom_BSplineSurface:
     """A private copy of the face's surface as a B-spline (Bezier/trimmed wrappers converted)."""
     surf = BRep_Tool.Surface(face)
-    bs = Geom_BSplineSurface.DownCast(surf)
-    if bs is None:
-        bs = geomconvert.SurfaceToBSplineSurface(surf)
-    return Geom_BSplineSurface.DownCast(bs.Copy())
+    if not surf.IsKind("Geom_BSplineSurface"):  # (DownCast raises for another kind)
+        surf = geomconvert.SurfaceToBSplineSurface(surf)
+    return Geom_BSplineSurface.DownCast(surf.Copy())
 
 
 def geom_to_patch(bs: Geom_BSplineSurface) -> tuple[Patch, tuple[float | None, float | None]]:
@@ -77,18 +79,8 @@ def geom_to_patch(bs: Geom_BSplineSurface) -> tuple[Patch, tuple[float | None, f
         bs.SetUNotPeriodic()
     if bs.IsVPeriodic():
         bs.SetVNotPeriodic()
-    nu, nv = bs.NbUPoles(), bs.NbVPoles()
-    poles = np.array([[bs.Pole(i, j).Coord() for j in range(1, nv + 1)]
-                      for i in range(1, nu + 1)])  # fmt: skip
-    rational = bs.IsURational() or bs.IsVRational()
-    weights = (
-        np.array([[bs.Weight(i, j) for j in range(1, nv + 1)] for i in range(1, nu + 1)])
-        if rational
-        else np.ones((nu, nv))
-    )
-    uk = np.repeat(np.array(list(bs.UKnots()), float), list(bs.UMultiplicities()))
-    vk = np.repeat(np.array(list(bs.VKnots()), float), list(bs.VMultiplicities()))
-    return Patch(poles, weights, uk, vk, bs.UDegree(), bs.VDegree()), periods
+    return Patch(splines.poles(bs), splines.weights(bs), splines.knots(bs, "U"),
+                 splines.knots(bs, "V"), bs.UDegree(), bs.VDegree()), periods  # fmt: skip
 
 
 def distinct_knots(knots: np.ndarray) -> tuple[list[float], list[int]]:
@@ -148,28 +140,35 @@ def stored_pcurves(edge, face) -> tuple[list, tuple[float, float]]:
     """Pcurves of ``edge`` (any orientation) on ``face`` in the order ``UpdateEdge(E, C1, C2)``
     expects (from the Phase 3 probe, ``update._stored_pcurves``)."""
     fwd = topods.Edge(edge.Oriented(TopAbs_FORWARD))
+    at_seam = seam_uses(fwd, face)
+    if len(at_seam) == 1:  # the face ends at the seam: the curve of this use, not of the other
+        pc, a, b = BRep_Tool.CurveOnSurface(at_seam[0], face)
+        return [pc], (a, b)
     rev = topods.Edge(edge.Oriented(TopAbs_REVERSED))
     reversed_face = face.Orientation() == TopAbs_REVERSED
     first, second = (rev, fwd) if reversed_face else (fwd, rev)
     pc1, a, b = BRep_Tool.CurveOnSurface(first, face)
     out = [pc1]
-    if BRep_Tool.IsClosed(fwd, face):
+    if at_seam:
         out.append(BRep_Tool.CurveOnSurface(second, face)[0])
     return out, (a, b)
 
 
-def box_shift(uv: np.ndarray, patch: Patch, periods, eps: float = 1e-9) -> np.ndarray:
-    """Translation by whole periods that brings the (u, v) samples into the patch box."""
+def box_shift(uv: np.ndarray, patch: Patch, periods, eps: float = 1e-6) -> np.ndarray:
+    """Translation by whole periods that brings the (u, v) samples into the patch box. The middle
+    of their range decides, up to ``eps`` periods: an edge that ends on the seam or lies along it
+    passes it by a rounding error (2.8e-8 rad after a STEP round trip), and moved by a period for
+    that it lies outside altogether."""
     shift = np.zeros(2)
     for c, rng, per in ((0, patch.u_range, periods[0]), (1, patch.v_range, periods[1])):
         if not per:
             continue
-        lo, hi = rng
-        mn, mx = uv[:, c].min(), uv[:, c].max()
-        if mn < lo - eps:
-            shift[c] = math.ceil((lo - eps - mn) / per) * per
-        elif mx > hi + eps:
-            shift[c] = -math.ceil((mx - hi - eps) / per) * per
+        lo, hi = rng[0] - eps * per, rng[1] + eps * per
+        mid = 0.5 * (uv[:, c].min() + uv[:, c].max())
+        if mid < lo:
+            shift[c] = math.ceil((lo - mid) / per) * per
+        elif mid > hi:
+            shift[c] = -math.ceil((mid - hi) / per) * per
     return shift
 
 
@@ -197,14 +196,13 @@ class EdgeSamples:
 class NurbsModel:
     """The reference converted to B-splines on a copy, entity order verified."""
 
-    handle: ShapeHandle  # NurbsConvert result (a copy; ids equal the reference ids)
+    handle: ShapeHandle  # the reference as B-splines (a copy; ids equal the reference ids)
     patches: tuple[Patch, ...]  # per face, non-periodic, as converted (not refined)
     periods: tuple[tuple[float | None, float | None], ...]
-    face_sign: tuple[float, ...]  # -1 for a REVERSED face (outward normal = -Su x Sv)
     g1_edges: frozenset[int]  # 0-based edge indices whose regularity is >= G1
     repaired_pcurves: Mapping[str, Mapping[str, float]] = MappingProxyType({})  # edge id -> info
-    restored_pcurves: tuple[str, ...] = ()  # "edge/face" ids given back the reference pcurve
-    joined_sides: tuple[str, ...] = ()  # ... of degenerate edges fitted to their neighbours' ends
+    approximated: Mapping[str, float] = MappingProxyType({})  # without an exact form: mm off
+    settled: Mapping[str, Any] = MappingProxyType({})  # loose edges put on their faces
 
     def face(self, k: int):
         return self.handle.index.face(self.handle.index.faces[k])
@@ -226,7 +224,7 @@ def _verify_order(conv: ShapeHandle, ref: ShapeHandle) -> None:
             problems.append(f"vertex positions differ by {dv.max():.3g} mm")
     if problems:
         raise KernelError.create(
-            "KERNEL.BAD_STATUS", "NurbsConvert changed the entity order: " + "; ".join(problems)
+            "KERNEL.BAD_STATUS", "the copy differs from the reference: " + "; ".join(problems)
         )
 
 
@@ -254,29 +252,22 @@ def _g1_edges(reference: ShapeHandle) -> frozenset[int]:
 
 
 def nurbs_convert(reference: ShapeHandle) -> NurbsModel:
-    """``BRepBuilderAPI_NurbsConvert`` of a deep copy of ``reference`` (never the reference);
-    pcurves that contradict their edge are re-projected on the copy (``repair_pcurves``)."""
-    work = reference.copy_for_update()
-    with occ_guard("nurbs_convert"):
-        op = BRepBuilderAPI_NurbsConvert(work.shape, True)
-        check_done(op, "nurbs_convert")
-        conv = ShapeHandle.from_shape(op.Shape(), f"nurbs:{reference.origin}",
-                                      prefix=reference.index.prefix)  # fmt: skip
-    _verify_order(conv, reference)
-    from .pcurves import (  # needs this module
-        join_collapsed_sides,
-        repair_pcurves,
-        restore_bspline_pcurves,
-    )
+    """The reference as B-splines, on a copy (``kernel.exactcopy``; never the reference itself):
+    pcurves that contradict their edge are projected again (``repair_pcurves``), and edges the
+    reference leaves loose are put where their faces meet (``settle_edges``)."""
+    from .exactcopy import exact_copy  # these need this module
+    from .pcurves import repair_pcurves
+    from .settle import settle_edges
 
-    restored = restore_bspline_pcurves(conv, reference)
+    copy = exact_copy(reference)
+    conv = copy.handle
+    _verify_order(conv, reference)
     repaired = repair_pcurves(conv, reference)
-    joined = join_collapsed_sides(conv)
-    patches, periods, signs = [], [], []
+    patches = []
     with occ_guard("nurbs_read"):
         for k in range(len(conv.index.faces)):
             face = conv.index.face(conv.index.faces[k])
-            patch, per = geom_to_patch(bspline_of_face(face))
+            patch, _ = geom_to_patch(bspline_of_face(face))
             u0, u1, v0, v1 = BRep_Tool.Surface(face).Bounds()
             box = (*patch.u_range, *patch.v_range)
             if max(abs(a - b) for a, b in zip((u0, u1, v0, v1), box, strict=True)) > 1e-9:
@@ -284,10 +275,9 @@ def nurbs_convert(reference: ShapeHandle) -> NurbsModel:
                     "KERNEL.BAD_STATUS", f"face {k + 1}: non-periodic box differs from the surface"
                 )
             patches.append(patch)
-            periods.append(per)
-            signs.append(-1.0 if face.Orientation() == TopAbs_REVERSED else 1.0)
-    return NurbsModel(conv, tuple(patches), tuple(periods), tuple(signs), _g1_edges(reference),
-                      repaired, tuple(restored), tuple(joined))  # fmt: skip
+    model = NurbsModel(conv, tuple(patches), copy.periods, _g1_edges(reference),
+                       repaired, copy.approximated)  # fmt: skip
+    return settle_edges(model, reference)
 
 
 def pcurve_uv(model: NurbsModel, e: int, k: int, t: np.ndarray) -> list[np.ndarray]:
@@ -340,7 +330,6 @@ def edge_samples(
     return out
 
 
-
 @dataclass(frozen=True, slots=True, eq=False)
 class EdgeCurve:
     """The 3D curve of one non-degenerate edge (forward orientation) as a B-spline (Gaun's
@@ -356,8 +345,8 @@ class EdgeCurve:
 
 
 def edge_curves(model: NurbsModel) -> dict[int, EdgeCurve]:
-    """Every edge's 3D curve of the converted copy (``NurbsConvert`` makes them B-splines;
-    another curve type is converted), read as a private non-periodic copy; degenerate edges
+    """Every edge's 3D curve of the converted copy (a B-spline; another curve type is
+    converted), read as a private non-periodic copy; degenerate edges
     carry ``curve=None`` and their range and vertex. Free edges (no face) are left out."""
     idx = model.handle.index
     vmap = idx._maps["V"]
@@ -377,19 +366,13 @@ def edge_curves(model: NurbsModel) -> dict[int, EdgeCurve]:
                 out[e] = EdgeCurve(e, None, float(a), float(b), int(v0), int(v1))
                 continue
             c, a, b = BRep_Tool.Curve(ef)
-            bc = Geom_BSplineCurve.DownCast(c)
-            if bc is None:
-                bc = geomconvert.CurveToBSplineCurve(c)
-            bc = Geom_BSplineCurve.DownCast(bc.Copy())
+            if not c.IsKind("Geom_BSplineCurve"):  # (DownCast raises for another kind)
+                c = geomconvert.CurveToBSplineCurve(c)
+            bc = Geom_BSplineCurve.DownCast(c.Copy())
             if bc.IsPeriodic():
                 bc.SetNotPeriodic()
-            n = bc.NbPoles()
-            poles = np.array([bc.Pole(i).Coord() for i in range(1, n + 1)])
-            w = np.array([bc.Weight(i) for i in range(1, n + 1)]) if bc.IsRational() \
-                else np.ones(n)
-            knots = np.repeat(np.array(list(bc.Knots()), float), list(bc.Multiplicities()))
-            out[e] = EdgeCurve(e, Curve(poles, w, knots, bc.Degree()), float(a), float(b),
-                               int(v0), int(v1))  # fmt: skip
+            curve = Curve(splines.poles(bc), splines.weights(bc), splines.knots(bc), bc.Degree())
+            out[e] = EdgeCurve(e, curve, float(a), float(b), int(v0), int(v1))
     return out
 
 __all__ = [

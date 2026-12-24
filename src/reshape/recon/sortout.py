@@ -18,7 +18,21 @@ enough to tell (``misfit``) such regions stand out, and ``sort_out`` changes the
 4. everything else keeps the surface it had, which still holds its triangles within the tolerance.
 
 No triangle loses a surface by it. Sound regions only grow, and a mesh whose noise is not well
-below the tolerance is left alone."""
+below the tolerance is left alone.
+
+On every mesh a wall that was taken for a curved face together with the strips beside it is a wall
+again (``bands``).
+
+On every mesh a freeform region gets a new surface when its border jumps from one end of an open
+one to the other (``torn``): a strip round a tube, but for two triangles, has an open surface; the
+two lie on it as well, and with them the region is a tube that no face on that surface can bound
+(Fusion 133389).
+
+On every mesh a region is one piece, connected across its edges (``one_piece``): triangles that meet
+the rest of their region in a vertex only are a face of their own on the same surface (or, when
+that cannot be built, go to the faces beside them: ``repair.dissolve``). On a blade 0.4 mm thick at
+its edge two such pairs of triangles made the wires of the largest region unusable, and three
+good surfaces were given up for them."""
 
 from __future__ import annotations
 
@@ -30,13 +44,16 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
+from .bands import ends_given
 from .meshctx import MeshCtx
 from .misfit import OUTLIER, PARAMETERS, SOUND_MM, Misfit, misfit
 
+BSPLINE = "bspline"
 NOISE_SHARE = 0.5  # of the tolerance: the accuracy of sound surfaces has to be below it
 NEAR_MM = 1e-4  # a vertex this close to a sound surface is on it, however exact its own ones
 ALIKE = 1.1  # surfaces whose facets are off by at most this many times the least are as close
 JOINS = 12  # pieces fitted as one freeform surface, the largest first
+LEAP = 2.5  # the image of a border edge's parameters is at most this many times as long as the edge
 
 
 class _Mesh:
@@ -117,6 +134,48 @@ def _give(mesh: _Mesh, labels: np.ndarray, fits: dict, m: Misfit) -> tuple[np.nd
         n += len(best)
 
 
+def torn(V: np.ndarray, T: np.ndarray, g: dict) -> bool:
+    """Do the border edges of the triangles ``T`` leave the open freeform surface ``g`` at one end
+    to come back at the other? The straight line between the parameters of an edge's ends is then
+    as long as the whole way round. (A surface that is closed, or split between two regions, is
+    made for a region that goes round it.)"""
+    surface = g["surface"]
+    if surface.closed or "split" in g:
+        return False
+    e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
+    _, first, n = np.unique(np.sort(e, axis=1), axis=0, return_index=True, return_counts=True)
+    a, b = e[first[n == 1]].T
+    if not len(a):
+        return False
+    at, back = np.unique(np.r_[a, b], return_inverse=True)
+    uv = surface.closest(V[at])[0][back]
+    ua, ub = uv[: len(a)], uv[len(a) :]
+    t = np.linspace(0.0, 1.0, 17)[:, None, None]
+    way = ((1.0 - t) * ua + t * ub).reshape(-1, 2)
+    X = surface.evaluate(way[:, 0], way[:, 1]).reshape(len(t), -1, 3)
+    far = np.linalg.norm(np.diff(X, axis=0), axis=2).sum(axis=0)
+    return bool((far > LEAP * np.linalg.norm(V[a] - V[b], axis=1)).any())
+
+
+def one_piece(mesh: _Mesh, labels: np.ndarray, fits: dict
+              ) -> tuple[np.ndarray, dict[int, tuple[str, dict]]]:  # fmt: skip
+    """``labels`` and ``fits`` with every region connected across edges: the largest piece keeps
+    the region, every other one is a region of its own on the same surface."""
+    labels, regions = labels.copy(), np.unique(labels).tolist()
+    fits = {r: f for r, f in fits.items() if r in regions}
+    nxt = regions[-1] + 1
+    for r in regions:
+        of = fits.get(r)
+        if of is not None and "split" in of[1]:
+            continue  # half of a wrapped surface: the other half refers to it
+        for part in mesh.pieces(labels == r, mesh.pairs)[1:]:
+            labels[part] = nxt
+            if of is not None:
+                fits[nxt] = of
+            nxt += 1
+    return labels, fits
+
+
 def sort_out(
     V: np.ndarray,
     T: np.ndarray,
@@ -129,11 +188,28 @@ def sort_out(
     cap_mm: float | None,
     join: Callable[[np.ndarray, int], tuple[str, dict] | None],
 ) -> tuple[np.ndarray, dict[int, tuple[str, dict]], dict[str, Any]]:
-    """``(labels, fits, info)`` after the four steps of the module notes. ``table``: the mesh's
-    ``EdgeTable``, ``sharp`` its creases; ``cap_mm``: the chord error of its facets; ``join(labels,
-    r)``: a freeform surface of region ``r`` of ``labels`` within the tolerance, or ``None``.
-    Regions without a surface have no fit."""
-    labels = np.asarray(labels, np.int64)
+    """``(labels, fits, info)`` after the steps of the module notes, every region in one
+    piece. ``table``: the mesh's ``EdgeTable``, ``sharp`` its creases; ``cap_mm``: the chord error
+    of its facets; ``join(labels, r)``: a freeform surface of region ``r`` of ``labels`` within the
+    tolerance, or ``None``. Regions without a surface have no fit."""
+    mesh = _Mesh(table, sharp, cap_mm)
+    labels, fits, info = _sorted(mesh, np.asarray(labels, np.int64), fits, tau_mm, join)
+    labels, fits, info["walls"] = ends_given(mesh, labels, fits, tau_mm)
+    labels, fits = one_piece(mesh, labels, fits)
+    info["closed"] = []  # regions with another surface because they go round
+    for r in sorted(r for r, (k, _g) in fits.items() if k == BSPLINE):
+        if torn(V, T[labels == r], fits[r][1]):
+            got = join(labels, r)
+            if got is not None:
+                fits[r] = got
+                info["closed"].append(r)
+    return labels, fits, info
+
+
+def _sorted(mesh: _Mesh, labels: np.ndarray, fits: dict[int, tuple[str, dict]], tau_mm: float,
+            join: Callable) -> tuple[np.ndarray, dict, dict[str, Any]]:  # fmt: skip
+    """The four steps."""
+    V, T = mesh.V, mesh.T
     m = misfit(V, T, labels, fits, tau_mm)
     info: dict[str, Any] = {"noise_mm": m.noise, "unsound": 0, "triangles_given": 0,
                             "exact_faces": 0, "joined": []}  # fmt: skip
@@ -142,11 +218,9 @@ def sort_out(
     info["unsound"] = len(odd)
     if not odd or m.accuracy > NOISE_SHARE * tau_mm:
         return labels, fits, info
-    mesh = _Mesh(table, sharp, cap_mm)
-    was = labels
     labels, info["triangles_given"] = _give(mesh, labels, fits, m)
     out = dict(fits)
-    nxt = int(was.max()) + 1
+    nxt = max(int(labels.max()), *out) + 1
     joins = 0
     # freeform regions take part in the pieces: a stand-in beside them is often a part of them
     # (not a wrapped one that is split between two regions: they refer to each other)
@@ -182,14 +256,7 @@ def sort_out(
                 nxt += 1
                 if tris is whole:
                     break
-    for r in np.unique(was[labels != was]).tolist():  # what is left of a region may be in parts
-        for part in mesh.pieces(labels == r, mesh.pairs)[1:]:
-            labels[part] = nxt
-            if r in fits:
-                out[nxt] = fits[r]
-            nxt += 1
-    left = set(np.unique(labels).tolist())
-    return labels, {r: f for r, f in out.items() if r in left}, info
+    return labels, out, info
 
 
-__all__ = ["sort_out"]
+__all__ = ["one_piece", "sort_out", "torn"]

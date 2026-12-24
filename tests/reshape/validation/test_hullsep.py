@@ -22,9 +22,11 @@ from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import TopoDS_Compound, topods
 
 from reshape.kernel import ShapeHandle
-from reshape.kernel.bezier import edge_wedge_deg, face_patches
+from reshape.kernel.bezier import edge_wedge_deg, face_patches, native
 from reshape.kernel.selfint import SIGeometry
-from reshape.validation.hullsep import CLEAR, UNDECIDED, HullSeparation, hull_stage
+from reshape.validation.hullsep import CLEAR, UNDECIDED, HullSeparation
+from reshape.validation.hullstage import hull_stage
+from reshape.validation.selfint import SIParams
 from reshape.validation.sharedband import (
     OPENS_MM,
     TIGHT_MM,
@@ -128,7 +130,8 @@ def test_coplanar_neighbours_clear_with_a_margin_as_wide_as_the_band_minimum():
     flat = [(ij, e) for ij, e in pe.items() if min(edge_wedge_deg(h, k, *ij) for k in e) > 179.0]
     assert flat
     for (i, j), edges in flat:
-        band, _info = hull_band(h, {}, edges, i, j, cm, 1.0)
+        wedge = min(edge_wedge_deg(h, e, i, j) for e in edges)
+        band = hull_band({"eps_mm": 0.0, "wedge_deg": wedge}, cm, 1.0)
         assert band >= cm / 0.75 - 1e-12
         status, info = hs.pair(i, j, cm, edges=edges, vertices=pv.get((i, j), []), band=band,
                                time_cap_s=10)  # fmt: skip
@@ -186,8 +189,7 @@ def test_non_adjacent_reference_contact_is_reported_not_raised():
     k = _face_near(res, 0.0)
     i, j = min(0, k), max(0, k)  # the sphere is face 0
     rel = SimpleNamespace(cache={"adj": ({}, {})}, base=base)
-    p = SimpleNamespace(clear_margin=1e-3, rho_h=1.0)
-    out = hull_stage(res, rel, None, [(i, j)], [], p, lambda: None, None)
+    out = hull_stage(res, rel, 1.0, [(i, j)], [], SIParams(), lambda: None, {})
     assert out["non_adjacent_cleared"] == []
     assert out["open"] == []
     (rc,) = out["reference_contacts"]
@@ -209,9 +211,9 @@ def test_separate_shared_edges_have_no_boundary_between_them():
         g = np.array([[[x + a, y + c, 0.0, 1.0] for c in (0.0, 0.01)] for a in (0.0, 0.01)])
         return _Cells.of(g[None], np.array([[0.0, 1, 0, 1]]), np.zeros((1, 2)))
 
-    assert b.beside(patch(0.0, 2.0)).in_band.all()  # on the first edge
-    assert b.beside(patch(9.99, 2.0)).in_band.all()  # on the second
-    assert not b.beside(patch(5.0, 5.0)).in_band.any()  # on the segment that is no edge
+    assert b.beside(patch(0.0, 2.0), None, 0).in_band.all()  # on the first edge
+    assert b.beside(patch(9.99, 2.0), None, 0).in_band.all()  # on the second
+    assert not b.beside(patch(5.0, 5.0), None, 0).in_band.any()  # on the segment that is no edge
 
 
 def _strips(gap):
@@ -248,7 +250,11 @@ def test_faces_leaving_a_corner_in_one_direction_are_decided_by_not_touching():
 def _beside_corner(gap, **kw):
     """The strips judged with the whole corner line as what they share and the narrowest band."""
     hs, line = HullSeparation(_strips(gap)), np.array([[0.0, -0.5, 0.0], [0.0, 0.5, 0.0]])
-    hs.boundary = lambda _e, _v, band, near: Boundary([line], band_sag(band), band, near)
+
+    def boundary(_edges, *, band, near, sag=None, **_kw):
+        return Boundary([line], sag or band_sag(band), band, near)
+
+    hs.boundary = boundary
     return hs.pair(0, 1, 1e-3, band=TIGHT_MM, near=1.0, **kw)
 
 
@@ -294,17 +300,19 @@ def test_the_angles_of_a_halved_rational_arc_are_exact():
     from OCC.Core.BRep import BRep_Tool
     from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeCylinder
 
-    from reshape.validation.hullcells import _children
+    from reshape.validation.hullcells import _Cells, halve
 
     h = ShapeHandle.from_shape(BRepPrimAPI_MakeCylinder(10.0, 4.0).Shape(), "c")
     k = h.index.surface_types.index("cylinder")
     fp = face_patches(h, k)
-    P, rect = fp.ctrl, fp.rect
-    for _ in range(3):
-        P, rect = _children(P, rect)
+    c = _Cells.of(fp.ctrl, fp.rect, np.zeros((len(fp.ctrl), 2)), arc=fp.arc_of(fp.rect))
+    for way in 3 * (0, 1):
+        every = np.arange(len(c))
+        c = halve(c, None, every, every >= 0, np.full(len(c), way))[0]
+    assert len(c) == 64 * len(fp.ctrl)
     s = BRep_Tool.Surface(h.index.face(h.index.faces[k]))
     worst = 0.0
-    for net, r in zip(P, fp.native(rect), strict=True):
+    for net, r in zip(c.P, native(c.rect, c.arc), strict=True):
         for i, u in ((0, r[0]), (-1, r[1])):
             for j, v in ((0, r[2]), (-1, r[3])):
                 x = net[i, j, :3] / net[i, j, 3]

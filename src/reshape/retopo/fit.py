@@ -339,6 +339,28 @@ def load_fit(path: Path, key: str) -> RegionFit:
                      meta["seconds"], key, True)  # fmt: skip
 
 
+def _on_one_surface(fits: dict[int, RegionFit]) -> dict[int, RegionFit]:
+    """``fits`` with one object for every surface that several of them have to the last bit (the
+    pieces of one region of Mode 1, the halves of a wrapped one). The assembly takes two regions
+    for faces of the same surface only then (``kernel.tangency.Moved``, ``recon.follow``)."""
+    known: dict[tuple, Any] = {}
+
+    def raw(v: Any) -> Any:
+        if isinstance(v, FreeformSurface):
+            return tuple(getattr(v, a).tobytes() for a in SURFACE_ARRAYS)
+        return json.dumps(v, sort_keys=True) if isinstance(v, dict) else np.asarray(v).tobytes()
+
+    out = {}
+    for r, f in fits.items():
+        if f.params is not None:
+            g = {k: known.setdefault((k, raw(v)), v) if isinstance(v, FreeformSurface) else v
+                 for k, v in f.params.items()}  # fmt: skip
+            key = (f.kind, *((k, raw(v)) for k, v in sorted(g.items())))
+            f = replace(f, params=known.setdefault(key, g))
+        out[r] = f
+    return out
+
+
 def tri_key(tris: np.ndarray) -> str:
     """A region's triangle set as a key (the twin of a wrapped region is found by it)."""
     return hashlib.sha256(np.ascontiguousarray(np.sort(tris), np.int64).tobytes()).hexdigest()
@@ -383,12 +405,12 @@ def seed_segmentation(
 def _seed_mode1(net: Network, md: MeshContext, cache: Path, digest: str) -> None:
     """``seed_segmentation`` with Mode 1's segmentation of the network's mesh at its
     tolerance, once per mesh (a marker file in ``cache``)."""
-    from ..recon.regions import find_regions
+    from .edit import mode1_regions
 
     mark = cache / f"mode1-{digest[:32]}-{md.tol!r}.done"
     if mark.exists() or (cache / SEEDED).exists():  # once per session: later meshes are the
         return  # same surface refined along drawn curves
-    reg = find_regions(net.vertices, net.triangles, fit_tol_mm=md.tol, facet_cap_mm=md.facet_cap)
+    reg = mode1_regions(net.vertices, net.triangles, md.tol, md.facet_cap)
     seed_segmentation(net, reg.labels, reg.fits, reg.errors, cache, digest)
     cache.mkdir(parents=True, exist_ok=True)
     mark.write_text(json.dumps({"regions": len(reg.types), "fits": len(reg.fits)}),
@@ -442,7 +464,7 @@ def fit_regions(
         if path is not None:
             save_fit(path, fit)
         out[r] = fit
-    return out
+    return _on_one_surface(out)
 
 
 __all__ = ["CACHE_VERSION", "MeshContext", "RegionFit", "accepted", "fit_region", "fit_regions",

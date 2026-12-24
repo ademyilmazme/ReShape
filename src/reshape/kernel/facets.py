@@ -9,7 +9,8 @@ faces are merged (``ShapeUpgrade_UnifySameDomain``). Valid for a closed, consist
 (pair), so that a fitted face bordering a faceted region and the facets along that border
 share the same edges (a polyline on the fitted face's side): nothing is sewn by tolerance. Along
 a curved face the polyline gets points on the face between the mesh vertices (``bend``), and the
-facets beside it become fans over them (``faces``).
+facets beside it become fans over them (``faces``). A triangle without area has no face; the facets
+on its two sides are joined along its line all the same (``flatten``).
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ from .guard import occ_guard
 from .shapes import ShapeHandle
 
 MAX_BEND = 16  # pieces of one mesh edge along a fitted face
+FLAT_MM = 1e-7  # a triangle no higher than this has no area for the kernel (its own confusion)
+
 
 def _pnt(p) -> gp_Pnt:
     return gp_Pnt(float(p[0]), float(p[1]), float(p[2]))
@@ -49,7 +52,59 @@ class Facets:
         self.vtx: dict[int, Any] = {}
         self.edges: dict[tuple[int, int], Any] = {}
         self.inner: dict[tuple[int, int], list[int]] = {}  # points placed on an edge, in order
+        self.same: dict[int, int] = {}  # vertices that are one point: the one that stands for it
+        self.flat: set[frozenset[int]] = set()  # the triangles without area
         self._next = len(V)
+
+    def flatten(self, T: np.ndarray) -> None:
+        """Join the facets on the two sides of the triangles of ``T`` that have no area. Such a
+        triangle (a, c, b) with c on ab is no face, and without it the facet across ab shares no
+        edge with those across ac and cb: the shell is open. So the edges of a patch of such
+        triangles, all on one line, are divided at the patch's vertices between their ends."""
+        T = np.asarray(T, np.int64)
+        t = self.V[T]
+        e = np.roll(t, -1, axis=1) - t
+        long = np.linalg.norm(e, axis=2)
+        area2 = np.linalg.norm(np.cross(e[:, 0], e[:, 1]), axis=1)
+        flat = area2 <= FLAT_MM * long.max(axis=1)
+        for i, k in np.argwhere(flat[:, None] & (long <= FLAT_MM)).tolist():  # ends that are one
+            a, b = (self._id(int(T[i, j])) for j in (k, (k + 1) % 3))
+            if a != b:
+                self.same[max(a, b)] = min(a, b)
+        tris = [tri for tri in (tuple(self._id(v) for v in x) for x in T[flat].tolist())
+                if len(set(tri)) == 3]  # fmt: skip
+        self.flat |= {frozenset(tri) for tri in tris}
+        of: dict[tuple[int, int], list[int]] = {}
+        for i, (a, b, c) in enumerate(tris):
+            for x, y in ((a, b), (b, c), (c, a)):
+                of.setdefault((min(x, y), max(x, y)), []).append(i)
+        beside: dict[int, set[int]] = {i: set() for i in range(len(tris))}
+        for ids in of.values():
+            for i in ids:
+                beside[i].update(ids)
+        left = set(beside)
+        while left:
+            patch, todo = set(), [min(left)]
+            while todo:
+                i = todo.pop()
+                if i not in patch:
+                    patch.add(i)
+                    todo += beside[i] - patch
+            left -= patch
+            ids = np.array(sorted({v for i in patch for v in tris[i]}))
+            X = self.V[ids] - self.V[ids].mean(axis=0)
+            s = X @ np.linalg.svd(X, full_matrices=False)[2][0]
+            order = ids[np.argsort(s, kind="stable")].tolist()
+            for (a, b), at in of.items():
+                if patch.isdisjoint(at):
+                    continue
+                i, j = order.index(a), order.index(b)
+                self.inner[a, b] = order[i + 1 : j] if i < j else order[j + 1 : i][::-1]
+
+    def _id(self, v: int) -> int:
+        while v in self.same:
+            v = self.same[v]
+        return v
 
     def vertex(self, v: int, p: np.ndarray | None = None, shape: Any = None):
         """The vertex of mesh vertex ``v`` (first placement wins: at ``p``, else the mesh)."""
@@ -98,6 +153,7 @@ class Facets:
 
     def _along(self, a: int, b: int) -> list[int]:
         """``a``, the points placed on edge ``(a, b)``, ``b``."""
+        a, b = self._id(a), self._id(b)
         ids = self.inner.get((min(a, b), max(a, b)), [])
         return [a, *(ids if a < b else ids[::-1]), b]
 
@@ -106,7 +162,7 @@ class Facets:
         a loop's closing vertex, makes no segment)."""
         out = []
         for a, b in zip(chain[:-1], chain[1:], strict=True):
-            if a != b:
+            if self._id(int(a)) != self._id(int(b)):
                 run = self._along(int(a), int(b))
                 out += [self.edge(x, y) for x, y in zip(run[:-1], run[1:], strict=True)]
         return out
@@ -115,6 +171,9 @@ class Facets:
         """The planar faces of triangle (a, b, c): itself, or a fan over the points placed on its
         edges (from the corner opposite the one edge that has some, else from its middle);
         without degenerate ones."""
+        a, b, c = (self._id(v) for v in (a, b, c))
+        if len({a, b, c}) < 3 or frozenset((a, b, c)) in self.flat:
+            return []
         ring = [*self._along(a, b)[:-1], *self._along(b, c)[:-1], *self._along(c, a)[:-1]]
         if len(ring) == 3:
             return [f for f in (self.face(a, b, c),) if f is not None]
@@ -147,13 +206,13 @@ class Facets:
 def faceted_solid(V: np.ndarray, T: np.ndarray, origin: str = "faceted") -> ShapeHandle:
     """A solid of planar triangle faces on shared vertices/edges, coplanar faces merged."""
     with occ_guard("faceted_solid"):
-        fc = Facets(V)
+        fc = Facets(np.asarray(V, float))
+        fc.flatten(T)
         shell = TopoDS_Shell()
         bld = BRep_Builder()
         bld.MakeShell(shell)
-        for a, b, c in T:
-            f = fc.face(int(a), int(b), int(c))
-            if f is not None:  # a degenerate triangle has no face
+        for t in T:
+            for f in fc.faces(*map(int, t)):  # (none of a triangle without area)
                 bld.Add(shell, f)
         mk = BRepBuilderAPI_MakeSolid(shell)
         solid = mk.Solid()

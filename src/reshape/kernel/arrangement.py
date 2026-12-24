@@ -54,6 +54,7 @@ from .arrangement_surfaces import BOX_MARGIN, make_surfaces, same_surface
 from .build import analytic_solid
 from .certify import edge_gap
 from .guard import occ_guard
+from .sampling import triangle_points
 from .shapes import ShapeHandle
 from .tangency import Moved
 from .tessellate import tessellate
@@ -263,8 +264,8 @@ def check_against_mesh(shape, V, T, labels, fits, tol: float) -> dict[str, Any]:
     """Validity and the two-sided deviation from the mesh (module notes, step 4): every mesh
     vertex within ``DEVIATION_TOL`` times the regions' largest residual (at most as many fit
     tolerances, at least ``EXACT_SHARE`` of one) of the solid, plus the deflection of the
-    solid's tessellation; every point of the solid within that plus the chordal error of the
-    mesh where it is nearest."""
+    solid's tessellation; every point of the solid, and every point inside a triangle of the
+    mesh, within that plus the chordal error of the mesh where it is."""
     out: dict[str, Any] = {"valid": bool(BRepCheck_Analyzer(shape).IsValid())}
     out["solids"] = _count(shape, TopAbs_SOLID)
     ex, closed = TopExp_Explorer(shape, TopAbs_SHELL), True
@@ -278,15 +279,23 @@ def check_against_mesh(shape, V, T, labels, fits, tol: float) -> dict[str, Any]:
         return {**out, "ok": False, "reason": "not one valid closed solid"}
     defl = 0.5 * tol
     fm = tessellate(ShapeHandle.from_shape(shape, "check"), defl, 0.35)
-    d_ms = TriangleIndex(fm.vertices, fm.triangles).nearest(_subsample(V, DEVIATION_SAMPLES))
+    solid = TriangleIndex(fm.vertices, fm.triangles)
+    d_ms = solid.nearest(_subsample(V, DEVIATION_SAMPLES))
     d_sm = TriangleIndex(V, T).nearest(_subsample(fm.vertices, DEVIATION_SAMPLES))
+    t = V[T]  # (a face that is missing has its corners on the faces beside it)
+    size = 0.5 * np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum()
+    X, of = triangle_points(V, T, max(float(np.sqrt(size / DEVIATION_SAMPLES)), 1e-3))
+    X, of = np.concatenate([X, t.mean(axis=1)]), np.r_[of, np.arange(len(T))]
+    every = slice(None, None, len(X) // (2 * DEVIATION_SAMPLES) + 1)
+    X, of = X[every], of[every]
     chords, worst = _chords(V, T, labels, fits, tol)
     # surfaces their points are exactly on make a solid the mesh is exactly on: three fit
     # tolerances off, it holds a cell too many (Fusion 109857: a rounded plate's corners)
     limit = min(DEVIATION_TOL * tol, max(DEVIATION_TOL * worst, EXACT_SHARE * tol)) + defl
-    chord = np.array([chords.get(int(r), 0.0) for r in labels])[d_sm.triangle]
-    excess = d_sm.distance - chord
-    out.update(mesh_to_solid_mm=float(d_ms.distance.max()),
+    chord = np.array([chords.get(int(r), 0.0) for r in labels])
+    excess = d_sm.distance - chord[d_sm.triangle]
+    inside = float((solid.nearest(X).distance - chord[of]).max())
+    out.update(mesh_to_solid_mm=max(float(d_ms.distance.max()), inside),
                solid_to_mesh_mm=float(d_sm.distance.max()),
                solid_to_mesh_beyond_chord_mm=float(excess.max()),
                chord_mm=float(max(chords.values(), default=0.0)), limit_mm=limit)  # fmt: skip

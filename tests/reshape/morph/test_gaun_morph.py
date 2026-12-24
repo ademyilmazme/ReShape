@@ -347,27 +347,55 @@ def test_a_large_net_is_solved_sparsely_with_the_same_result(monkeypatch):
     assert np.abs(sparse - dense).max() < 1e-5  # mm
 
 
-def test_the_field_of_the_nodes_and_its_gradient_agree_with_one_fit_per_point():
+def test_the_field_of_the_nodes_and_its_gradient_agree_with_one_weighted_fit_per_point():
     """All points at once against a least-squares fit per point, neighbours along a line (fewer
     directions, more neighbours) included."""
-    from reshape.morph.solve import CLAMP_FLOOR_MM, local_affine_field
+    from reshape.morph.solve import CLAMP_FLOOR_MM, CORRECTIONS, SUPPORT, local_affine_field
 
     rng = np.random.default_rng(7)
     line = np.c_[np.linspace(0, 30, 60), np.full(60, 40.0), np.zeros(60)]
     P = np.vstack([rng.uniform(0, 20, (300, 3)), line])
     V = 0.05 * np.c_[np.sin(P[:, 0] / 5), P[:, 1] / 20, np.cos(P[:, 2] / 7)]
+
+    def one(q: np.ndarray, W: np.ndarray, slope: bool = False) -> np.ndarray:
+        r = np.linalg.norm(P - q, axis=1)
+        for n in (16, 64):
+            near = np.argsort(r)[:n]
+            w = (1.0 - (r[near] / r[near].max()) ** 2 / SUPPORT) ** 2
+            c = np.average(P[near], axis=0, weights=w)
+            A = np.sqrt(w)[:, None] * (P[near] - c)
+            s = np.linalg.svd(A, compute_uv=False)
+            if s[1] >= 1e-3 * s[0]:
+                break
+        mean = np.average(W[near], axis=0, weights=w)
+        g = np.linalg.lstsq(A, np.sqrt(w)[:, None] * (W[near] - mean), rcond=1e-3)[0]
+        if slope:
+            return g.T
+        lo, hi = V[near].min(axis=0), V[near].max(axis=0)
+        widen = np.maximum(hi - lo, CLAMP_FLOOR_MM)
+        return np.clip(mean + (q - c) @ g, lo - widen, hi + widen)
+
+    W = V
+    for _ in range(CORRECTIONS):
+        W = W + V - np.array([one(p, W) for p in P])
     f = local_affine_field(P, V)
     Q = np.vstack([rng.uniform(0, 20, (40, 3)), line[::7] + [0.0, 0.05, 0.0]])
-    for q, val, jac in zip(Q, f(Q), f.gradient(Q), strict=True):
-        near = np.argsort(np.linalg.norm(P - q, axis=1))[:16]
-        d = P[near] - P[near].mean(axis=0)
-        s = np.linalg.svd(d, compute_uv=False)
-        if s[1] < 1e-3 * s[0]:
-            near = np.argsort(np.linalg.norm(P - q, axis=1))[:64]
-            d = P[near] - P[near].mean(axis=0)
-        g = np.linalg.lstsq(d, V[near] - V[near].mean(axis=0), rcond=1e-3)[0]
-        lo, hi = V[near].min(axis=0), V[near].max(axis=0)
-        w = np.maximum(hi - lo, CLAMP_FLOOR_MM)
-        want = np.clip(V[near].mean(axis=0) + (q - P[near].mean(axis=0)) @ g, lo - w, hi + w)
-        assert np.abs(val - want).max() < 1e-12
-        assert np.abs(jac - g.T).max() < 1e-12
+    assert np.abs(f(Q) - np.array([one(q, W) for q in Q])).max() < 1e-12
+    assert np.abs(f.gradient(Q) - np.array([one(q, W, True) for q in Q])).max() < 1e-12
+
+
+def test_the_field_of_the_nodes_follows_a_wave_between_them():
+    """A wave of 3 mm over 20 spacings of the nodes: one equally weighted fit was 0.40 mm off at
+    them and 0.22 mm between them."""
+    from reshape.morph.solve import local_affine_field
+
+    x, y = np.meshgrid(np.arange(0.0, 60.0), np.arange(0.0, 20.0), indexing="ij")
+    P = np.c_[x.ravel(), y.ravel(), np.zeros(x.size)]
+
+    def wave(Q: np.ndarray) -> np.ndarray:
+        return np.c_[np.zeros((len(Q), 2)), 3.0 * np.sin(2 * np.pi * Q[:, 0] / 20.0)]
+
+    f = local_affine_field(P, wave(P))
+    Q = np.c_[np.random.default_rng(1).uniform((4, 4), (55, 15), (500, 2)), np.zeros(500)]
+    assert np.abs(f(P) - wave(P)).max() < 0.05
+    assert np.abs(f(Q) - wave(Q)).max() < 0.02

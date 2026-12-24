@@ -18,6 +18,12 @@ the chains here have fewer than 200 operations, each off by at most 1.2e-16 of i
 same condition shows the Jacobian regular over the box, hence the two normals not parallel: the
 surfaces **cross**, they do not merely touch. A tangential contact cannot be proved this way, by
 its nature (a change of 1e-16 mm opens it); it stays a numerical finding and is reported as one.
+
+**Finding it again.** ``crossing_near`` looks for a common point near two given points of the faces,
+from patch to patch: whether the reference has the crossing that was found on the result. It is
+that one when the normals there are not much closer to each other (``LEAST_ANGLE``): two faces that
+only touch on the reference, and have been pushed through each other since, are nearly parallel
+where they do.
 """
 
 from __future__ import annotations
@@ -32,6 +38,10 @@ from ..kernel.bezier import FacePatches
 from .facenet import _hodographs
 
 STEPS = 10  # Newton steps
+ACROSS = 20  # ... from patch to patch
+FACING = 3  # ... of two small, nearly parallel cells
+SAME_MM = 1e-9  # a common point found that way: close enough to tell a touch from a crossing
+LEAST_ANGLE = 0.5  # of the angle at which the faces cross on the result
 MEET_MM = 1e-7  # a computed common point: this close
 ROUND = 1e-13  # bound of the relative rounding error of the evaluations below
 RADII = (1e-2, 1e-3, 1e-4, 1e-5, 1e-6)  # boxes tried, in parameters of the Bezier patch
@@ -73,6 +83,26 @@ def common_points(PA: np.ndarray, PB: np.ndarray):
             break
     a, b = frames(PA, x[:, 0], x[:, 1])[0], frames(PB, x[:, 2], x[:, 3])[0]
     return x, a, np.linalg.norm(a - b, axis=1)
+
+
+def least_distance(PA: np.ndarray, PB: np.ndarray) -> np.ndarray:
+    """Per pair of small patches the distance of the closest two points found: a common one, or two
+    that face each other, where the patches are nearly parallel (Newton's method for a common point
+    of two that hardly miss each other runs off). Never less than the patches' distance."""
+    best = common_points(PA, PB)[2]
+    x = np.full((len(PA), 4), 0.5)
+    for _ in range(FACING):
+        (a, au, av), (b, bu, bv) = frames(PA, x[:, 0], x[:, 1]), frames(PB, x[:, 2], x[:, 3])
+        best = np.minimum(best, np.linalg.norm(a - b, axis=1))
+        m, n = np.cross(au, av), np.cross(bu, bv)
+        n = m + np.where(np.einsum("mi,mi->m", m, n) < 0.0, -1.0, 1.0)[:, None] * n
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-300)[:, None]
+        flat = np.eye(3) - n[:, :, None] * n[:, None]  # what is left across the common normal
+        J = flat @ np.stack([au, av, -bu, -bv], 2)
+        F = np.einsum("mij,mj->mi", flat, a - b)
+        x = np.clip(x - np.einsum("mij,mj->mi", np.linalg.pinv(J, rcond=1e-9), F), 0.0, 1.0)
+    a, b = frames(PA, x[:, 0], x[:, 1])[0], frames(PB, x[:, 2], x[:, 3])[0]
+    return np.minimum(best, np.linalg.norm(a - b, axis=1))
 
 
 def _derivatives(P: np.ndarray, box: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -137,9 +167,18 @@ def _bezier_parameter(x: float, ends: np.ndarray | None) -> float:
     return ends[k] + w * T / (math.sin(h) + T * (1.0 - math.cos(h)))
 
 
+def _own_scale(fp: FacePatches, uv) -> tuple[float, float]:
+    """The face's parameters ``uv`` in the scale of ``FacePatches.rect``."""
+    u, v = (_bezier_parameter(float(x), e) for x, e in zip(uv, fp.arcs, strict=True))
+    return u, v
+
+
 def locate(fp: FacePatches, uv) -> tuple[int, np.ndarray] | None:
     """The Bezier patch that holds the face's parameters ``uv`` and the parameters in it."""
-    u, v = (_bezier_parameter(float(x), e) for x, e in zip(uv, fp.arcs, strict=True))
+    return _holding(fp, *_own_scale(fp, uv))
+
+
+def _holding(fp: FacePatches, u: float, v: float) -> tuple[int, np.ndarray] | None:
     q = fp.rect
     hit = np.flatnonzero((q[:, 0] <= u) & (u <= q[:, 1]) & (q[:, 2] <= v) & (v <= q[:, 3]))
     if not len(hit):
@@ -162,6 +201,45 @@ def crossing_at(fa: FacePatches, a, fb: FacePatches, b) -> dict | None:
     return proved_crossing(fa.ctrl[pa[0]], fb.ctrl[pb[0]], np.concatenate([pa[1], pb[1]]))
 
 
+def crossing_near(fa: FacePatches, a, fb: FacePatches, b, reach: float,
+                  angle: float | None = None) -> dict | None:  # fmt: skip
+    """A crossing within ``reach`` of the faces' points at the parameters ``a`` and ``b`` (module
+    doc): a proved one, or, where the faces cross on another shape at ``angle`` degrees, a common
+    point at which they cross here as well. ``None``: none is found. ``point``, ``normals_deg``,
+    ``box`` (of the proof), ``points`` of both faces and ``at``, the patch of either with the
+    point's place in the scale of ``FacePatches.rect``."""
+    x = np.array([*_own_scale(fa, a), *_own_scale(fb, b)])
+    ends = np.array([[f.rect[:, c].min(), f.rect[:, c + 1].max()]
+                     for f in (fa, fb) for c in (0, 2)])  # fmt: skip
+    begun = None
+    for _ in range(ACROSS):
+        x = np.clip(x, *ends.T)
+        pa, pb = _holding(fa, *x[:2]), _holding(fb, *x[2:])
+        if pa is None or pb is None:
+            return None
+        width = np.concatenate([np.diff(f.rect[p[0]].reshape(2, 2))[:, 0]
+                                for f, p in ((fa, pa), (fb, pb))])  # fmt: skip
+        (p, pu, pv), (q, qu, qv) = (frames(f.ctrl[k][None], t[:1], t[1:])
+                                    for f, (k, t) in ((fa, pa), (fb, pb)))  # fmt: skip
+        now, F = np.stack([p[0], q[0]]), (p - q)[0]
+        begun = now if begun is None else begun
+        if np.linalg.norm(now - begun, axis=1).max() > reach:
+            return None
+        if np.linalg.norm(F) <= SAME_MM:
+            found = proved_crossing(fa.ctrl[pa[0]], fb.ctrl[pb[0]], np.concatenate([pa[1], pb[1]]))
+            if found is None and angle is not None:
+                m, n = np.cross(pu[0], pv[0]), np.cross(qu[0], qv[0])
+                sin = np.linalg.norm(np.cross(m, n))
+                between = math.degrees(math.atan2(sin, abs(float(m @ n))))
+                found = {"point": now[0].tolist(), "normals_deg": between}
+            if found is not None and found["normals_deg"] >= LEAST_ANGLE * (angle or 0.0):
+                return {**found, "at": [(pa[0], x[:2]), (pb[0], x[2:])], "points": now}
+        J = np.stack([pu[0], pv[0], -qu[0], -qv[0]], 1) / width
+        long = np.maximum(np.linalg.norm(J, axis=0), 1e-300)  # the shortest way in mm
+        x = x - np.linalg.pinv(J / long, rcond=1e-9) @ F / long
+    return None
+
+
 def in_cells(rect: np.ndarray, x: np.ndarray) -> np.ndarray:
     """The parameters ``x`` ``(M, 2)`` in the unit squares of cells, as points of their faces'
     parameter rectangles ``(M, 4)`` of no size."""
@@ -170,5 +248,5 @@ def in_cells(rect: np.ndarray, x: np.ndarray) -> np.ndarray:
     return np.stack([u, u, v, v], 1)
 
 
-__all__ = ["MEET_MM", "common_points", "crossing_at", "frames", "in_cells", "proved_crossing",
-           "value"]  # fmt: skip
+__all__ = ["MEET_MM", "common_points", "crossing_at", "crossing_near", "frames", "in_cells",
+           "least_distance", "proved_crossing", "value"]  # fmt: skip

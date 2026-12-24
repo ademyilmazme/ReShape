@@ -13,6 +13,14 @@ Changes with respect to the prototypes:
   with respect to the gauge-free degrees of freedom of the primitive (tilts scaled to the node
   cloud size, so every column is in mm). A refit whose nodes do not determine the parameters
   (collinear nodes on a plane, a narrow band on a cone) is not trusted;
+- a **size** (radius, half angle) that came out more than a load would change it has to be shown
+  by the nodes: 15 nodes in two rows along a fillet of 27 degrees fitted a radius of 0.30 mm as
+  well as the 1.27 mm of the reference (SimJEB 345). Such a face is fitted again with the sizes
+  tied to the reference's, and stays so where the free fit is not identifiable or its next step
+  from there would change them. (A free fit started from there is no test: on so flat a slope it
+  may end where it starts, or not, as the last bits of the sums fall.) So does a face whose free
+  fit kept its sizes but is not identifiable: a patch of a torus without nodes enough for both
+  of its radii;
 - the fit also returns the residual of arbitrary nodes (held-out) and the per-node slip, the
   part of the fixed-(u, v) misfit that is tangential and therefore invisible to a refit;
 - ``AnalyticFace`` bundles nominal and refitted frames and evaluates the refit at the nominal
@@ -32,6 +40,9 @@ PERIODIC_U = {"plane": False, "cylinder": True, "cone": True, "sphere": True, "t
 PERIODIC_V = {"plane": False, "cylinder": False, "cone": False, "sphere": False, "torus": True}
 N_PARAMS = {"plane": 4, "sphere": 4, "cylinder": 7, "cone": 7, "torus": 8}
 N_DOF = {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}  # gauge-free
+N_SIZES = {"plane": 0, "sphere": 1, "cylinder": 1, "cone": 1, "torus": 2}  # the last of them
+SIZE_CHANGE = 0.02  # of a radius or, for a half angle, of the radius it makes: what a load does ...
+NODE_NOISE_MM = 1e-3  # ... weighed against misfits of this size at the nodes
 COND_MAX = 1e4  # identifiability: largest accepted condition number of the dof Jacobian
 TWO_PI = 2.0 * np.pi
 
@@ -50,6 +61,13 @@ def normalize_cone(prm: dict) -> dict:
     out["O"] = prm["O"] + h * prm["z"]
     out["R"] = abs(prm["R"])
     return out
+
+
+def past_apex(kind: str, prm: dict) -> float:
+    """How much less v is in the kernel's frame of a cone (``normalize_cone``) than in its own."""
+    if kind != "cone":
+        return 0.0
+    return float((normalize_cone(prm)["O"] - prm["O"]) @ prm["z"] / np.cos(prm["alpha"]))
 
 
 # -- evaluation, distance, projection, inversion ---------------------------------------------
@@ -174,42 +192,6 @@ def primitive_normal(kind: str, prm: dict, Y: np.ndarray) -> np.ndarray:
     return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-300)
 
 
-def snap_to_primitives(
-    Y: np.ndarray, surfaces: list[tuple[str, dict]], iters: int = 60, tol: float = 1e-12
-) -> np.ndarray:
-    """Points moved (minimally, Gauss-Newton with a small damping) onto the intersection of the
-    given primitives; alternating projection is the fallback if that diverges."""
-    Y0 = np.array(Y, float)
-    if not surfaces:
-        return Y0
-    if len(surfaces) == 1:
-        return primitive_project(surfaces[0][0], surfaces[0][1], Y0)
-    Y = Y0.copy()
-    m = len(surfaces)
-    for _ in range(iters):
-        f = np.stack([primitive_distance(k, p, Y) for k, p in surfaces], axis=1)
-        if np.abs(f).max() < tol:
-            break
-        J = np.stack([_grad(k, p, Y) for k, p in surfaces], axis=1)
-        A = J @ J.transpose(0, 2, 1) + 1e-10 * np.eye(m)
-        lam = np.linalg.solve(A, -f[:, :, None])[:, :, 0]
-        Y = Y + np.einsum("nm,nmk->nk", lam, J)
-    ok = (
-        np.abs(np.stack([primitive_distance(k, p, Y) for k, p in surfaces], axis=1)).max() < 1e-6
-        and np.abs(Y - Y0).max() < 1.0
-    )
-    if ok:
-        return Y
-    Y = Y0.copy()
-    for _ in range(200):
-        Yp = Y
-        for kind, prm in surfaces:
-            Y = primitive_project(kind, prm, Y)
-        if np.abs(Y - Yp).max() < tol:
-            break
-    return Y
-
-
 def pole_point(kind: str, prm: dict, p: np.ndarray) -> np.ndarray | None:
     """Exact pole / apex of a sphere or cone nearest to ``p``, else ``None``."""
     if kind == "sphere":
@@ -306,7 +288,8 @@ def _perp(a: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def _perturbed(kind: str, th: dict, dof: np.ndarray, length: float) -> dict:
     """``th`` (unit axis / normal) moved by gauge-free degrees of freedom (all in mm; tilts are
     displacements at distance ``length`` from the axis origin)."""
-    s = dof / 1.0
+    s = np.zeros(N_DOF[kind])
+    s[: len(dof)] = dof
     if kind == "plane":
         e1, e2 = _perp(th["n"])
         return {"n": th["n"] + (s[0] * e1 + s[1] * e2) / length, "d": th["d"] + s[2]}
@@ -329,12 +312,9 @@ def _perturbed(kind: str, th: dict, dof: np.ndarray, length: float) -> dict:
     return out
 
 
-def identifiability(kind: str, th: dict, Y: np.ndarray, length: float) -> float:
-    """Condition number of the Jacobian of the nodal residuals with respect to the gauge-free
-    degrees of freedom of the fitted primitive (``inf`` if there are fewer nodes than dofs)."""
-    k = N_DOF[kind]
-    if len(Y) < k:
-        return float("inf")
+def _by_dofs(kind: str, th: dict, Y: np.ndarray, length: float, k: int) -> np.ndarray:
+    """The Jacobian of the nodal residuals with respect to the first ``k`` gauge-free degrees of
+    freedom of a primitive (``_perturbed``: its sizes are the last)."""
     th = dict(th)
     if kind == "plane":
         nn = np.linalg.norm(th["n"])
@@ -350,8 +330,32 @@ def identifiability(kind: str, th: dict, Y: np.ndarray, length: float) -> float:
             residual(kind, _perturbed(kind, th, e, length), Y)
             - residual(kind, _perturbed(kind, th, -e, length), Y)
         ) / (2 * h)
+    return J
+
+
+def identifiability(kind: str, th: dict, Y: np.ndarray, length: float, held: bool = False) -> float:
+    """Condition number of the Jacobian of the nodal residuals with respect to the gauge-free
+    degrees of freedom of the fitted primitive, without its sizes where they are ``held``
+    (``inf`` if there are fewer nodes than dofs)."""
+    k = N_DOF[kind] - held * N_SIZES[kind]
+    if len(Y) < k:
+        return float("inf")
+    J = _by_dofs(kind, th, Y, length, k)
+    if not np.isfinite(J).all():
+        return float("inf")
     s = np.linalg.svd(J, compute_uv=False)
     return float(s[0] / s[-1]) if s[-1] > 0 else float("inf")
+
+
+def _shown(kind: str, th: dict, Y: np.ndarray, length: float, limit: np.ndarray) -> bool:
+    """Whether the nodes ``Y`` show the sizes of ``th``, a fit with these tied to the reference's:
+    the free fit is identifiable, and its step from here changes none of them by more than
+    ``limit``."""
+    if identifiability(kind, th, Y, length) > COND_MAX:
+        return False
+    J = _by_dofs(kind, th, Y, length, N_DOF[kind])
+    step = np.linalg.lstsq(J, -residual(kind, th, Y), rcond=None)[0][-N_SIZES[kind] :]
+    return bool((np.abs(step) <= limit * (length if kind == "cone" else 1.0)).all())
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -366,6 +370,7 @@ class AnalyticFit:
     cond: float  # identifiability (condition number of the dof Jacobian)
     length: float  # extent of the node cloud (mm)
     notes: tuple[str, ...] = ()
+    held: bool = False  # sizes tied to the nominal ones: the nodes do not determine them
 
     def residual(self, Y: np.ndarray) -> np.ndarray:
         """Signed distance of arbitrary displaced points to the refit."""
@@ -392,12 +397,20 @@ class AnalyticFace:
         """Frame handed to the kernel (a cone gets a non-negative reference radius)."""
         return normalize_cone(self.refit) if self.kind == "cone" else self.refit
 
+    def before(self, Y: np.ndarray) -> np.ndarray:
+        """Where the material points ``Y`` of the refit were on the nominal primitive."""
+        return AnalyticFace(self.kind, self.refit, self.nominal).map_points(Y)
+
     def distance(self, Y: np.ndarray) -> np.ndarray:
         return primitive_distance(self.kind, self.refit, Y)
 
     def uv_of(self, Y: np.ndarray) -> np.ndarray:
         """(u, v) of points on the kernel surface (cone: normalised frame)."""
         return primitive_uv(self.kind, self.kernel_frame(), Y)
+
+
+def _off_axis(prm: dict, Y: np.ndarray) -> np.ndarray:
+    return np.linalg.norm(np.cross(Y - prm["O"], prm["z"]), axis=1)
 
 
 def fit_primitive(kind: str, prm: dict, X: np.ndarray, U: np.ndarray) -> AnalyticFit | None:
@@ -416,12 +429,29 @@ def fit_primitive(kind: str, prm: dict, X: np.ndarray, U: np.ndarray) -> Analyti
         p0c[:3] = p0[:3] - c0
     length = max(float(np.ptp(Y, axis=0).max()), 1e-9)
 
-    def fun(p):
-        return residual(kind, _unpack(kind, p), Yc) / length
+    size = slice(len(p0c) - N_SIZES[kind], None)
+    spread = SIZE_CHANGE * np.abs(p0c[size])
+    if kind == "cone":
+        spread = SIZE_CHANGE * _off_axis(prm, Y).mean(keepdims=True) / length
 
+    def solve(start: np.ndarray, tied: bool):
+        def fun(p):
+            r = residual(kind, _unpack(kind, p), Yc)
+            tie = NODE_NOISE_MM * (p[size] - p0c[size]) / spread
+            return (np.r_[r, tie] if tied else r) / length
+
+        return least_squares(fun, start, method="trf", x_scale="jac", xtol=1e-14, ftol=1e-14,
+                             gtol=1e-14)  # fmt: skip
+
+    held = False
     try:
-        sol = least_squares(fun, p0c, method="trf", x_scale="jac", xtol=1e-14, ftol=1e-14,
-                            gtol=1e-14)  # fmt: skip
+        sol = solve(p0c, False)
+        if N_SIZES[kind] and (
+                (np.abs(sol.x[size] - p0c[size]) > spread).any()
+                or identifiability(kind, _unpack(kind, sol.x), Yc, length) > COND_MAX):  # fmt: skip
+            near = solve(p0c, True)
+            held = not _shown(kind, _unpack(kind, near.x), Yc, length, 0.1 * spread)
+            sol = near if held else solve(near.x, False)
     except Exception as exc:  # noqa: BLE001 - degenerate data is reported, not raised
         return AnalyticFit(kind, prm, prm, np.inf, np.inf, len(Y), False, np.inf, length,
                            (f"solver failed: {exc}",))  # fmt: skip
@@ -441,9 +471,9 @@ def fit_primitive(kind: str, prm: dict, X: np.ndarray, U: np.ndarray) -> Analyti
     if ok and kind == "cone" and not 1e-3 < abs(th["alpha"]) < np.pi / 2 - 1e-3:
         ok, notes = False, ["degenerate half angle"]
     new = _new_frame(kind, prm, th, U.mean(axis=0)) if ok else prm
-    cond = identifiability(kind, th, Y, length) if ok else float("inf")
+    cond = identifiability(kind, th, Y, length, held) if ok else float("inf")
     return AnalyticFit(kind, prm, new, float(np.abs(r).max()), float(np.sqrt(np.mean(r**2))),
-                       len(Y), ok, cond, length, tuple(notes))  # fmt: skip
+                       len(Y), ok, cond, length, tuple(notes), held)  # fmt: skip
 
 
 def _new_frame(kind: str, prm: dict, th: dict, mean_u: np.ndarray) -> dict:
@@ -491,5 +521,4 @@ __all__ = [
     "primitive_project",
     "primitive_uv",
     "residual",
-    "snap_to_primitives",
 ]

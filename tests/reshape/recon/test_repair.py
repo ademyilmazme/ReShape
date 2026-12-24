@@ -52,6 +52,12 @@ def test_a_failure_is_incompatible_only_when_proven():
     assert failure_class("KernelError: Standard_Failure") == "numerical"
     assert failure_class("face of region 3: area is not the region's") == "unresolved"
     assert failure_class("KernelError: Standard_Failure", proven=True) == "incompatible"
+    for reason, name in (("its edge ref:E1 lies 0.162 mm from its surface", "off_edges"),
+                         ("its face lies 0.874 mm from the mesh (at most 0.563 mm)", "off_mesh"),
+                         ("the solid does not reach 3 of its triangles", "off_mesh"),
+                         ("realization: F3: not on its curve", "realization"),
+                         ("its face cannot be tessellated", "numerical")):  # fmt: skip
+        assert failure_class(reason) == name
 
 
 def test_small_planar_faces_at_45_degrees_are_faces_and_the_quads_of_an_arc_are_not():

@@ -30,14 +30,13 @@ from collections.abc import Callable
 from dataclasses import asdict
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 from ..core.config import NodalThresholds
 from ..core.issues import Severity
 from ..kernel.queries import BoundingBox, BRepDistance, bounding_box
 from ..kernel.shapes import ShapeHandle
 from ..kernel.tessellate import FaceMesh, tessellate
-from ..mesh.spatial import TriangleIndex, closest_points_on_triangles
+from ..mesh.spatial import TriangleIndex, count_within
 from .nodal_io import NodalField, declared_unit
 from .nodal_report import FAIL, PASS, SKIPPED, WARN, NodalValidationReport, ReportBuilder
 
@@ -50,8 +49,6 @@ _UNIT_HINTS = {
     10.0: "nodes in mm but CAD in cm",
     0.1: "nodes look like centimetres while the CAD is in mm",
 }
-_CHUNK_NODES = 4096  # face-coverage counts: nodes per candidate query
-_CHUNK_PAIRS = 1_000_000  # (node, triangle) pairs per vectorised distance evaluation
 _ICP_POINTS = 1000
 _ICP_ITERATIONS = 6
 
@@ -284,49 +281,28 @@ def _translation_estimate(
 def _face_node_counts(
     mesh: FaceMesh, pts: np.ndarray, tol: float, method: str, cancel_check: Cancel
 ) -> np.ndarray:
-    """Nodes within ``tol`` of each face (a node on a shared edge counts for every face).
-
-    P5.2: the exact predicate of the per-node nearest-triangle search (``min`` over the face's
-    triangles of the exact point-triangle distance ``<= tol``), evaluated in bulk: candidate
-    triangles of a node are those whose centroid lies within ``tol + r_max`` (``r_max`` = the
-    largest centroid-to-vertex distance of the face, so no triangle within ``tol`` is missed),
-    and the distances of all (node, candidate) pairs are computed vectorised in chunks. SimJEB
-    275: 176 s of per-node Python loops before. ``method`` is kept for the signature: the
-    predicate does not depend on the index used to find candidates."""
+    """Nodes within ``tol`` of each face, that is of one of its triangles (a node on a shared edge
+    counts for every face). ``method`` is kept for the signature: the answer does not depend on
+    the index used to find candidates."""
     del method
     counts = np.zeros(mesh.n_faces, dtype=np.int64)
+    if not len(pts):
+        return counts
+    axis = int(np.argmax(np.ptp(pts, axis=0)))
+    pts = pts[np.argsort(pts[:, axis])]
+    order = np.argsort(mesh.face_index, kind="stable")
+    start = np.searchsorted(mesh.face_index[order], np.arange(mesh.n_faces + 1))
     for fi in range(mesh.n_faces):
         if cancel_check:
             cancel_check()
-        tri = mesh.triangles[mesh.face_index == fi]
-        if len(tri) == 0:
+        t = mesh.vertices[mesh.triangles[order[start[fi] : start[fi + 1]]]]  # (m, 3, 3)
+        if not len(t):
             continue
-        verts = mesh.vertices[tri].reshape(-1, 3)
-        lo, hi = verts.min(axis=0) - tol, verts.max(axis=0) + tol
-        near = np.flatnonzero(np.all((pts >= lo) & (pts <= hi), axis=1))
-        if not len(near):
-            continue
-        t = mesh.vertices[tri]  # (m, 3, 3)
-        cen = t.mean(axis=1)
-        r_max = float(np.linalg.norm(t - cen[:, None, :], axis=2).max())
-        tree = cKDTree(cen)
-        hit = np.zeros(len(near), bool)
-        for s in range(0, len(near), _CHUNK_NODES):
-            sub = near[s : s + _CHUNK_NODES]
-            lists = tree.query_ball_point(pts[sub], tol + r_max * (1.0 + 1e-9))
-            lens = np.fromiter((len(x) for x in lists), dtype=np.int64, count=len(sub))
-            if not lens.sum():
-                continue
-            node = np.repeat(np.arange(len(sub)), lens)
-            cand = np.concatenate([np.asarray(x, dtype=np.int64) for x in lists if len(x)])
-            d = np.full(len(sub), np.inf)
-            for c in range(0, len(cand), _CHUNK_PAIRS):
-                nn, cc = node[c : c + _CHUNK_PAIRS], cand[c : c + _CHUNK_PAIRS]
-                p = pts[sub[nn]]
-                q = closest_points_on_triangles(p, t[cc, 0], t[cc, 1], t[cc, 2])
-                np.minimum.at(d, nn, np.linalg.norm(q - p, axis=1))
-            hit[s : s + _CHUNK_NODES] = d <= tol
-        counts[fi] = int(hit.sum())
+        lo, hi = t.min(axis=(0, 1)) - tol, t.max(axis=(0, 1)) + tol
+        first, last = np.searchsorted(pts[:, axis], (lo[axis], np.nextafter(hi[axis], np.inf)))
+        near = pts[first:last]
+        near = near[np.all((near >= lo) & (near <= hi), axis=1)]
+        counts[fi] = count_within(near, t, tol)
     return counts
 
 

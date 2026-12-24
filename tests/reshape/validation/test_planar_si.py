@@ -25,8 +25,9 @@ from OCC.Core.TopoDS import TopoDS_Shell, topods
 from reshape.kernel import ShapeHandle, inject_fault
 from reshape.kernel.facets import faceted_solid
 from reshape.kernel.polyfaces import polygon_faces
+from reshape.kernel.selfint import SIGeometry
 from reshape.recon.reconstruct import solid_checks
-from reshape.validation import exact
+from reshape.validation import facesep, planar_si
 from reshape.validation.planar_si import (
     absolute_s4,
     fold_angle,
@@ -142,27 +143,24 @@ def test_curved_faces_and_their_pairs_are_decided_by_the_exact_stages():
     # the four sides; the top and bottom carry the hole's circles, the hole is a cylinder
     assert r["verdict"] == "clear" and r["planar_faces"] == 4
     stages = r["exact_stages"]
-    assert stages["faces"] == len(h.index.faces) - 4 and stages["verdict"] == "clear"
-    assert r["sampled"] is None  # the frozen rule had nothing left to estimate
+    assert stages["faces"]["total"] == len(h.index.faces) - 4 and stages["verdict"] == "clear"
+    assert stages["sampled_search"]["n_faces_checked"] == 0  # nothing was left open
 
 
-def test_the_frozen_rule_is_asked_only_about_what_may_be_estimated(monkeypatch):
+def test_what_is_left_open_is_not_cleared_by_samples(monkeypatch):
+    # until report 39 a single face left open was: here the sampled rule finds nothing either
     hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(5, 4, -1), gp_Dir(0, 0, 1)), 2.0, 8.0).Shape()
     h = ShapeHandle.from_shape(BRepAlgoAPI_Cut(_box(), hole).Shape(), "holed")
-    real = exact.settle
-
-    def judged(left, n_open):
-        def settle(*a):
-            return {**real(*a), "verdict": "inconclusive", "open": n_open, "left": left}
-
-        monkeypatch.setattr(exact, "settle", settle)
-        return absolute_s4(h)
-
     bore = h.index.surface_types.index("cylinder")
-    r = judged([("face", bore)], 1)  # a single face: the rule finds it clear
-    assert r["verdict"] == "clear" and r["sampled"]["n_faces_checked"] == 1
-    r = judged([("face", bore)], 2)  # beside it a pair with a shared edge: no estimate decides
-    assert r["verdict"] == "inconclusive" and r["sampled"] is None
+    monkeypatch.setattr(SIGeometry, "analytic_embedded", lambda _geo, _k: False)
+    monkeypatch.setattr(facesep, "FACE_STAGE_WORK", 0)  # and no work for the cones and hulls
+    r = absolute_s4(h)
+    assert r["verdict"] == "inconclusive"
+    assert {x["face"] for x in r["reasons"]} >= {bore + 1}
+    assert r["exact_stages"]["sampled_search"]["n_faces_checked"] == len(h.index.faces) - 4
+    monkeypatch.setattr(planar_si, "MAX_FACES", 1)
+    r = absolute_s4(h)
+    assert r["verdict"] == "inconclusive" and "non-planar faces" in str(r["reasons"])
 
 
 def test_planar_walls_closer_than_their_edges_tolerances_are_decided_by_the_exact_stages():
@@ -178,7 +176,7 @@ def test_planar_walls_closer_than_their_edges_tolerances_are_decided_by_the_exac
     r = absolute_s4(h)
     assert r["verdict"] == "clear", r["reasons"]
     assert r["planar"]["verdict"] == "inconclusive"  # what the triangles alone say stays on record
-    assert r["exact_stages"]["pairs"] == len(alone["open_pairs"]) and r["sampled"] is None
+    assert r["exact_stages"]["hull"]["n_open"] == 0
 
 
 def test_a_faceted_solid_above_2000_faces_is_now_checked():
@@ -243,4 +241,4 @@ def test_a_rounded_plate_under_a_sharp_block_is_clear():
     pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
     assert restricted_check(h, range(n), pairs)["verdict"] == "inconclusive"
     r = absolute_s4(h)
-    assert r["verdict"] == r["exact_stages"]["verdict"] == "clear" and r["sampled"] is None
+    assert r["verdict"] == r["exact_stages"]["verdict"] == "clear"

@@ -205,6 +205,24 @@ def _fake(status, verdicts, *, codes=(), s6_excess=0.0, nodal_ok=True):
 _PASS = {c: "pass" for c in ("S1", "S2", "S3", "S4", "S5", "S6", "step_roundtrip")}
 
 
+def test_summary_names_the_first_stage_that_did_not_fit_together():
+    from reshape.surfnet.diagnose import Finding, Kind, Stage, consistency
+
+    def summary(status, *found):
+        run = _fake(status, {**_PASS, "S6": "fail"})
+        run.report.sections["network_consistency"] = consistency(
+            [Stage("reference", findings=found), Stage("realized")])  # fmt: skip
+        return cli._summary_lines(run)
+
+    far = [Finding(Kind.TRIMMING, f"E{k}", "it lies 0.9 mm from F2", 0.9) for k in (4, 7, 9)]
+    text = "  first inconsistent stage: reference (trimming): E4: it lies 0.9 mm from F2"
+    assert summary("FAILED", *far)[-2] == text + " (and 2 more)"
+    assert summary("INCONCLUSIVE", far[0])[-2] == text
+    closed = Finding(Kind.TRIMMING, "E4", "it lies 0.9 mm from F2", 0.9, resolved=True)
+    for lines in (summary("SUCCESS", *far), summary("FAILED", closed), summary("FAILED")):
+        assert not [x for x in lines if "first inconsistent" in x]
+
+
 def test_summary_names_the_deciding_criterion_best_tier_and_action():
     acc = {"accuracy_target": "fail", "accuracy_standard": "fail", "accuracy_coarse": "pass"}
     lines = "\n".join(cli._summary_lines(_fake("FAILED", {**_PASS, **acc}, s6_excess=0.011)))
@@ -223,5 +241,15 @@ def test_summary_names_the_deciding_criterion_best_tier_and_action():
     ok = {**_PASS, **acc_ok}
     lines = "\n".join(cli._summary_lines(_fake("SUCCESS", ok)))
     assert "deciding criterion" not in lines and "best tier passed: standard" in lines
+    warned = {
+        "local_deviation": "local deviation above the target",
+        "shared_boundary_gap": "gap at a shared edge",
+        "shared_boundary_unproven": "not proven for every shared edge",
+    }
+    for cls, reason in warned.items():  # each names its own reason and what to look at
+        got = cli._summary_lines(_fake("SUCCESS_WITH_WARNINGS", {**ok, "result_class": cls}))
+        assert any(x.startswith(f"  deciding criterion: {reason}") for x in got)
+        where = "deviation" if cls == "local_deviation" else "shared_boundary"
+        assert where in next(x for x in got if x.startswith("  suggested action"))
     nr = {**_PASS, "accuracy_target": "not_resolvable"}
     assert "deciding criterion: floor" in "\n".join(cli._summary_lines(_fake("NOT_RESOLVABLE", nr)))

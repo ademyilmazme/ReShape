@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication
 
 import reshape.api as api
 from reshape_gui.app import MainWindow
+from reshape_gui.retopo import RetopoSession
 
 
 def _spin_while(cond, timeout_ms: int = 600_000) -> None:
@@ -139,3 +140,73 @@ def test_open_edit_undo_split_build_close(retopo_window):
     assert not s.active
     assert not s.panel.isVisibleTo(w)
     assert w.properties.isVisibleTo(w)
+
+
+def test_the_report_names_an_edge_that_leaves_its_face():
+    built = {"brep": "x.brep", "level": "complete", "tolerance_mm": 0.05,
+             "checks": {"faces": 6, "valid": True, "closed": True, "solids": 1}}  # fmt: skip
+    for gap, told in ((None, False), (0.04, False), (0.27, True)):
+        text = RetopoSession._report_html({**built, "edge_gap_mm": gap})
+        assert "Complete solid" in text
+        assert ("from one of its faces" in text) is told
+        assert ("0.27 mm" in text) is told
+
+
+def test_the_report_names_the_regions_to_look_at():
+    from reshape.surfnet.diagnose import assembly_stages, consistency
+
+    build = {"failed": "wire of region 12", "assembly_feedback": [
+        {"region": 12, "kind": "cylinder", "reason": "wire of region 12", "action": "demoted",
+         "failure": "incompatible", "incompatible_with": [7]},
+        {"region": 4, "kind": "plane", "reason": "<area>", "action": "B-spline",
+         "failure": "unresolved", "incompatible_with": []}], "demoted_regions": [12]}  # fmt: skip
+    said = consistency(assembly_stages(build))
+    text = RetopoSession._report_html({"failed": build["failed"], "network_consistency": said})
+    assert text.startswith("<b>Not built</b>: wire of region 12")
+    assert "R12, fitting: cylinder: wire of region 12; no common curve with R7" in text
+    assert "R4" not in text  # another surface took care of it
+    built = {"brep": "x.brep", "level": "partial", "network_consistency": said}
+    assert "no common curve with R7" in RetopoSession._report_html(built)
+
+
+def test_the_report_tells_whether_the_solid_crosses_itself():
+    checks = {"faces": 11, "valid": True, "closed": True, "solids": 1}
+    built = {"brep": "x.brep", "level": "complete", "tolerance_mm": 0.05}
+    words = {None: "self-intersection not checked", "pass": "does not cross itself",
+             "inconclusive": "self-intersection not decided",
+             "fail": "<b>crosses itself</b>"}  # fmt: skip
+    for status, told in words.items():
+        said = {**checks, **({"self_intersection": status} if status else {})}
+        text = RetopoSession._report_html({**built, "checks": said})
+        assert [w for w in words.values() if w in text] == [told]
+        assert "cut through each other" not in text
+    said = {**checks, "self_intersection": "fail", "crossing_regions": [[1, 4], [2, 2]],
+            "pinched_vertices": 2}  # fmt: skip
+    text = RetopoSession._report_html({**built, "checks": said})
+    assert "faces cut through each other</b>: R1 and R4, R2" in text
+    assert "separate corners of the solid touch at 2 point(s)" in text
+
+
+def test_the_report_names_the_regions_that_became_part_of_another_face():
+    changed = [{"region": 7, "now": [6]}, {"region": 9, "now": [2, 3]}]
+    built = {"brep": "x.brep", "level": "complete", "changed_regions": changed}
+    text = RetopoSession._report_html(built)
+    assert "regions that became part of another face: R7 of R6, R9 of R2 and R3" in text
+
+
+def test_the_report_says_how_much_it_does_not_list():
+    from reshape.surfnet.diagnose import assembly_stages, consistency
+
+    why = "the solid is 0.3 mm from the mesh"
+    build = {"failed": why, "assembly_feedback": [
+        {"solid": why, "kind": "fitting", "attempt": 0, "suspects": [1, 2]}]}  # fmt: skip
+    for n, more in ((3, None), (6, None), (9, "and 3 more"), (60, "and 54 more")):
+        said = consistency(assembly_stages(build, without=dict.fromkeys(range(n), "no surface")))
+        text = RetopoSession._report_html({"failed": why, "network_consistency": said})
+        assert text.count(why) == 1  # what ended it stands in the first line
+        assert text.count("R") == min(n, 6)
+        assert text.endswith(more) if more else "more" not in text
+        text = RetopoSession._report_html({"failed": "x", "network_consistency": said})
+        listed = "solid, fitting" in text  # after the regions, with those it blames
+        assert listed is (n < 6)
+        assert "to blame: R1, R2" in text or not listed

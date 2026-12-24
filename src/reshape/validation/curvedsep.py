@@ -28,6 +28,7 @@ import scipy.sparse as sp
 
 EVERY = 3  # rounds of the subdivision from one try of the quadrics to the next
 WORK = 8  # work units of one try: its time over that of a separating plane
+CALL = 50  # ... and a call takes as long as this many tries, however few there are
 PAYS = 0.1  # share of the open pairs settled above which they are tried again in any case; else
 SHARE, FREE_WORK = 0.5, 4_000  # ... only within this share of the pair's other work, plus this
 FEW = 8  # open pairs below which planes go on alone
@@ -88,7 +89,7 @@ def _propose(ZA: np.ndarray, ZB: np.ndarray) -> np.ndarray:
 def _range(H: np.ndarray, M: np.ndarray, a: int, b: int) -> tuple[np.ndarray, np.ndarray]:
     """Least and largest ratio of the coefficients of ``w^2 f(S)`` and of ``w^2``."""
     n, Q = len(H), _squares(a, b)
-    top = np.einsum("nip,npq,njq->nij", H, M, H, optimize=True).reshape(n, -1) @ Q
+    top = np.einsum("nip,njp->nij", np.einsum("nip,npq->niq", H, M), H).reshape(n, -1) @ Q
     w = H[..., 3]
     r = top / ((w[:, :, None] * w[:, None]).reshape(n, -1) @ Q)
     return r.min(1), r.max(1)
@@ -115,23 +116,25 @@ def quadric_gap(PA: np.ndarray, PB: np.ndarray) -> np.ndarray:
 
 
 class Quadrics:
-    """When a subdivision tries quadrics. A contact is never settled by one: there the tries stay
-    a fixed share of the work."""
+    """When the subdivision of a pair of faces (of ``n`` of them, each for itself) tries quadrics.
+    A contact is never settled by one: there the tries stay a fixed share of the work."""
 
-    def __init__(self) -> None:
-        self.spent, self.settled, self.pays = 0, 0, False
+    def __init__(self, n: int = 1) -> None:
+        self.spent, self.settled = np.zeros(n), np.zeros(n, int)
+        self.pays = np.zeros(n, bool)
 
-    def due(self, rnd: int, n: int, work: float) -> bool:
-        """``n`` pairs are open after round ``rnd`` and ``work`` units: try them? (A few pairs
-        cost as much as many.)"""
-        if n < FEW or rnd % EVERY != EVERY - 1:
-            return False
-        others = work - self.spent
-        return self.pays or self.spent + WORK * n <= FREE_WORK + SHARE * others
+    def due(self, rnd: int, n: np.ndarray, work: np.ndarray) -> np.ndarray:
+        """Per pair of faces, with ``n`` pairs of cells open after round ``rnd`` and ``work``
+        units: try them? (A few pairs cost as much as many.)"""
+        if rnd % EVERY != EVERY - 1:
+            return np.zeros(len(self.spent), bool)
+        room = FREE_WORK + SHARE * (work - self.spent)
+        return (n >= FEW) & (self.pays | (self.spent + WORK * (CALL + n) <= room))
 
     def apart(self, PA: np.ndarray, PB: np.ndarray, ia: np.ndarray, ib: np.ndarray,
-              cm: np.ndarray) -> np.ndarray:  # fmt: skip
-        """Per pair of cells ``PA[ia]``, ``PB[ib]``: shown to be at least ``cm`` apart."""
+              cm: np.ndarray, of: np.ndarray | None = None) -> np.ndarray:  # fmt: skip
+        """Per pair of cells ``PA[ia]``, ``PB[ib]``: shown to be at least ``cm`` apart. ``of``:
+        the pair of faces each belongs to."""
         out = np.zeros(len(ia), bool)
         for s in range(0, len(ia), CHUNK):
             k = slice(s, s + CHUNK)
@@ -139,9 +142,11 @@ class Quadrics:
                 out[k] = quadric_gap(PA[ia[k]], PB[ib[k]]) >= cm[k]
             except np.linalg.LinAlgError:
                 continue
-        self.spent += WORK * len(ia)
-        self.settled += int(out.sum())
-        self.pays = bool(out.mean() >= PAYS)
+        of, n = np.zeros(len(ia), int) if of is None else of, len(self.spent)
+        tried, got = np.bincount(of, minlength=n), np.bincount(of[out], minlength=n)
+        self.spent += WORK * (CALL + tried) * (tried > 0)
+        self.settled += got
+        self.pays = np.where(tried > 0, got >= PAYS * tried, self.pays)
         return out
 
 

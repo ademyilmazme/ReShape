@@ -9,9 +9,28 @@ Gauss-Newton points land on either, or between: the interpolated edge zigzags ac
 band and the wires of the face intersect. The edge of a tangent junction is where the surfaces
 are parallel: the extremum of the signed distance from one to the other along the first (the
 contact curve when they touch, the middle of the lens when they cross, the closest approach
-when they miss), which is well conditioned. ``refine_tangent`` finds it by parabola fits of
-that distance along its gradient, within the first surface, and returns the point midway
-between the surfaces (off each by half their gap there, far below the sewing tolerance).
+when they miss), which is well conditioned: across the contact. Along it the distance does not
+change, and errors of 1e-7 mm have an extremum anywhere: the vertices between two pieces of a fillet
+of 0.17 mm slid by up to 0.18 mm, and the outlines crossed. ``refine_tangent`` therefore fits a
+quadratic to that distance within the first surface and moves only in the directions in which it
+bends (``ALIKE``, ``VALLEY``); it returns the point midway between the surfaces (off each by half
+their gap there, far below the sewing tolerance).
+
+Errors of the fits turn the normals by some 1e-4 rad (``NORMAL_RAD``); where the curvatures differ
+by ``k``, that moves the extremum by ``1e-4 / k``. Two surfaces that bend alike (two pieces of one
+fillet round different arcs, at the highest line of the tube) have none: a point that is on both
+(``ON_MM``) stays there. Elsewhere a point that is ``d`` off them may be ``sqrt(2 d / k)`` beside
+the contact, and it stays when that is less than the extremum is uncertain. Nothing else may decide
+it: of the points beside a sliver of the mesh, 0.005 mm from the contact, one stayed because it was
+nearer to both surfaces than the contact itself (they were 3e-6 mm apart), the others moved, and
+the edge through them swung out by 3 mm.
+
+Along a line of contact the distance does not bend. Where it bends in both directions there is none:
+a straight fillet and a fillet round a corner, of one radius, are parallel at the highest point of
+their common edge and cross along it, at up to 1.8 degrees (ABC 302). The distance has a saddle
+there, and the next point of the edge, 0.5 mm away and on both surfaces, was moved onto it. Such
+surfaces cross, however flat (``Meeting.CROSS``): Gauss-Newton, unless the point is so close to
+where they are parallel that ``off / sin(angle)`` is more than ``BESIDE_MM``.
 
 A corner where a third surface crosses a tangent pair has the same defect: the three signed
 distances vanish along a valley across the junction, and Gauss-Newton stops anywhere in it (a
@@ -23,78 +42,141 @@ intersection (parabola fits as above, along the intersection curve).
 Two surfaces that nearly coincide where the mesh changes from one to the other (pieces of one
 freeform face, 1 degree apart) do cross, but anywhere: a fit error ``d`` moves the crossing by
 ``d / sin(angle)``, 5 to 15 mm on an ABC part whose surfaces lie 0.05 mm from the mesh, and a
-third surface of the corner is left behind (0.37 mm on a Fusion part). ``least_move`` bounds the
+third surface of the corner is left behind (0.37 mm on a Fusion part). The same holds where a
+B-spline is tangent to its neighbour: how far apart the two are is the waves of its fit, and the
+extremum of that is anywhere (the corners of a box between its fillets slid by 0.05 to 0.1 mm along
+the contact, and the outlines there crossed themselves; those of a Fusion part by 0.5 mm, where
+the B-spline, tangent on the part, met the contact of two others at 19 degrees). The vertices of
+an exact mesh are the part's own points: where the surfaces move them by more than three times what
+they are off them, a B-spline is left out (``Moved.placing``). ``least_move`` bounds the
 gap instead of closing it (report 39): the point nearest to the mesh vertex that is within
 ``eps`` of every surface, with the smallest ``eps`` for which it is within ``REACH_MM``. The
 mesh vertex itself is one within the fit tolerance, so there always is one, and the edge's
 tolerance states what is left.
+
+Analytic surfaces fitted to a coarse mesh can say as little. Two blends of SimJEB 205 that are
+parallel to 0.2 degrees moved the vertices of their edge by up to 0.70 mm, and the edge was
+0.0139 mm off them there, where the vertices themselves are 0.0130 mm off. By the same measure
+those keep their places then (``Moved.placing``). Surfaces that hold the vertices to within
+``ON_MM`` are the part's own, and where they touch is where its edge is.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from functools import lru_cache
-from itertools import product
+from enum import Enum, auto
+from itertools import combinations, product
 
 import numpy as np
-from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
-from OCC.Core.GeomLProp import GeomLProp_SLProps
-from OCC.Core.gp import gp_Dir, gp_Pnt, gp_Vec
-from OCC.Core.ShapeAnalysis import ShapeAnalysis_Surface
+
+from .foot import project_point
 
 TANGENT_DEG = 10.0  # normals within this angle (either sign): the surfaces meet tangentially
+DRIFT = 3.0  # surfaces that cross at 20 degrees move their common points by this many times
+#              what they are off them: more than that is a crossing that says nothing
 SEARCH_MM = 0.75  # largest move across the contact curve
 STEPS_MM = (0.2, 0.05, 0.01, 0.002)  # sample spacing of the successive parabola fits
 TANGENT_GAP_MM = 1e-3  # the point found is used when it is this close to both surfaces
+ON_MM = 1e-4  # a point this close to surfaces that are tangent and bend alike there stays
+NORMAL_RAD = 1e-4  # error of the normals of fitted surfaces
+BESIDE_MM = 0.01  # a point on two surfaces that cross goes no farther than this to their crossing
+ALIKE = 0.01  # per mm: the curvatures of two surfaces that bend alike differ by no more
+VALLEY = 0.3  # of the largest difference of the curvatures: a direction that has less runs along
+#               the contact
+TURN = 0.9  # cosine: a step over which a normal turns by more says nothing about the point
 REACH_MM = 0.75  # a point moves at most this far from its mesh vertex to lie on its surfaces
 GAPS_MM = (1e-3, 2e-3, 5e-3, 0.01, 0.015, 0.02, 0.03, 0.04, 0.05, 0.075, 0.1)  # tried in turn
-NEAR_MM = 0.5  # a point this close to the last one projected starts from its foot
 FOOT_GAP_MM = 1e-6
+CORNER_MM, CORNER_SHARE = 0.02, 0.15  # points left out farther from the rest than this, and than
+#                                       this share of two steps, tell of a corner of the edge
+REVERSES = -0.5  # cosine of the turn from which a step goes back along the edge
 MAX_CORNER = 6  # surfaces at a corner whose bounds are enumerated
-NEWTON_STEPS = 12
-FOOT_MM = 1e-11  # last Newton step along the surface
+
+
+class Meeting(Enum):
+    """How two surfaces that are nearly tangent at a point tell where their edge is."""
+
+    TOUCH = auto()  # along a line: where they are parallel
+    CROSS = auto()  # where the point has no distance from either
+    STAY = auto()  # not at all, or worse than the point itself, which is on both
 
 
 def is_tangent(n1: np.ndarray, n2: np.ndarray) -> bool:
     return abs(float(n1 @ n2)) >= np.cos(np.radians(TANGENT_DEG))
 
 
+def _distance(s1, s2, x: np.ndarray, h: float, project: Callable):
+    """The signed distance of the first surface from the second about ``x`` on the first, by its
+    values at steps of ``h``: two directions in the tangent plane, the gradient and the second
+    derivatives in them. ``None`` where a surface turns too far within a step to tell."""
+    n, n2 = project(s1, x)[1], project(s2, x)[1]
+    e1 = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(n, e1)
+    f = np.zeros((3, 3))
+    for a, b in product((-1, 0, 1), repeat=2):
+        q, m1 = project(s1, x + h * (a * e1 + b * e2))
+        foot, m2 = project(s2, q)
+        if min(abs(float(m1 @ n)), abs(float(m2 @ n2))) < TURN:
+            return None
+        f[a + 1, b + 1] = (q - foot) @ (m2 if m2 @ n2 >= 0 else -m2)  # one sign everywhere
+    if not np.isfinite(f).all():
+        return None
+    g = np.array([f[2, 1] - f[0, 1], f[1, 2] - f[1, 0]]) / (2.0 * h)
+    c = 0.25 * (f[2, 2] - f[2, 0] - f[0, 2] + f[0, 0])
+    bend = np.array([[f[2, 1] - 2 * f[1, 1] + f[0, 1], c], [c, f[1, 2] - 2 * f[1, 1] + f[1, 0]]])
+    return np.array([e1, e2]), g, bend / h**2
+
+
 def refine_tangent(surfs, p: np.ndarray, project: Callable) -> np.ndarray:
     """The edge point of two tangent surfaces near ``p``: where their signed distance is
-    extremal, midway between them (``p`` when no extremum is found within ``SEARCH_MM``).
-    ``project(surface, point) -> (foot, unit normal)``."""
+    extremal across the contact, midway between them (``p`` when no extremum is found within
+    ``SEARCH_MM``, or none is there). ``project(surface, point) -> (foot, unit normal)``."""
     s1, s2 = surfs
     if all(s.DynamicType().Name() == "Geom_Plane" for s in surfs):
         return p  # planes do not meet tangentially: parallel, or one plane
-
-    def on1(q: np.ndarray) -> np.ndarray:
-        return project(s1, q)[0]
-
-    n2_ref = project(s2, p)[1]
-
-    def gap(q: np.ndarray) -> float:
-        foot, n = project(s2, q)
-        return float((q - foot) @ (n if n @ n2_ref >= 0 else -n))  # one sign along the junction
-
-    x = on1(p)
+    x, found = project(s1, p)[0], False
     for h in STEPS_MM:
-        _q, n = project(s1, x)
-        e1 = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0])
-        e1 /= np.linalg.norm(e1)
-        e2 = np.cross(n, e1)
-        g = np.array([gap(on1(x + 1e-3 * h * e)) - gap(on1(x - 1e-3 * h * e)) for e in (e1, e2)])
-        if not np.isfinite(g).all() or np.linalg.norm(g) < 1e-15:
+        model = _distance(s1, s2, x, h, project)
+        if model is None:
             continue
-        d = (g[0] * e1 + g[1] * e2) / np.linalg.norm(g)  # across the junction
-        gm, g0, gp = (gap(on1(x + s * h * d)) for s in (-1.0, 0.0, 1.0))
-        curv = gp - 2.0 * g0 + gm
-        if abs(curv) < 1e-15:
+        frame, g, bend = model
+        lam, axes = np.linalg.eigh(bend)
+        across = _across(lam)
+        if across.sum() != 1:
             continue
-        s = float(np.clip(-0.5 * h * (gp - gm) / curv, -4.0 * h, 4.0 * h))
-        x = on1(x + s * d)
-    if not np.isfinite(x).all() or np.linalg.norm(x - p) > SEARCH_MM:
+        step = -axes[:, across] @ ((axes[:, across].T @ g) / lam[across])
+        step *= min(1.0, 4.0 * h / max(float(np.linalg.norm(step)), 1e-300))
+        x, found = project(s1, x + step @ frame)[0], True
+    if not found or not np.isfinite(x).all() or np.linalg.norm(x - p) > SEARCH_MM:
         return p
     return 0.5 * (x + project(s2, x)[0])
+
+
+def _splines(surfs) -> int:
+    return sum(s.DynamicType().Name() == "Geom_BSplineSurface" for s in surfs)
+
+
+def _across(lam: np.ndarray) -> np.ndarray:
+    """Which of the two directions of the curvatures ``lam`` of a distance run across a contact."""
+    size = np.abs(lam)
+    return size >= max(ALIKE, VALLEY * size.max())
+
+
+def _meeting(s1, s2, p: np.ndarray, off: float) -> Meeting:
+    """How the two surfaces, nearly tangent at ``p`` and at most ``off`` from it, meet there
+    (module notes)."""
+    model = _distance(s1, s2, project_point(s1, p)[0], STEPS_MM[1], project_point)
+    if model is None:
+        return Meeting.TOUCH
+    _frame, slope, bend = model
+    lam, on = np.linalg.eigvalsh(bend), off <= ON_MM
+    if _across(lam).all():
+        beside = off > BESIDE_MM * float(np.linalg.norm(slope))
+        return Meeting.STAY if on and beside else Meeting.CROSS
+    most = float(np.abs(lam).max())
+    alike = most <= ALIKE or 2.0 * off * most <= NORMAL_RAD**2
+    return Meeting.STAY if on and alike else Meeting.TOUCH
 
 
 def tangent_corner(surfs, p: np.ndarray, project: Callable, settle: Callable
@@ -128,7 +210,7 @@ def tangent_corner(surfs, p: np.ndarray, project: Callable, settle: Callable
         d /= np.linalg.norm(d)
         gm, g0, gp = (gap(settle([s1, s3], x + s * h * d)) for s in (-1.0, 0.0, 1.0))
         curv = gp - 2.0 * g0 + gm
-        if abs(curv) < 1e-15:
+        if abs(curv) < ALIKE * h**2:
             continue
         s = float(np.clip(-0.5 * h * (gp - gm) / curv, -4.0 * h, 4.0 * h))
         x = settle([s1, s3], x + s * d)
@@ -140,99 +222,30 @@ def tangent_corner(surfs, p: np.ndarray, project: Callable, settle: Callable
     return x if off <= TANGENT_GAP_MM else None
 
 
-class _Foot:
-    """Nearest points on one surface (which is not changed any more).
-
-    OpenCascade's projection searches a grid of the whole surface for every point: on a fitted
-    B-spline of a hundred by a hundred poles that took most of a Mode 1 reconstruction. The points
-    asked for come one after the other along an edge or towards a corner, so on a spline the
-    foot is found by Newton's method from the last one, and by the search only where that does
-    not converge inside the surface or the point is not close to the last."""
-
-    def __init__(self, surf) -> None:
-        self.surf = surf
-        self.search = GeomAPI_ProjectPointOnSurf()
-        self.search.Init(surf, *surf.Bounds())
-        self.local = surf.DynamicType().Name() in ("Geom_BSplineSurface", "Geom_BezierSurface")
-        self.last: tuple[np.ndarray, float, float] | None = None
-
-    def _frame(self, u: float, v: float) -> list[np.ndarray]:
-        p, d = gp_Pnt(), [gp_Vec() for _ in range(5)]
-        self.surf.D2(u, v, p, *d)
-        return [np.array(x.Coord()) for x in (p, *d)]
-
-    def _newton(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
-        """Foot and normal from the last foot, or ``None``."""
-        if self.last is None or np.linalg.norm(p - self.last[0]) > NEAR_MM:
-            return None
-        u, v = self.last[1:]
-        u0, u1, v0, v1 = self.surf.Bounds()
-        for _ in range(NEWTON_STEPS):
-            q, su, sv, suu, svv, suv = self._frame(u, v)
-            d = q - p
-            a, b, c = su @ su + d @ suu, su @ sv + d @ suv, sv @ sv + d @ svv
-            det = a * c - b * b
-            if not (a > 0.0 and det > 1e-12 * a * abs(c)):  # not a strict minimum
-                return None
-            gu, gv = d @ su, d @ sv
-            du, dv = (b * gv - c * gu) / det, (b * gu - a * gv) / det
-            if abs(du) * np.linalg.norm(su) + abs(dv) * np.linalg.norm(sv) < FOOT_MM:
-                n = np.cross(su, sv)
-                self.last = p, u, v
-                return q, n / np.linalg.norm(n)
-            u, v = u + du, v + dv
-            if not (u0 <= u <= u1 and v0 <= v <= v1):
-                return None
-        return None
-
-    def __call__(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        p = np.asarray(p, float).copy()
-        at = self._newton(p) if self.local else None
-        if at is not None:
-            return at
-        self.search.Perform(gp_Pnt(*p))
-        if self.search.NbPoints() > 0:
-            u, v = self.search.LowerDistanceParameters()
-            q, found = self.search.NearestPoint(), True
-        else:
-            uv = ShapeAnalysis_Surface(self.surf).ValueOfUV(gp_Pnt(*p), 1e-9)
-            u, v = uv.X(), uv.Y()
-            q, found = self.surf.Value(u, v), False
-        self.last = (p, u, v) if found else None
-        props = GeomLProp_SLProps(self.surf, u, v, 1, 1e-9)
-        if not props.IsNormalDefined() and not found:
-            raise ValueError("projection failed")
-        n = props.Normal() if props.IsNormalDefined() else gp_Dir(0, 0, 1)
-        return np.array(q.Coord()), np.array(n.Coord())
-
-
-@lru_cache(maxsize=128)
-def _foot(surf) -> _Foot:
-    return _Foot(surf)
-
-
-def project_point(surf, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Nearest point on ``surf`` and the unit normal there. Where no orthogonal projection
-    exists (the nearest point is on the boundary of a bounded surface, e.g. a B-spline's
-    domain edge), ``ShapeAnalysis_Surface`` gives the nearest point including the boundary."""
-    return _foot(surf)(p)
-
-
 def on_surfaces(surfs, p0: np.ndarray, iterations: int = 30) -> np.ndarray:
     """Point near ``p0`` on all ``surfs`` (2: on their intersection curve; 3+: the corner),
     by Gauss-Newton on the signed distances with minimal-norm steps; where two of them meet
     tangentially, where they are parallel (``tangency``)."""
     p = np.asarray(p0, float).copy()
-    if len(surfs) == 2 and is_tangent(*(project_point(sf, p)[1] for sf in surfs)):
-        # a G1 edge: the point where the surfaces are parallel (``tangency``), if it is on both
-        q = refine_tangent(surfs, p, project_point)
-        gap = max(float(np.linalg.norm(q - project_point(sf, q)[0])) for sf in surfs)
-        if q is not p and gap <= TANGENT_GAP_MM:
-            return q
-    if len(surfs) == 3:  # a corner of a G1 edge
-        q = tangent_corner(surfs, p, project_point, lambda ss, x: _settle(ss, x, iterations))
-        if q is not None:
-            return q
+    if len(surfs) in (2, 3):
+        off, normals = _gap(surfs, p), [project_point(s, p)[1] for s in surfs]
+        tangent = [(surfs[i], surfs[j]) for i, j in combinations(range(len(surfs)), 2)
+                   if is_tangent(normals[i], normals[j])]  # fmt: skip
+        how = [_meeting(*x, p, off) for x in tangent]
+        touch = [x for x, m in zip(tangent, how, strict=True) if m is Meeting.TOUCH]
+        if Meeting.STAY in how and not touch:
+            return p  # nothing is won by a move along the contact, and nothing bounds it
+        if len(surfs) == 2 or len(tangent) > 1:
+            # a G1 edge, or a corner on it: the point where the surfaces are parallel, if it is on
+            # all of them (of analytic ones first: a B-spline has waves)
+            for pair in sorted(touch, key=_splines):
+                q = refine_tangent(pair, p, project_point)
+                if q is not p and _gap(surfs, q) <= TANGENT_GAP_MM:
+                    return q
+        elif touch:  # a corner where a third surface crosses a G1 edge
+            q = tangent_corner(surfs, p, project_point, lambda ss, x: _settle(ss, x, iterations))
+            if q is not None:
+                return q
     x = _settle(surfs, p, iterations)
     if np.linalg.norm(x - p) <= REACH_MM and _gap(surfs, x) <= max(_gap(surfs, p), FOOT_GAP_MM):
         return x
@@ -240,24 +253,72 @@ def on_surfaces(surfs, p0: np.ndarray, iterations: int = 30) -> np.ndarray:
 
 
 class Moved:
-    """``on_surfaces`` and the edge curves (``curve``) kept over the attempts to build one
-    network: an attempt changes a few regions, and the points and curves on the others' surfaces
-    are the same (on SimJEB 205 the curves were half of the assembly). A surface is known by the
-    parameters it was made from (``fits``: region -> (kind, parameters); the objects are held,
+    """``on_surfaces``, the edge curves (``curve``) and their trimming curves (``trim``) kept
+    over the attempts to build one network: an attempt changes a few regions, and the points and
+    curves on the others' surfaces are the same (they were half of the assembly of SimJEB 205, the
+    trimming curves two fifths of that of Fusion 116576). A surface is known by the parameters it
+    was made from (``fits``: region -> (kind, parameters); the objects are held,
     so that no other gets their identity). ``plain``: regions whose edges keep the mesh vertices
-    as their only points (``build.analytic_solid``)."""
+    as their only points (``build.analytic_solid``).
+
+    ``corners`` and ``edges``: the skeleton of the last attempt, the place of every corner and the
+    curve of every vertex chain between two fitted regions. After ``keep`` they are authoritative:
+    the next attempts take them as they are, whatever their surfaces have become (report 39).
+
+    ``sagitta_mm``: how far the chords leave the part, set where the vertices of the mesh lie on its
+    own faces. There surfaces that move the vertices by more than three times what they are off them
+    have no say in where a corner or an edge is: first the B-splines, which only approximate the
+    part, then analytic ones that miss the vertices. With ``by_mesh`` no B-spline has a say at all:
+    the skeleton is then that of the mesh and of the analytic surfaces (``placing``)."""
 
     def __init__(self) -> None:
+        self.corners: dict[int, np.ndarray] = {}
+        self.edges: dict[tuple[int, ...], object] = {}
+        self.kept_corners: dict[int, np.ndarray] = {}
+        self.kept_edges: dict[tuple[int, ...], object] = {}
+        self.sagitta_mm: float | None = None
+        self.by_mesh = False
+        self._free: set[int] = set()
         self._plain: set[int] = set()
         self._held: dict[int, object] = {}
         self._points: dict[tuple, np.ndarray] = {}
         self._name: dict[int, int] = {}
         self._curves: dict[tuple, object] = {}
+        self._trims: dict[tuple[int, int], object] = {}
 
     def network(self, fits: dict[int, tuple[str, dict]]) -> None:
         """The regions' surfaces of the attempt that begins."""
+        self.corners, self.edges = {}, {}
         self._held.update((id(g), g) for _k, g in fits.values())
         self._name = {r: id(g) for r, (_k, g) in fits.items()}
+        self._free = {r for r, (k, _g) in fits.items() if k == "bspline"}
+
+    def keep(self, on: bool = True) -> None:
+        """The skeleton of the last attempt is that of the next ones too (or no longer)."""
+        self.kept_corners, self.kept_edges = (self.corners, self.edges) if on else ({}, {})
+
+    def placing(self, surf: dict[int, object], regions, points: np.ndarray) -> list[int]:
+        """The regions of ``regions`` whose surfaces say where their common corner or edge with
+        the mesh vertices ``points`` is: all, the analytic ones, or none (then the vertices do)."""
+        out = list(regions)
+        if self.sagitta_mm is None:
+            return out
+        inner = points[1:-1] if len(points) > 2 else points
+
+        def drift(told: list[int]) -> bool:
+            for p in inner:
+                off = max(float(np.linalg.norm(project_point(surf[r], p)[0] - p)) for r in told)
+                if off <= ON_MM and not self._free.intersection(told):
+                    continue
+                if np.linalg.norm(self(surf, told, p) - p) > DRIFT * off + TANGENT_GAP_MM:
+                    return True
+            return False
+
+        firm = [r for r in out if r not in self._free]
+        for told in [firm] if self.by_mesh else [out, firm]:
+            if told and not drift(told):
+                return told
+        return []
 
     def plain(self, regions) -> bool:
         return any(self._name[r] in self._plain for r in regions)
@@ -275,6 +336,15 @@ class Moved:
         if key not in self._curves:
             self._curves[key] = make()
         return self._curves[key]
+
+    def trim(self, region: int, curve, make: Callable) -> object:
+        """``make()``, the trimming curve of ``curve`` on the surface of ``region``: computed once
+        for both."""
+        key = self._name[region], id(curve)
+        if key not in self._trims:
+            self._held[id(curve)] = curve
+            self._trims[key] = make()
+        return self._trims[key]
 
     def __call__(self, surf: dict[int, object], regions, p: np.ndarray) -> np.ndarray:
         """``on_surfaces([surf[r] for r in regions], p)``."""
@@ -356,7 +426,9 @@ def ordered_points(pts: np.ndarray, closed: bool) -> np.ndarray:
     """The edge points without the ones that step back along the edge or nearly repeat the
     previous one (their ends kept). Moved onto a contact curve, the vertices of a mesh boundary
     that zigzags across a tangent junction keep their zigzag along the curve, and an exact
-    interpolation through them makes loops."""
+    interpolation through them makes loops. What steps back lies on the curve all the same: where
+    the points left out do not, the edge has a corner, and its two sides are put in order by
+    themselves."""
     pts = np.asarray(pts, float)
     if len(pts) < 3:
         return pts
@@ -368,19 +440,58 @@ def ordered_points(pts: np.ndarray, closed: bool) -> np.ndarray:
         if np.linalg.norm(step) <= tiny:
             continue
         ahead = pts[i + 1] - pts[i]
-        if len(keep) > 1:
-            back = pts[keep[-1]] - pts[keep[-2]]
-            if step @ back <= 0.0:
-                continue
-        if step @ ahead < 0.0 and np.linalg.norm(pts[i + 1] - pts[keep[-1]]) > tiny:
+        if len(keep) > 1 and _reverses(pts[keep[-1]] - pts[keep[-2]], step):
+            continue
+        if _reverses(step, ahead) and np.linalg.norm(pts[i + 1] - pts[keep[-1]]) > tiny:
             continue  # this one sticks out: the next one is further along from the last kept
         keep.append(i)
     keep.append(len(pts) - 1)
-    out = pts[keep]
-    if closed and len(out) < 4 or len(out) < 2:
+    i = _corner(pts, keep)
+    if i is not None:
+        a, b = (ordered_points(q, False) for q in (pts[: i + 1], pts[i:]))
+        return np.r_[a, b[1:]]
+    if len(keep) < (4 if closed and np.array_equal(pts[0], pts[-1]) else 2):
         return pts
-    return out
+    return pts[keep]
 
 
-__all__ = ["TANGENT_DEG", "TANGENT_GAP_MM", "is_tangent", "on_surfaces", "ordered_points",
-           "project_point", "refine_tangent", "tangent_corner"]
+def _reverses(a: np.ndarray, b: np.ndarray) -> bool:
+    """Does step ``b`` go back on step ``a``? (Back along a curve is nearly the opposite way; a turn
+    of a right angle or a little more is a corner of the edge.)"""
+    return bool(a @ b < REVERSES * np.linalg.norm(a) * np.linalg.norm(b))
+
+
+def _corner(pts: np.ndarray, keep: list[int]) -> int | None:
+    """The corner of the chain ``pts`` that ``keep`` cuts off or stops at: of the point left out
+    that is farthest from the chain kept, more than the chain bends between points, and the
+    kept ones on both sides of it, the one where the chain turns the most (not an end)."""
+    left = np.setdiff1d(np.arange(len(pts)), keep)
+    if not len(left):
+        return None
+    a, b = pts[keep[:-1]], pts[keep[1:]]
+    ab, step = b - a, np.linalg.norm(np.diff(pts, axis=0), axis=1)
+    long = np.linalg.norm(ab, axis=1)
+    s = np.einsum("lkc,kc->lk", pts[left][:, None] - a, ab) / np.maximum(long, 1e-300) ** 2
+    d = np.linalg.norm(pts[left][:, None] - a - np.clip(s, 0.0, 1.0)[..., None] * ab, axis=2)
+    at = d.argmin(axis=1)
+    k = np.searchsorted(keep, left) - 1  # the two points kept that each was left out between
+    most = np.array([step[keep[i] : keep[i + 1]].max() for i in k.tolist()])
+    over = d.min(axis=1) - np.maximum(CORNER_MM, CORNER_SHARE * np.minimum(long[at], 2.0 * most))
+    i = int(over.argmax())
+    if over[i] <= 0.0:
+        return None
+    near = [int(j) for j in (left[i], keep[k[i]], keep[k[i] + 1]) if 0 < j < len(pts) - 1]
+    way = np.diff(pts, axis=0) / np.maximum(step, 1e-300)[:, None]
+    return min(near, key=lambda j: float(way[j - 1] @ way[j]))
+
+
+__all__ = [
+    "TANGENT_DEG",
+    "TANGENT_GAP_MM",
+    "is_tangent",
+    "on_surfaces",
+    "ordered_points",
+    "project_point",
+    "refine_tangent",
+    "tangent_corner",
+]

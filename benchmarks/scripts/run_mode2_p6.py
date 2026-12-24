@@ -32,6 +32,10 @@ OUT = ROOT / "data" / "benchmarks" / "experiments" / "phase6"
 TIMEOUT_S = 600.0
 
 
+#: the ReShape sources under test (a frozen copy while the working tree is being changed)
+SRC = Path(os.environ.get("RESHAPE_BENCH_SRC", str(ROOT / "src")))
+
+
 def _cases(split: str):
     from rsbench.mode3_vs2 import build_vs3_cases, build_vs4_cases
     from rsbench.mode3_vs5 import build_test_cases
@@ -105,7 +109,7 @@ def _worker(c, root: Path, tier: str, mesh: str = "fine") -> dict:
     from rsbench.mode3_simjeb import run_tree
 
     cmd = [sys.executable, __file__, "--one", json.dumps(asdict(c)), str(root), tier, mesh]
-    env = {**os.environ, "PYTHONPATH": f"{ROOT / 'benchmarks'};{ROOT / 'src'}"}
+    env = {**os.environ, "PYTHONPATH": f"{ROOT / 'benchmarks'};{SRC}"}
     t0 = time.perf_counter()
     try:
         p = run_tree(cmd, TIMEOUT_S, env)
@@ -132,7 +136,7 @@ def summarise(rows: list[dict], split: str, tier: str) -> dict:
         <= {"standard": 0.05, "coarse": 0.1, "engineering": 0.01}.get(tier, 1e9)
     ]
     return {"increment": "P6 Mode 2", "split": split, "tier": tier,
-            "code": {"git_head": git_head(), "src_tree_sha256": sha_tree(ROOT / "src" / "reshape")},
+            "code": {"git_head": git_head(), "src_tree_sha256": sha_tree(SRC / "reshape")},
             "n_cases": len(rows), "status_counts": by, "success": len(ok),
             "success_rate": len(ok) / len(rows) if rows else None,
             "success_with_true_error_within_target": len(true_ok),

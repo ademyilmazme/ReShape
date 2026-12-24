@@ -4,9 +4,10 @@
 reference. It solves nothing: the geometry comes from the prediction (``kernel.update``) or from
 the surface network (``surfnet``). What it derives is representation only: the trimming curves of
 analytic faces (closed form from the 3D edge, ``kernel.analytic``) and the tolerances, which are
-the measured deviations and are never raised to make a check pass. ``read_back`` compares the
-surfaces, curves and points stored in the shape with the ones that were asked for: a kernel call
-that changes geometry on the way is an error, not a warning."""
+the measured deviations and are never raised to make a check pass; a vertex covers the edges that
+end there, as the kernel expects it to. ``read_back`` compares the surfaces, curves, trimming
+curves and points stored in the shape with the ones that were asked for, as they were before they
+were handed over: a kernel call that changes geometry on the way is an error, not a warning."""
 
 from __future__ import annotations
 
@@ -19,11 +20,11 @@ from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCC.Core.BRepCheck import BRepCheck_Analyzer
 from OCC.Core.BRepTools import breptools
-from OCC.Core.Geom import Geom_BSplineCurve, Geom_BSplineSurface
-from OCC.Core.Geom2d import Geom2d_Curve
-from OCC.Core.gp import gp_Pnt, gp_Vec2d
+from OCC.Core.Geom import Geom_BSplineCurve, Geom_BSplineSurface, Geom_Curve
+from OCC.Core.Geom2d import Geom2d_BSplineCurve, Geom2d_Curve
+from OCC.Core.gp import gp_Pnt, gp_Pnt2d, gp_Vec2d
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_Edge
-from OCC.Core.TColgp import TColgp_Array1OfPnt
+from OCC.Core.TColgp import TColgp_Array1OfPnt, TColgp_Array1OfPnt2d
 from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
 from OCC.Core.TopAbs import TopAbs_FORWARD
 from OCC.Core.TopExp import topexp
@@ -39,6 +40,7 @@ from .convert import (
     NurbsModel,
     box_shift,
     distinct_knots,
+    geom_to_patch,
     patch_to_geom,
     set_tolerance,
     stored_pcurves,
@@ -89,6 +91,18 @@ class Working:
     records: list[Record]
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class Measured:
+    """The tolerances set, and the largest distances they come from, per face: that of a face
+    from the curve of its edge (``edge_gap[(e, k)]``) and of the ends of its trimming curves from
+    their vertex (``vertex_gap[(v, k)]``). They tell which face an open edge is due to."""
+
+    edge: dict[int, float]
+    vertex: np.ndarray
+    edge_gap: dict[tuple[int, int], float]
+    vertex_gap: dict[tuple[int, int], float]
+
+
 def curve_to_geom(c: Curve) -> Geom_BSplineCurve:
     vals, mults = distinct_knots(c.knots)
     P = TColgp_Array1OfPnt(1, c.n)
@@ -103,6 +117,23 @@ def curve_to_geom(c: Curve) -> Geom_BSplineCurve:
     if float(np.ptp(c.weights)) > 0:
         return Geom_BSplineCurve(P, W, K, M, c.p)
     return Geom_BSplineCurve(P, K, M, c.p)
+
+
+def trim_to_geom(c: Curve) -> Geom2d_BSplineCurve:
+    """A trimming curve, given as a curve whose third coordinate is not used."""
+    vals, mults = distinct_knots(c.knots)
+    P = TColgp_Array1OfPnt2d(1, c.n)
+    W = TColStd_Array1OfReal(1, c.n)
+    for i, p in enumerate(c.poles.tolist()):
+        P.SetValue(i + 1, gp_Pnt2d(p[0], p[1]))
+        W.SetValue(i + 1, float(c.weights[i]))
+    K, M = TColStd_Array1OfReal(1, len(vals)), TColStd_Array1OfInteger(1, len(vals))
+    for i, (k, m) in enumerate(zip(vals, mults, strict=True)):
+        K.SetValue(i + 1, float(k))
+        M.SetValue(i + 1, int(m))
+    if float(np.ptp(c.weights)) > 0:
+        return Geom2d_BSplineCurve(P, W, K, M, c.p)
+    return Geom2d_BSplineCurve(P, K, M, c.p)
 
 
 def working_copy(model: NurbsModel, morphed: tuple[Patch, ...], params) -> Working:
@@ -193,14 +224,19 @@ def realize(
     vertices: np.ndarray,
     curves: Mapping[int, Any],
     pcurve_tol_mm: float,
-) -> tuple[dict[int, float], np.ndarray, dict[str, Any]]:
-    """Put the solved geometry into ``work``, measure the tolerances and read the shape back:
-    ``(edge tolerances, vertex tolerances, readback report)``."""
+) -> tuple[Measured, dict[str, Any]]:
+    """Put the solved geometry into ``work``, measure the tolerances and read the shape back."""
     W, idx = work.handle, work.handle.index
-    new_pcs = _analytic_pcurves(work, curves, analytic, pcurve_tol_mm)
+    pcurves = _analytic_pcurves(work, curves, analytic, pcurve_tol_mm)
+    pcurves |= {(r.e, ent.fk): ent.pcs for r in work.records for ent in r.entries
+                if (r.e, ent.fk) not in pcurves}  # fmt: skip
     bld = BRep_Builder()
     loc = TopLoc_Location()
     with occ_guard("brep_update_mutate"):
+        want_curves = {r.e: Geom_Curve.DownCast(curves[r.e].Copy()) for r in work.records
+                       if not r.degenerate}  # fmt: skip
+        want_pcurves = {use: [Geom2d_Curve.DownCast(pc.Copy()) for pc in pcs]
+                        for use, pcs in pcurves.items()}  # fmt: skip
         surfaces = [to_geom(analytic[k]) if k in analytic else patch_to_geom(p)
                     for k, p in enumerate(morphed)]  # fmt: skip
         for v in range(len(idx.vertices)):
@@ -211,7 +247,7 @@ def realize(
             if not r.degenerate:
                 bld.UpdateEdge(r.edge, curves[r.e], loc, MIN_TOL)
             for ent in r.entries:
-                pcs = new_pcs.get((r.e, ent.fk), ent.pcs)
+                pcs = pcurves[(r.e, ent.fk)]
                 if len(pcs) == 2:
                     bld.UpdateEdge(r.edge, pcs[0], pcs[1], surfaces[ent.fk], loc, MIN_TOL)
                 else:
@@ -220,30 +256,65 @@ def realize(
             bld.SameRange(r.edge, True)
             bld.SameParameter(r.edge, True)
         breptools.RemoveUnusedPCurves(W.shape)
-    edge_tol, v_tol = _set_tolerances(work, vertices)
-    return edge_tol, v_tol, read_back(work, surfaces, vertices, curves)
+    measured = _set_tolerances(work, vertices)
+    want = [to_geom(analytic[k]) if k in analytic else p for k, p in enumerate(morphed)]
+    return measured, read_back(work, want, vertices, want_curves, want_pcurves)
 
 
 def _same_surface(got, want) -> bool:
+    """The stored surface against the requested one: a patch by all its poles, weights and knots,
+    an analytic surface by its type and its points."""
+    if isinstance(want, Patch):
+        if got.DynamicType().Name() != "Geom_BSplineSurface":
+            return False
+        q, periods = geom_to_patch(Geom_BSplineSurface.DownCast(got))
+        knots = ((q.uknots, want.uknots), (q.vknots, want.vknots))
+        return (periods == (None, None) and (q.p, q.q) == (want.p, want.q)
+                and np.array_equal(q.poles, want.poles)
+                and _same_weights(q.weights, want.weights)
+                and all(len(a) == len(b) and np.abs(a - b).max() <= 1e-12 * max(1.0, np.ptp(b))
+                        for a, b in knots))  # fmt: skip
     if got.DynamicType().Name() != want.DynamicType().Name():
         return False
-    if want.DynamicType().Name() != "Geom_BSplineSurface":  # an analytic surface: same handle data
-        u0, u1, v0, v1 = (float(np.clip(x, -10.0, 10.0)) for x in want.Bounds())
-        uv = [(u0 + a * (u1 - u0), v0 + b * (v1 - v0)) for a in (0.1, 0.5, 0.8) for b in (0.2, 0.7)]
-        return all(got.Value(*x).Distance(want.Value(*x)) == 0.0 for x in uv)
-    a, b = Geom_BSplineSurface.DownCast(got), Geom_BSplineSurface.DownCast(want)
-    shape = (a.NbUPoles(), a.NbVPoles(), a.UDegree(), a.VDegree(), a.NbUKnots(), a.NbVKnots())
-    if shape != (b.NbUPoles(), b.NbVPoles(), b.UDegree(), b.VDegree(), b.NbUKnots(), b.NbVKnots()):
+    u0, u1, v0, v1 = (float(np.clip(x, -10.0, 10.0)) for x in want.Bounds())
+    uv = [(u0 + a * (u1 - u0), v0 + b * (v1 - v0)) for a in (0.1, 0.5, 0.8) for b in (0.2, 0.7)]
+    return all(got.Value(*x).Distance(want.Value(*x)) == 0.0 for x in uv)
+
+
+def _same_weights(a: np.ndarray, b: np.ndarray) -> bool:
+    """Equal up to a common factor: the kernel stores equal weights as none."""
+    return a.shape == b.shape and bool(np.allclose(a / a.flat[0], b / b.flat[0], 1e-15, 1e-15))
+
+
+def _same_curve(got, want, a: float, b: float) -> bool:
+    """Two curves (3D or in the parameter plane): type, points and, of a spline, its poles and
+    knots."""
+    if got.DynamicType().Name() != want.DynamicType().Name():
         return False
-    nu, nv = shape[:2]
-    corners = {(1, 1), (nu, 1), (1, nv), (nu, nv), ((nu + 1) // 2, (nv + 1) // 2)}
-    return all(a.Pole(i, j).Distance(b.Pole(i, j)) == 0.0
-               and a.Weight(i, j) == b.Weight(i, j) for i, j in corners)  # fmt: skip
+    if any(got.Value(float(t)).Distance(want.Value(float(t))) > 0.0 for t in np.linspace(a, b, 9)):
+        return False
+    kind = {"Geom_BSplineCurve": Geom_BSplineCurve, "Geom2d_BSplineCurve": Geom2d_BSplineCurve}
+    spline = kind.get(got.DynamicType().Name())
+    if spline is None:
+        return True
+    p, q = spline.DownCast(got), spline.DownCast(want)
+    return (
+        (p.NbPoles(), p.NbKnots(), p.Degree()) == (q.NbPoles(), q.NbKnots(), q.Degree())
+        and all(
+            p.Pole(i).Distance(q.Pole(i)) == 0.0 and p.Weight(i) == q.Weight(i)
+            for i in range(1, p.NbPoles() + 1)
+        )
+        and all(
+            p.Knot(i) == q.Knot(i) and p.Multiplicity(i) == q.Multiplicity(i)
+            for i in range(1, p.NbKnots() + 1)
+        )
+    )
 
 
-def read_back(work: Working, surfaces, vertices: np.ndarray, curves) -> dict[str, Any]:
-    """The shape's own surfaces, curves, ranges and points against the requested ones. Raises if
-    the kernel changed one of them."""
+def read_back(work: Working, surfaces, vertices: np.ndarray, curves, pcurves) -> dict[str, Any]:
+    """The shape's own surfaces, curves, trimming curves, ranges and points against the requested
+    ones: ``surfaces`` as patches or analytic surfaces, the curves as copies made before they were
+    stored. Raises if the kernel changed one of them."""
     idx = work.handle.index
     changed: list[str] = []
     with occ_guard("brep_update_readback"):
@@ -251,14 +322,19 @@ def read_back(work: Working, surfaces, vertices: np.ndarray, curves) -> dict[str
             if not _same_surface(BRep_Tool.Surface(idx.face(idx.faces[k])), want):
                 changed.append(idx.faces[k])
         for r in work.records:
-            if r.degenerate:
-                continue
-            got, a, b = BRep_Tool.Curve(r.edge)
-            want = curves[r.e]
-            t = np.linspace(r.a, r.b, 5)
-            off = max(got.Value(float(x)).Distance(want.Value(float(x))) for x in t)
-            if a != r.a or b != r.b or off > 0.0:
-                changed.append(idx.edges[r.e])
+            name = idx.edges[r.e]
+            if not r.degenerate:
+                got, a, b = BRep_Tool.Curve(r.edge)
+                if (a, b) != (r.a, r.b) or not _same_curve(got, curves[r.e], a, b):
+                    changed.append(name)
+            for ent in r.entries:
+                want = pcurves[(r.e, ent.fk)]
+                pcs, (a, b) = stored_pcurves(r.edge, ent.face)
+                same = (a, b) == (r.a, r.b) and len(pcs) == len(want)
+                if not same or not all(
+                    _same_curve(p, w, a, b) for p, w in zip(pcs, want, strict=True)
+                ):
+                    changed.append(f"{name}/{idx.faces[ent.fk]}")
         for v in range(len(idx.vertices)):
             p = np.array(BRep_Tool.Pnt(idx.vertex(idx.vertices[v])).Coord())
             if np.abs(p - vertices[v]).max() > 0.0:
@@ -266,8 +342,8 @@ def read_back(work: Working, surfaces, vertices: np.ndarray, curves) -> dict[str
     if changed:
         raise fail(f"the kernel changed the geometry of {len(changed)} entities while storing it: "
                    f"{', '.join(changed[:10])}")  # fmt: skip
-    return {"surfaces": len(surfaces), "vertices": len(vertices),
-            "curves": sum(not r.degenerate for r in work.records), "changed": 0}  # fmt: skip
+    return {"surfaces": len(surfaces), "vertices": len(vertices), "curves": len(curves),
+            "trimming_curves": sum(len(p) for p in pcurves.values()), "changed": 0}  # fmt: skip
 
 
 def _up(tol: float) -> float:
@@ -277,46 +353,47 @@ def _up(tol: float) -> float:
     return float(np.ceil(tol / TOL_GRID_MM) * TOL_GRID_MM)
 
 
-def _set_tolerances(work: Working, V: np.ndarray) -> tuple[dict[int, float], np.ndarray]:
+def _end_gap(work: Working, r: Record, ent: Entry, v: int, t: float, V: np.ndarray) -> float:
+    """Distance of a face's surface at the end ``t`` of its trimming curves from the vertex."""
+    S = BRep_Tool.Surface(ent.face)
+    out = 0.0
+    for pc in stored_pcurves(r.edge, ent.face)[0]:
+        uv = pc.Value(float(t))
+        out = max(out, S.Value(uv.X(), uv.Y()).Distance(gp_Pnt(*map(float, V[v]))))
+    return out
+
+
+def _set_tolerances(work: Working, V: np.ndarray) -> Measured:
     idx = work.handle.index
     sae = ShapeAnalysis_Edge()
-    edge_tol: dict[int, float] = {}
-    v_tol = np.full(len(idx.vertices), MIN_TOL)
+    out = Measured({}, np.full(len(idx.vertices), MIN_TOL), {}, {})
     with occ_guard("brep_update_tolerances"):
         for r in work.records:
-            e, ef, deg, a, b = r.e, r.edge, r.degenerate, r.a, r.b
-            v0, v1, entries = r.v0, r.v1, r.entries
-            dev = 0.0
-            if deg:
-                for ent in entries:
-                    S = BRep_Tool.Surface(ent.face)
-                    for pc in stored_pcurves(ef, ent.face)[0]:
-                        for t in np.linspace(a, b, 17):
-                            uv = pc.Value(float(t))
-                            q = np.array(S.Value(uv.X(), uv.Y()).Coord())
-                            dev = max(dev, float(np.linalg.norm(q - V[v0])))
-            else:
-                for ent in entries:
-                    for n_ctrl in (23, 47, 101, 257):  # BRepCheck samples 23 points
-                        dev = max(dev, float(sae.CheckSameParameter(ef, ent.face, n_ctrl)[1]))
-            tol = _up(max(MIN_TOL, dev * MARGIN + 1e-8))
-            set_tolerance(ef, tol)  # measured: set, not only raised
-            edge_tol[e] = tol
-            for v, t in ((v0, a), (v1, b)):
-                d = 0.0
-                if not deg:
-                    c = BRep_Tool.Curve(ef)[0]
-                    d = float(np.linalg.norm(np.array(c.Value(float(t)).Coord()) - V[v]))
-                for ent in entries:
-                    S = BRep_Tool.Surface(ent.face)
-                    for pc in stored_pcurves(ef, ent.face)[0]:
-                        uv = pc.Value(float(t))
-                        q = np.array(S.Value(uv.X(), uv.Y()).Coord())
-                        d = max(d, float(np.linalg.norm(q - V[v])))
-                v_tol[v] = max(v_tol[v], _up(d * MARGIN + 1e-8))
+            at_curve = 0.0
+            for ent in r.entries:
+                if r.degenerate:
+                    dev = max(_end_gap(work, r, ent, r.v0, t, V) for t in np.linspace(r.a, r.b, 17))
+                else:  # BRepCheck samples 23 points
+                    dev = max(float(sae.CheckSameParameter(r.edge, ent.face, n)[1])
+                              for n in (23, 47, 101, 257))  # fmt: skip
+                out.edge_gap[(r.e, ent.fk)] = dev
+            worst = max((out.edge_gap[(r.e, ent.fk)] for ent in r.entries), default=0.0)
+            tol = _up(max(MIN_TOL, worst * MARGIN + 1e-8))
+            set_tolerance(r.edge, tol)  # measured: set, not only raised
+            out.edge[r.e] = tol
+            for v, t in ((r.v0, r.a), (r.v1, r.b)):
+                if not r.degenerate:
+                    at_curve = BRep_Tool.Curve(r.edge)[0].Value(float(t)).Distance(
+                        gp_Pnt(*map(float, V[v])))  # fmt: skip
+                need = at_curve
+                for ent in r.entries:
+                    d = _end_gap(work, r, ent, v, t, V)
+                    out.vertex_gap[(v, ent.fk)] = max(out.vertex_gap.get((v, ent.fk), 0.0), d)
+                    need = max(need, d)
+                out.vertex[v] = max(out.vertex[v], tol, _up(need * MARGIN + 1e-8))
         for v in range(len(idx.vertices)):
-            set_tolerance(idx.vertex(idx.vertices[v]), float(v_tol[v]))
-    return edge_tol, v_tol
+            set_tolerance(idx.vertex(idx.vertices[v]), float(out.vertex[v]))
+    return out
 
 
 def invalid_faces(handle: ShapeHandle, faces) -> list[int]:
@@ -336,6 +413,7 @@ def invalid_faces(handle: ShapeHandle, faces) -> list[int]:
 __all__ = [
     "MARGIN",
     "MIN_TOL",
+    "Measured",
     "Record",
     "Working",
     "curve_to_geom",

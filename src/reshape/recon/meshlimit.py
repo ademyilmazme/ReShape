@@ -5,7 +5,8 @@ them: a chamfer and a fillet of one strip of facets are the same mesh, so no bou
 the mesh alone. What can be computed is the surface that the mesh itself suggests:
 
 - a region whose vertices lie on one analytic surface, more of them than it has parameters
-  (``evident``), is taken for that surface: its distance from the facets is the chord error;
+  (``evident``), is taken for that surface: its distance from the facets is the chord error. Not
+  so the strips of a round face, whose vertices lie on two lines or circles (``strips``);
 - elsewhere the surface is the least curved one that explains the angles between the facets
   (``_bulges``): across every edge that is no crease it has one tangent plane.
 
@@ -30,16 +31,17 @@ from scipy.sparse.csgraph import connected_components
 from . import fits as F
 from .edges import SHARP
 from .meshgraph import EdgeTable
+from .strips import CORNER_DEG, find_strips
 
 #: Parameters of each analytic surface: a region's vertices beyond them test it.
 PARAMS = {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}
 EXCESS_EXACT = 2  # vertices beyond the parameters that vouch for a surface that holds exactly
 EXCESS = 6  # and for one that holds within the fit tolerance
-CREASE_DEG = 60.0 - 1e-3  # from 60 degrees (a hexagon's edge) it is a crease (``creases``)
 #: Weight of the least bulge against the angles. Bulges that alternate from edge to edge hardly
 #: change an angle, so noise in the vertices would raise them without limit; at this weight a
 #: bulge the angles do determine loses less than 1 %.
 DAMPING = 0.03
+CREASE_DEG = 60.0 - 1e-3  # from 60 degrees (a hexagon's edge) it is a crease (``creases``)
 MIN_SLOPE = 0.2  # a surface closer than this to standing on the facet has no height over it
 
 
@@ -51,6 +53,7 @@ class MeshLimit:
     facet_mm: np.ndarray  # (m,)
     evident: np.ndarray  # (m,) bool
     area: np.ndarray  # (m,)
+    chamfers: int = 0  # narrow strips that were taken for faces of their own (``strips``)
 
     def summary(self, target_mm: float, tiers: dict[str, float],
                 select: np.ndarray | None = None) -> dict[str, Any]:  # fmt: skip
@@ -73,6 +76,8 @@ def evident(kind: str, g: dict, P: np.ndarray, tol_mm: float) -> bool:
     """Whether the vertices ``P`` of a region vouch for its analytic surface: enough of them
     beyond its parameters, and closer to it the fewer they are (three points lie on a plane,
     four on a sphere: that says nothing about the part)."""
+    if kind == "bspline":  # a turned or extruded one was only taken with vertices to spare
+        return "surface" in g and g["surface"].swept
     beyond = len(P) - PARAMS.get(kind, len(P))
     if beyond < EXCESS_EXACT:
         return False
@@ -86,7 +91,8 @@ def _closed_faces(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray, 
     vertices to vouch for themselves, a chamfer's four: that such a surface meets its
     neighbours' where the mesh has its boundary vouches for it. Not for a row of them that turns
     without a confirmed crease and has as many vertices as vouch for one cylinder: 16 flat
-    strips around an axis are a coarse cylinder as well as a bar of 16 sides."""
+    strips around an axis are a coarse cylinder as well as a bar of 16 sides (``strips`` finds
+    such rows whatever their number of vertices, where the strips have a like width)."""
     V, T = table.vertices, table.triangles
     exact = [r for r, (kind, g) in fits.items() if r not in vouched and kind in PARAMS and float(
         np.abs(F.residuals(kind, g, V[np.unique(T[labels == r])])).max()
@@ -97,7 +103,7 @@ def _closed_faces(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray, 
     at[exact] = np.arange(len(exact))
     a, b = at[labels[table.tri]].T
     turn = ((a >= 0) & (b >= 0) & (edge_label != SHARP)
-            & (table.alpha < np.radians(CREASE_DEG)))  # fmt: skip
+            & (table.alpha < np.radians(CORNER_DEG)))  # fmt: skip
     joined = sp.coo_matrix((np.ones(int(turn.sum())), (a[turn], b[turn])),
                            shape=(len(exact), len(exact)))  # fmt: skip
     _n, row = connected_components(joined, directed=False)
@@ -115,13 +121,15 @@ def mesh_limit(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray,
                closed: bool = False) -> MeshLimit:  # fmt: skip
     """The estimated chord error of the mesh of ``table`` with its regions (``labels``), their
     surfaces (``fits``) and the classified edges; ``closed``: they form a valid solid
-    (``_closed_faces``)."""
+    (``_closed_faces``). The strips of a round face vouch for nothing in either way."""
     V, T = table.vertices, table.triangles
     m = len(T)
+    strips = find_strips(table, edge_label, labels, fits, tol_mm)
     vouched = {r for r, (kind, g) in fits.items()
                if evident(kind, g, V[np.unique(T[labels == r])], tol_mm)}  # fmt: skip
     if closed:
         vouched |= _closed_faces(table, edge_label, labels, vouched, fits, tol_mm)
+    vouched -= strips.doubtful
     known = np.zeros(m, bool)
     height = np.zeros((m, 3))  # of the evident surface over the edge opposite each vertex
     centre = np.zeros(m)
@@ -136,8 +144,8 @@ def mesh_limit(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray,
         centre[t] = np.abs(F.residuals(kind, g, X.mean(axis=1)))
     opposite = _opposite(table)
     if not known.all():
-        height, centre = _bulges(table, opposite, _smooth(table, edge_label, labels, known),
-                                 known, height, centre)  # fmt: skip
+        smooth = _smooth(table, edge_label, labels, known, sorted(strips.doubtful))
+        height, centre = _bulges(table, opposite, smooth, known, height, centre)
     edge = np.zeros(table.n_edges)  # both facets of an edge end on the same curve
     for s in (0, 1):
         t = table.tri[:, s]
@@ -145,7 +153,7 @@ def mesh_limit(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray,
     out = centre.copy()
     for s in (0, 1):
         np.maximum.at(out, table.tri[:, s], edge)
-    return MeshLimit(out, known, table.tri_area)
+    return MeshLimit(out, known, table.tri_area, strips.chamfers)
 
 
 def _height(kind: str, g: dict, P: np.ndarray, N: np.ndarray) -> np.ndarray:
@@ -166,12 +174,15 @@ def _opposite(table: EdgeTable) -> np.ndarray:
     return out
 
 
-def _smooth(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray,
-            known: np.ndarray) -> np.ndarray:  # fmt: skip
+def _smooth(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray, known: np.ndarray,
+            chords: list[int]) -> np.ndarray:  # fmt: skip
     """The edges across which the surface keeps its tangent plane: no confirmed crease, or one
-    inside a region (which the segmentation gave to one surface), below ``CREASE_DEG``."""
+    inside a region (which the segmentation gave to one surface) or between two of the ``chords``
+    of round faces (``strips``), below ``CREASE_DEG``."""
     a, b = table.tri[:, 0], table.tri[:, 1]
     same = labels[a] == labels[b]
+    if chords:
+        same |= np.isin(labels[a], chords) & np.isin(labels[b], chords)
     open_ = ~(known[a] & known[b])
     return open_ & (table.alpha < np.radians(CREASE_DEG)) & (same | (edge_label != SHARP))
 

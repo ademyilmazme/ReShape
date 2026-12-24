@@ -49,10 +49,11 @@ import scipy.sparse as sp
 
 from ..geometry.bcurve import Curve, elevate, insert_knots
 from ..geometry.bspline import greville
+from ..geometry.nets import curve_ties
 from ..geometry.primitives import AnalyticFace, primitive_project
 from ..kernel.convert import EdgeCurve
 from .associate import TIE_MM, Association
-from .solve import lexlsq, r_factor, second_differences
+from .solve import lexlsq, pole_prior, r_factor, second_differences
 
 MIN_DEGREE = 3  # degree a curve is raised to when its own degree cannot follow the nodes
 MAX_SPANS = 256  # bound of the refinement per edge curve
@@ -182,11 +183,13 @@ def band_samples(c: Curve, a: float, b: float, t_own: np.ndarray, P: np.ndarray,
     # candidates: within two spacings of the sampled edge; their feet on the polyline of the
     # samples (the two segments at the nearest sample; off the curve by its sag between
     # samples, far below a node spacing)
-    d0, j = cKDTree(cs).query(P, distance_upper_bound=2.0 * s_all + float(step.max()))
-    cand = np.flatnonzero(np.isfinite(d0))
+    most = 2.0 * s_all + float(step.max())
+    cand = np.flatnonzero(((P >= cs.min(axis=0) - most) & (P <= cs.max(axis=0) + most)).all(axis=1))
+    d0, j = cKDTree(cs).query(P[cand], distance_upper_bound=most)
+    cand, j = cand[np.isfinite(d0)], j[np.isfinite(d0)]
     if not len(cand):
         return none
-    Q, j = P[cand], j[cand]
+    Q = P[cand]
     best_d, t = np.full(len(Q), np.inf), ts[j].copy()
     for i0 in (np.maximum(j - 1, 0), np.minimum(j, len(ts) - 2)):
         e0, e1 = cs[i0], cs[i0 + 1]
@@ -223,16 +226,19 @@ def _solve_curve(c: Curve, a: float, b: float, ends: np.ndarray, t: np.ndarray,
     wt = np.r_[np.ones(len(t)), wb, np.ones(len(ta))]
     A = sp.csr_array(c.design(tt) * wt[:, None]) if len(tt) else sp.csr_array((0, c.n))
     B = np.vstack([Ut.reshape(-1, 3), Ub.reshape(-1, 3), Ua.reshape(-1, 3)]) * wt[:, None]
-    prior = (ambient(c.evaluate(np.clip(greville(c.knots, c.p), a, b))) if ambient is not None
-             else np.zeros((c.n, 3)))  # fmt: skip
-    S = second_differences(c.n, 1)  # smooth corrections to the prior, as for faces
-    A = sp.vstack([A, S], format="csr")
+    g = np.clip(greville(c.knots, c.p), *c.t_range)  # beyond the edge too: a full circle
+    ties = curve_ties(c)
+    prior = pole_prior(c.evaluate(g), c.design(g), ambient, ties)
+    if prior is None:
+        prior = np.zeros((ties.n, 3))
+    S = second_differences(c.n, 1) @ ties.matrix  # smooth corrections to the prior, as for faces
+    A = sp.vstack([A @ ties.matrix, S], format="csr")
     B = np.vstack([B, S @ prior])
     R, QB = r_factor(A, B)
-    C = c.design(np.array([a, b]))
+    C = c.design(np.array([a, b])) @ ties.matrix
     x, info = lexlsq([(C, ends)], R, QB, n_rows=len(tt), data_disc=0.5 * fit_lim, prior=prior)
     info["n_artificial"] = int(len(ta))
-    return x, info
+    return ties.matrix @ x, info
 
 
 def morph_edge(

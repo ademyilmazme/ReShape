@@ -25,7 +25,13 @@ from ..core.tolerance import (
     InputCharacteristics,
     ToleranceContext,
 )
-from ..kernel import ShapeHandle, bounding_box, max_entity_tolerance, read_step
+from ..kernel import (
+    ShapeHandle,
+    bounding_box,
+    closure_report,
+    max_entity_tolerance,
+    read_step,
+)
 from ..kernel.preflight import join_open_edges
 from ..morph.nodal_io import NodalField, read_nodal_file
 from ..morph.nodal_report import NodalValidationReport
@@ -80,6 +86,10 @@ def _stage_import(job: Job, ctx: RunContext, state: _State) -> None:
                                   f"{joined['open_edges']} edge(s) of the reference bound one face "
                                   "only: its shell is open and no result can be a solid",
                                   tuple(joined["left_open"][:20])))
+    if over := closure_report(state.reference).non_manifold_edges:
+        ctx.diagnostics.add(Issue("REFERENCE.NON_MANIFOLD_EDGE", Severity.WARNING, "import",
+                                  f"{len(over)} edge(s) of the reference bound more than two "
+                                  "faces: no result can be a sound solid", tuple(over[:20])))
     state.reference_info = {
         "file": imported.source.name,
         "source_unit": imported.source_unit,

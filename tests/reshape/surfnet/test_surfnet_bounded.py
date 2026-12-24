@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
+from scipy.sparse import csr_array, identity
 
-from reshape.surfnet.bounded import Metric, bounded_fit, rank, reach
+from reshape.surfnet.bounded import Metric, _Band, bounded_fit, rank, reach
 
 
 def _bernstein(n: int, t: np.ndarray) -> np.ndarray:
@@ -44,8 +46,17 @@ def test_the_lower_bound_never_exceeds_what_a_correction_reaches():
         r = np.c_[np.sin(9 * t), np.cos(7 * t), t**5] * 0.05 + rng.normal(0, 1e-3, (50, 3))
         eps = np.full(50, 5e-3)
         bound = reach(C, r, eps, rounds=20)
-        best = bounded_fit(C, r, eps, Metric(1e-9 * np.eye(n + 1)), rounds=200, stall=1.0)
+        best = bounded_fit(C, r, eps, Metric(1e-9 * np.eye(n + 1)), rounds=200)
         assert 1.0 < bound <= best.violation * (1 + 1e-9)
+
+
+def test_a_large_net_is_not_told_that_it_cannot_do_what_a_weak_direction_does():
+    """Beside a distance of 1e-7 the ridge of the factors hides that the second pole, moved by 20,
+    reaches its point."""
+    C, eps = np.diag([1.0, 0.1]), np.array([1e-7, 1.0])
+    r = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]])
+    assert reach(C, r, eps) < 1e-6
+    assert reach(csr_array(C), r, eps) < 1e-6
 
 
 def test_a_reachable_target_has_a_bound_below_one_and_rank_counts_the_effective_directions():
@@ -80,3 +91,39 @@ def test_sparse_equations_give_the_same_correction_bound_and_rank():
     assert bounds[0] > 1.0
     assert abs(bounds[0] - bounds[1]) < 1e-6 * bounds[0]
     assert rank(csr_matrix(C), eps) == rank(C, eps) >= 165  # a corner cell may hold no point
+
+
+def test_equations_kept_as_a_sparse_array_give_the_same_bound_and_rank():
+    """The rows of a net come as a ``csr_array``; most of its poles touch no point of an edge."""
+    rng = np.random.default_rng(5)
+    C = np.zeros((40, 300))
+    for i in range(40):
+        C[i, 7 * i : 7 * i + 9] = rng.random(9)
+    C[30:] = C[20:30]  # the same points once more, asked to go elsewhere
+    r = 0.02 * rng.standard_normal((40, 3))
+    eps = np.full(40, 0.01)
+    S = csr_array(C)
+    assert reach(S, r, eps) == pytest.approx(reach(C, r, eps), rel=1e-3)
+    assert reach(S, r, eps) > 1.0
+    assert rank(S, eps) == rank(C, eps) == 30
+
+
+def test_a_wide_net_is_solved_in_its_band():
+    """Poles along both directions of a net, numbered at random: the order found keeps the
+    factor to a few rows of it, and the solution is that of the dense system."""
+    nu, nv = 60, 9
+    grid = np.random.default_rng(6).permutation(nu * nv).reshape(nu, nv)
+    rows, cols = [], []
+    for k, (i, j) in enumerate((i, j) for i in range(nu - 3) for j in range(nv - 3)):
+        cols += grid[i : i + 4, j : j + 4].ravel().tolist()
+        rows += [k] * 16
+    data = np.random.default_rng(7).random(len(rows))
+    C = csr_array((data, (rows, cols)), shape=(max(rows) + 1, nu * nv))
+    gram = csr_array(C.T @ C + 0.1 * identity(nu * nv))
+    band = _Band(gram)
+    at = band.place[gram.tocoo().row] - band.place[gram.tocoo().col]
+    assert np.abs(at).max() < 6 * nv
+    b = np.random.default_rng(8).standard_normal((nu * nv, 3))
+    x = band.factor(band.lower(gram))(b)
+    assert np.allclose(x, np.linalg.solve(gram.toarray(), b), rtol=1e-9)
+    assert np.allclose(Metric(gram).solve(b), Metric(gram.toarray()).solve(b), rtol=1e-9)

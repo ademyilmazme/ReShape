@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,8 @@ from reshape.core.context import CancelToken
 from reshape.core.issues import Issue, Severity
 from reshape.core.tolerance import ToleranceSpec
 from reshape.pipeline import Execution, Job, JobSupervisor, RunReport, Status
+from reshape.pipeline.job import JobLayout
+from reshape.pipeline.mode3 import PROVISIONAL
 from reshape.pipeline.resources import process_memory
 from reshape.pipeline.worker import (
     Finished,
@@ -27,6 +30,7 @@ from reshape.pipeline.worker import (
     StageStarted,
     Started,
     _blas_environment,
+    _minimal_report,
 )
 
 OPTS = Mode3Options(semantics="forward", direction="cold_to_hot")
@@ -233,6 +237,30 @@ def test_process_memory_of_a_pid():
     own = process_memory(os.getpid())
     assert own["current"] > 10 * 2**20 and own["peak"] >= own["current"] * 0.5
     assert process_memory(2**22 + 1) == {"current": 0, "peak": 0}  # no such process
+
+
+@pytest.mark.parametrize(("known", "share", "status", "what"), [
+    ({"accuracy_target": "pass"}, 0.0, Status.INCONCLUSIVE, "unverified"),
+    ({"accuracy_target": "fail"}, 0.03, Status.INCONCLUSIVE, "unverified"),  # local deviations
+    ({"accuracy_target": "fail"}, 0.4, Status.FAILED, "accuracy_above_target"),
+    ({"accuracy_target": "pass", "S4": "fail"}, 0.0, Status.FAILED, "self_intersection"),
+    ({}, None, Status.INCONCLUSIVE, "unverified"),
+])  # fmt: skip
+def test_a_validation_that_is_stopped_says_what_is_known(known, share, status, what, tmp_path):
+    """Its accuracy of 0.17 mm at a target of 0.10 was reported as nothing but unverified."""
+    layout = JobLayout(tmp_path).ensure()
+    provisional = replace(_minimal_report(Status.INCONCLUSIVE, (), {}), verdicts=known,
+                          sections={"deviation": {"share_of_nodes_above_target": share}})
+    (layout.root / PROVISIONAL).write_text(provisional.to_json(), encoding="utf-8")
+    sup = JobSupervisor(_job(Path("x.step"), Path("x.csv"), tmp_path),
+                        execution=Execution(mode="worker"))  # fmt: skip
+    cause = Issue("RESOURCE.VALIDATION_BUDGET", Severity.ERROR, "roundtrip", "stopped")
+    r = sup._unverified(layout, cause, {"stage": "roundtrip", "entity": None, "peak": 0})
+    assert (r.status, r.report.verdicts["result_class"]) == (status, what)
+    assert r.report.verdicts["step_roundtrip"] == "not_evaluated"
+    assert r.report.verdicts["shared_boundary"] == "not_evaluated"
+    assert r.report.verdicts["accuracy_target"] == known.get("accuracy_target", "not_evaluated")
+    assert json.loads(layout.report_json.read_text(encoding="utf-8"))["status"] == status.value
 
 
 def test_issue_and_report_round_trip_through_json():

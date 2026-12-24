@@ -23,6 +23,7 @@ vertex and facet tests as an analytic fit; nothing here relaxes them.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -108,8 +109,10 @@ def _lscm_uv(P: np.ndarray, tri: np.ndarray) -> np.ndarray | None:
     rhs = -(Ap @ pval)
     M = (Af.T @ Af).tocsc()
     try:
-        x = spla.spsolve(M, Af.T @ rhs)
-    except RuntimeError:
+        with warnings.catch_warnings():  # (a singular matrix is a warning, with a result of nan)
+            warnings.simplefilter("error", spla.MatrixRankWarning)
+            x = spla.spsolve(M, Af.T @ rhs)
+    except (RuntimeError, spla.MatrixRankWarning):
         return None
     if not np.all(np.isfinite(x)):
         return None
@@ -476,18 +479,17 @@ def fit_freeform(
         uv, uv_c = uv0, facet_uv(uv0)
         surf = None
         for k in range(corrections + 1):
+            if k and facet_weight:
+                # the facet points at their own closest parameters (their vertices' mean is off
+                # where the parametrisation stretches: a leading edge, a long triangle)
+                uv_c = surf.newton(C, uv_c)[0]
             surf = _solve(
                 uv, X, ku, kv, ext, smooth, (uv_c, C, facet_weight) if facet_weight else None
             )
             if surf is None:
                 break
             uv, d = surf.newton(X, uv)
-            # the facet points at their own closest parameters (their vertices' mean is off
-            # where the parametrisation stretches: a leading edge, a long triangle)
-            uv_c = surf.newton(C, uv_c)[0]
             surf = replace(surf, seed_uv=uv, method=par.method, cache={})
-            if k == corrections:
-                break
         if surf is None:
             continue
         ad = np.abs(d)

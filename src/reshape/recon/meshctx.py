@@ -27,6 +27,36 @@ INNER = 2  # vertices inside a region that show both curvatures: a strip between
 # exactly on a sphere, whatever it was cut from
 COPLANAR_RAD = np.radians(0.05)  # triangles of one planar facet (STL rounding)
 MIN_FACETS = 3  # planar facets of a curved face: more than any three lines hold
+FLAT_VERTICES = 5  # of a planar facet that is a plane of the part (``find_flats``)
+
+
+def on_two_lines(P: np.ndarray, tau: float) -> bool:
+    """Do the points lie within ``tau`` of two lines? Of any three of them two lie on one of the
+    lines, so one of three pairs gives it, and the rest has to be on another."""
+
+    def off(A: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        d = (b - a) / max(float(np.linalg.norm(b - a)), 1e-300)
+        return np.linalg.norm(np.cross(A - a, d), axis=1)
+
+    for i, j in ((0, 1), (0, 2), (1, 2)):
+        rest = P[off(P, P[i], P[j]) > tau]
+        if len(rest) < 3:
+            return True
+        far = rest[np.argmax(np.linalg.norm(rest - rest[0], axis=1))]
+        if (off(rest, rest[0], far) <= tau).all():
+            return True
+    return False
+
+
+def middles(C: np.ndarray) -> np.ndarray:
+    """Centre of the smallest circle round each triangle of corners ``C`` (n, 3, 3): of its
+    circumcircle, or of its longest edge if it is obtuse. A smooth surface through the corners
+    has the facet's normal about there (on a sphere exactly), and not at its centroid."""
+    L = ((C[:, [2, 0, 1]] - C[:, [1, 2, 0]]) ** 2).sum(axis=2)  # squared, opposite each corner
+    w = L * (L.sum(axis=1, keepdims=True) - 2.0 * L)  # barycentric, of the circumcentre
+    w = np.where(w.min(axis=1, keepdims=True) < 0.0, w >= 0.0, w)
+    w[w.sum(axis=1) <= 0.0] = 1.0  # two corners in one place
+    return np.einsum("ni,nij->nj", w / w.sum(axis=1, keepdims=True), C)
 
 
 class MeshCtx:
@@ -37,6 +67,7 @@ class MeshCtx:
         self.fn = table.tri_normal
         self.area = table.tri_area
         self.cen = self.V[self.T].mean(axis=1)
+        self.mid = middles(self.V[self.T])
         t = table.tri
         rows = np.concatenate([t[:, 0], t[:, 1]])
         cols = np.concatenate([t[:, 1], t[:, 0]])
@@ -49,6 +80,12 @@ class MeshCtx:
                                 axis=1)  # fmt: skip
         sag = np.where(table.alpha <= np.radians(LOCAL_SAG_DEG), d_perp * table.alpha / 8.0, 0.0)
         self.edge_sag, self.tri_pairs = sag, t
+        # ... and with the narrower of the two facets on both sides (``own_sag``): a thin strip
+        # that meets a wide flat wall at a kink says nothing of a bulge of the wall
+        a = self.V[table.edges[:, 0]]
+        off = np.stack([np.linalg.norm(np.cross(self.cen[t[:, s]] - a, table.direction), axis=1)
+                        for s in (0, 1)])  # fmt: skip
+        self.thin_sag = np.where(sag > 0.0, 2.0 * off.min(axis=0) * table.alpha / 8.0, 0.0)
         self.flat_pairs = t[table.alpha <= COPLANAR_RAD]
         self.valence = np.bincount(self.T.ravel(), minlength=len(self.V))
         shared = np.bincount(table.edges.ravel(), minlength=len(self.V))
@@ -57,6 +94,7 @@ class MeshCtx:
         # per triangle of a face found at the mesh's own precision (``exactsplit``): how close
         # its vertices are to the face. A surface that takes it over has to be as exact there
         self.exact_mm = np.full(self.m, np.inf)
+        self.flat = np.zeros(self.m, bool)  # per triangle: on a plane of the part (``find_flats``)
         self.local_sag = np.zeros(self.m)
         np.maximum.at(self.local_sag, t[:, 0], sag)
         np.maximum.at(self.local_sag, t[:, 1], sag)
@@ -70,11 +108,19 @@ class MeshCtx:
     def facet_ok(self, kind: str, g: dict, tris: np.ndarray, tau: float) -> np.ndarray:
         """``fits.facet_ok`` of the triangles ``tris``. A B-spline's sag allowance is each
         facet's own chordal bound (``cap``): its own curvature, where the fit is too smooth,
-        would narrow the allowance it is judged by. A triangle of an exact face is not
+        would narrow the allowance it is judged by. A swept one is known by its vertices, as an
+        exact analytic face is: the chord error of the region is allowed (0.265 mm on ABC 2562,
+        coarse, at a mesh-wide 0.169), of its thin strips where they meet wider facets: a flat
+        wall is not a chord of the curve beside it. A triangle of an exact face is not
         consistent with an analytic surface that leaves its vertices (``exact_mm``): two planes
-        a degree apart are a cone within the fit tolerance (ABC 1349)."""
+        a degree apart are a cone within the fit tolerance (ABC 1349); nor is one of a flat
+        (``find_flats``) with a curved one."""
         if kind == "bspline" and self.facet_cap is not None:
-            lim = self.cap(tris) + tau
+            if g["surface"].swept:
+                own = self.own_sag(tris, self.thin_sag)
+                lim = np.full(len(tris), max(self.facet_cap, own) + tau)
+            else:
+                lim = self.cap(tris) + tau
             return F.facet_distance(kind, g, self.V, self.T[tris], accept_mm=lim) <= lim
         # analytic types keep the mesh's global cap: a larger one per facet lets a sphere
         # through a cone band's two circles pass for the cone (disk_000, 45 degree bands);
@@ -88,13 +134,15 @@ class MeshCtx:
             t = tris[held]
             d = np.abs(F.residuals(kind, g, self.V[self.T[t]].reshape(-1, 3)))
             ok[held] &= d.reshape(-1, 3).max(axis=1) <= self.exact_mm[t]
-        return ok
+        return ok & ~self.flat[tris] if kind in CURVED else ok
 
     def holds_locally(self, f, tris: np.ndarray, tau: float) -> bool:
         """The facets within the tolerance of ``f`` plus each one's OWN chord error (from its
         smooth neighbours), not the mesh-wide cap: a B-spline through sparse vertices may
         bulge between them by the chord error of a coarse cylinder elsewhere on the part
-        (ABC 1349: 0.36 mm off the true face)."""
+        (ABC 1349: 0.36 mm off the true face). A swept one does not (``facet_ok``)."""
+        if f.kind == "bspline" and f.params["surface"].swept:
+            return bool(self.facet_ok(f.kind, f.params, tris, tau).all())
         lim = LOCAL_SAG_FACTOR * self.local_sag[tris] + tau
         d = F.facet_distance(f.kind, f.params, self.V, self.T[tris], accept_mm=lim)
         return bool((d <= lim).all())
@@ -112,10 +160,7 @@ class MeshCtx:
         chord error (``facet_cap``)."""
         if self.facet_cap is None:
             return None
-        inside = np.zeros(self.m, bool)
-        inside[tris] = True
-        own = self.edge_sag[inside[self.tri_pairs[:, 0]] & inside[self.tri_pairs[:, 1]]]
-        wide = ISOTROPIC_SAG * float(own.max(initial=0.0))
+        wide = self.own_sag(tris, self.edge_sag)
         both = self.inner_vertices(tris) >= INNER  # curvatures are shown
         exact = F.EXACT_FRACTION * tau
 
@@ -130,6 +175,14 @@ class MeshCtx:
 
         return test
 
+    def own_sag(self, tris: np.ndarray, edge_sag: np.ndarray) -> float:
+        """``ISOTROPIC_SAG`` times the largest chord error inside the region ``tris``, by the one
+        at each edge: ``edge_sag`` or ``thin_sag``."""
+        inside = np.zeros(self.m, bool)
+        inside[tris] = True
+        own = edge_sag[inside[self.tri_pairs[:, 0]] & inside[self.tri_pairs[:, 1]]]
+        return ISOTROPIC_SAG * float(own.max(initial=0.0))
+
     def facet_ids(self, tris: np.ndarray) -> np.ndarray:
         """Per triangle of ``tris``: its planar facet (connected coplanar triangles)."""
         at = np.full(self.m, -1)
@@ -138,6 +191,29 @@ class MeshCtx:
         e = e[(e >= 0).all(axis=1)]
         g = sp.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(tris), len(tris)))
         return connected_components(g, directed=False)[1]
+
+    def share_sag(self, tris: np.ndarray, facet: np.ndarray) -> None:
+        """One chord error for every planar facet (``facet_ids`` of ``tris``), the largest of its
+        triangles'. The half of a quad that lies beside a crease has no smooth edge to tell it:
+        the outer rows of a groove 0.14 mm deep between its lines were no part of its torus."""
+        own = np.zeros(int(facet.max(initial=-1)) + 1)
+        np.maximum.at(own, facet, self.local_sag[tris])
+        self.local_sag = self.local_sag.copy()
+        self.local_sag[tris] = own[facet]
+
+    def find_flats(self, tris: np.ndarray, band_mm: float) -> None:
+        """Marks (``flat``) the triangles of ``tris`` on planar facets that no curved face has:
+        five vertices or more, within ``band_mm`` of one plane and not on two lines
+        (``exactsplit``)."""
+        ids = self.facet_ids(tris)
+        order = np.argsort(ids, kind="stable")
+        bounds = np.searchsorted(ids[order], np.arange(int(ids.max(initial=-1)) + 2))
+        for k in np.flatnonzero(np.diff(bounds) >= FLAT_VERTICES - 2):
+            reg = tris[order[bounds[k] : bounds[k + 1]]]
+            P = self.V[np.unique(self.T[reg])]
+            if len(P) >= FLAT_VERTICES and not on_two_lines(P, band_mm):
+                f = F.fit_plane(P)
+                self.flat[reg] = f is not None and f.max_resid <= band_mm
 
     def shows(self, kind: str, tris: np.ndarray) -> bool:
         """May a surface of this kind take over the exact faces among ``tris``? A curved one
@@ -174,10 +250,12 @@ class MeshCtx:
                            minlength=len(vi))  # fmt: skip
 
     def region_data(self, tris: np.ndarray):
+        """What ``fits.fit_type`` takes: the region's vertices (their numbers and positions), its
+        facets' normals with the points they belong to (``middles``), its vertices' normals."""
         vi = np.unique(self.T[tris])
         P = self.V[vi]
         FN = self.fn[tris]
-        TC = self.cen[tris]
+        TC = self.mid[tris]
         w = self.area[tris][:, None] * FN
         vn = np.zeros((len(self.V), 3))
         for k in range(3):

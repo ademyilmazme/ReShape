@@ -4,16 +4,16 @@ Order (Gaun Secs. 2-5; the stages are in ``morph.edges`` and ``morph.faces``):
 
 1. **vertices**: the displacement of the node on each vertex (Eq. 10);
 2. **edges**: each edge's own 3D curve morphed from its edge nodes, ends fixed (Eqs. 4-20);
-3. **faces kept analytic** (VS3 extension, ``morph.plan``): a kept face whose morphed edges do
-   not lie on its refit within the edge share reverts to a B-spline here, before any face is
-   solved (decided once from the edges; the previous joint solve re-ran after each revert);
-4. **faces**: each morphed face solved on its own: shared boundaries first, data second
+3. **faces kept analytic** (VS3 extension, ``morph.plan``): how far their morphed edges are from
+   their refits is measured here. Whether such a face can stay is decided in step 4, after the
+   refits and the shared edges have been adjusted to each other, not from these distances;
+4. **the shared skeleton** (report 39, ``morph.network``): the vertices and edges are solved once
+   for all faces, on the refits they bound;
+5. **faces**: each morphed face solved on its own: the edges of the skeleton first, data second
    (Eq. 38 generalised to trimming curves), original degree and knots unless the measured
    error requires refinement;
-5. **tangent continuity** on nominally G1 edges (Sec. 5, symmetric);
-6. **the surface network** (report 39, ``morph.network``): between steps 3 and 4 the vertices and
-   edges are solved once for all faces (on the refits they bound); after step 5 a free face that
-   leaves its edges by more than their budget is corrected to follow them.
+6. **tangent continuity** on nominally G1 edges (Sec. 5, symmetric);
+7. a free face that still leaves its edges by more than their budget is corrected to follow them.
 
 The (u, v) of the nodes and the weights are fixed; displacements are used as given (never
 negated or reversed). Faces are independent once the edges are fixed, so no global system is
@@ -29,17 +29,20 @@ from typing import Any
 import numpy as np
 
 from ..core.config import Mode3Options
+from ..geometry.bcurve import Curve
 from ..geometry.bspline import Patch, extend_domain, without_end_slivers
-from ..geometry.primitives import primitive_normal, primitive_project
+from ..geometry.nets import tied_ends
+from ..geometry.primitives import primitive_normal
 from ..kernel import vertex_positions
 from ..kernel.convert import NurbsModel, edge_curves, pcurve_uv
+from ..kernel.settle import solved_trims
 from ..surfnet import Skeleton
 from .associate import Association
 from .edges import EdgeMorph, kept_face_shifts, morph_edges, vertex_displacements
 from .faces import Boundary, FaceMorph, clamped, g1_correct, n_samples, solve_face
-from .network import MorphNetwork
-from .plan import EDGE_SHARE, KEEP, MORPH, FacePlan, kept, revert
-from .solve import POLE_TIE_MM, local_affine_field
+from .network import DONE, MorphNetwork
+from .plan import EDGE_SHARE, KEEP, MORPH, FacePlan, kept
+from .solve import local_affine_field
 
 N_PROBE = 129  # pcurve probe samples for the collocation count
 # an end span this narrow gets no poles of its own: a boundary residual within its budget
@@ -49,6 +52,7 @@ END_SLIVER_TOL_MM = 1e-6  # and only if the surface stays the same to this bound
 # a pole or a closed seam stays the end of its surface when a trimming curve passes it by no more
 # than this share of the end span (extrapolated there: the basis grows by less than a percent)
 TIED_OVERSHOOT = 1e-3
+SAME_MM = 1e-4  # an edge that moved by less leaves the solve of a face as it is
 
 
 def training_field(model: NurbsModel, assoc: Association, U: np.ndarray):
@@ -104,16 +108,22 @@ class TransferResult:
     info: dict[str, Any] = field(default_factory=dict)
     raw: dict[int, FaceMorph] = field(default_factory=dict)  # face solves before the G1 step
     skeleton: Skeleton | None = None  # the shared vertices and edges every face follows
+    # (edge, face) -> its trimming curve, where that is not the reference's
+    trims: dict[tuple[int, int], Curve] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return dict(self.info)
 
 
 class _Boundaries:
-    """Boundary equations of a face for a given net (``faces.Boundary``), pcurves cached."""
+    """Boundary equations of a face for a given net (``faces.Boundary``), pcurves cached. Every
+    face takes the moves of the skeleton: the edges as predicted end up to 0.02 mm beside an
+    analytic face that a neighbouring edge has been moved onto, and poles 0.05 mm apart turn that
+    into a kink of 8 deg along a whole fillet."""
 
-    def __init__(self, model, curves, edges, d_v, keep):
-        self.model, self.curves, self.edges, self.d_v, self.keep = model, curves, edges, d_v, keep
+    def __init__(self, model, curves, edges, skeleton, keep):
+        self.model, self.curves, self.edges, self.keep = model, curves, edges, keep
+        self.skeleton, self.at_rest = skeleton, vertex_positions(model.handle)
         self.idx = model.handle.index
         self._uv: dict[tuple[int, int, int], list[np.ndarray]] = {}
 
@@ -155,27 +165,22 @@ class _Boundaries:
             others = [f for f in faces if f != k]
             other = others[0] if others else None
             kept_other = other is not None and other in self.keep
-            delta = (np.repeat(self.d_v[ec.v0][None], len(t), axis=0) if em is None
-                     else em.at(t))  # fmt: skip
-            for uv in self.uv(e, k, t):
-                target = delta
-                if kept_other:  # meet the refit: the morphed boundary projected onto it
-                    af = self.keep[other]
-                    S = patch.evaluate(uv[:, 0], uv[:, 1])
-                    target = primitive_project(af.kind, af.refit, S + delta) - S
-                g1 = e in self.model.g1_edges and other is not None
-                out.append(Boundary(e, t, uv, target, g1, other, kept_other))
+            sk = self.skeleton
+            delta = (np.repeat((sk.vertices[ec.v0] - self.at_rest[ec.v0])[None], len(t), axis=0)
+                     if em is None else sk.points(e, t) - ec.curve.evaluate(t))  # fmt: skip
+            g1 = e in self.model.g1_edges and other is not None
+            out += [Boundary(e, t, uv, delta, g1, other, kept_other) for uv in self.uv(e, k, t)]
         return out
 
 
-def _tied_ends(patch: Patch) -> tuple[bool, bool, bool, bool]:
-    """Which ends (u low, u high, v low, v high) of a clamped patch hold poles that the morph moves
-    together (``solve.pole_ties``): a collapsed side, or the two sides of a closed one."""
-    P, out = patch.poles, []
-    for X in (P, np.swapaxes(P, 0, 1)):
-        closed = float(np.abs(X[0] - X[-1]).max()) < POLE_TIE_MM
-        out += [closed or float(np.ptp(x, axis=0).max()) < POLE_TIE_MM for x in (X[0], X[-1])]
-    return tuple(out)
+def _moved_edges(now: Skeleton, before: Skeleton) -> list[int]:
+    """The edges that are not the same curve (``SAME_MM``) in the two skeletons."""
+    out = []
+    for e, s in now.edges.items():
+        t = np.linspace(s.a, s.b, N_PROBE)
+        if np.abs(now.points(e, t) - before.points(e, t)).max() > SAME_MM:
+            out.append(e)
+    return out
 
 
 def _covering(model: NurbsModel, k: int, bounds: _Boundaries) -> Patch:
@@ -199,7 +204,7 @@ def _covering(model: NurbsModel, k: int, bounds: _Boundaries) -> Patch:
     per_u, per_v = model.periods[k]
     eps = 1e-9 * max(u1 - u0, v1 - v0, 1.0)
     base = clamped(patch)
-    tied = _tied_ends(base)
+    tied = tied_ends(base)
     for c, (lo, hi, knots) in enumerate(((lo_u, hi_u, base.uknots), (lo_v, hi_v, base.vknots))):
         k0, k1 = knots[0], knots[-1]
         inner = knots[(knots > k0) & (knots < k1)]
@@ -227,8 +232,8 @@ def run_transfer(
     previous: TransferResult | None = None,
 ) -> TransferResult:
     """Morph the faces of ``model`` from the training rows of ``assoc`` (module docstring).
-    ``previous`` (the same morph before some kept faces reverted): a face whose plan and whose
-    neighbours' plans are unchanged reuses its solve (its boundary equations are the same)."""
+    ``previous`` (the same morph before some kept faces reverted): a face whose plan, neighbours'
+    plans and edges are unchanged reuses its solve (its boundary equations are the same)."""
     U = np.asarray(U, float)
     n_faces = len(model.patches)
     if plans is None:
@@ -243,26 +248,17 @@ def run_transfer(
                                          ambient)  # fmt: skip
     edges = morph_edges(assoc, U, curves, d_v, ambient, fit_lim, rounds, cancel_check,
                         _face_nodes(model, assoc, U))  # fmt: skip
-    # kept analytic faces whose morphed edges leave the refit revert now (VS3, once)
-    shifts_all: dict[int, float] = {}
-    while True:
-        shifts = kept_face_shifts(edges, idx.edge_faces, kept(plans))
-        shifts_all.update(shifts)
-        bad = {k: s for k, s in shifts.items() if s > EDGE_SHARE * target_mm}
-        if not bad:
-            break
-        plans = revert(plans, set(bad), {k: f"its morphed edges lie {s:.3g} mm from the refit "
-                                            f"(> {EDGE_SHARE * target_mm:.3g} mm)"
-                                         for k, s in bad.items()})  # fmt: skip
+    shifts = kept_face_shifts(edges, idx.edge_faces, kept(plans))
     network = MorphNetwork(model, curves, edges, d_v, assoc, U, target_mm, ambient)
     skeleton, plans, net_rounds = network.skeleton(plans)
     keep = kept(plans)
-    bounds = _Boundaries(model, curves, edges, d_v, keep)
+    bounds = _Boundaries(model, curves, edges, skeleton, keep)
     faces: dict[int, FaceMorph] = {}
     reuse: set[int] = set()
     if previous is not None:
         changed = {p.face for p, q in zip(plans, previous.plans, strict=True) if p.kind != q.kind}
         near = {g for fs in idx.edge_faces if changed & set(fs) for g in fs} | changed
+        near |= {g for e in _moved_edges(skeleton, previous.skeleton) for g in idx.edge_faces[e]}
         reuse = set(previous.raw) - near
     for plan in plans:
         if plan.kind == KEEP:
@@ -287,6 +283,12 @@ def run_transfer(
     morphed = tuple(faces[k].morphed if k in faces else model.patches[k] for k in range(n_faces))
     nominal, morphed, followed = network.follow(skeleton, plans, nominal, morphed, fit_lim,
                                                 cancel_check)  # fmt: skip
+    missed = {k - 1: x for k, x in followed["faces"].items() if x["status"] not in DONE}
+    trims, gaps, longer = solved_trims(model, skeleton, morphed, missed)
+    for k, (before, after) in gaps.items():
+        missed[k] |= {"gap_after_mm": after, "gap_at_reference_trims_mm": before}
+    nominal, morphed = (tuple(extend_domain(p, *longer[k].tolist()) if k in longer else p
+                              for k, p in enumerate(ps)) for ps in (nominal, morphed))  # fmt: skip
     finfo = [faces[k].info for k in sorted(faces)]
     info = {
         "method": "Gaun et al. 2014 B-spline morphing: vertices, edge curves, then faces "
@@ -306,14 +308,15 @@ def run_transfer(
                   "n_artificial": sum(em.info["n_artificial"] for em in edges.values()),
                   "with_face_nodes": sum(em.info.get("n_band", 0) > 0 for em in edges.values()),
                   "face_node_samples": sum(em.info.get("n_band", 0) for em in edges.values())},
-        "kept_face_edge_shift_mm": {k + 1: v for k, v in sorted(shifts_all.items())},
+        "kept_face_edge_shift_mm": {k + 1: v for k, v in sorted(shifts.items())},
         "faces_refined": sum(f["rounds"] > 0 for f in finfo),
         "eq21_training_max_mm": max((f["eq21_max_mm"] for f in finfo), default=0.0),
         "boundary_residual_max_mm": max((f["boundary_residual_max_mm"] for f in finfo),
                                         default=0.0),
         "n_artificial_samples": int(sum(f["n_artificial"] for f in finfo)),
-        "artificial_samples_note": "centres of knot cells without data, interpolated from the "
-                                   "data; they are not data and carry no accuracy claim",
+        "artificial_samples_note": "centres of knot cells without data, with the values of the "
+                                   "node field there (local affine fits of the nearest nodes); "
+                                   "they are not data and carry no accuracy claim",
         "g1": g1,
         "network": {"analytic_reverts": net_rounds,
                     "vertex_move_max_mm": float(skeleton.vertex_moved_mm.max(initial=0.0)),
@@ -324,7 +327,8 @@ def run_transfer(
         "faces_reused": len(reuse),
         "faces": finfo,
     }  # fmt: skip
-    return TransferResult(plans, nominal, morphed, tuple(edges.values()), info, raw, skeleton)
+    return TransferResult(plans, nominal, morphed, tuple(edges.values()), info, raw, skeleton,
+                          trims)  # fmt: skip
 
 
 __all__ = ["TransferResult", "run_transfer", "training_field"]

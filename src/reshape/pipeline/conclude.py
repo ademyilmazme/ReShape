@@ -36,6 +36,8 @@ from ..core.context import RunContext
 from ..core.issues import Issue, Severity
 from ..core.tolerance import ToleranceContext, Verdict
 from ..kernel import ShapeHandle, mass_memo, write_brep
+from ..kernel.consistency import entity_faces
+from ..surfnet.diagnose import Stage, origin
 from ..validation import check_step_roundtrip, evaluate_strict
 from ..validation.deviation import DeviationReport
 from ..validation.selfint_rel import RelativeS4
@@ -57,6 +59,35 @@ class PathOutcome:
         self.validation: ValidationSummary = ValidationSummary()
         self.non_affine: bool = False
         self.checkpoint: Callable[[], None] | None = None  # provisional report (run_pipeline)
+
+
+NOT_SEEN = {"stage": None, "detail": "no stage recorded a finding for these entities"}
+
+
+def _entities(criterion: dict[str, Any], result: ShapeHandle) -> set[str]:
+    """The entities an open criterion of the strict predicate names, and the faces that meet at
+    its edges and vertices: the network's findings are about faces."""
+    details = criterion.get("details", {})
+    names = [x for key in ("entity_statuses", "free_edges", "non_manifold_edges",
+                           "pinched_vertices") for x in details.get(key, ())]  # fmt: skip
+    if criterion["id"] == "S6":  # the largest increase over the reference
+        names.append(details.get("excess_worst_entity", ""))
+    out = {n.rpartition(":")[2] for n in names if n}
+    out |= {f for n in list(out) for f in entity_faces(result, n)}
+    for found in (details.get("independent", {}), details.get("relative", {})):
+        for r in (*found.get("reasons", ()), *found.get("witnesses", ())):
+            out |= {f"F{k}" for k in (*(r.get("pair") or ()), *([r["face"]] if "face" in r else ()))
+                    if isinstance(k, int)}  # fmt: skip
+    return out
+
+
+def name_origins(out: PathOutcome, stages: list[Stage], result: ShapeHandle) -> None:
+    """The stage at which each open criterion of the strict predicate began, into the section
+    ``network_consistency``."""
+    found = {c["id"]: origin(stages, who) or NOT_SEEN
+             for c in out.sections.get("strict_validation", {}).get("criteria", ())
+             if c["status"] != "pass" and (who := _entities(c, result))}  # fmt: skip
+    out.sections["network_consistency"]["origin_of_open_criteria"] = found
 
 
 def write_partial(layout: JobLayout | None, handle: ShapeHandle, out: PathOutcome) -> None:

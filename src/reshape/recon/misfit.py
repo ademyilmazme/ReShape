@@ -47,6 +47,11 @@ class Misfit:
         """Largest misfit of a surface of the part itself."""
         return max(OUTLIER * self.noise, SOUND_MM)
 
+    @property
+    def exact(self) -> bool:
+        """Do the vertices of the mesh lie on the part's own faces?"""
+        return self.noise <= SOUND_MM and any(self.told(r) for r in self.free)
+
     def sound(self, r: int) -> bool:
         return self.sigma.get(r, np.inf) <= self.accuracy
 

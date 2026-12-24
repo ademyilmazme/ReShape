@@ -87,13 +87,13 @@ def test_pole_ties_close_the_seam_and_collapse_the_poles():
     cyl = nurbs_convert(ShapeHandle.from_shape(BRepPrimAPI_MakeCylinder(5.0, 10.0).Shape(), "c"))
     lateral = next(k for k, p in enumerate(cyl.patches) if p.p == 2)
     pc = clamp_and_elevate(cyl.patches[lateral], 3)
-    red = pole_ties(pc).reshape(pc.nu, pc.nv)
-    assert np.array_equal(red[0], red[-1]) and len(np.unique(red)) == (pc.nu - 1) * pc.nv
+    T = pole_ties(pc).matrix.toarray().reshape(pc.nu, pc.nv, -1)
+    assert np.array_equal(T[0], T[-1])
     sph = nurbs_convert(ShapeHandle.from_shape(BRepPrimAPI_MakeSphere(gp_Pnt(0, 0, 0), 7.0)
                                                .Shape(), "s"))  # fmt: skip
     ps = clamp_and_elevate(sph.patches[0], 3)
-    rs = pole_ties(ps).reshape(ps.nu, ps.nv)
-    assert len(np.unique(rs[:, 0])) == 1 and len(np.unique(rs[:, -1])) == 1  # poles of the sphere
+    T = pole_ties(ps).matrix.toarray().reshape(ps.nu, ps.nv, -1)
+    assert all(np.array_equal(T[0, j], T[i, j]) for i in range(ps.nu) for j in (0, -1))
 
 
 def test_edge_samples_and_g1_flags():

@@ -1,220 +1,272 @@
-"""The exact stages of the relative S4 (``selfint_rel``): faces (``facesep``, 1.2) and face
-pairs (``hullsep``, 1.1), and their report sections.
+"""S4: the exact check of a shape (report 39), with a reference (Modes 2 and 3, ``selfint_rel``) or
+without one (Mode 1, ``settle``).
 
-1.5 (``exact_stages``): they run *before* the sampled frozen-rule fallback, on everything the
-earlier stages left undecided, followed by the witness search (``witness``) on the pairs they
-leave open; the fallback only sees what is still open.
+Every face and every pair of faces has to be *shown* to be free of contact on the shape itself:
 
-``settle`` runs the same stages without a reference (Mode 1, report 37)."""
+- a face: embedded by its type (a plane; a cylinder, cone, sphere or torus of at most one turn),
+  or one-to-one by the tangent cones and hulls of its Bezier patches (``facesep``);
+- two faces: their boxes are the clear margin apart (``hullstage.box_pairs``: such pairs are not
+  handed over), or the hulls of their pieces are, but for what they share (``hullstage``).
+
+A near-contact that the reference has at the same cells is its own (D2, ``inherited``), unless the
+faces have passed through each other since (``passed``). Where something is left open a contact is
+looked for: from the open cells by projections or Newton's method (``witness``), in the faces that
+may cover a place twice (``turns``), then by the sampled rule of the S4 study
+(``selfint.restricted_check``). One that is found makes the verdict ``intersecting``; that none is
+found shows nothing.
+
+Until report 39 samples of the faces, distances of the kernel and bounds of the motion decided most
+pairs first, and what the exact stages had left open could still be cleared by the sampled rule.
+The kernel's distance can be the one of a local minimum, and samples miss a dent narrower than they
+are: a wall with a dent through its neighbour was ``clear``."""
 
 from __future__ import annotations
 
 import time
 from types import SimpleNamespace
+from typing import Any
 
-from ..kernel import entity_tolerances
+import numpy as np
+
+from ..kernel import ShapeHandle, entity_tolerances
 from ..kernel.selfint import SIGeometry
 from .facesep import face_stage
-from .hullsep import CLEAR, HullSeparation, hull_stage, judged_pair_edges
-from .selfint import restricted_check
+from .hullsep import HullSeparation
+from .hullstage import hull_stage
+from .passed import passed_through
+from .selfint import (
+    CLEAR,
+    INCONCLUSIVE,
+    INTERSECTING,
+    SIParams,
+    component_check,
+    restricted_check,
+)
 from .sharedband import TIGHT_MM, TOUCH_MM
-from .witness import pair_witnesses
-
-INCONCLUSIVE = "inconclusive"
-INTERSECTING = "intersecting"
-
-
-def exact_stages(result, rel, S, adjacent, p, cancel, res_tol, contacts: list, adj_info: dict,
-                 und_pairs, und_adj, und_faces, fallback_time_s: float, hs=None,
-                 geo=None, base_geo=None,
-                 touching=lambda faces, pairs: frozenset()) -> tuple[str, dict]:  # fmt: skip
-    """The exact stages first (1.5): ``facesep`` for the undecided faces, ``hull_stage`` for
-    the undecided pairs (both with the reference attribution of D2: ``contacts``), the witness
-    search on the pairs left open, then the sampled frozen rule (``restricted_check``) on what
-    is still open: its witnesses count, its ``clear`` counts for non-adjacent pairs and faces
-    (estimated) but never for adjacent pairs (it attributes contacts near a shared edge to the
-    edge: 1.2) nor for pairs with a certified near-contact. ``touching(faces, pairs)``: those of
-    the open components (``("face", k)``, ``("pair", i, j)``) with a contact on the reference,
-    which are not given to the fallback: its witness could not be told from that contact
-    (``base_geo``: the base's geometry, ``witness.reference_gap``). Until report 37 that was
-    asked of every component the sampled tests had left undecided, before the exact stages: up
-    to half of the check's time, for components that turned out clear. Verdict:
-    ``intersecting`` with a witness, ``clear`` when nothing is open, else ``inconclusive``."""
-    t0 = time.perf_counter()
-    cm = p.clear_margin
-    hull = {"non_adjacent_cleared": [], "adjacent_cleared": [], "open": [], "faces": None,
-            "reference_contacts": [], "budget_skipped": 0, "seconds": 0.0, "work": 0}  # fmt: skip
-    open_faces = list(und_faces)
-    if open_faces:
-        loose = getattr(rel, "loose", frozenset())
-        faces = hull["faces"] = face_stage(result, rel.base, open_faces, cm, cancel, loose)
-        hull["seconds"] = faces["seconds"]
-        contacts += faces["reference_contacts"]
-        gone = set(faces["cleared"]) | {c["faces"][0] - 1 for c in faces["reference_contacts"]}
-        open_faces = [k for k in open_faces if k not in gone]
-    t1 = time.perf_counter()
-    non, adj = sorted(und_pairs), sorted(und_adj)
-    seeds, bands = {}, {}
-    open_pairs: list[tuple[int, int]] = []
-    if non or adj:
-        pairs = hull_stage(result, rel, S, non, adj, p, cancel, res_tol, hs)
-        seeds, bands = pairs.pop("seeds", {}), pairs.pop("bands", {})
-        hull.update({k: v for k, v in pairs.items() if k != "seconds"})
-        hull["seconds"] += pairs["seconds"]
-        ref = {tuple(int(x) - 1 for x in c["faces"]) for c in pairs["reference_contacts"]}
-        contacts += pairs["reference_contacts"]
-        adj_info["reference_contacts"] = adj_info.get("reference_contacts", 0) + len(ref & set(adj))
-        done = set(hull["non_adjacent_cleared"]) | set(hull["adjacent_cleared"]) | ref
-        open_pairs = [ij for ij in non + adj if ij not in done]
-    t2 = time.perf_counter()
-    wit = pair_witnesses(result, geo, open_pairs, seeds, bands,
-                         (judged_pair_edges(rel), rel.cache["adj"][1]), p, res_tol,
-                         cancel, base_geo,
-                         patches=hs.patches if hs is not None else None,
-                         loose=getattr(rel, "loose", frozenset()))  # fmt: skip
-    witnesses = list(wit["witnesses"])
-    certified = {tuple(int(x) - 1 for x in w["pair"]) for w in witnesses} | set(wit["near"])
-    t3 = time.perf_counter()
-    certified |= {tuple(int(x) - 1 for x in w["pair"]) for w in wit["inherited"]}
-    ref_touching = frozenset() if witnesses else touching(
-        open_faces, [ij for ij in open_pairs if ij in adjacent])
-    fb_faces = [] if witnesses else [k for k in open_faces if ("face", k) not in ref_touching]
-    fb_pairs = [] if witnesses else [ij for ij in open_pairs if ij not in certified
-                                     and ("pair", *ij) not in ref_touching]  # fmt: skip
-    fb: dict = {"verdict": CLEAR, "witnesses": [], "reasons": [], "n_faces_checked": 0,
-                "n_pairs_checked": 0, "skipped": bool(witnesses)}  # fmt: skip
-    if fb_faces or fb_pairs:
-        fb = restricted_check(result, fb_faces, fb_pairs, p, cancel_check=cancel,
-                              time_cap_s=fallback_time_s)  # fmt: skip
-    witnesses += fb.get("witnesses", [])
-    comps = fb.get("components") or []
-    complete = comps and len(comps) == fb.get("n_faces_checked", 0) + fb.get("n_pairs_checked", 0)
-    if fb["verdict"] == CLEAR:
-        fb_clear = {("face", k) for k in fb_faces} | {("pair", *ij) for ij in fb_pairs}
-    elif complete:
-        fb_clear = {tuple(c[0]) for c in comps if c[1] == CLEAR}
-    else:
-        fb_clear = set()
-    fb_clear = {c for c in fb_clear if c[0] == "face" or tuple(c[1:]) not in adjacent}
-    open_f = [k for k in open_faces if ("face", k) not in fb_clear]
-    open_p = [ij for ij in open_pairs if ("pair", *ij) not in fb_clear]
-    t4 = time.perf_counter()
-    if witnesses:
-        verdict = INTERSECTING
-    else:
-        verdict = CLEAR if not open_f and not open_p else INCONCLUSIVE
-    near = [{"how": "certified near-contact: points inside both faces, beyond the band of "
-             "their shared boundary, closer than the clear margin (not clear; no crossing "
-             "found)", **r} for r in wit["near"].values()]  # fmt: skip
-    reasons = [{"pair": r["pair"], "how": r["how"], "margin": r["distance_mm"]} for r in near]
-    at_edge = wit["at_edges"]
-    reasons += [{"pair": r["pair"], "margin": r["distance_mm"],
-                 "how": f"common point within the tolerance ({r['edge_tolerance_mm']:.2g} mm) of "
-                        f"edge {r['edge']} of face {r['face']}: a wedge between the two faces "
-                        "thinner than the result's accuracy"}
-                for ij, r in at_edge.items() if ij in open_p]  # fmt: skip
-    reasons += [{"pair": o["faces"], "how": f"hull: {o.get('why', 'open')}"} for o in hull["open"]
-                if tuple(x - 1 for x in o["faces"]) in set(open_p) - certified - set(at_edge)
-                ]  # fmt: skip
-    if hull["faces"]:
-        reasons += [{"face": o["face"], "how": f"cones: {o.get('why', 'open')}"}
-                    for o in hull["faces"]["open"] if o["face"] - 1 in open_f]  # fmt: skip
-    reasons += [r for r in fb.get("reasons", [])][:8]
-    return verdict, {
-        "hull": hull, "fallback": fb, "witnesses": witnesses[:5], "reasons": reasons[:20],
-        "near_contacts": near[:20], "fallback_cleared": len(fb_clear),
-        "open": len(open_f) + len(open_p),
-        "witness": {**{k: v for k, v in wit.items() if k not in ("witnesses", "near")},
-                    "at_edges": list(wit["at_edges"].values())},
-        "seconds": {"exact_faces": t1 - t0, "exact_pairs": t2 - t1, "witness_search": t3 - t2,
-                    "fallback": t4 - t3},
-    }  # fmt: skip
-
+from .turns import covered_twice
+from .witness import Edges, face_crossing, pair_witnesses
 
 NEAR_MM = 1.0  # at most: the part beside a shared boundary where faces need only be apart
+LISTED = 40  # of what is left open, in the report
+STAGES = ("exact_faces", "exact_pairs", "witness_search", "sampled_search")
 
 
-def settle(shape, faces, pairs, p, cancel) -> dict:
-    """The exact stages on ``faces`` and face ``pairs`` (0-based) of a shape that has no
-    reference: nothing is inherited, every near-contact counts. Verdict: ``intersecting`` with
-    a witness, ``clear`` when every component is shown to be clear, else ``inconclusive``.
-    ``undecided``: the pairs left open. ``left``: the open components the sampled rule may still be
-    asked about, that is no pair with a shared boundary and none with a certified near-contact."""
-    t0 = time.perf_counter()
-    cm, geo, res_tol = p.clear_margin, SIGeometry(shape), entity_tolerances(shape)
-    adj = geo.adjacency()
-    nothing = frozenset(range(geo.n_faces))  # no face has a counterpart elsewhere
-    face = face_stage(shape, shape, faces, cm, cancel, nothing)
-    beside = {ij for ij in pairs if ij in adj[0] or ij in adj[1]}
-    near = SimpleNamespace(h_cov=min(p.h_rel * geo.diag, NEAR_MM / p.rho_h))
-    rel = SimpleNamespace(base=shape, cache={"adj": adj}, loose=nothing)
-    hs = HullSeparation(shape)
-    hull = hull_stage(shape, rel, dict.fromkeys(nothing, near), sorted(set(pairs) - beside),
-                      sorted(beside), p, cancel, res_tol, hs, lone=True)  # fmt: skip
+def exact_check(shape: ShapeHandle, rel, faces, pairs, p: SIParams, cancel, seek_s: float, *,
+                geo: SIGeometry | None = None, base_geo: SIGeometry | None = None,
+                hs: HullSeparation | None = None) -> dict[str, Any]:  # fmt: skip
+    """The verdict on ``faces`` and ``pairs`` of faces (0-based, ``i < j``) of ``shape`` (module
+    doc). ``rel``: the shape they are compared with (``base``), the faces that share an edge or a
+    vertex there (``cache["adj"]``), and what ``RelativeS4`` says besides; ``base_geo``: the
+    geometry of that shape (``None``: there is no reference, and nothing is inherited).
+    ``seek_s``: seconds for the sampled search. In the result ``left`` are the components still
+    open (``("face", k)``, ``("pair", i, j)``), ``again`` these, those that part from a corner
+    by less than ``TOUCH_MM`` and the contacts of the reference."""
+    clock, cm, tol = [time.perf_counter()], p.clear_margin, entity_tolerances(shape)
+    geo, hs = geo or SIGeometry(shape), hs or HullSeparation(shape)
+    loose, refits = getattr(rel, "loose", frozenset()), getattr(rel, "refits", None)
+    alone = base_geo is None
+    plain = [k for k in faces if geo.analytic_embedded(k)]
+    bent = face_stage(shape, rel.base, sorted(set(faces) - set(plain)), cm, cancel, loose)
+    clock.append(time.perf_counter())
+
+    beside = {ij for ij in pairs if any(ij in shared for shared in rel.cache["adj"])}
+    near = min(p.rho_h * p.h_rel * geo.diag, NEAR_MM)
+    hull = hull_stage(shape, rel, near, sorted(set(pairs) - beside), sorted(beside), p, cancel, tol,
+                      hs, lone=alone)  # fmt: skip
     seeds, bands = hull.pop("seeds"), hull.pop("bands")
-    done = set(hull["non_adjacent_cleared"]) | set(hull["adjacent_cleared"])
-    open_pairs = [ij for ij in sorted(pairs) if ij not in done]
-    wit = pair_witnesses(shape, geo, open_pairs, seeds, bands, adj, p, res_tol, cancel,
-                         patches=hs.patches)  # fmt: skip
-    why = {tuple(x - 1 for x in o["faces"]): o.get("why", "open") for o in hull["open"]}
-    why |= {ij: f"common point within the tolerance ({w['edge_tolerance_mm']:.2g} mm) of "
-                f"edge {w['edge']} of face {w['face']}" for ij, w in wit["at_edges"].items()}
-    why |= {ij: "points inside both faces closer than the clear margin" for ij in wit["near"]}
-    reasons = [{"pair": [i + 1, j + 1], "how": why.get((i, j), "work budget spent")}
-               for i, j in open_pairs]  # fmt: skip
-    reasons += [{"face": o["face"], "how": f"cones: {o.get('why', 'open')}"} for o in face["open"]]
-    verdict = (INTERSECTING if wit["witnesses"]
-               else CLEAR if not open_pairs and len(face["cleared"]) == len(faces)
-               else INCONCLUSIVE)  # fmt: skip
-    known = beside | set(wit["near"]) | set(wit["at_edges"])
-    left = [("face", o["face"] - 1) for o in face["open"]]
-    left += [("pair", *ij) for ij in open_pairs if ij not in known]
-    return {"verdict": verdict, "witnesses": wit["witnesses"][:5], "reasons": reasons[:20],
-            "faces": len(faces), "pairs": len(pairs), "open": len(reasons), "left": left,
-            "undecided": open_pairs, "work": hull["work"] + face["work"],
-            "seconds": time.perf_counter() - t0}  # fmt: skip
+    witnesses, same = [], []
+    for c in hull["reference_contacts"]:  # as close there, but on the same side?
+        i, j = (x - 1 for x in c["faces"])
+        new = passed_through(geo, base_geo, i, j, c.pop("at"), cm, refits)
+        (same if new is None else witnesses).append(c if new is None else new)
+    hull["reference_contacts"] = same
+    through = [passed_through(geo, base_geo, *ij, at, cm, refits)
+               for ij, at in hull["as_close"].items()]  # fmt: skip
+    witnesses += [w for w in through if w is not None]
+    clock.append(time.perf_counter())
 
+    open_faces = [o["face"] - 1 for o in bent["open"]]
+    open_pairs = [tuple(x - 1 for x in o["faces"]) for o in hull["open"]]
+    wit = pair_witnesses(shape, geo, open_pairs, seeds, bands, p, tol, cancel, base_geo,
+                         patches=hs.patches, loose=frozenset() if alone else loose,
+                         refits=refits, ref_patches=rel.cache["hull_base"].patches
+                         )  # fmt: skip
+    witnesses += wit["witnesses"]
+    own: list[dict] = []
+    if open_faces:
+        there = None if alone else (rel, base_geo, loose)
+        new, own = _within(shape, tol, geo, hs.patches, bent["open"], there, cm)
+        witnesses += new
+    clock.append(time.perf_counter())
 
-def hull_basis(hull: dict) -> dict:
-    """Basis counts: non-adjacent pairs, adjacent pairs and faces decided by the exact stages."""
-    faces = hull.get("faces") or {}
-    return {"exact_hull": len(hull["non_adjacent_cleared"]),
+    contacts = [*bent["reference_contacts"], *same]
+    told = {tuple(x - 1 for x in w["pair"]) for w in wit["inherited"]}
+    told |= set(wit["near"]) | set(wit["at_edges"])  # the sampled rule ends a face at its edge
+    looked: dict[str, Any] = {"n_faces_checked": 0, "n_pairs_checked": 0}
+    if not witnesses:
+        ks = [k for k in open_faces if k + 1 not in {w["face"] for w in own}]
+        ijs = [ij for ij in open_pairs if ij not in told]
+        there = [] if alone else _on_reference(rel, ks, ijs, p, cancel)
+        contacts += there
+        known = {_component(c["faces"]) for c in there}
+        ks = [k for k in ks if ("face", k) not in known]
+        ijs = [ij for ij in ijs if ("pair", *ij) not in known]
+        if (ks or ijs) and seek_s > 0.0:
+            looked = restricted_check(shape, ks, ijs, p, cancel_check=cancel, time_cap_s=seek_s)
+            witnesses += looked["witnesses"]
+    clock.append(time.perf_counter())
+
+    left = [("face", k) for k in open_faces] + [("pair", *ij) for ij in open_pairs]
+    again = {*left, *(("pair", *ij) for ij in hull["opened"])}
+    again |= {_component(c["faces"]) for c in contacts}
+    crossed = {tuple(sorted(w["pair"])) for w in witnesses if "pair" in w}
+    contacts = [c for c in contacts if tuple(sorted(c["faces"])) not in crossed]
+    reasons = _reasons(bent, hull, wit, own)
+    verdict = INTERSECTING if witnesses else INCONCLUSIVE if left else CLEAR
+    return {
+        "verdict": verdict,
+        "margin_mm": cm if verdict == CLEAR else None,  # apart at least, but for what they share
+        "witnesses": witnesses[:5],
+        "reasons": reasons[:20],
+        "near_contacts": list(wit["near"].values())[:20],
+        "reference_contacts": contacts,
+        "basis_counts": {
+            "exact_faces": len(plain),
+            "exact_cones": len(bent["cleared"]),
+            "exact_hull": len(hull["non_adjacent_cleared"]),
             "hull_band": len(hull["adjacent_cleared"]),
             # the widest part beside a shared edge left to the edge's tolerance (report 37)
-            "hull_band_max_mm": hull.get("band_max_mm", 0.0),
-            "exact_cones": len(faces.get("cleared", []))}  # fmt: skip
+            "hull_band_max_mm": hull["band_max_mm"],
+            "excluded_reference_contacts": len({tuple(c["faces"]) for c in contacts}),
+            "open": len(left),
+        },
+        "left": left,
+        "again": again,
+        "hull": _hull_summary(hull),
+        "faces": _faces_summary(bent, len(faces), len(plain)),
+        "witness_search": {k: v for k, v in wit.items() if k not in ("witnesses", "near")}
+        | {"at_edges": list(wit["at_edges"].values())},
+        "sampled_search": {
+            "how": "a contact looked for in what is left open; that none is found shows nothing",
+            **{k: v for k, v in looked.items() if k not in ("witnesses", "components")},
+        },
+        "work": {"faces": bent["work"], "pairs": hull["work"], "together": hull["together_work"]},
+        "seconds": clock[-1] - clock[0],
+        "seconds_split": dict(zip(STAGES, np.diff(clock).tolist(), strict=True)),
+    }
 
 
-def hull_summary(hull: dict) -> dict:
-    """The report section of the stage."""
+def _within(shape: ShapeHandle, tol: dict, geo: SIGeometry, patches, left, there,
+            cm: float) -> tuple[list[dict], list[dict]]:  # fmt: skip
+    """Contacts of faces with themselves, from where the face test stopped (``left``): places at
+    which one crosses itself or that it covers twice, and those of them that the reference has as
+    well (``there``: this, its geometry and the faces whose places on it are not known; ``None``:
+    there is none)."""
+    out, same, edges = [], [], Edges(shape, tol)
+    rel, base_geo, loose = there or (None, None, frozenset())
+    base = None if rel is None else Edges(rel.base, entity_tolerances(rel.base))
+    for o in left:
+        k = o["face"] - 1
+        if "at" in o and k not in loose:
+            was = None if rel is None else rel.cache["hull_base"].patches(k)
+            if (rel is None or was is not None) and (
+                    new := face_crossing(edges, k, o["at"], patches(k), was, cm)):  # fmt: skip
+                (same if new[0] else out).append(new[1])
+        twice = covered_twice(geo, edges, k)
+        if twice is not None and (base is None or covered_twice(base_geo, base, k) is None):
+            out.append(twice)
+    return out, same
+
+
+def settle(shape: ShapeHandle, faces, pairs, p: SIParams, cancel,
+           seek_s: float = 0.0) -> dict[str, Any]:  # fmt: skip
+    """``exact_check`` of a shape that has no reference: every near-contact counts."""
+    geo = SIGeometry(shape)
+    rel = SimpleNamespace(base=shape, cache={"adj": geo.adjacency()},
+                          loose=frozenset(range(geo.n_faces)))  # fmt: skip
+    return exact_check(shape, rel, faces, pairs, p, cancel, seek_s, geo=geo)
+
+
+def _component(faces) -> tuple:
+    """Of 1-based faces."""
+    a, b = faces[0] - 1, faces[-1] - 1
+    return ("face", a) if a == b else ("pair", min(a, b), max(a, b))
+
+
+def _on_reference(rel, faces, pairs, p: SIParams, cancel) -> list[dict]:
+    """Those of the open ``faces`` and ``pairs`` that touch on the reference already, as the sampled
+    rule finds there (kept in the context: the file is asked about the same ones). They stay open; a
+    witness of that rule on the shape could not be told from this contact."""
+    known, out, ids = rel.cache.setdefault("ref_components", {}), [], rel.base.index.faces
+    new = [k for k in faces if ("face", k) not in known]
+    new_pairs = [ij for ij in pairs if ("pair", *ij) not in known]
+    if new or new_pairs:
+        known.update(component_check(rel.base, new, new_pairs, p, cancel_check=cancel))
+    for c in [("face", k) for k in faces] + [("pair", *ij) for ij in pairs]:
+        status, margin, how = known[c]
+        if status == INTERSECTING:
+            i, j = c[1], c[-1]
+            out.append({"pair": [ids[i], ids[j]], "faces": [i + 1, j + 1],
+                        "d_ref_mm": float(margin or 0.0), "how": how})  # fmt: skip
+    return out
+
+
+def _reasons(bent: dict, hull: dict, wit: dict, own: list[dict]) -> list[dict]:
+    """Why the components left open are open, those with points as evidence first. ``own``: faces
+    that cross themselves, on the reference too."""
+    out = [{"pair": w["pair"], "how": w["how"], "margin": w["distance_mm"]}
+           for w in (*wit["inherited"], *wit["near"].values())]  # fmt: skip
+    out += [{"pair": w["pair"], "margin": w["distance_mm"],
+             "how": f"common point within the tolerance ({w['edge_tolerance_mm']:.2g} mm) of edge "
+                    f"{w['edge']} of face {w['face']}: a wedge between the two faces thinner than "
+                    "the result's accuracy"} for w in wit["at_edges"].values()]  # fmt: skip
+    told = {tuple(r["pair"]) for r in out}
+    out += [{"pair": o["faces"], "how": f"hull: {o['why']}"} for o in hull["open"]
+            if tuple(o["faces"]) not in told]  # fmt: skip
+    out += [{"face": w["face"], "how": w["how"], "margin": w["margin"]} for w in own]
+    told_faces = {w["face"] for w in own}
+    return out + [{"face": o["face"], "how": f"cones: {o['why']}"} for o in bent["open"]
+                  if o["face"] not in told_faces]  # fmt: skip
+
+
+def _hull_summary(hull: dict) -> dict:
+    """The report section of the pairs."""
     return {
         "how": "Bezier patches of the result, convex hulls separated by clear_margin (boxes or "
         "the centroid axis); adjacent pairs: up to the tolerance of what they share (band = "
         f"(twice that tolerance + {TOUCH_MM:g}) / sin(wedge / 2), at least {TIGHT_MM:g} mm)",
         "non_adjacent_cleared": len(hull["non_adjacent_cleared"]),
         "adjacent_cleared": len(hull["adjacent_cleared"]),
+        "together": hull["together"],  # ... of these, all subdivided at once
         "reference_contacts": len(hull["reference_contacts"]),
-        "apart_below_margin": [[i + 1, j + 1] for i, j in hull.get("apart_below_margin", [])],
+        "apart_below_margin": [[i + 1, j + 1] for i, j in hull["apart_below_margin"]],
         # cleared, but closer than TOUCH_MM somewhere beside a corner (``sharedband.opening``)
-        "opened": [[i + 1, j + 1] for i, j in hull.get("opened", [])],
+        "opened": [[i + 1, j + 1] for i, j in hull["opened"]],
+        "needles": hull["needles"][:LISTED],  # cleared but for the tip of a third face (``needle``)
+        "n_needles": len(hull["needles"]),
         "budget_skipped": hull["budget_skipped"],
-        "work": hull.get("work", 0),
-        "work_budget": hull.get("work_budget"),
-        "backstop_reached": hull.get("backstop_reached", False),
-        "open": hull["open"],
+        "work_budget": hull["work_budget"],
+        "backstop_reached": hull["backstop_reached"],
+        "open": hull["open"][:LISTED],
+        "n_open": len(hull["open"]),
         "seconds": hull["seconds"],
-        "faces": _faces_summary(hull.get("faces")),
     }
 
 
-def _faces_summary(faces: dict | None) -> dict | None:
-    if faces is None:
-        return None
-    return {"how": "within-face: parts that are one-to-one by the tangent cones of the Bezier "
-                   "hodographs, and hull separation of the others (report 37)",
-            "cleared": [k + 1 for k in faces["cleared"]], "open": faces["open"],
-            "reference_contacts": len(faces["reference_contacts"]),
-            "budget_skipped": faces["budget_skipped"], "seconds": faces["seconds"]}  # fmt: skip
+def _faces_summary(bent: dict, total: int, plain: int) -> dict:
+    """The report section of the faces."""
+    return {
+        "how": "embedded by type, or parts that are one-to-one by the tangent cones of the Bezier "
+        "hodographs and hull separation of the others (report 37)",
+        "total": total,
+        "exact_type": plain,
+        "exact_cones": len(bent["cleared"]),
+        "reference_contacts": len(bent["reference_contacts"]),
+        "budget_skipped": bent["budget_skipped"],
+        "open": bent["open"][:LISTED],
+        "n_open": len(bent["open"]),
+        "seconds": bent["seconds"],
+    }
 
 
-__all__ = ["exact_stages", "hull_basis", "hull_summary", "settle"]
+__all__ = ["NEAR_MM", "exact_check", "settle"]

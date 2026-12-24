@@ -7,8 +7,8 @@ followed on the mesh; a corner (where the neighbouring region changes along a bo
 placed where the surfaces meeting there intersect, every boundary chain between corners becomes
 an edge on the intersection of the two surfaces (a line segment between two planes, else a
 B-spline through the chain points moved onto both surfaces), faces are built on their surfaces
-from these shared edges, fixed by ``ShapeFix`` and sewn into a solid. The caller validates the
-result; nothing here relaxes a check.
+from these shared edges, fixed by ``ShapeFix`` and sewn into a solid; a cavity closed on all sides
+is a shell of its own (``shells``). The caller validates the result; nothing here relaxes a check.
 
 Freeform regions (``bspline``, ``recon.freeform``) take part like analytic ones: their edges
 and corners lie where the B-spline surface meets its neighbours. A wrapped freeform region is
@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from OCC.Core.BRep import BRep_Builder, BRep_Tool
+from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeSolid,
@@ -56,31 +56,33 @@ from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt
 from OCC.Core.ShapeFix import ShapeFix_Shape
 from OCC.Core.TColgp import TColgp_Array2OfPnt
 from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
-from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHELL
+from OCC.Core.TopAbs import TopAbs_FACE
 from OCC.Core.TopExp import TopExp_Explorer
-from OCC.Core.TopoDS import TopoDS_Shell, topods
+from OCC.Core.TopoDS import topods
 
-from .borders import border_loops, border_segments, region_borders
+from .borders import border_segments, region_borders, sharp_corners
 from .buildface import (
-    AREA_REL,
     _closed_bspline,
     changed_face,
-    face_area,
     invalid_faces,
     lost_faces,
     pick_face,
     region_points,
     rim_axis,
-    triangle_area,
+    same_area,
 )
 from .checks import analyzer_report
-from .edgecurve import edge_curve
+from .edgecurve import edge_curve, measured_curve
+from .facearea import triangle_area
 from .facets import Facets, faceted_solid
+from .foot import project_point as _project
 from .guard import occ_guard
+from .rims import from_point, from_sharpest, iso_point, rim_starts
 from .seam import open_seam, seam_direction, surface_axis
 from .shapes import ShapeHandle
+from .shells import joined_shell, largest_shells, mesh_shells
 from .tangency import Moved, on_surfaces, ordered_points
-from .tangency import project_point as _project
+from .trims import add_trim, trim_curve
 
 
 def _pnt(p) -> gp_Pnt:
@@ -96,18 +98,11 @@ def _faces_of(shape) -> list:
 
 
 def _solid_from_shell_shape(sewn, fitted: list | None = None) -> Any:
-    ex = TopExp_Explorer(sewn, TopAbs_SHELL)
-    if ex.More():
-        shell = topods.Shell(ex.Current())
-    else:  # sewing one closed face (a whole sphere) returns the face: wrap it in a shell
-        shell, bld = TopoDS_Shell(), BRep_Builder()
-        bld.MakeShell(shell)
-        fx = TopExp_Explorer(sewn, TopAbs_FACE)
-        if not fx.More():
-            return None
-        while fx.More():
-            bld.Add(shell, fx.Current())
-            fx.Next()
+    """The solid of sewn faces: of all where they are the ``fitted`` ones of a mesh, for an
+    imported part without its stray faces (``joined_shell``)."""
+    shell = joined_shell(sewn, whole=fitted is not None)
+    if shell is None:
+        return None
     mk = BRepBuilderAPI_MakeSolid(shell)
     if not mk.IsDone():
         return None
@@ -231,10 +226,9 @@ def make_surface(kind: str, g: dict, P: np.ndarray, xdir: np.ndarray | None = No
 def _rim_axis(g: dict, V: np.ndarray, loops) -> np.ndarray | None:
     """Polar axis of a sphere region whose every loop is one closed edge on a circle
     (``buildface.rim_axis``), else ``None``."""
-    segs = [border_segments(loop) for loop in loops]
-    if not segs or any(len(s) != 1 for s in segs):
+    if not loops or any(len(loop) != 1 for loop in loops):
         return None
-    return rim_axis(np.asarray(g["c"], float), [V[s[0][0][:-1]] for s in segs])
+    return rim_axis(np.asarray(g["c"], float), [V[loop[0][0][:-1]] for loop in loops])
 
 
 def _split_chains(V, loops, fits):
@@ -250,7 +244,7 @@ def _split_chains(V, loops, fits):
             continue
         sp_ = g["split"]
         for loop in ls:
-            for chain, nb in border_segments(loop):
+            for chain, nb in loop:
                 if nb != sp_["twin"]:
                     continue
                 fs = g["surface"]
@@ -269,34 +263,6 @@ ISO_CHAIN_DU = 0.02  # median parameter distance of a split-line chain from the 
 
 def _iso_curve(fs, u: float):
     return bspline_surface(fs).UIso(float(u))
-
-
-def _iso_corner(fs, u: float, others, p0: np.ndarray) -> np.ndarray:
-    """Point of the iso-parameter line ``u`` of ``fs`` on the surfaces ``others`` (one: the
-    line meets it; none: the nearest line point), from ``p0``."""
-    v = float(fs.closest(p0[None])[0][0, 1])
-    if not others:
-        return fs.evaluate(u, v)[0]
-
-    def f(t):
-        x = fs.evaluate(u, t)[0]
-        q, n = _project(others[0], x)
-        return float(n @ (x - q)), x
-
-    a, b = v, min(v + 1e-4, 1.0) if v < 1.0 else v - 1e-4
-    fa, _x = f(a)
-    fb, x = f(b)
-    for _ in range(60):  # secant iterations on the signed distance along the line
-        if abs(fb) < 1e-12 or fb == fa:
-            break
-        c = min(max(b - fb * (b - a) / (fb - fa), 0.0), 1.0)
-        a, fa = b, fb
-        b = c
-        fb, x = f(b)
-    p = x
-    if len(others) > 1:  # more than three faces meet: the corner closest to all of them
-        p = on_surfaces(others, p)
-    return p
 
 
 def _iso_edge(chain_fs, p0, p1, v0, v1):
@@ -377,7 +343,7 @@ def analytic_solid(
     while True:
         handle, info = _solid(V, T, labels, fits, sew_tolerance_mm, origin, moved)
         bad = info.pop("invalid_regions", []) or list(info.get("failed_regions", []))
-        if not moved.make_plain(bad):
+        if moved.kept_edges or not moved.make_plain(bad):
             return handle, info
 
 
@@ -399,32 +365,39 @@ def _solid(
     bad: dict[int, str] = {}
     with occ_guard("analytic_solid"):
         pts_of = {r: region_points(k, V, T[labels == r]) for r, (k, _g) in fits.items()}
-        borders = region_borders(T, labels)
-        loops = {r: border_loops(borders.get(r, {})) for r in fits}
+        borders, cut = region_borders(T, labels)
+        if moved.sagitta_mm is not None:
+            free = {r for r, (k, _g) in fits.items() if k == "bspline"}
+            sides = {r for r in free if fits[r][1]["surface"].closure}
+            cut |= sharp_corners(V, borders, free, sides)
+        loops = {r: [border_segments(x, cut) for x in borders.get(r, [])] for r in fits}
         fits = {r: (k, {**g, "axis": _rim_axis(g, V, loops[r])}) if k == "sphere" else (k, g)
                 for r, (k, g) in fits.items()}  # fmt: skip
         surf = {r: make_surface(k, g, pts_of[r]) for r, (k, g) in fits.items()}
         corner_regions: dict[int, set[int]] = {}
         for r, ls in loops.items():
             for loop in ls:
-                for chain, nb in border_segments(loop):
+                for chain, nb in loop:
                     for v in (chain[0], chain[-1]):
                         corner_regions.setdefault(v, set()).update({r, nb})
         iso_chains, iso_corner = _split_chains(V, loops, fits)
         vtx: dict[int, Any] = {}
         vpos: dict[int, np.ndarray] = {}
         facets = Facets(V)
+        facets.flatten(T[~np.isin(labels, list(fits))])
         for v, regs in corner_regions.items():
             if -1 in regs:
                 return None, {**info, "failed": "open mesh boundary"}
-            if v in iso_corner:  # on the split line of a wrapped freeform region
+            if v in moved.kept_corners:
+                p = moved.kept_corners[v]
+            elif v in iso_corner:  # on the split line of a wrapped freeform region
                 fs, u_s, pair = iso_corner[v]
                 others = [surf[r] for r in sorted(regs - set(pair))]
-                p = _iso_corner(fs, u_s, others, V[v])
+                p = iso_point(fs, u_s, others, V[v])
             else:
-                fitted = [r for r in sorted(regs) if r in surf]
+                fitted = moved.placing(surf, [r for r in sorted(regs) if r in surf], V[[v]])
                 p = moved(surf, fitted, V[v]) if fitted else V[v]
-            vpos[v] = p
+            vpos[v] = moved.corners[v] = p
             vtx[v] = BRepBuilderAPI_MakeVertex(_pnt(p)).Vertex()
             facets.vertex(v, p, vtx[v])
         # the seam of a periodic face away from its corners: ShapeFix splits a boundary edge
@@ -442,6 +415,21 @@ def _solid(
             if xdir is not None:
                 surf[r] = make_surface(k, g, pts_of[r], xdir)
         edges: dict[tuple, Any] = {}
+        starts = {} if moved.kept_edges else rim_starts(V, loops, fits, surf, vpos, moved)
+
+        def made(key: tuple[int, ...], a: int, b: int, c, v0, v1) -> bool:
+            """The edge of a chain between regions ``a`` and ``b`` on its curve ``c``, with its
+            trimming curves on freeform surfaces."""
+            # (the parameters are given: a closed curve's two ends are one vertex)
+            mk = c and BRepBuilderAPI_MakeEdge(c, v0, v1, c.FirstParameter(), c.LastParameter())
+            if not (mk and mk.IsDone()):
+                return False
+            edges[key], moved.edges[key] = mk.Edge(), c
+            for r in {a, b}:
+                if fits[r][0] == "bspline":
+                    trim = moved.trim(r, c, partial(trim_curve, fits[r][1]["surface"], c))
+                    add_trim(edges[key], surf[r], trim)
+            return True
 
         def edge(chain: list[int], a: int, b: int):
             fwd = tuple(chain)
@@ -450,37 +438,45 @@ def _solid(
             if key not in edges and key in iso_chains:
                 edges[key] = _iso_edge(iso_chains[key], vpos[key[0]], vpos[key[-1]],
                                        vtx[key[0]], vtx[key[-1]])  # fmt: skip
+            if key not in edges and (c := moved.kept_edges.get(key)):
+                v0, v1, start = vtx[key[0]], vtx[key[-1]], c.Value(c.FirstParameter())
+                if key[0] == key[-1] and start.Distance(_pnt(vpos[key[0]])) > 1e-7:
+                    v0 = v1 = BRepBuilderAPI_MakeVertex(start).Vertex()
+                if not made(key, a, b, c, v0, v1):
+                    raise ValueError("a kept edge cannot be made")
             raws, free = [V[list(key)]], "bspline" in (fits[a][0], fits[b][0])
-            if free and not {key[0], key[-1]} & iso_corner.keys():
+            place = moved.placing(surf, (a, b), raws[0]) if key not in edges else []
+            if free and len(place) == 2 and not {key[0], key[-1]} & iso_corner.keys():
                 raws.insert(0, _densified(raws[0]))  # and the vertices alone if that fails
             while key not in edges:
-                pts = np.array([moved(surf, (a, b), p) for p in raws.pop(0)])
+                pts = np.array([moved(surf, place, p) if place else p for p in raws.pop(0)])
                 pts = _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos)
                 v0, v1 = vtx[key[0]], vtx[key[-1]]
-                closed = key[0] == key[-1]
+                closed = key[0] == key[-1] and key[0] not in cut  # (else from that corner)
                 pts[0], pts[-1] = vpos[key[0]], vpos[key[-1]]  # corners (on all surfaces there)
+                if closed and free and len(pts) > 4:  # C0 where it starts: at a corner, not round
+                    q = pts[:-1]  # it (periodic, it loops at a thin trailing edge)
+                    q = from_point(q, starts[key]) if key in starts else from_sharpest(q)
+                    pts = np.r_[q, q[:1]]
+                    v0 = v1 = BRepBuilderAPI_MakeVertex(_pnt(q[0])).Vertex()
                 pts = ordered_points(pts, closed)
                 if len(pts) < 2:
                     raise ValueError("edge without points")
                 if fits[a][0] == fits[b][0] == "plane" and not closed:
                     seg = GC_MakeSegment(_pnt(pts[0]), _pnt(pts[-1])).Value()
-                    edges[key] = BRepBuilderAPI_MakeEdge(seg, v0, v1).Edge()
+                    if not made(key, a, b, seg, v0, v1):
+                        raise ValueError("no edge between two planes")
                     continue
-                q = pts[:-1] if closed else pts
-                if closed and free and len(q) > 3:  # from its sharpest turn, C0 there (periodic,
-                    t = np.roll(q, -1, axis=0) - q  # it loops at a thin trailing edge)
-                    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-300)
-                    q = np.roll(q, -int(np.argmin((t * np.roll(t, 1, axis=0)).sum(axis=1))), axis=0)
-                    q, v0 = np.r_[q, q[:1]], BRepBuilderAPI_MakeVertex(_pnt(q[0])).Vertex()
-                    v1 = v0
-                c = moved.curve((a, b), q, (closed, free), partial(
-                    edge_curve, q, closed and not free, (surf[a], surf[b]), None if moved.plain(
-                        (a, b)) else lambda p: moved(surf, (a, b), p), free=free))  # fmt: skip
-                # (the parameters are given: a closed curve's two ends are one vertex)
-                mk = c and BRepBuilderAPI_MakeEdge(c, v0, v1, c.FirstParameter(), c.LastParameter())
-                if mk and mk.IsDone():
-                    edges[key] = mk.Edge()
-                elif not raws:
+                both, measured = (surf[a], surf[b]), len(place) < 2
+                q = pts[:-1] if closed and not free and not measured else pts
+                firm = tuple(surf[r] for r in (a, b) if fits[r][0] != "bspline")
+                follows = None if moved.plain((a, b)) else lambda p: moved(surf, (a, b), p)
+                make = partial(edge_curve, q, len(q) < len(pts), both, follows, free=free,
+                               firm=firm if free else ())  # fmt: skip
+                if follows and measured:
+                    make = partial(measured_curve, q, both, follows, firm, moved.sagitta_mm)
+                c = moved.curve((a, b), q, (closed, free, len(place)), make)
+                if not made(key, a, b, c, v0, v1) and not raws:
                     raise ValueError("edge interpolation failed")
             e = edges[key]
             return e if fwd == key else e.Reversed()
@@ -489,7 +485,7 @@ def _solid(
 
         def region_wire(r, loop):
             mw = BRepBuilderAPI_MakeWire()
-            for chain, nb in border_segments(loop):
+            for chain, nb in loop:
                 if nb in fits:
                     mw.Add(topods.Edge(edge(chain, r, nb)))
                     continue
@@ -558,23 +554,26 @@ def _solid(
         built = ShapeHandle.from_shape(solid, origin)
         if any(_closed_bspline(BRep_Tool.Surface(f)) for f in faces):
             built = _as_step(built, origin)
-        if len(built.index.faces) != len(faces) or built.index.counts.get("shells") != 1:
-            why = f"sewing kept {len(built.index.faces)} of {len(faces)} faces in one shell"
-            lost = lost_faces(faces[:n_fitted], [built.index.face(e) for e in built.index.faces])
+        shells, wanted = built.index.counts.get("shells"), mesh_shells(T)
+        if len(built.index.faces) != len(faces) or shells != wanted:
+            why = (f"sewing kept {len(built.index.faces)} of {len(faces)} faces in {shells} "
+                   f"shell(s), the mesh has {wanted}")  # fmt: skip
+            lost = lost_faces(faces[:n_fitted], largest_shells(built.shape, wanted))
             return None, {**info, "failed": why, "failed_regions": {
-                sorted(fits)[i]: f"{why}: that of region {sorted(fits)[i]} was cut or dropped"
+                sorted(fits)[i]: f"{why}: that of region {sorted(fits)[i]} was cut or left out"
                 for i in lost}}  # fmt: skip
         i = changed_face(faces[:n_fitted], [built.index.face(e) for e in built.index.faces])
         if i is not None:  # one face per fitted region, in the order of sorted(fits)
             r = sorted(fits)[i]
             return None, {**info, "failed": f"face of region {r}: its area changed in the solid",
                           "failed_region": r}  # fmt: skip
-        want = sum(face_area(f) for f in faces)
-        got = sum(face_area(built.index.face(e)) for e in built.index.faces)
-        if abs(got - want) > AREA_REL * want:
-            return None, {**info, "failed": f"solid area {got:.6g} is not its faces' {want:.6g}"}
+        if off := same_area(faces, [built.index.face(e) for e in built.index.faces]):
+            why = f"solid area {off[1]:.6g} is not its faces' {off[0]:.6g}"
+            return None, {**info, "failed": why}
         info.update(n_faces=len(faces), n_edges=len(edges), n_vertices=len(vtx),
-                    facet_faces=len(faces) - n_fitted)  # fmt: skip
+                    facet_faces=len(faces) - n_fitted, corner_move_max_mm=max(
+                        (float(np.linalg.norm(p - V[v])) for v, p in moved.corners.items()),
+                        default=0.0))  # fmt: skip
         if not analyzer_report(built).valid:
             of = invalid_faces(faces[:n_fitted], [built.index.face(e) for e in built.index.faces])
             info["invalid_regions"] = [sorted(fits)[i] for i in of]

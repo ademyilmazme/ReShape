@@ -1,23 +1,40 @@
 """Corners that touch at a point only, and the fillets that must not reach them."""
 
 import pytest
-from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
-from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCC.Core.BRepBuilderAPI import (
+    BRepBuilderAPI_MakeEdge,
+    BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_MakePolygon,
+    BRepBuilderAPI_MakeWire,
+)
 from OCC.Core.BRepCheck import BRepCheck_Analyzer
 from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCC.Core.BRepPrimAPI import (
     BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCone,
     BRepPrimAPI_MakeCylinder,
+    BRepPrimAPI_MakeHalfSpace,
     BRepPrimAPI_MakePrism,
 )
-from OCC.Core.gp import gp_Pnt, gp_Vec
+from OCC.Core.GC import GC_MakeArcOfCircle
+from OCC.Core.GeomAbs import GeomAbs_Ellipse
+from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 from OCC.Core.TopAbs import TopAbs_EDGE
 from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import topods
 
+from reshape.kernel import ShapeHandle, analyzer_report
 from reshape.kernel.arrangement_blends import _edge_points as points
 from reshape.kernel.arrangement_blends import _fillet
-from reshape.kernel.pinch import fillet_ends_process, pinched_vertices
+from reshape.kernel.pinch import (
+    LOOSE_MM,
+    _loosest,
+    fillet_ends_process,
+    filleted,
+    pinched_ids,
+    pinched_vertices,
+)
 
 
 def _touching_pockets():
@@ -43,7 +60,7 @@ def _vertical_edge(shape, x: float, y: float, z: float):
     raise AssertionError("no such edge")
 
 
-def _reaches(shape, edge) -> bool:
+def _reaches(shape, edge) -> str:
     mk = BRepFilletAPI_MakeFillet(shape)
     mk.Add(1.0, edge)
     return fillet_ends_process(mk, shape)
@@ -110,3 +127,129 @@ def test_a_fillet_along_an_edge_without_length_is_not_tried():
     longer = _block_with_a_short_edge(0.5)
     assert not _reaches(longer, _front_edge(longer))
     assert _fillet(longer, [(1.0, _front_edge(longer))]) is not None
+
+
+# -- one vertex, one face, two corners (report 39) ------------------------------------------------
+
+
+def _pipe(axis: tuple, seam: tuple, start: float, length: float):
+    at = gp_Pnt(*(start * x for x in axis))
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(at, gp_Dir(*axis), gp_Dir(*seam)), 5.0, length).Shape()
+
+
+def _branch():
+    """Two pipes of the same radius that meet in a T: the outline of the branch touches the seam
+    of the main pipe."""
+    main = _pipe((1.0, 0.0, 0.0), (0.0, 0.0, 1.0), -20.0, 40.0)
+    return BRepAlgoAPI_Fuse(main, _pipe((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), 0.0, 20.0)).Shape()
+
+
+def _two_pits():
+    """A block with two conical pits whose rims touch at the point (10, 10, 10)."""
+    s = BRepPrimAPI_MakeBox(20, 20, 10).Shape()
+    for x in (6.0, 14.0):
+        ax = gp_Ax2(gp_Pnt(x, 10.0, 10.0), gp_Dir(0.0, 0.0, -1.0))
+        s = BRepAlgoAPI_Cut(s, BRepPrimAPI_MakeCone(ax, 4.0, 1.0, 5.0).Shape()).Shape()
+    return s
+
+
+@pytest.mark.parametrize("make", [_branch, _two_pits])
+def test_a_face_that_comes_twice_to_a_vertex_is_no_pinch(make):
+    """The wires of the face touch there; the faces round the vertex form one ring all the same."""
+    s = make()
+    assert BRepCheck_Analyzer(s).IsValid()
+    assert pinched_vertices(s).Size() >= 1  # by its wires
+    assert pinched_ids(ShapeHandle.from_shape(s, "part")) == ()
+
+
+def test_corners_that_touch_are_found_by_directions_too():
+    assert len(pinched_ids(ShapeHandle.from_shape(_touching_pockets(), "part"))) == 1
+
+
+# -- fillets and tangent faces (report 39) --------------------------------------------------------
+
+
+def _ellipses(shape) -> list:
+    from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
+
+    out, ex = [], TopExp_Explorer(shape, TopAbs_EDGE)
+    while ex.More():
+        e = topods.Edge(ex.Current())
+        if BRepAdaptor_Curve(e).GetType() == GeomAbs_Ellipse and not any(e.IsSame(x) for x in out):
+            out.append(e)
+        ex.Next()
+    return out
+
+
+def _elbow():
+    """Two pipes of the same radius that meet in a mitre: one ellipse, whose two sides are tangent
+    above and below."""
+    mitre = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(1, -1, 0)), -99, 99, -99, 99)
+    halves = []
+    for axis, side in (((1.0, 0.0, 0.0), -5.0), ((0.0, 1.0, 0.0), 5.0)):
+        part = BRepPrimAPI_MakeHalfSpace(mitre.Face(), gp_Pnt(side, -side, 0.0)).Solid()
+        halves.append(BRepAlgoAPI_Common(_pipe(axis, (0.0, 0.0, 1.0), -20.0, 40.0), part).Shape())
+    return BRepAlgoAPI_Fuse(*halves).Shape()
+
+
+def test_a_fillet_that_passes_a_tangent_point_is_not_tried():
+    """ABC 2556: such a contour ended the process, others came back with a hole of 3 mm."""
+    s = _elbow()
+    e = _ellipses(s)[0]
+    assert "tangent" in _reaches(s, e)
+    assert _fillet(s, [(1.0, e)]) is None
+
+
+def test_a_fillet_may_end_at_a_tangent_point():
+    """Two pipes that cross: every ellipse runs from one tangent point to the next."""
+    s = BRepAlgoAPI_Fuse(_pipe((1.0, 0.0, 0.0), (0.0, 0.0, 1.0), -20.0, 40.0),
+                         _pipe((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), -20.0, 40.0)).Shape()  # fmt: skip
+    e = _ellipses(s)[0]
+    mk = BRepFilletAPI_MakeFillet(s)
+    mk.Add(1.0, e)
+    assert fillet_ends_process(mk, s) == ""
+    out, why = filleted(mk, s)
+    assert why == ""
+    assert analyzer_report(ShapeHandle.from_shape(out, "part")).valid
+
+
+def _slab(half: float, r: float, along: str):
+    """A plate with round ends, ``2 * half`` wide and ``2 r`` high, extruded along ``along``."""
+
+    def p(a, z):
+        return gp_Pnt(a, -30.0, z) if along == "y" else gp_Pnt(-30.0, a, z)
+
+    w, wire = half - r, BRepBuilderAPI_MakeWire()
+    for edge in (
+        BRepBuilderAPI_MakeEdge(p(-w, -r), p(w, -r)),
+        BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(p(w, -r), p(half, 0.0), p(w, r)).Value()),
+        BRepBuilderAPI_MakeEdge(p(w, r), p(-w, r)),
+        BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(p(-w, r), p(-half, 0.0), p(-w, -r)).Value()),
+    ):
+        wire.Add(edge.Edge())
+    vec = gp_Vec(0.0, 60.0, 0.0) if along == "y" else gp_Vec(60.0, 0.0, 0.0)
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire.Wire()).Face(), vec).Shape()
+
+
+def test_what_the_kernel_could_not_close_is_no_fillet():
+    """Fusion 109857: a plate with round edges whose mitres are to be rounded by the same radius.
+    The kernel calls it done and valid, and its corners are 0.4 mm open."""
+    r = 2.0 / 7.0
+    s = BRepAlgoAPI_Common(_slab(10.142857, r, "y"), _slab(3.0, r, "x")).Shape()
+    edges = _ellipses(s)
+
+    def maker():
+        mk = BRepFilletAPI_MakeFillet(s)
+        for e in edges:
+            mk.Add(r, e)
+        return mk
+
+    raw = maker()
+    raw.Build()
+    assert raw.IsDone()
+    assert BRepCheck_Analyzer(raw.Shape()).IsValid()
+    assert _loosest(raw.Shape()) > 0.3 > 100.0 * max(LOOSE_MM, _loosest(s))
+    out, why = filleted(maker(), s)
+    assert out is None
+    assert "apart" in why
+    assert _fillet(s, [(r, e) for e in edges]) is None

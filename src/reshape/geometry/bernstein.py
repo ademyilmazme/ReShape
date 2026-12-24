@@ -33,14 +33,19 @@ def product(F: np.ndarray, G: np.ndarray) -> np.ndarray:
 def restricted(P: np.ndarray, axis: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """The nets ``P`` ``(M, p, q, 4)`` on the parts ``[a, b]`` (one per net) of their unit
     interval along ``axis`` (1 or 2): de Casteljau at ``b``, then at ``a / b``. Beyond the unit
-    interval the patch's polynomials go on."""
+    interval the patch's polynomials go on; there with the differences of neighbours, since both
+    products grow with the way and cancel (768 intervals away: 1e-5 mm of rounding)."""
     Q = np.moveaxis(P, axis, 1)
 
     def split(Q, t, left):
         t = t.reshape(-1, 1, 1, 1)
+        far = (t < 0.0) | (t > 1.0)
         cur, out = Q, [Q[:, 0] if left else Q[:, -1]]
         for _ in range(Q.shape[1] - 1):
-            cur = (1.0 - t) * cur[:, :-1] + t * cur[:, 1:]
+            x, y = cur[:, :-1], cur[:, 1:]
+            cur = (1.0 - t) * x + t * y
+            if far.any():
+                cur = np.where(far, x + t * (y - x), cur)
             out.append(cur[:, 0] if left else cur[:, -1])
         return np.stack(out if left else out[::-1], axis=1)
 
@@ -49,6 +54,30 @@ def restricted(P: np.ndarray, axis: int, a: np.ndarray, b: np.ndarray) -> np.nda
     if (a != 0.0).any():
         Q = split(Q, a / b, False)
     return np.moveaxis(Q, 1, axis)
+
+
+def raised(C: np.ndarray, axis: int) -> np.ndarray:
+    """The coefficients ``C`` of a polynomial as one of a degree more along ``axis`` (1 or 2)."""
+    C = np.moveaxis(C, axis, 1)
+    n = C.shape[1]
+    s = (np.arange(1, n) / n).reshape(-1, *([1] * (C.ndim - 2)))
+    mid = s * C[:, :-1] + (1.0 - s) * C[:, 1:]
+    return np.moveaxis(np.concatenate([C[:, :1], mid, C[:, -1:]], axis=1), 1, axis)
+
+
+def between(P: np.ndarray, axis: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """``restricted`` to intervals anywhere, also outside the unit interval: control point ``j`` of
+    a net of degree ``p`` is the blossom at ``p - j`` times ``a`` and ``j`` times ``b``."""
+    Q = np.moveaxis(P, axis, 1)
+    p, out = Q.shape[1] - 1, []
+    a, b = (np.reshape(x, (-1, 1, 1, 1)) for x in (a, b))
+    for j in range(p + 1):
+        cur = Q
+        for r in range(p):
+            t = a if r < p - j else b
+            cur = (1.0 - t) * cur[:, :-1] + t * cur[:, 1:]
+        out.append(cur[:, 0])
+    return np.moveaxis(np.stack(out, 1), 1, axis)
 
 
 def hodographs(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -63,4 +92,4 @@ def hodographs(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return Au.reshape(len(P), -1, 3), Av.reshape(len(P), -1, 3)
 
 
-__all__ = ["hodographs", "product", "restricted"]
+__all__ = ["between", "hodographs", "product", "raised", "restricted"]

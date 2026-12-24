@@ -10,21 +10,24 @@ from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCC.Core.BRepGProp import brepgprop
 from OCC.Core.GProp import GProp_GProps
 from OCC.Core.ShapeFix import ShapeFix_Face
-from OCC.Core.TopAbs import TopAbs_FORWARD
 from OCC.Core.TopoDS import topods
 
+from . import splines
 from .checks import face_status
+from .facearea import ADAPTIVE, face_area, integral, triangle_area
+from .foot import project_point
 
 AREA_REL = 0.1
 
 
-def region_face(surface, wires: list, inward: bool):
+def region_face(surface, wires: list, inward: bool, turn: bool = True):
     """The face of ``surface`` bounded by ``wires`` (none: natural bounds) on the side the wires
     follow, or with the wires reversed and the face reversed (``inward``); ``None`` when it
-    cannot be made."""
+    cannot be made. ``turn``: the kernel may reverse the first wire so that no far point lies in
+    the face; a torus has none, and there it takes either side."""
     ws = [topods.Wire(w.Reversed()) for w in wires] if inward else list(wires)
     if ws:
-        mf = BRepBuilderAPI_MakeFace(surface, ws[0], True)
+        mf = BRepBuilderAPI_MakeFace(surface, ws[0], turn)
     else:
         mf = BRepBuilderAPI_MakeFace(surface, 1e-7)
     for w in ws[1:]:
@@ -42,10 +45,9 @@ def region_face(surface, wires: list, inward: bool):
 def _closed_bspline(surface) -> bool:
     """A B-spline surface closed in u (a tube: ``recon.tube``), also under the rectangular
     trim that a face made on it may carry."""
-    from OCC.Core.Geom import Geom_BSplineSurface, Geom_RectangularTrimmedSurface
+    from OCC.Core.Geom import Geom_BSplineSurface
 
-    if surface.DynamicType().Name() == "Geom_RectangularTrimmedSurface":
-        surface = Geom_RectangularTrimmedSurface.DownCast(surface).BasisSurface()
+    surface = splines.untrimmed(surface)
     if surface.DynamicType().Name() != "Geom_BSplineSurface":
         return False
     b = Geom_BSplineSurface.DownCast(surface)
@@ -66,32 +68,37 @@ def _same_range(face) -> None:
     breplib.SameParameter(face, 1e-7, True)
 
 
-def face_area(face) -> float:
-    """Area of a face (mm^2, unsigned: a reversed face integrates to a negative mass); ``inf``
-    when it cannot be integrated."""
-    props = GProp_GProps()
-    try:
-        brepgprop.SurfaceProperties(face, props)
-    except Exception:  # noqa: BLE001 - an unusable face has no area
-        return float("inf")
-    return abs(float(props.Mass()))
-
-
 def encloses(face) -> bool:
     """The face lies inside its wires: its area, integrated over the parameter domain on the
-    left of its wires with the surface's own orientation, is positive."""
-    props = GProp_GProps()
-    try:
-        brepgprop.SurfaceProperties(topods.Face(face.Oriented(TopAbs_FORWARD)), props)
-    except Exception:  # noqa: BLE001 - an unusable face encloses nothing
-        return False
-    return float(props.Mass()) > 0.0
+    left of its wires with the surface's own orientation, is positive (one of the two integrals can
+    be 0 where it should not: ``facearea``)."""
+    return sum(a for a in (integral(face), integral(face, ADAPTIVE)) if np.isfinite(a)) > 0.0
+
+
+def region_side(face, mesh_area: float) -> int:
+    """1 for a face that is its mesh region, -1 for one that is outside its wires, 0 for one whose
+    area is not within ``AREA_REL`` of the region's by either integral (the complement, which the
+    same wires bound on a closed surface, is far larger). The integral that has the region's area
+    tells the side."""
+    for eps in (None, ADAPTIVE):
+        area = integral(face, eps)
+        if abs(abs(area) - mesh_area) <= AREA_REL * mesh_area:
+            return 1 if area > 0.0 else -1
+    return 0
 
 
 def is_region_face(face, mesh_area: float) -> bool:
-    """The face is its mesh region: its area within ``AREA_REL`` of the region's (the
-    complement, which the same wires bound on a closed surface, is far larger)."""
-    return abs(face_area(face) - mesh_area) <= AREA_REL * mesh_area
+    """The face has the area of its mesh region (``region_side``)."""
+    return region_side(face, mesh_area) != 0
+
+
+def same_area(before: list, after: list) -> tuple[float, float] | None:
+    """``None`` when the faces ``after`` have the area of those ``before`` in all, else the two."""
+    for area in (lambda f: abs(integral(f)), face_area):  # (the first is wrong now and then)
+        want, got = sum(map(area, before)), sum(map(area, after))
+        if abs(got - want) <= AREA_REL * want:
+            return None
+    return want, got
 
 
 ORIENTATION_FAULTS = frozenset({"BadOrientationOfSubshape", "BadOrientation",
@@ -209,26 +216,36 @@ def pick_face(surface, wires: list, inward: bool, mesh_area: float, inside=None,
     ``region`` ``(V, triangles)``: when no side has the area of the triangles, the side that
     holds the region is taken (``holds_region``: a few facets on a small ball or a round rim
     fall short of their face by far more than ``AREA_REL``)."""
-    first = None
+    first = first_side = None
     # the inner wires as given, then reversed: on a B-spline surface ShapeFix may keep a hole
     # running the way of the outer wire, and the face then counts the hole twice over
     sets = [wires]
     if len(wires) > 1:  # (a closed face has no wires at all)
         sets.append([wires[0], *(topods.Wire(w.Reversed()) for w in wires[1:])])
-    variants = [(side, ws) for ws in sets for side in (inward, not inward)]
+    if len(wires) == 2:  # the band ``ShapeFix`` leaves of a torus goes from the first wire on
+        sets.append(wires[::-1])
+    variants = [(side, ws, True) for ws in sets for side in (inward, not inward)]
+    if wires and surface.DynamicType().Name() == "Geom_ToroidalSurface":
+        # two rims bound two bands of a torus. The kernel turned the first rim round, whichever way
+        # it ran, and made the other band each time (SimJEB 205: 2025 mm^2 for a fillet of 457)
+        variants += [(side, ws, False) for side, ws, _ in variants]
     # of the two directions of the wires, one bounds the region and the other everything else:
     # a face on the wrong side integrates to minus the region's area, with no BRepCheck fault,
     # until the solid's fix makes it the complement it is (ABC 920: 4.2 mm^2 of a sphere became
     # 217). The faces on the right side are taken first
-    for side, ws in variants:
-        f = region_face(surface, ws, side)
-        if f is None or not is_region_face(f, mesh_area):
+    made = []
+    for side, ws, turn in variants:
+        f = region_face(surface, ws, side, turn)
+        if f is None:
             continue
-        right = encloses(f)
-        if right and _well_oriented(f):
+        at = region_side(f, mesh_area)
+        if at == 0:
+            made.append(f)
+            continue
+        if at > 0 and _well_oriented(f):
             return f
-        if first is None or (right and not encloses(first)):
-            first = f
+        if first is None or at > first_side:
+            first, first_side = f, at
     lifted = room = None
     if inside is not None:  # no side is right as ShapeFix leaves it: from the parameter range
         f = band_face(surface, wires, inside, inward)
@@ -242,9 +259,8 @@ def pick_face(surface, wires: list, inward: bool, mesh_area: float, inside=None,
     if first is None and region is not None:
         if room is None:
             lifted, room = lifted_area(surface, *region), rim_area(*region)
-        for side, ws in variants if lifted is not None else ():
-            f = region_face(surface, ws, side)
-            if f is not None and holds_region(f, surface, *region, lifted, room):
+        for f in made if lifted is not None else ():
+            if holds_region(f, surface, *region, lifted, room):
                 return f
     return first
 
@@ -270,19 +286,22 @@ def changed_face(before: list, after: list) -> int | None:
     from OCC.Core.GeomAbs import GeomAbs_Plane
 
     plane = int(GeomAbs_Plane)  # a plane has no complement of finite area (and facets are planes)
-    by_kind: dict[int, list] = {}
-    for i, f in enumerate(before):
-        if (k := _kind(f)) != plane:
-            by_kind.setdefault(k, [[], []])[0].append((face_area(f), i))
-    for f in after:
-        if (k := _kind(f)) != plane:
-            by_kind.setdefault(k, [[], []])[1].append(face_area(f))
-    for want, got in by_kind.values():
-        if len(want) != len(got):
+    by_kind: dict[int, tuple[list, list]] = {}
+    for faces, side in ((before, 0), (after, 1)):
+        for i, f in enumerate(faces):
+            if (k := _kind(f)) != plane:
+                by_kind.setdefault(k, ([], []))[side].append((i, f))
+    for was, now in by_kind.values():
+        if len(was) != len(now):
             continue
-        for (a, i), b in zip(sorted(want), sorted(got), strict=True):
-            if abs(b - a) > AREA_REL * a:
-                return i
+        for area in (lambda f: abs(integral(f)), face_area):  # (a face as it was: the same
+            want = sorted((area(f), i) for i, f in was)  # integral, right or wrong)
+            got = sorted(area(f) for _i, f in now)
+            off = [i for (a, i), b in zip(want, got, strict=True) if abs(b - a) > AREA_REL * a]
+            if not off:
+                break
+        else:
+            return off[0]
     return None
 
 
@@ -293,10 +312,10 @@ def lost_faces(before: list, after: list) -> list[int]:
     bad = [i for i, f in enumerate(before) if face_status(f)]
     if bad:
         return bad
-    left = sorted(face_area(f) for f in after)
+    left = sorted(abs(integral(f)) for f in after)  # (a face as it was has the same integral)
     out = []
     for i, f in enumerate(before):
-        a = face_area(f)
+        a = abs(integral(f))
         k = min(range(len(left)), key=lambda j: abs(left[j] - a), default=None)
         if k is None or abs(left[k] - a) > AREA_REL * a:
             out.append(i)
@@ -320,11 +339,6 @@ def invalid_faces(before: list, after: list) -> list[int]:
         return []
     C = np.array([centroid(f) for f in before])
     return sorted({int(np.linalg.norm(C - centroid(f), axis=1).argmin()) for f in bad})
-
-
-def triangle_area(V: np.ndarray, tris: np.ndarray) -> float:
-    t = V[tris]
-    return 0.5 * float(np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum())
 
 
 LIFT_SEGMENTS = 4  # each triangle edge cut in four: 16 sub-triangles
@@ -352,9 +366,6 @@ def lifted_area(surface, V: np.ndarray, tris: np.ndarray) -> float | None:
     (Fusion 117695: 52 facets on 0.8 of a 0.23 mm ball), and the right face is then refused.
     Of more than ``LIFT_SAMPLE`` triangles, the ratio of a sample. ``None``: a point does not
     project."""
-    from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
-    from OCC.Core.gp import gp_Pnt
-
     whole = triangle_area(V, tris)
     if len(tris) > LIFT_SAMPLE:
         t = V[tris]
@@ -368,14 +379,11 @@ def lifted_area(surface, V: np.ndarray, tris: np.ndarray) -> float | None:
     sub = [(at[i, j], at[i + 1, j], at[i, j + 1]) for i in range(n) for j in range(n - i)]
     sub += [(at[i + 1, j], at[i + 1, j + 1], at[i, j + 1])
             for i in range(n) for j in range(n - i - 1)]  # fmt: skip
-    pr = GeomAPI_ProjectPointOnSurf()
     P = np.einsum("kb,tbd->tkd", bary, V[tris]).reshape(-1, 3)
-    for k, p in enumerate(P):
-        pr.Init(gp_Pnt(*map(float, p)), surface)
-        if not pr.NbPoints():
-            return None
-        q = pr.NearestPoint()
-        P[k] = (q.X(), q.Y(), q.Z())
+    try:
+        P = np.array([project_point(surface, p)[0] for p in P])
+    except ValueError:
+        return None
     all_sub = np.asarray(sub)[None] + len(ij) * np.arange(len(tris))[:, None, None]
     return whole * triangle_area(P, all_sub.reshape(-1, 3)) / max(triangle_area(V, tris), 1e-300)
 
@@ -449,8 +457,10 @@ __all__ = [
     "lost_faces",
     "pick_face",
     "region_face",
+    "region_side",
     "region_points",
     "rim_area",
+    "same_area",
     "rim_axis",
     "triangle_area",
 ]

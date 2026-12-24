@@ -66,9 +66,9 @@ def _run(ref: ShapeHandle, X: np.ndarray, field):
     U = field(X)
     plans = plan_faces(model, ref, assoc, X, U, Mode3Options(), TAU)
     tr = run_transfer(model, assoc, U, Mode3Options(), target_mm=TAU, plans=plans)
-    up = update_geometry(model, tr.morphed, fit_tol_mm=1e-3 * TAU, analytic=kept(plans),
-                         snap_tol_mm=0.5 * TAU, slip_mm={k: 0.1 for k in kept(plans)})  # fmt: skip
-    return model, plans, tr, up
+    up = update_geometry(model, tr.morphed, tr.skeleton, fit_tol_mm=1e-3 * TAU,
+                         analytic=kept(tr.plans))  # fmt: skip
+    return model, tr.plans, tr, up
 
 
 @pytest.fixture(scope="module")
@@ -127,9 +127,8 @@ def test_seam_pcurves_of_the_kept_cylinder_are_one_period_apart(twisted):
 
 
 def test_kept_circles_lie_on_the_plane_and_the_cylinder(twisted):
-    """All-analytic edges are snapped onto the intersection of the refitted surfaces."""
+    """All-analytic edges lie on the intersection of the refitted surfaces."""
     up = twisted["up"]
-    assert up.report["snapped_edges"] >= 2
     res = up.handle
     idx = res.index
     for e, faces in enumerate(idx.edge_faces):

@@ -102,6 +102,37 @@ def test_an_estimate_from_fitted_surfaces_says_what_it_assumes():
     assert "0.07 mm if every deviation adds up" in line
 
 
+def test_the_estimate_is_the_chord_error_where_the_vertices_do_not_vouch():
+    """Flat faces on the strips of a round pin: at distance zero from the mesh, not from the pin."""
+    tc = _tc()
+    dev = _dev(1e-9, 1e-9, 0.0, tc)
+    judged, section = _assess(dev, _limit(0.19, unsupported=0.19), "analytic", tc)
+    assert judged.verdict is Verdict.NOT_RESOLVABLE
+    assert section["reconstruction_to_original"]["estimated_mm"] == pytest.approx(0.19, abs=1e-5)
+    line = lines(section)[2]
+    assert "about 0.19 mm if the fitted surfaces are the part's own where the mesh" in line
+    vouched = _assess(dev, _limit(0.19), "analytic", tc)[1]  # an exact cylinder
+    assert vouched["reconstruction_to_original"]["estimated_mm"] < 1e-5
+    assert "part's own (estimated; within the target)" in lines(vouched)[2]
+
+
+def test_the_sentence_on_the_original_names_what_is_above_the_target():
+    """Not the estimate beside it: 'about 0.0003 mm (above the target)' says nothing."""
+    tc = _tc()
+    line = lines(_assess(_dev(1e-6, 0.3, 0.35, tc), _limit(0.02), "analytic", tc)[1])[2]
+    assert "about 2e-06 mm" in line
+    assert "not claimed: the distance to the mesh is above the target" in line
+
+
+def test_the_strips_taken_as_chamfers_are_counted_in_words_and_as_a_number():
+    tc = _tc()
+    dev = _dev(1e-9, 0.02, 0.0, tc)
+    section = _assess(dev, {**_limit(0.02), "strips_as_chamfers": 3}, "analytic", tc)[1]
+    assert section["mesh_discretisation"]["strips_taken_as_chamfers"] == 3
+    assert lines(section)[-1].startswith("narrow strips taken as chamfers: 3 (")
+    assert len(lines(_assess(dev, _limit(0.02), "analytic", tc)[1])) == 4  # none: no sentence
+
+
 def test_a_cad_model_through_every_vertex_is_not_failed_for_the_facets_error():
     tc = _tc()
     dev = _dev(1e-6, 0.121, 0.35, tc)
@@ -122,6 +153,17 @@ def test_a_failure_the_mesh_does_not_explain_stays_a_failure(vertices, facets, w
     tc = _tc()
     judged, _ = _assess(_dev(vertices, facets, 0.35, tc), _limit(whole), level, tc)
     assert judged.verdict is Verdict.FAIL
+
+
+@pytest.mark.parametrize(("share", "verdict"), [
+    (0.0, Verdict.NOT_RESOLVABLE), (0.05, Verdict.NOT_RESOLVABLE), (0.06, Verdict.FAIL),
+])  # fmt: skip
+def test_a_partial_solid_is_not_failed_where_the_chords_explain_its_distance(share, verdict):
+    """Place by place: a chord error elsewhere on the part explains nothing."""
+    tc = _tc()
+    limit = {**_limit(0.13), "beyond_chords_share": share}
+    judged, _ = _assess(_dev(1e-6, 0.121, 0.35, tc), limit, "mixed", tc)
+    assert judged.verdict is verdict
 
 
 def test_the_estimate_never_grants_a_pass():
@@ -202,12 +244,14 @@ def test_a_faceted_result_is_judged_by_its_mesh(tmp_path, monkeypatch, n, verifi
 
 
 def test_a_coarse_cylinder_rebuilt_exactly_is_delivered_as_not_resolvable(tmp_path):
-    """Its CAD model passes through every vertex; only the facets are 0.19 mm off."""
+    """Its 16 flat faces pass through every vertex and lie on the facets: they are as far from the
+    pin as the facets, 0.19 mm, and that is what the estimate has to say."""
     r = reconstruct_mesh(_bar(tmp_path / "bar.stl", 16), tolerance="coarse",
                          output_dir=tmp_path / "job")  # fmt: skip
     assert r.report.sections["reconstruction"]["level"] == "analytic"
     assert r.status is Status.NOT_RESOLVABLE, [(i.code, i.message) for i in r.issues]
     assert r.outputs["step"].name == "result.step"
     accuracy = r.report.sections["accuracy"]
-    assert accuracy["reconstruction_to_original"]["estimated_mm"] < 1e-3
+    assert accuracy["reconstruction_to_mesh"]["max_mm"] < 1e-9
+    assert accuracy["reconstruction_to_original"]["estimated_mm"] == pytest.approx(0.192, abs=0.005)
     assert accuracy["mesh_discretisation"]["max_mm"] == pytest.approx(0.192, abs=0.005)

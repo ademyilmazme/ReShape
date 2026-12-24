@@ -14,8 +14,14 @@ from scipy.spatial import cKDTree
 from ..kernel import ShapeHandle
 from ..kernel.consistency import shape_stage
 from ..kernel.sampling import face_measures, sample_faces
+from ..mesh import TriangleIndex
+from ..surfnet.diagnose import Kind
 from .fits import residuals
 
+#: How the reasons of ``suspects`` begin that say where a face lies, and their ``failure_class``:
+#: its surface does not fit, however the face was trimmed.
+OFF = {"its edge ": "off_edges", "its face lies ": "off_mesh",
+       "the solid does not reach ": "off_mesh", "the area of its face ": "off_mesh"}  # fmt: skip
 AREA_OFF = 0.02  # a face whose area differs from its region's by more than this share is odd
 MAX_SUSPECTS = 6  # changed at a time, the worst first
 SAMPLES = 20_000  # points compared with the mesh
@@ -51,8 +57,8 @@ def faces_of_regions(
     """Per region of ``regions`` the face of the solid built for it (0-based) and how far their
     areas differ (share). Matched by area and centroid: sewing keeps neither order nor identity.
     The facets of a mixed solid are faces as well and are left out by the match."""
-    area, mid = face_measures(handle)
     A, C = region_measures(V, T, labels, regions)
+    area, mid = face_measures(handle, A, 0.5 * AREA_OFF)
     size = float(np.linalg.norm(np.ptp(V, axis=0)))
     out: dict[int, tuple[int, float]] = {}
     taken: set[int] = set()
@@ -73,53 +79,93 @@ def suspects(
     T: np.ndarray,
     labels: np.ndarray,
     regions: list[int],
-    bound_mm: float,
+    bound_mm: float | np.ndarray,
+    missed: np.ndarray | None = None,
+    loose: dict[tuple[str, str], float] | None = None,
 ) -> dict[int, str]:
     """``{region: reason}`` for the regions whose faces carry the defect of a refused solid,
     worst first. The evidence is taken in the order of its strength, and weaker evidence only
     when there is none of the stronger: the faces the kernel's check names or that cannot be
-    tessellated; those with points beyond ``bound_mm`` from the mesh (a facet of a mixed solid
-    there has a corner on a fitted region, which answers for it); those whose area is not the
-    region's."""
-    from ..validation.field import signed_distance_to_mesh
-
+    tessellated; those with points beyond ``bound_mm`` (``accept.examine``) from the mesh (a facet
+    of a mixed solid there has a corner on a fitted region, which answers for it); the regions of
+    the triangles ``missed`` that the solid does not reach; those whose area is not the region's.
+    For a solid that is refused only for the edges ``loose`` (``accept.Finding``), the faces these
+    leave."""
     face_of = faces_of_regions(handle, V, T, labels, regions)
     region_of = {k: r for r, (k, _) in face_of.items()}
     found: dict[int, str] = {}
+    if loose:
+        for (edge, face), gap in sorted(loose.items(), key=lambda x: -x[1]):
+            r = region_of.get(_number(face) - 1)
+            if r is not None:
+                found.setdefault(r, f"its edge {edge} lies {gap:.3g} mm from its surface")
+        return dict(list(found.items())[:MAX_SUSPECTS])
     for f in shape_stage("built", handle).open():
         for name in [f.entity] if f.entity[0] == "F" else f.faces:
-            r = region_of.get(int(name[1:]) - 1)
+            r = region_of.get(_number(name) - 1)
             if r is not None:
                 found.setdefault(r, f"{f.kind}: {f.entity}: {f.detail}"[:200])
     spacing = max((float(region_measures(V, T, labels, regions)[0].sum()) / SAMPLES) ** 0.5, 1e-3)
-    off_mm = 0.1 * bound_mm  # of the tessellation, added to its distances
-    points, owner, bare = sample_faces(handle, spacing, off_mm)
+    bound = np.broadcast_to(np.asarray(bound_mm, float), len(T))
+    off_mm = 0.1 * float(bound.min())  # of the tessellation, added to its distances
+    points, owner, bare = np.zeros((0, 3)), np.zeros(0, np.int64), []
+    if not found:  # (a minute and more on a large part)
+        points, owner, bare = sample_faces(handle, spacing, off_mm)
     for k in bare:
         if k in region_of:
             found.setdefault(region_of[k], "its face cannot be tessellated")
     if not found and len(points):
-        found = _far(points, owner, region_of, V, T, labels, regions,
-                     np.abs(signed_distance_to_mesh(points, V, T)) + off_mm, bound_mm)  # fmt: skip
+        near = TriangleIndex(V, T).nearest(points)
+        found = _far(points, owner, region_of, V, T, labels, regions, near.distance + off_mm,
+                     bound[near.triangle])  # fmt: skip
+    if not found and missed is not None and len(missed):
+        lost = [int((labels[missed] == r).sum()) for r in regions]
+        most = sorted((i for i in range(len(regions)) if lost[i]), key=lambda i: -lost[i])
+        found = {regions[i]: f"the solid does not reach {lost[i]} of its triangles" for i in most}
     if not found:
         odd = sorted(((off, r) for r, (_, off) in face_of.items() if off > AREA_OFF), reverse=True)
         found = {r: f"the area of its face differs by {100 * off:.3g} %" for off, r in odd}
     return dict(list(found.items())[:MAX_SUSPECTS])
 
 
-def _far(points, owner, region_of, V, T, labels, regions, d, bound_mm: float) -> dict[int, str]:
-    """The regions of the points farther than ``bound_mm`` (``d``) from the mesh."""
-    worst: dict[int, float] = {}
+def failure_class(msg: str, proven: bool = False) -> str:
+    """``incompatible``: proven, two of the network's surfaces have no common curve where the
+    region needs its edge (``boundary.no_common_point``); ``off_edges``, ``off_mesh``: the face was
+    built and leaves its edges or the mesh (``suspects``); the kind of a finding of the kernel's
+    check, as this one states it; ``numerical``: OpenCascade raised while building, or cannot
+    tessellate the face, no evidence about the surfaces; ``unresolved``: what was built is not the
+    region (a wire, a face's area), and nothing shows that no such face exists."""
+    if proven:
+        return "incompatible"
+    for start, name in OFF.items():
+        if msg.startswith(start):
+            return name
+    if (kind := msg.partition(":")[0]) in tuple(Kind):
+        return kind
+    signs = ("Error", "Standard_", "cannot be tessellated")
+    numerical = any(s in msg for s in signs) or msg.startswith("edges of")
+    return "numerical" if numerical else "unresolved"
+
+
+def _number(name: str) -> int:
+    """The number in the name of an entity (``ref:F12``: 12)."""
+    return int(name.rpartition(":")[2][1:])
+
+
+def _far(points, owner, region_of, V, T, labels, regions, d, bound) -> dict[int, str]:
+    """The regions of the points farther (``d``) from the mesh than their ``bound``."""
+    worst: dict[int, tuple[float, float]] = {}
     corner: tuple | None = None
-    for i in np.flatnonzero(d > bound_mm).tolist():
+    for i in np.flatnonzero(d > bound).tolist():
         r = region_of.get(int(owner[i]))
         if r is None:  # a facet: the fitted region with the nearest vertex moved its corner
             if corner is None:
                 on = np.isin(labels, regions)
                 corner = (cKDTree(V[T[on].ravel()]), np.repeat(labels[on], 3))
             r = int(corner[1][corner[0].query(points[i])[1]])
-        worst[r] = max(worst.get(r, 0.0), float(d[i]))
-    return {r: f"its face lies {worst[r]:.3g} mm from the mesh (at most {bound_mm:.3g} mm)"
-            for r in sorted(worst, key=lambda r: -worst[r])}  # fmt: skip
+        worst[r] = max(worst.get(r, (0.0, 0.0)), (float(d[i]), float(bound[i])))
+    return {r: f"its face lies {worst[r][0]:.3g} mm from the mesh (at most {worst[r][1]:.3g} mm)"
+            for r in sorted(worst, key=lambda r: -worst[r][0])}  # fmt: skip
 
 
-__all__ = ["faces_of_regions", "off_triangles", "suspects"]
+__all__ = ["faces_of_regions", "failure_class", "off_triangles", "suspects"]

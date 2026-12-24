@@ -16,6 +16,7 @@ import numpy as np
 from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
+from OCC.Core.gp import gp_Pnt
 from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_REVERSED
 from OCC.Core.TopExp import topexp
 from OCC.Core.TopLoc import TopLoc_Location
@@ -34,6 +35,7 @@ class FaceMesh:
     vertices: np.ndarray  # (n, 3) float64, mm
     triangles: np.ndarray  # (m, 3) int64, outward-oriented per face orientation
     face_index: np.ndarray  # (m,) int64, 0-based ``TopologyIndex`` face index
+    uv: np.ndarray  # (m, 3, 2): the triangles' corners in the parameters of their faces' surfaces
     linear_deflection_mm: float
     angular_deflection_rad: float
     n_faces: int
@@ -50,6 +52,10 @@ def _frozen(a: np.ndarray) -> np.ndarray:
 #: without triangulation (VS5: SimJEB 121 face 68, a B-spline face the mesher drops at angular
 #: deflection 0.2 and meshes at 0.5). The linear deflection is never relaxed.
 ANGULAR_FALLBACKS_RAD = (0.35, 0.5, 1.0)
+#: Parts of the linear deflection tried when no angle helps: a strip of a torus with a corner of 12
+#: degrees in its parameter plane is meshed at 0.05 mm and at 0.01 mm, but not at 0.02 mm (report
+#: 39: SimJEB 205, where a valid face was given up for facets).
+LINEAR_FALLBACKS = (0.5, 0.25, 0.125)
 
 
 def tessellate(
@@ -80,18 +86,26 @@ def tessellate(
         if k == 0:
             return replace(mesh, requested_angular_rad=angular_deflection_rad)
         missing = _faces_missing(shape, linear_deflection_mm, angular_deflection_rad)
-        return FaceMesh(
-            mesh.vertices,
-            mesh.triangles,
-            mesh.face_index,
-            mesh.linear_deflection_mm,
-            mesh.angular_deflection_rad,
-            mesh.n_faces,
-            angular_deflection_rad,
-            missing,
-        )
+        return replace(mesh, requested_angular_rad=angular_deflection_rad, fallback_faces=missing)
     assert first_error is not None
+    missing = _faces_missing(shape, linear_deflection_mm, angular_deflection_rad)
+    alone = _faces(shape, missing)
+    for part in LINEAR_FALLBACKS:
+        lin = part * linear_deflection_mm
+        if any(_faces_missing(f, lin, angular_deflection_rad) for f in alone):
+            continue  # (it costs little to ask the faces themselves first)
+        try:
+            mesh = _tessellate_once(shape, lin, angular_deflection_rad, parallel)
+        except KernelError:
+            continue
+        return replace(mesh, requested_angular_rad=angular_deflection_rad, fallback_faces=missing)
     raise first_error
+
+
+def _faces(shape, which: tuple[int, ...]) -> list[TopoDS_Shape]:
+    fmap = TopTools_IndexedMapOfShape()
+    topexp.MapShapes(shape.shape if isinstance(shape, ShapeHandle) else shape, TopAbs_FACE, fmap)
+    return [fmap.FindKey(i + 1) for i in which]
 
 
 def _faces_missing(shape, lin: float, ang: float) -> tuple[int, ...]:
@@ -127,6 +141,7 @@ def _tessellate_once(
         points: list[np.ndarray] = []
         tris: list[np.ndarray] = []
         owner: list[np.ndarray] = []
+        params: list[np.ndarray] = []
         offset = 0
         for fi in range(fmap.Size()):
             face = topods.Face(fmap.FindKey(fi + 1))
@@ -138,18 +153,16 @@ def _tessellate_once(
                     f"tessellate: face {fi + 1} has no triangulation",
                     entities=(f"ref:F{fi + 1}",),
                 )
-            trsf = location.Transformation()
-            nodes = np.array(
-                [tri.Node(n).Transformed(trsf).Coord() for n in range(1, tri.NbNodes() + 1)],
-                dtype=np.float64,
-            ).reshape(-1, 3)
-            t = np.array(
-                [tri.Triangle(k).Get() for k in range(1, tri.NbTriangles() + 1)], dtype=np.int64
-            ).reshape(-1, 3)
+            nodes = np.array(tri.MapNodeArray().to_numpy_array(), float).reshape(-1, 3)
+            if not location.IsIdentity():
+                trsf = location.Transformation()
+                nodes = np.array([gp_Pnt(*p).Transformed(trsf).Coord() for p in nodes.tolist()])
+            t = np.array(tri.MapTriangleArray().to_numpy_array(), np.int64).reshape(-1, 3) - 1
             if face.Orientation() == TopAbs_REVERSED:
                 t = t[:, [0, 2, 1]]
+            params.append(np.array(tri.MapUVNodeArray().to_numpy_array(), float).reshape(-1, 2)[t])
             points.append(nodes)
-            tris.append(t - 1 + offset)
+            tris.append(t + offset)
             owner.append(np.full(len(t), fi, dtype=np.int64))
             offset += len(nodes)
     if not points:
@@ -161,6 +174,7 @@ def _tessellate_once(
         vertices=_frozen(unique),
         triangles=_frozen(triangles),
         face_index=_frozen(np.concatenate(owner)),
+        uv=_frozen(np.concatenate(params)),
         linear_deflection_mm=float(linear_deflection_mm),
         angular_deflection_rad=float(angular_deflection_rad),
         n_faces=fmap.Size(),

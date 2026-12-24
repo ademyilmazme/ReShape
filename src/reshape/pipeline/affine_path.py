@@ -18,11 +18,14 @@ from ..core.context import RunContext
 from ..core.issues import Issue, Severity
 from ..core.tolerance import ToleranceContext
 from ..kernel import ShapeHandle, shape_to_bytes, similarity_transform
+from ..kernel.consistency import reference_stages
 from ..morph.affine import AffineAssessment, assess_affine
 from ..morph.nodal_io import NodalField
+from ..morph.plan import EDGE_SHARE
+from ..surfnet.diagnose import consistency
 from ..validation import measure_deviation
 from ..validation.selfint_rel import RelativeS4
-from .conclude import PathOutcome, conclude
+from .conclude import PathOutcome, conclude, name_origins
 from .job import JobLayout
 from .resources import StageRecorder
 
@@ -131,12 +134,17 @@ def run_affine_path(
             )  # fmt: skip
         )
 
-    return conclude(
+    # a rigid motion carries along what the file leaves open
+    stages = reference_stages(reference, result, EDGE_SHARE * tc.target_mm, "transformed")
+    out.sections["network_consistency"] = consistency(stages)
+    out = conclude(
         result, reference, tc, ctx, recorder, layout, out,
         measure=measure or (lambda res: _affine_deviation(res, reference, field_, tr,
                                                           assessment, fit.scale, tc, ctx)),
         s4_relative=RelativeS4("similarity", reference, reference, similarity=tr.matrix),
     )  # fmt: skip
+    name_origins(out, stages, result)
+    return out
 
 
 def _affine_deviation(result, reference, field_, tr, assessment: AffineAssessment, scale: float,

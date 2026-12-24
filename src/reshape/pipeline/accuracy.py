@@ -22,11 +22,8 @@ from typing import Any
 
 from ..core.issues import Issue, Severity
 from ..core.tolerance import LOCAL_FRACTION, TIERS_MM, ToleranceContext, Verdict
+from ..recon.accept import EXPLAINED
 from ..reference.estimate import ShapeDeviation
-
-#: A deviation from the facets is their own chord error where it is no larger than that error's
-#: estimate, with this much allowed for the points it was sampled at.
-EXPLAINED = 1.05
 
 _ASSUMES = [
     "the mesh vertices lie on the original surface (within the coordinate quantisation)",
@@ -49,7 +46,9 @@ def assess(dev: ShapeDeviation, limit: dict[str, Any] | None, tc: ToleranceConte
     result was not fitted over (all of a faceted solid's; regions kept as facets or fitted by a
     surface the vertices do not vouch for) exceeds the target. A failure of a complete CAD model
     becomes ``NOT_RESOLVABLE`` where every vertex holds the target and the deviation is no larger
-    than the chord error of the facets: the mesh cannot tell, in either direction."""
+    than the chord error of the facets: the mesh cannot tell, in either direction. A partial one
+    replaces the mesh itself, so there the chord error has to explain the deviation place by place
+    (``recon.accept.beyond_chords``), but for the share a deviation may always have."""
     target = tc.target_mm
     if not limit:
         return dev, {}
@@ -59,9 +58,11 @@ def assess(dev: ShapeDeviation, limit: dict[str, Any] | None, tc: ToleranceConte
     vertices = dev.mesh_to_result.upper_mm
     chord = whole["max_mm"]
 
+    known = level in ("analytic", "analytic_freeform") or (
+        level == "mixed" and limit.get("beyond_chords_share", 1.0) <= LOCAL_FRACTION)  # fmt: skip
+
     def explained(mm: float) -> bool:
-        return (level in ("analytic", "analytic_freeform") and vertices <= mm < chord
-                and dev.combined.lower_mm <= EXPLAINED * chord)  # fmt: skip
+        return known and vertices <= mm < chord and dev.combined.lower_mm <= EXPLAINED * chord
 
     failed = dev.verdict is Verdict.FAIL and (dev.over_fraction or 0.0) > LOCAL_FRACTION
     by_mesh = failed and explained(target)
@@ -82,10 +83,14 @@ def assess(dev: ShapeDeviation, limit: dict[str, Any] | None, tc: ToleranceConte
         cause = "chord_error_of_the_mesh" if by_mesh else "result_follows_a_coarse_mesh"
         if dev.verdict is Verdict.NOT_RESOLVABLE:
             cause = "floor"
-    # a face fitted over facets can be as far from the original as both distances together
-    apart = max(vertices, open_["max_mm"])
+    # The original is about as far from facets as the surface their angles suggest, also where a
+    # face was fitted that their vertices do not vouch for: 16 flat faces on a round pin. Such a
+    # face can be as far from the original as both distances together.
+    estimate = apart = max(vertices, open_["max_mm"])
+    assumes = "the fitted surfaces are the part's own"
     if open_["facets"] > kept["facets"]:
         apart = max(apart, dev.result_to_mesh.upper_mm + open_["max_mm"])
+        assumes += " where the mesh vertices vouch for them"
     faceted = level == "faceted"
     section = {
         "statement": "The distance to the mesh is no accuracy of the part: a solid built from "
@@ -99,14 +104,15 @@ def assess(dev: ShapeDeviation, limit: dict[str, Any] | None, tc: ToleranceConte
             "max_mm": chord, "area_share_above_target": whole["area_share_above_target"],
             "quantisation_mm": quantisation_mm, "basis": "estimated",
             "facets_the_result_follows": open_,
+            "strips_taken_as_chamfers": limit.get("strips_as_chamfers", 0),
             "method": "regions on an analytic surface that their vertices vouch for: its "
                       "distance from the facets; elsewhere the least curved surface that "
                       "explains the angles between the facets",
             "assumes": _ASSUMES},
         "reconstruction_to_original": {
-            "measured_mm": None, "estimated_mm": max(vertices, kept["max_mm"]) + quantisation_mm,
+            "measured_mm": None, "estimated_mm": estimate + quantisation_mm,
             "estimated_upper_mm": apart + quantisation_mm, "basis": "estimated",
-            "assumes": None if faceted else "the fitted surfaces are the part's own",
+            "assumes": None if faceted else assumes,
             "verdict_at_target": verdict.value, "not_resolvable_because": cause},
         "certified": {
             "against_mesh_mm": 0.0 if faceted else None,
@@ -155,7 +161,8 @@ def accuracy_lines(section: dict[str, Any]) -> list[str]:
     mesh, part = section["reconstruction_to_mesh"], section["mesh_discretisation"]
     orig, cert = section["reconstruction_to_original"], section["certified"]
     how = "exact, by construction" if mesh["basis"] == "exact" else "measured at samples"
-    verdict = {"pass": "within the target", "fail": "above the target",
+    verdict = {"pass": "within the target",
+               "fail": "not claimed: the distance to the mesh is above the target",
                "not_resolvable": "not verifiable from this mesh"}.get(
                    orig["verdict_at_target"], orig["verdict_at_target"])  # fmt: skip
     if orig["not_resolvable_because"] == "floor":
@@ -165,6 +172,9 @@ def accuracy_lines(section: dict[str, Any]) -> list[str]:
             f"; {orig['estimated_upper_mm']:.3g} mm if every deviation adds up")  # fmt: skip
     proven = ("none against the original CAD" if cert["against_mesh_mm"] is None else
               "identical to the mesh; none against the original CAD")  # fmt: skip
+    strips = part.get("strips_taken_as_chamfers", 0)
+    narrow = [f"narrow strips taken as chamfers: {strips} (a rounded edge meshed with one strip "
+              "looks the same)"] if strips else []  # fmt: skip
     return [
         f"distance to the mesh: {mesh['max_mm']:.3g} mm ({how})",
         f"mesh discretisation uncertainty: about {part['max_mm']:.3g} mm (estimated; "
@@ -172,6 +182,7 @@ def accuracy_lines(section: dict[str, Any]) -> list[str]:
         f"distance to the original CAD: about {orig['estimated_mm']:.3g} mm{given} "
         f"(estimated{most}; {verdict})",
         f"certified accuracy: {proven}",
+        *narrow,
     ]
 
 

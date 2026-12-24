@@ -4,8 +4,9 @@ faces recovered where the mesh allows (R2).
 Stages: ``read_mesh`` (closed, consistently oriented 2-manifold required), ``characterise``
 (the mesh's quantisation and faceting error enter the floor), ``reconstruct`` (sharp edges,
 segmentation, analytic fits, assembly; faceted fallback), ``validate`` (S1-S4 without a
-reference), ``export`` (STEP round trip), ``deviation`` (two-sided distance to the mesh, and what
-it is worth against the original part: ``accuracy``).
+reference), ``export`` (STEP round trip, and S6: the largest entity tolerance of the solid read
+back), ``deviation`` (two-sided distance to the mesh, and what it is worth against the original
+part: ``accuracy``).
 The claim is the shape of the mesh within the target, as a valid solid, where the mesh itself is
 fine enough to show the part within the target (estimated); else the solid is delivered as
 ``not_resolvable``. Feature intent (constraints, features) is Mode 1 Design Intent and not part
@@ -39,7 +40,9 @@ from ..mesh import TriangleIndex
 from ..mesh.stl import extent_issue, read_stl
 from ..recon.reconstruct import chord_cap, design_intent, reconstruct, solid_checks
 from ..reference.estimate import ShapeDeviation, sample_spacing, shape_measure
+from ..surfnet.diagnose import Stage, assembly_stages, consistency
 from ..validation.roundtrip import check_step_roundtrip
+from ..validation.strict import evaluate_strict
 from ..validation.summary import ValidationSummary
 from .acceptance import accuracy_outcome, boundary_issue, local_issue, result_class
 from .accuracy import assess, unresolved_issue
@@ -101,6 +104,12 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
                 f"built (watertight {stl.watertight}, winding consistent "
                 f"{stl.winding_consistent})"))  # fmt: skip
             raise _Stop
+        if stl.n_bodies > 1:
+            ctx.diagnostics.add(Issue(
+                "MESH.SEVERAL_BODIES", Severity.ERROR, "read_mesh",
+                f"the mesh holds {stl.n_bodies} separate bodies: they are no single solid",
+                measured=float(stl.n_bodies), limit=1.0))  # fmt: skip
+            raise _Stop
         with recorder.stage("characterise"):
             tc = mesh_tolerance(stl, job.tolerance, ctx.config)
             tolerance = {"target_mm": tc.target_mm, "floor_mm": tc.floor_mm,
@@ -116,6 +125,7 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
                 cancel_check=lambda: cancel.check("reconstruct"),
             )  # fmt: skip
             sections["reconstruction"] = info
+            sections["network_consistency"] = _network(info, tc)
         graph = None
         if job.design_intent:
             cancel.check("design_intent")
@@ -133,16 +143,22 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
                     )  # fmt: skip
                     sections["design_intent"] = {**dinfo, "level": graph.level,
                                                  "graph": graph.to_dict()}  # fmt: skip
-                    if solid is not None:
-                        result = solid
+                    if solid is not None:  # the report describes what is delivered
+                        result, was = solid, info["analytic_build"]
+                        info.update(sections["design_intent"].pop("reconstruction"),
+                                    as_is_build=was)  # fmt: skip
+                        info["mesh_limit"]["beyond_chords_share"] = info["analytic_build"][
+                            "beyond_chords_share"]  # fmt: skip
                     else:
                         why = dinfo["replay"]["reason"]
                         ctx.diagnostics.add(Issue(
                             "RECOGNITION.INTENT_NOT_VERIFIED", Severity.WARNING, "design_intent",
                             f"the constrained model was not used: {why}"))  # fmt: skip
 
+        loose: list[Issue] = []  # what S6 says of the solid checked last
+
         def check(result):
-            """S1-S5, the STEP round trip and the accuracy of a result (its verdicts)."""
+            """S1-S6, the STEP round trip and the accuracy of a result (its verdicts)."""
             cancel.check("validate")
             ctx.report("validate", 0.6, "solid checks S1-S4")
             with recorder.stage("validate"):
@@ -170,6 +186,10 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
                 write_brep(result, brep)
                 sections["roundtrip"] = rt.to_dict()
                 verdicts["step_roundtrip"] = "pass" if rt.passed else "fail"
+                s6 = evaluate_strict(rt.reimported, None, tc, criteria=("S6",),
+                                     expected_solids=1).criteria[0]  # fmt: skip
+                checks.append(s6.to_dict())
+                verdicts["S6"], loose[:] = s6.status, s6.issues
                 if scratch is not None:
                     scratch.cleanup()
             cancel.check("deviation")
@@ -210,6 +230,9 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             checks, rt, dev, step, brep = check(result)
             failed = any(c["status"] == "fail" for c in checks) or not rt.passed
             acc = accuracy_outcome(dev.verdict, dev.over_fraction)
+        ctx.diagnostics.extend(loose)
+        # again, now that it is known which solid is delivered
+        sections["network_consistency"] = _network(info, tc, sections.get("design_intent"))
         if info["level"] == "faceted":
             ctx.diagnostics.add(Issue(
                 "BREP.FACETED_FALLBACK", Severity.WARNING, "reconstruct",
@@ -293,6 +316,22 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
     return RunResult(status=status, outputs=outputs,
                      validation=ValidationSummary(dict(verdicts), {}),
                      issues=ctx.diagnostics.issues, report=report)  # fmt: skip
+
+
+def _network(info: dict[str, Any], tc: ToleranceContext, intent: dict[str, Any] | None = None
+             ) -> dict[str, Any]:  # fmt: skip
+    """What each stage left of the solid that is delivered (``surfnet.diagnose``): the one that was
+    assembled, the faceted one in its place, or the constrained model of the design intent."""
+    why = info.get("fallback_reason", "no surface")
+    lacking = dict.fromkeys(info.get("without_surface", ()), "no surface holds its vertices and "
+                            f"facets within {tc.surface_budget_mm:.3g} mm")  # fmt: skip
+    stages = assembly_stages(info.get("analytic_build", {"failed": why}),
+                             info.get("fit_max_residual_mm"), tc.target_mm, without=lacking,
+                             instead=why if "mixed_rejected" in info else None)  # fmt: skip
+    replay = (intent or {}).get("replay") or {}
+    if replay.get("verified"):
+        stages.append(Stage("design intent", {"off_the_assembled_mm": replay["distance_mm"]}))
+    return consistency(stages)
 
 
 def _faceted_deviation(tc: ToleranceContext) -> ShapeDeviation:

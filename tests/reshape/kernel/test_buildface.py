@@ -15,14 +15,17 @@ from OCC.Core.Geom import Geom_SphericalSurface
 from OCC.Core.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pnt, gp_Pnt2d
 from OCC.Core.TopAbs import TopAbs_IN, TopAbs_OUT
 
+from reshape.kernel import buildface
 from reshape.kernel.build import make_surface
 from reshape.kernel.buildface import (
     band_face,
+    changed_face,
     encloses,
     face_area,
     holds_region,
     lifted_area,
     region_face,
+    region_side,
     rim_area,
     rim_axis,
     triangle_area,
@@ -95,6 +98,9 @@ def test_a_face_on_the_wrong_side_of_its_wire_is_told_by_its_signed_area():
     wrong = b if encloses(a) else a
     states = [BRepTopAdaptor_FClass2d(f, 1e-9).Perform(gp_Pnt2d(*middle)) for f in (right, wrong)]
     assert states == [TopAbs_IN, TopAbs_OUT]
+    area = abs(buildface.integral(a))
+    assert [region_side(f, area) for f in (right, wrong)] == [1, -1]
+    assert region_side(right, 1.3 * area) == 0
 
 
 def test_a_cone_with_its_apex_and_a_sphere_zone_are_made_from_their_parameter_ranges():
@@ -143,3 +149,35 @@ def test_exact_planes_a_fifth_of_a_degree_apart_are_not_made_parallel():
         assert info["snapped_directions"] == moved
         same = abs(float(fits[0][1]["n"] @ fits[1][1]["n"])) > 1.0 - 1e-12
         assert same == bool(moved)
+
+
+def _zones(cut: float):
+    """The two parts of a ball of radius 2 above and below the latitude ``cut``."""
+    s = Geom_SphericalSurface(gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), R)
+    return [BRepBuilderAPI_MakeFace(s, 0.0, 2.0 * np.pi, a, b, 1e-7).Face()
+            for a, b in ((cut, 0.5 * np.pi), (-0.5 * np.pi, cut))]  # fmt: skip
+
+
+def test_a_small_face_turned_into_its_complement_is_found():
+    cap, rest = _zones(1.2)
+    barrel = BRepBuilderAPI_MakeFace(
+        make_surface("cylinder", {"p0": np.zeros(3), "a": np.array([0.0, 0, 1]), "R": 5.0},
+                     np.zeros((1, 3))), 0.0, 2.0 * np.pi, 0.0, 40.0, 1e-7).Face()  # fmt: skip
+    assert changed_face([barrel, cap], [barrel, rest]) == 1  # 0.2 % of the solid's area
+    assert changed_face([barrel, cap], [cap, barrel]) is None
+    assert changed_face([barrel, cap], [barrel]) is None  # another number: cannot be matched
+
+
+def test_faces_that_kept_their_area_are_not_measured_again(monkeypatch):
+    """The accurate area of a large fitted face takes long; the kernel's quick one is the same
+    number for the same face, right or wrong."""
+    cap, rest = _zones(0.9)
+    asked = []
+    monkeypatch.setattr(buildface, "face_area", lambda f: asked.append(f) or face_area(f))
+    assert changed_face([cap, rest], [rest, cap]) is None
+    assert not asked
+    # the quick rule sees a change where there is none: the accurate area decides
+    other = iter((1.0, 2.0, 3.0, 4.0))
+    monkeypatch.setattr(buildface, "integral", lambda f, eps=None: next(other))
+    assert changed_face([cap, rest], [rest, cap]) is None
+    assert len(asked) == 4

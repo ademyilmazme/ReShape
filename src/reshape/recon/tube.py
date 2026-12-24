@@ -416,15 +416,15 @@ def fit_tube(P: np.ndarray, par: TubeParametrisation, tol: float, closure: str, 
         uv = uv0
         uv_c = facet_uv(uv0) if facet_weight else None
         surf, ad, w = None, None, None
-        for _k in range(corrections + 1):
+        for k in range(corrections + 1):
+            if k and facet_weight:
+                uv_c = surf.newton(C, uv_c, trust=TRUST)[0]
             surf = _solve(uv, X, ku, kv, ext, smooth,
                           (uv_c, C, facet_weight) if facet_weight else None, closure,
                           w)  # fmt: skip
             if surf is None:
                 break
             uv, d = surf.newton(X, uv, trust=TRUST)
-            if facet_weight:
-                uv_c = surf.newton(C, uv_c, trust=TRUST)[0]
             surf = replace(surf, seed_uv=uv, method="tube", cache={})
             ad, w = _nearer_sheet(np.abs(d), par.orig, target)
         if surf is None or ad is None:

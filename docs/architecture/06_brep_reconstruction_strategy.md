@@ -45,7 +45,10 @@ Procedure, as validated by the probe:
 
 1. **Copy, never edit the reference.** Work on a copy of the reference:
    - `BRepBuilderAPI_Copy` for affine and analytic paths;
-   - the `BRepBuilderAPI_NurbsConvert` result where B-spline morphing is needed.
+   - an exact rational B-spline copy of its own where B-spline morphing is needed
+     (`kernel.exactcopy`; until report 39 `BRepBuilderAPI_NurbsConvert`, which moved trimming curves
+     by up to 53 mm on real files). Loose edges of the file are put where the faces meet
+     (`kernel.settle`; [39](39_surface_network.md), section 5).
 
    Both keep the entity order, so entities map one-to-one by `MapShapes` index; this is verified
    after copying. No `TShape` is created or replaced, so face, edge and vertex identities
@@ -62,12 +65,9 @@ Procedure, as validated by the probe:
    - *Kept analytic faces* get the freely refitted analytic surface (§4). Their pcurves are
      re-derived.
    - Both are attached with `BRep_Builder.UpdateFace`.
-4. **One 3D curve per edge.** The edge's material points are evaluated on every adjacent new
-   surface along that face's fixed pcurve. The edge curve is the mean of these evaluations,
-   interpolated as a B-spline over the original parameter range, so the edge stays
-   SameParameter with its pcurves. It is attached with `UpdateEdge`; seam edges get their pcurve
-   pair. Edges whose adjacent faces are all kept analytic are snapped to the surfaces'
-   intersection by a damped Gauss–Newton projection, checked against the budget.
+4. **One 3D curve per edge.** The edge curves come from the solved network (report 39), over the
+   original parameter range; the update fits nothing of its own. They are attached with
+   `UpdateEdge`; seam edges get their pcurve pair. Everything written is read back and compared.
 5. **Pcurves on kept analytic faces.** These are re-derived by closed-form inverse evaluation of
    the analytic surface at the edge's points:
    - on periodic surfaces the branch is anchored on the reference pcurve, and the seam partner
@@ -75,15 +75,14 @@ Procedure, as validated by the probe:
    - degenerate edges (sphere poles, cone apices) keep a degenerate pcurve at the pole parameter;
    - the fit is checked and densified where needed (probe: a 65-point pcurve of a full circle
      was off by 1e-2 mm).
-6. **Vertices.** The new position is the mean of the adjacent edges' end points (`UpdateVertex`).
-7. **Measured tolerances.** Edge tolerances come from `ShapeAnalysis_Edge.CheckSameParameter`
-   (maximum deviation between the 3D curve and its pcurves on each face); vertex tolerances from
-   distances to the edge ends. Each is multiplied by a 2 % margin, because a 1e-9 margin was too
-   tight for BRepCheck's own sampling. Stale pcurves are removed with `RemoveUnusedPCurves`.
-8. **Feedback.** If an edge or vertex adjacent to a kept analytic face exceeds its budget share,
-   that face reverts to B-spline morphing and the update repeats. This loop always terminates,
-   because each pass converts at least one face, and an all-B-spline update has no analytic
-   constraint left.
+6. **Vertices.** The positions are those of the network's skeleton (`UpdateVertex`).
+7. **Measured tolerances.** Edge tolerances are measured at up to 257 points per face (and never
+   less than what the proof along the whole edge finds, [39](39_surface_network.md), section 6);
+   vertex tolerances from distances to the edge ends. Each is multiplied by a 2 % margin, because a
+   1e-9 margin was too tight for BRepCheck's own sampling. Stale pcurves are removed with
+   `RemoveUnusedPCurves`.
+8. **Feedback.** An analytic face that cannot follow its edges within its share becomes a B-spline
+   face while the network is solved, before anything is written.
 9. **Strict validation** (§1), then the healing audit (§6) only if a check failed.
 
 **pythonocc pitfalls found by the probe** (now rules in `kernel.update`):
@@ -100,7 +99,7 @@ Procedure, as validated by the probe:
 |---|---|---|
 | rigid motion, uniform scaling | every analytic face keeps its type and exact parameters | affine exact path (§3, step 2) |
 | non-affine field, face that a free analytic refit reproduces | keeps its type with **free** parameters (As-Is: not constrained to nominal values) | refit error ≤ $0.5\tau$ on dense samples of the transferred field and the nodes; adjacent edges and vertices within their share after the update |
-| non-affine field, face the refit cannot reproduce (bending, torsion of a planar or cylindrical face) | B-spline morph | Gaun control-point solve with joint coupling |
+| non-affine field, face the refit cannot reproduce (bending, torsion of a planar or cylindrical face) | B-spline morph | Gaun control-point solve, corrected to the shared edges by the network |
 | Design Intent idealisation after a morph (optional step) | analytic types may be constrained to nominal relations | separate, reported step; never part of As-Is |
 
 Examples required by the user and their probe outcome:

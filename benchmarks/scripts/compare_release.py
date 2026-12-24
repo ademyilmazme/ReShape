@@ -110,7 +110,7 @@ def m1_deciding(r: dict) -> str:
     if inc:
         return f"{inc[0]}_inconclusive"
     if r.get("status") == "success_with_warnings":
-        return "local_deviation"
+        return v.get("result_class") or "local_deviation"
     if v.get("accuracy_target") == "not_resolvable" or r.get("status") == "not_resolvable":
         return "floor"
     return "other"
@@ -202,7 +202,7 @@ def m2_deciding(r: dict) -> str:
     if inc:
         return f"{inc[0]}_inconclusive"
     if r.get("status") == "success_with_warnings":
-        return "local_deviation"
+        return v.get("result_class") or "local_deviation"
     return "other"
 
 

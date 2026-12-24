@@ -37,20 +37,41 @@ Every reported value is a `Measurement` with a [LB, UB] bracket and its basis
 ### 2.1 Evidence classes of the self-intersection check (S4)
 
 S4 answers one of `clear`, `intersecting`, `inconclusive`, and states what each decision rests on
-([37](37_certified_s4.md)):
+([37](37_certified_s4.md), [39 §9](39_surface_network.md)):
 
 | Basis in the report | Rests on |
 |---|---|
-| `exact`, `exact_faces`, `exact_hull`, `hull_band`, `exact_cones` | bounds from control points; `hull_band` pairs up to the tolerance of what they share |
-| `kernel_distance` | OpenCascade's distance on the reference with an exact bound of the motion |
-| `estimated`, `fallback` | samples; never presented as proven |
+| `exact` | boxes of the faces that are farther apart than the clear margin |
+| `exact_faces`, `exact_cones` | a face that is embedded by its type, or by the directions of its control net |
+| `exact_hull`, `hull_band` | control points; `hull_band` pairs up to the tolerance of what they share |
+| `needles` | as `hull_band`, and beside a corner at which a third face comes to a point also up to the tolerances of the two edges of that face |
+| `excluded_reference_contacts` | faces that are as close at the same cells of the reference, on the same side of each other |
 | witness, `proved` | exactly one common point in a box (Krawczyk); the surfaces cross |
 | witness, `numerical` | two computed points within 1e-5 mm |
+
+Samples, distances computed by OpenCascade and bounds of the motion clear nothing any more: they only look
+for a contact in what the exact steps leave open.
 
 - An undecided pair stays `inconclusive`, with the place and the reason; no width around a shared edge
   passes a pair beyond the edge's own tolerance.
 - Contact and clearance are two questions. Faces apart by less than the margin of 0.001 mm are reported
   as such.
+
+### 2.2 Evidence classes of a shared boundary
+
+The distance of an edge from each of its faces is bounded along the whole edge, not only at samples
+(`kernel.certify`, [39 §6](39_surface_network.md)). The verdict `shared_boundary` rests on one answer per
+edge and face:
+
+| Answer | Means |
+|---|---|
+| within | proven to be within the tolerance that the edge states |
+| exceeds | proven to be beyond the stated tolerance; the proven distance is reported |
+| unresolved | the bound lies between the two, or the work limit was reached |
+| estimated | no proof: the geometry has no exact form here, only samples exist |
+
+An edge that is not proven to be within the target gives a warning, not a pass without a word
+(`VALIDATION.SHARED_BOUNDARY_GAP`, `VALIDATION.SHARED_BOUNDARY_UNPROVEN`).
 
 ## 3. Measuring deviation without tessellation
 

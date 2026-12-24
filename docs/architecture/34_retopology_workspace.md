@@ -155,8 +155,9 @@ cases); a full benchmark only at the release that ships the workspace.
   1's facet test does, or seams inherit it (the cause found for LPT vane 5's seam, report 33).
 - Very large meshes (10^5-10^6 triangles): region editing must stay interactive (vectorised NumPy on
   `MeshCtx`, incremental boundary updates), fitting stays in workers.
-- Non-manifold or self-intersecting input meshes: detected at import (report 33 item 36) and
-  reported; the workspace does not repair meshes.
+- Faulty input meshes: a session starts only from a closed, consistently oriented mesh. One that
+  crosses itself, or whose corners touch at a point, is accepted without a word: it is the solid
+  built from it that is examined (section 7), and the workspace does not repair meshes.
 
 ## 7. Implementation (1.4 development)
 
@@ -189,9 +190,18 @@ pipeline rather than two:
   geometry (an intersection of the two surfaces, or a curve fitted to both sides).
 - **The solid is built by Mode 1's own builder.** The patches are fitted by Mode 1's fitters and
   acceptance tests and assembled by `kernel.arrangement.arrangement_solid` with Mode 1's
-  tolerances, demotion and checks, with the user's labels and surface choices in place of the
-  automatic ones. An untouched network therefore reproduces Mode 1's result, and every check
-  Mode 1 makes (validity, closure, solid checks, distance to the mesh) applies to a hand-made one.
+  tolerances, joint adjustment, repairs, demotion and checks, with the user's labels and surface
+  choices in place of the automatic ones. An untouched network therefore reproduces Mode 1's
+  result (exceptions: 7.2 and 7.4), and every check Mode 1 makes of its solid (validity, closure,
+  one solid, self-intersection, distance to the mesh) applies to a hand-made one. A solid that
+  crosses itself is still returned, for the user to see where: `checks.self_intersection` is
+  `fail`, the regions of the crossing faces are named, and the report goes with the exported file.
+  That file is read back and compared with the solid, as in a Mode 1 run.
+- **A repair changes only what the user left to the build.** Where a face cannot be built, Mode 1
+  gives its region to the neighbours, refits it, or fits one B-spline to it and a neighbour
+  (`recon.repair.Repair`). The workspace uses the same repair for regions whose surface is
+  automatic and that are not locked (`retopo.build.Allowed`); any other becomes facets. The network
+  stays as the user drew it, and `changed_regions` says which regions became part of others.
 
 Module map:
 
@@ -202,8 +212,8 @@ Module map:
 | `reshape/retopo/curves.py` | picking with a view ray, paths on the mesh's edges, smoothed display curves |
 | `reshape/retopo/cut.py` | curves projected exactly: clicks inserted, the mesh cut along plane sections between them |
 | `reshape/retopo/fit.py` | per-region fits with Mode 1's fitters, cached by the region's content |
-| `reshape/retopo/build.py` | the solid through `arrangement_solid`, G1 along chosen curves, per-curve G0 gap and G1 angle, deviation of every mesh vertex |
-| `reshape/retopo/facade.py` | `reshape.api.retopo`: in-memory edits for the GUI, file-based start/fit/build/export for worker processes |
+| `reshape/retopo/build.py` | the solid through `recon.reconstruct.checked_solid` with the repairs allowed, G1 along chosen curves, the solid checks, per-curve G0 gap and G1 angle, deviation of every mesh vertex |
+| `reshape/retopo/facade.py` | `reshape.api.retopo`: in-memory edits for the GUI, file-based start/fit/build/export for worker processes; the report of a build beside the solid and the exported file |
 | `reshape_gui/retopo.py`, `retopoview.py` | the panel and session; the network drawn in the viewport |
 
 Interactivity: edits, picks and paths run in the GUI process (array operations; the edge table is
@@ -217,9 +227,10 @@ repair workspace.
 A network's `tol_mm` is the target, as a Mode 1 run's (0.10 mm by default); the fit tolerance
 (the surface budget, half the target) and the sewing tolerance (a tenth) derive from it as
 `pipeline.mode1` derives them. A session starts from `recon.regions.find_regions` at exactly
-those tolerances, so its regions are Mode 1's (identical labels on four real meshes), every region
-is **Automatic**, and the session's fit cache is seeded with Mode 1's own fits: an untouched
-region is not refitted. (A first version stored Mode 1's kinds as forced kinds; forced-kind
+those tolerances and from `recon.sortout.sort_out`, which takes regions apart that are no faces of
+the part, so its regions are those Mode 1 assembles, every region is **Automatic**, and the
+session's fit cache is seeded with Mode 1's own fits: an untouched region is not refitted. (A first
+version stored Mode 1's kinds as forced kinds; forced-kind
 fitting accepts only that kind and is stricter, and refused 4 of the 41 regions Mode 1 had
 accepted on an ABC part. Automatic plus seeding reproduces Mode 1's fits: 0 refused.)
 
@@ -234,7 +245,8 @@ Mode 1's acceptance still passes. A fillet forced to a B-spline: 1.72 degrees on
 0.06 after, gap 0.009 mm. Between two analytic surfaces tangency is Mode 1's (constructed
 blends) and only measured; closed tubes and split twins are not refitted (reported per curve).
 An untouched network therefore gives Mode 1's faces and surfaces except B-spline patches beside
-tangent boundaries, which may be refitted for G1 within the tolerance.
+tangent boundaries, which may be refitted for G1 within the tolerance (and except where Mode 1
+takes its second division of the mesh, 7.4).
 
 ### 7.3 Results (targeted checks, 0.10 mm)
 
@@ -244,7 +256,12 @@ tangent boundaries, which may be refitted for G1 within the tolerance.
 | ABC 2532 (coarse) | 14 | complete, valid, closed, 14 faces, 0.0024 mm | the same |
 | synth block fillets (coarse) | 10 | complete, valid, closed, 10 faces, 0.0023 mm | the same |
 | NASA HPT vane 1 (coarse) | 3 | complete, valid, closed, 3 faces (closed tube + caps), 0.026 mm | complete, valid, closed, 5 faces, 0.050 mm |
-| ABC 302, ABC 920 (coarse) | 41, 22 | no solid: the same assembly failure as Mode 1 (Mode 1 falls back to a faceted solid); the report names the region | - |
+| ABC 920 (coarse) | 28 | complete, valid, closed, 28 faces, the largest edge gap 0.0001 mm, both as Mode 1 | - |
+| ABC 302 (coarse) | 32 | partial: regions 12 and 15 become facets, 158 faces, the largest edge gap 0.023 mm, all as Mode 1 | - |
+| block with a rounded edge, noise 0.006 mm | 8 | complete, valid, closed, 7 faces: region 7 becomes part of region 6; edge gap 0.020 mm, both as Mode 1 | - |
+
+The first four rows were measured with the first version, in which ABC 302 and 920 gave no solid; the
+last three with the joint adjustment and the repairs of a build.
 
 The GUI's end-to-end test (`tests/gui/test_retopo.py`: open, select by view ray, merge, undo,
 redo, draw and split, build, deviation, close) passes; the box is rebuilt within 0.10 mm.
@@ -262,9 +279,13 @@ first version re-ran it on the first build after an edit).
   solid keeps one face (the checks above: the face counts after splitting a plane are unchanged).
   This is the geometrically right CAD; to split a face for other reasons use Split Face in the
   repair workspace on the built solid.
-- Where Mode 1's assembly fails (ABC 302, 920 coarse), the workspace fails the same way; it names
-  the failing region so it can be merged, split or given another surface, but does not by itself
-  repair the assembly.
+- Where Mode 1's first division of the mesh does not give a complete solid, Mode 1 makes a second
+  one from it (`recon.selection`) and keeps the better solid (the coarse synthetic aerofoil: 365
+  faces against 371). The workspace does not: a build must not replace the regions the user sees,
+  and it would cost a whole Mode 1 run again. It names the regions without a sound face, so that
+  they can be merged, split or given another surface.
+- The self-intersection check costs about 1 s on a block with a pocket and 107 s on ABC 302 coarse
+  (158 faces, 22 of them curved; the assembly takes 22 s), as in a Mode 1 run.
 - A drawn curve is a chain of plane sections between the clicks (bends at the clicks); there is
   no smooth spline through them, and closed curves are a library feature (first click repeated),
   not yet a GUI one. The initial network has no corners where a boundary turns sharply

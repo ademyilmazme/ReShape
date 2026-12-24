@@ -4,12 +4,18 @@ Fits of one turned part give axes a few 1e-8 rad and 1e-6 mm apart; the Boolean 
 nearly coaxial cones, cylinders, spheres and tori, whose intersections need the general
 (marching) algorithms: slow (minutes) and fragile (cells lost with and without a fuzzy value).
 Exactly coaxial surfaces intersect in circles found in closed form. So directions (axes and
-plane normals) within ``ANGLE_DEG`` of each other get their weighted mean direction, axis
-lines (and sphere centres) within ``OFFSET_TOL`` fit tolerances of each other one common line,
-each change kept only if the region's points stay within the fit tolerance of the surface
-(the fit is not made worse beyond what it was accepted with). A surface that its points are
-exactly on stays within ``EXACT_SHARE`` of the tolerance of them: the part's own planes may
-well be a fifth of a degree apart (ABC 2316 was turned 0.085 mm off its true faces).
+plane normals) within ``ANGLE_DEG`` of each other get one common direction, and axis lines (and
+sphere centres) within ``OFFSET_TOL`` fit tolerances of each other one common line, as long as
+the region's points stay within the fit tolerance of the surface (the fit is not made worse
+beyond what it was accepted with). A surface that its points are exactly on stays within
+``EXACT_SHARE`` of the tolerance of them: the part's own planes may well be a fifth of a degree
+apart (ABC 2316 was turned 0.085 mm off its true faces). A surface that would leave its points
+keeps a line of its own, or its own direction, and the others are asked again without it.
+
+The common direction and lines are the least squares of all these points (``_Axes``). A mean of
+the axes is not: the 45 degree chamfer of a flange, 1.7 mm wide, may turn about the centre of the
+sphere through its two circles, 60 mm away, and its points hardly notice. Fitted to a noisy mesh
+its axis was 0.037 mm beside the part's, and in the mean it moved the axis of all others with it.
 
 Tangent contacts: a cylinder or sphere whose region meets a plane region tangentially (a slot
 end, a rounded edge) is fitted a hair off tangency, so the Boolean finds two intersection
@@ -28,6 +34,8 @@ ANGLE_DEG = 0.5
 TANGENT_DEG = 4.0  # a contact of two regions is tangent: fitted normals within this angle
 OFFSET_TOL = 4.0
 EXACT_SHARE = 0.1  # of the tolerance: the surface of a region this close is the part's own
+FOREIGN = 4.0  # times the median distance: a point farther from its surface is a neighbour's
+SURE = 1e-3  # of the tolerance: nothing is known better than this
 AXIAL = ("cylinder", "cone", "torus")
 
 
@@ -65,24 +73,162 @@ def _origin(kind: str, g: dict) -> np.ndarray:
     return np.asarray(g[key], float)
 
 
-def _cluster_directions(items: list[tuple[int, np.ndarray, float]]) -> dict[int, np.ndarray]:
-    """Greedy clustering of sign-free directions (heaviest first); region -> cluster mean."""
+def _alike(fits: dict, points: dict) -> list[list[int]]:
+    """The surfaces with a direction, in groups of nearly the same one (most points first)."""
     cos_max = math.cos(math.radians(ANGLE_DEG))
-    clusters: list[list[tuple[int, np.ndarray, float]]] = []
-    for r, d, w in sorted(items, key=lambda t: -t[2]):
-        for cl in clusters:
-            if abs(d @ cl[0][1]) >= cos_max:
-                cl.append((r, d, w))
+    groups: list[tuple[np.ndarray, list[int]]] = []
+    for r in sorted(points, key=lambda r: -len(points[r])):
+        d = _direction(*fits[r])
+        if d is None or not len(points[r]):
+            continue
+        for first, rs in groups:
+            if abs(d @ first) >= cos_max:
+                rs.append(r)
                 break
         else:
-            clusters.append([(r, d, w)])
-    out = {}
-    for cl in clusters:
-        ref = cl[0][1]
-        mean = _unit(sum(w * (d if d @ ref >= 0 else -d) for _, d, w in cl))
-        for r, d, _ in cl:
-            out[r] = mean if d @ mean >= 0 else -mean
-    return out
+            groups.append((d, [r]))
+    return [rs for _d, rs in groups]
+
+
+def _slopes(kind: str, g: dict, P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The gradient (n, 3) of ``_dist`` at the points ``P``, and its derivatives (n, k) by what the
+    surface has of its own when its axis or normal is given: its place along it, its radii, its
+    angle."""
+    a = _direction(kind, g)
+    q = P - (a * g["d"] if kind == "plane" else _origin(kind, g))
+    h = q @ a
+    e = q - np.outer(h, a)
+    rho = np.linalg.norm(e, axis=1)
+    e /= np.maximum(rho, 1e-300)[:, None]
+    one = np.ones(len(P))
+    if kind == "plane":
+        out, along, own = 0.0 * one, one, []
+    elif kind == "cylinder":
+        out, along, own = one, 0.0 * one, [-one]
+    elif kind == "cone":
+        c, s = math.cos(g["beta"]), math.sin(g["beta"])
+        out, along, own = c * one, -s * one, [-rho * s - h * c]
+    else:
+        tube = np.maximum(np.hypot(rho - g["R"], h), 1e-300)
+        out, along = (rho - g["R"]) / tube, h / tube
+        own = [-out, -one]
+    return out[:, None] * e + along[:, None] * a, np.column_stack([-along, *own])
+
+
+def _refitted(kind: str, g: dict, P: np.ndarray) -> dict:
+    """``g`` with its axis or normal kept and what is its own fitted to ``P`` (least squares)."""
+    names = {"plane": (), "cylinder": ("R",), "cone": ("beta",), "torus": ("R", "r")}[kind]
+    for _ in range(3):
+        step = np.linalg.lstsq(_slopes(kind, g, P)[1], -_dist(kind, g, P), rcond=1e-9)[0]
+        g = dict(g)
+        if kind == "plane":
+            g["d"] = float(g["d"] + step[0])
+        else:
+            key = {"cylinder": "p0", "cone": "apex", "torus": "c"}[kind]
+            g[key] = _origin(kind, g) + step[0] * _direction(kind, g)
+        for name, x in zip(names, step[1:], strict=True):
+            g[name] = float(g[name] + x)
+    return g
+
+
+class _Axes:
+    """Surfaces of nearly one direction and what the points of each say about it and about the
+    line its axis is on.
+
+    A direction is ``d + across @ t`` (not normalized), a line passes ``across @ s`` beside a given
+    point: for a line, exactly linear in ``(t, s)``. A surface says ``(M, y, foot)``: the sum of the
+    squares of its points' distances, in units of its own misfit, is ``z M z / 2 - y z`` and a
+    constant for ``z = (t, s)`` with ``s`` at ``foot``, a point of its axis, when all that is its
+    own (``_slopes``) follows."""
+
+    def __init__(self, rs: list[int], fits: dict, points: dict, tol: float) -> None:
+        self.d = _direction(*fits[rs[0]])
+        x = np.eye(3)[np.abs(self.d).argmin()]
+        x = _unit(x - (x @ self.d) * self.d)
+        self.across = np.column_stack([x, np.cross(self.d, x)])
+        self.axial = {r for r in rs if fits[r][0] in AXIAL}
+        self.said = {r: self._says(*fits[r], points[r], SURE * tol) for r in rs}
+
+    def _says(self, kind: str, g: dict, P: np.ndarray, sure: float):
+        a, c, E = _direction(kind, g), P.mean(axis=0), self.across
+        o = a * g["d"] if kind == "plane" else _origin(kind, g)
+        foot = o + ((c - o) @ a) * a
+        n, B = _slopes(kind, g, P)
+        q, off = P - foot, _dist(kind, g, P)
+        turn = (n @ a)[:, None] * (q @ E) - (q @ a)[:, None] * (n @ E)
+        A = np.column_stack([math.copysign(1.0, a @ self.d) * turn, -n @ E, off])
+        A -= B @ np.linalg.lstsq(B, A, rcond=1e-9)[0]
+        A /= math.sqrt(float(off @ off) / len(P) + sure**2)
+        M = A[:, :4].T @ A[:, :4]
+        return M, M[:, :2] @ (E.T @ a / (a @ self.d)) - A[:, :4].T @ A[:, 4], foot
+
+    def common(self, rs: list[int], lines: list[list[int]]):
+        """The direction of the surfaces ``rs`` and a point of each of ``lines``, the groups of the
+        axial ones that have one in common (every axial one is in a group)."""
+        n = 2 + 2 * len(lines)
+        N, y = np.zeros((n, n)), np.zeros(n)
+        on = {r: j for j, line in enumerate(lines) for r in line}
+        at = [self.said[line[0]][2] for line in lines]
+        for r in rs:
+            M, b, foot = self.said[r]
+            J = np.zeros((4, n))
+            J[:2, :2] = np.eye(2)
+            if r in on:
+                j = on[r]
+                J[2:, :2] = np.eye(2) * ((foot - at[j]) @ self.d)
+                J[2:, 2 + 2 * j : 4 + 2 * j] = np.eye(2)
+                b = b + M[:, 2:] @ (self.across.T @ (foot - at[j]))
+            N += J.T @ M @ J
+            y += J.T @ b
+        s = np.sqrt(np.diag(N))
+        s = np.where(s > 0.0, 1.0 / np.maximum(s, 1e-300), 0.0)
+        z = s * np.linalg.lstsq(s[:, None] * N * s, s * y, rcond=1e-12)[0]
+        points = [p + self.across @ z[2 + 2 * j : 4 + 2 * j] for j, p in enumerate(at)]
+        return _unit(self.d + self.across @ z[:2]), points
+
+    def lines(self, rs: list[int], alone: set[int], reach: float) -> list[list[int]]:
+        """The axial ones of ``rs`` by the line they are on, to within ``reach`` when all have the
+        same direction; those in ``alone`` have their own."""
+        axial = [r for r in rs if r in self.axial]
+        d, points = self.common(rs, [[r] for r in axial])
+        out: list[tuple[np.ndarray, list[int]]] = []
+        for r, p in zip(axial, points, strict=True):
+            for q, line in out:
+                off = (p - q) - ((p - q) @ d) * d
+                if not alone & {r, line[0]} and np.linalg.norm(off) <= reach:
+                    line.append(r)
+                    break
+            else:
+                out.append((p, [r]))
+        return [line for _p, line in out]
+
+
+def _aligned(rs: list[int], fits: dict, points: dict, tol: float, strain) -> tuple[dict, list]:
+    """Those of the surfaces ``rs``, of nearly one direction, that can have one and the same, their
+    axes on common lines where they can: their fits, and the lines ``(point, direction, regions)``.
+    ``strain(r, g)`` above 1: the points of ``r`` do not allow ``g``."""
+    if len(rs) < 2:
+        return {}, []
+    axes, alone = _Axes(rs, fits, points, tol), set()
+    while len(rs) > 1:
+        lines = axes.lines(rs, alone, OFFSET_TOL * tol)
+        d, at = axes.common(rs, lines)
+        on = {r: (p, d) for p, line in zip(at, lines, strict=True) for r in line}
+        new, hard = {}, {}
+        for r in rs:
+            kind, g = fits[r]
+            a = d if _direction(kind, g) @ d >= 0 else -d
+            g = _refitted(kind, _with_axis(kind, g, a, on.get(r), points[r]), points[r])
+            new[r], x = (kind, g), strain(r, g)
+            if not x <= 1.0:
+                hard[r] = x if np.isfinite(x) else math.inf
+        if not hard:
+            return new, [(p, d, line) for p, line in zip(at, lines, strict=True)]
+        shared = {r for line in lines if len(line) > 1 for r in line}
+        out = {r for r, x in hard.items() if x >= 0.5 * max(hard.values())}  # the others may stay
+        alone |= out & shared
+        rs = [r for r in rs if r not in out - shared]
+    return {}, []
 
 
 def _with_axis(kind: str, g: dict, d: np.ndarray, line: tuple | None, P: np.ndarray) -> dict:
@@ -118,59 +264,35 @@ def regularize(fits: dict, points: dict, tol: float,
     adjacent regions (r, s), r < s, the mesh points on the boundary between them. Returns
     (new fits, info)."""
     out = dict(fits)
-    items = [(r, _direction(k, g), float(len(points[r]))) for r, (k, g) in fits.items()
-             if _direction(k, g) is not None]  # fmt: skip
-    dirs = _cluster_directions(items)
     # the points the fit was accepted on (a region may hold a few points of a neighbour)
-    inl = {r: points[r][np.abs(_dist(k, g, points[r])) <= 2.0 * tol] for r, (k, g) in fits.items()}
+    inl, told = {}, {}
+    for r, (k, g) in fits.items():
+        off = np.abs(_dist(k, g, points[r]))
+        inl[r] = points[r][off <= 2.0 * tol]
+        told[r] = points[r][off <= min(2.0 * tol, max(EXACT_SHARE * tol, FOREIGN * float(
+            np.median(off)) if len(off) else 0.0))]  # fmt: skip
 
-    def accept(r: int, g: dict) -> bool:
+    def strain(r: int, g: dict) -> float:
         k, g0 = fits[r]
         P = inl[r]
         if not len(P):
-            return False
+            return math.inf
         before = float(np.abs(_dist(k, g0, P)).max())
         limit = EXACT_SHARE * tol if before <= EXACT_SHARE * tol else max(tol, before)
-        return float(np.abs(_dist(k, g, P)).max()) <= limit
+        return float(np.abs(_dist(k, g, P)).max()) / limit
 
-    snapped_dir = 0
-    for r, d in dirs.items():
-        k, g = out[r]
-        g2 = _with_axis(k, g, d, None, inl[r] if len(inl[r]) else points[r])
-        if accept(r, g2):
-            out[r] = (k, g2)
-            snapped_dir += int(not np.allclose(d, _direction(k, g)))
-    # common axis lines among the axial surfaces (and sphere centres on them)
-    lines: list[tuple[np.ndarray, np.ndarray, list[int]]] = []
-    axial = sorted((r for r, (k, _) in out.items() if k in AXIAL), key=lambda r: -len(points[r]))
-    for r in axial:
-        k, g = out[r]
-        a, o = _unit(g["a"]), _origin(k, g)
-        for p, b, members in lines:
-            if abs(a @ b) >= 1 - 1e-12:
-                off = (o - p) - ((o - p) @ b) * b
-                if np.linalg.norm(off) <= OFFSET_TOL * tol:
-                    members.append(r)
-                    break
-        else:
-            lines.append((o, a, [r]))
-    snapped_line = 0
+    snapped_dir = snapped_line = 0
     common = []
-    for p, b, members in lines:
-        if len(members) < 2:
-            continue
-        w = np.array([len(points[r]) for r in members], float)
-        o = np.array([_origin(*out[r]) for r in members]) - p
-        offs = o - np.outer(o @ b, b)
-        q = p + (w[:, None] * offs).sum(axis=0) / w.sum()
-        common.append((q, b))
-        for r in members:
-            k, g = out[r]
-            g2 = _with_axis(k, g, _unit(g["a"]), (q, b), inl[r] if len(inl[r]) else points[r])
-            if accept(r, g2):
-                out[r] = (k, g2)
-                snapped_line += 1
-    for r, (k, g) in list(out.items()):
+    for rs in _alike(fits, told):
+        new, lines = _aligned(rs, fits, told, tol, strain)
+        out.update(new)
+        snapped_dir += sum(not np.allclose(_direction(*f), _direction(*fits[r]))
+                           for r, f in new.items())  # fmt: skip
+        for p, d, line in lines:
+            if len(line) > 1:
+                common.append((p, d))
+                snapped_line += len(line)
+    for r, (k, g) in list(out.items()):  # sphere centres
         if k != "sphere":
             continue
         c = _origin(k, g)
@@ -178,7 +300,7 @@ def regularize(fits: dict, points: dict, tol: float,
             off = (c - p) - ((c - p) @ b) * b
             if np.linalg.norm(off) <= OFFSET_TOL * tol:
                 g2 = _with_axis(k, g, b, (p, b), inl[r] if len(inl[r]) else points[r])
-                if accept(r, g2):
+                if strain(r, g2) <= 1.0:
                     out[r] = (k, g2)
                     snapped_line += 1
                 break
@@ -187,7 +309,7 @@ def regularize(fits: dict, points: dict, tol: float,
         if k not in ("cylinder", "sphere") or not contacts:
             continue
         g2 = _tangent_to_planes(k, g, r, out, contacts)
-        if g2 is not None and accept(r, g2):
+        if g2 is not None and strain(r, g2) <= 1.0:
             out[r] = (k, g2)
             snapped_tangent += 1
     return out, {"snapped_directions": snapped_dir, "snapped_axes": snapped_line,

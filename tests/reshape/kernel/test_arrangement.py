@@ -27,9 +27,9 @@ from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import topods
 
 from reshape.kernel import ShapeHandle, analyzer_report, arrangement, solid_report, tessellate
-from reshape.kernel.arrangement import arrangement_solid, assemble
+from reshape.kernel.arrangement import arrangement_solid, assemble, check_against_mesh
 from reshape.kernel.arrangement_cells import _Flow
-from reshape.kernel.arrangement_snap import regularize
+from reshape.kernel.arrangement_snap import _dist, regularize
 from reshape.kernel.arrangement_surfaces import make_surfaces
 from reshape.kernel.build import analytic_solid
 
@@ -246,6 +246,24 @@ def test_a_wrong_fit_is_rejected_by_the_mesh_check():
     assert info["arrangement_rejected"] in ("mesh off the solid", "solid off the mesh")
 
 
+def test_a_bite_out_of_a_thin_edge_is_found_between_the_vertices():
+    """A wedge whose sharp edge lacks 10 mm between its ends: the solid is nowhere off the mesh and
+    has all its vertices, but the middle of the mesh's long triangles is off the solid."""
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeWedge
+
+    wedge = BRepPrimAPI_MakeWedge(2.0, 40.0, 20.0, 0.0).Shape()  # the edge at x = 0, y = 40
+    _h, V, T, labels, fits = _case(wedge)
+    assert check_against_mesh(wedge, V, T, labels, fits, 0.05)["ok"]
+    bite = BRepPrimAPI_MakeBox(gp_Pnt(-1.0, 39.0, 5.0), gp_Pnt(3.0, 41.0, 15.0)).Shape()
+    got = check_against_mesh(BRepAlgoAPI_Cut(wedge, bite).Shape(), V, T, labels, fits, 0.05)
+    assert got["valid"]
+    assert got["closed"]
+    assert got["solid_to_mesh_mm"] < 0.05
+    assert not got["ok"]
+    assert got["reason"] == "mesh off the solid"
+    assert 0.8 < got["mesh_to_solid_mm"] < 1.1
+
+
 def test_nearly_coaxial_fits_get_one_axis():
     fits = {1: ("cylinder", {"p0": np.array([1e-6, 0.0, 0.0]), "a": np.array([3e-8, 0.0, 1.0]),
                              "R": 10.0}),
@@ -262,6 +280,81 @@ def test_nearly_coaxial_fits_get_one_axis():
     assert np.linalg.norm(off - (off @ a1) * a1) < 1e-12
     assert abs(abs(out[3][1]["n"] @ a1) - 1.0) < 1e-15
     assert info["snapped_axes"] >= 2
+
+
+def _ring(r, z, n=48):
+    """Points of circles of radii ``r`` at heights ``z`` about the global z axis."""
+    t = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+    return np.vstack([np.c_[q * np.cos(t), q * np.sin(t), np.full(n, h)]
+                      for q, h in zip(r, z, strict=True)])  # fmt: skip
+
+
+def _beside(kind, g, z=0.0):
+    """How far the axis of a surface is from the global z axis at the height ``z``, in mm."""
+    o, a = np.asarray(g[{"cylinder": "p0", "cone": "apex", "torus": "c"}[kind]]), g["a"]
+    return float(np.hypot(*(o + (z - o[2]) / a[2] * a)[:2]))
+
+
+def _turned_about(kind, g, centre, deg):
+    """The surface turned about the line through ``centre`` along x."""
+    c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+    rot = np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]])
+    key = {"cylinder": "p0", "cone": "apex", "torus": "c"}[kind]
+    return kind, {**g, key: centre + rot @ (g[key] - centre), "a": rot @ g["a"]}
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_a_surface_that_hardly_knows_its_axis_does_not_move_the_axis_of_others(sign):
+    """The chamfer of a flange, turned about the centre of the sphere through its two circles
+    by an angle that its points, 0.004 mm off at random, do not notice."""
+    z, noise = np.array([0.0, 0.0, 1.0]), np.random.default_rng(3)
+    P = {1: _ring([15.0, 15.0], [0.0, 30.0]), 2: _ring([60.0, 60.0], [1.7, 13.0]),
+         3: _ring([58.3, 60.0], [0.0, 1.7])}  # fmt: skip
+    P = {r: p + noise.normal(0.0, 0.004, p.shape).clip(-0.01, 0.01) for r, p in P.items()}
+    centre = np.array([0.0, 0.0, 60.0])  # of the sphere through the circles of 3 (59.15 + 0.85)
+    fits = {1: ("cylinder", {"p0": np.zeros(3), "a": z, "R": 15.0}),
+            2: ("cylinder", {"p0": np.zeros(3), "a": z, "R": 60.0}),
+            3: _turned_about("cone", {"apex": np.array([0.0, 0.0, -58.3]), "a": z,
+                                      "beta": np.pi / 4}, centre, 0.04)}  # fmt: skip
+    assert _beside(*fits[3]) == pytest.approx(0.042, abs=0.001)
+    fits[3][1]["a"] = sign * fits[3][1]["a"]  # (the direction of an axis has no sign)
+    fits[3][1]["beta"] = sign * fits[3][1]["beta"]
+    out, info = regularize(fits, P, TOL)
+    assert info["snapped_axes"] == 3
+    assert max(_beside(*out[r], h) for r in out for h in (0.0, 30.0)) < 0.002
+    for r, (kind, g) in out.items():
+        assert np.abs(_dist(kind, g, P[r])).max() < 0.013
+
+
+def test_a_partial_surface_is_fitted_again_on_the_common_axis():
+    """A quarter of a cylinder: its axis can go outward with its radius."""
+    z, t = np.array([0.0, 0.0, 1.0]), np.radians(np.linspace(0.0, 90.0, 13))
+    arc = np.vstack([np.c_[20.0 * np.cos(t), 20.0 * np.sin(t), 0.0 * t + h] for h in (0.0, 9.0)])
+    off = 0.03 * np.array([1.0, 1.0, 0.0])
+    P = {1: _ring([10.0, 10.0], [0.0, 30.0]), 2: arc}
+    own = float(np.hypot(*(arc - off).T[:2]).mean())
+    fits = {1: ("cylinder", {"p0": np.zeros(3), "a": z, "R": 10.0}),
+            2: ("cylinder", {"p0": off, "a": z, "R": own})}  # fmt: skip
+    assert np.abs(_dist("cylinder", fits[2][1], arc)).max() < 0.008
+    out, info = regularize(fits, P, TOL)
+    assert info["snapped_axes"] == 2
+    assert out[2][1]["R"] == pytest.approx(20.0, abs=1e-6)
+    assert max(_beside(*out[r]) for r in out) < 1e-6
+
+
+def test_a_surface_beside_the_others_leaves_them_their_axis():
+    """Exact surfaces stay exact when one that is not on their axis is near it."""
+    z = np.array([0.0, 0.0, 1.0])
+    P = {1: _ring([10.0, 10.0], [0.0, 30.0]), 2: _ring([14.0, 11.0], [30.0, 33.0]),
+         3: _ring([20.0, 20.0], [0.0, 5.0]) + [0.12, 0.0, 0.0]}  # fmt: skip
+    fits = {1: ("cylinder", {"p0": np.array([1e-6, 0.0, 0.0]), "a": z, "R": 10.0}),
+            2: ("cone", {"apex": np.array([0.0, 1e-6, 44.0]), "a": -z, "beta": np.pi / 4}),
+            3: ("cylinder", {"p0": np.array([0.12, 0.0, 0.0]), "a": z, "R": 20.0})}  # fmt: skip
+    out, info = regularize(fits, P, TOL)
+    assert info["snapped_axes"] == 2
+    assert _beside(*out[1]) < 1e-6
+    assert _beside(*out[2]) < 1e-6
+    assert _beside(*out[3]) == pytest.approx(0.12, abs=1e-6)
 
 
 def test_minimum_cut():

@@ -43,6 +43,7 @@ reported in [19](19_phase4_report.md).
 | [36 Global segmentation](36_global_segmentation.md) | Mode 1: boundary evidence, exact faces, selected networks, assembly feedback | after 1.4 |
 | [37 Certified S4](37_certified_s4.md) | self-intersection: derivations, one engine, what is proven and what is estimated; comparison with report 35 | after 1.4 |
 | [38 Accuracy certification](38_accuracy_certification.md) | Mode 1: distance to the mesh, chord error of the mesh, estimated and certified accuracy; Fusion 116576 | after 1.4 |
+| [39 Surface network](39_surface_network.md) | shared vertices and edges first, then faces that follow them; proof along whole edges; realization with readback; benchmark against reports 35, 37 and 38 | after 1.4 |
 
 Feasibility probes (isolated research code, `research/prototypes/`):
 

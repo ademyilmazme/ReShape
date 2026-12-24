@@ -1,9 +1,7 @@
 """S4 for pairs of planar polygonal faces, decided exactly (report 35, roadmap item 2).
 
 Mode 1's faceted and mixed solids carry hundreds to tens of thousands of planar faces with
-straight edges (mesh triangles, merged coplanar regions). The sampled frozen rule
-(``selfint``) is built for curved faces; on these it reached its time cap, its sample cap, left
-near-contact pairs open, or was not run above 2000 faces. A planar polygonal face is tiled
+straight edges (mesh triangles, merged coplanar regions). A planar polygonal face is tiled
 exactly by its triangles (``kernel.polyfaces``), so each pair of triangles of two different
 faces is decided in closed form, by how many nodes the two share (nodes are topological:
 a vertex, or a point of a shared edge):
@@ -31,7 +29,7 @@ The frozen rule's ``wedge_min_deg`` limits what sampling resolves; the angles he
 Every contact is verified on the B-Rep faces (exact point-to-face distance of the witness to
 both faces ``<= touch``); an unverified one is inconclusive, never clear. A planar face cannot
 fold onto itself: its own wires are BRepCheck's (S1). Pairs of non-polygonal faces, or of a
-polygonal and a non-polygonal face, stay with the frozen rule.
+polygonal and a non-polygonal face, go to ``exact`` (``absolute_s4``).
 """
 
 from __future__ import annotations
@@ -44,8 +42,11 @@ import numpy as np
 
 from ..core.errors import KernelError
 from ..kernel import ShapeHandle
-from ..kernel.polyfaces import PolygonFaces
+from ..kernel.facegeom import face_boxes
+from ..kernel.polyfaces import PolygonFaces, polygon_faces
 from ..kernel.selfint import SIGeometry
+from .exact import settle
+from .hullstage import box_pairs
 from .selfint import CLEAR, INCONCLUSIVE, INTERSECTING, SIParams
 
 MAX_CANDIDATES = 40_000_000  # triangle pairs after the box test (memory: chunks of CHUNK)
@@ -405,41 +406,22 @@ def planar_check(handle: ShapeHandle, pf: PolygonFaces, params: SIParams | None 
     return out
 
 
-MAX_SAMPLED_FACES = 2000  # non-polygonal faces the frozen rule takes within its cap
-
-
-def box_pairs(boxes: np.ndarray, faces, gap: float) -> list[tuple[int, int]]:
-    """Pairs ``i < j`` with ``i`` or ``j`` in ``faces`` whose boxes are closer than ``gap``
-    (boxes that contain the faces: a pair left out is at least ``gap`` apart)."""
-    lo, hi = boxes[:, 0], boxes[:, 1]
-    out = set()
-    for i in faces:
-        sep = np.maximum(lo - hi[i], lo[i] - hi).max(axis=1)
-        for j in np.flatnonzero(sep < gap):
-            if j != i:
-                out.add((min(i, int(j)), max(i, int(j))))
-    return sorted(out)
+MAX_FACES = 5000  # non-polygonal faces: more would take longer than a validation may
 
 
 def absolute_s4(handle: ShapeHandle, *, time_cap_s: float = 90.0, params: SIParams | None = None,
                 cancel_check=None) -> dict[str, Any]:  # fmt: skip
-    """S4 without a reference (Mode 1): pairs of polygonal faces exactly (``planar_check``); the
-    faces that are not polygonal and every pair with one of them, after an exact box test, by
-    the exact stages of the other modes (``exact.settle``, report 37). So are the planar pairs
-    whose triangles are closer than the margin and the tolerances of their edges together: these
-    stages know where the faces end. The frozen sampled rule
-    (``restricted_check``), until then the only one here, is asked when everything these leave
-    open is a single face or a pair without a shared boundary and without a near-contact found:
-    ``sampled`` in the result, an estimate. Not evaluated (inconclusive) when more than
-    ``MAX_SAMPLED_FACES`` faces are not polygonal."""
-    from ..kernel.facegeom import face_boxes
-    from ..kernel.polyfaces import polygon_faces
-    from .exact import settle
-    from .selfint import restricted_check
-
+    """S4 without a reference (Mode 1; the others when their result cannot be compared with one):
+    pairs of polygonal faces exactly (``planar_check``); the faces that are not polygonal and every
+    pair with one of them, after an exact box test, by the exact check of the other modes
+    (``exact.settle``, report 37). So are the planar pairs whose triangles are closer than the
+    margin and the tolerances of their edges together: that check knows where the faces end.
+    Nothing is cleared by samples (until report 39 single faces and pairs that share nothing could
+    be); ``time_cap_s`` is for the search for a contact in what is left open. Not evaluated
+    (inconclusive) when more than ``MAX_FACES`` faces are not polygonal."""
     p = params or SIParams()
     t0 = time.perf_counter()
-    n, settled, sampled = len(handle.index.faces), None, None
+    n, settled = len(handle.index.faces), None
     try:
         pf = polygon_faces(handle)
     except KernelError:
@@ -450,43 +432,33 @@ def absolute_s4(handle: ShapeHandle, *, time_cap_s: float = 90.0, params: SIPara
     planar = exact  # what the triangles say, as long as it counts
     close = [tuple(sorted(ij)) for ij in exact["open_pairs"]] if exact else []
     rest = [int(k) for k in np.flatnonzero(~poly)]
-    if len(rest) > MAX_SAMPLED_FACES:
-        sampled = {"verdict": INCONCLUSIVE, "witnesses": [], "level": None, "seconds": 0.0,
-                   "reasons": [f"not evaluated: {len(rest)} non-planar faces > "
-                               f"{MAX_SAMPLED_FACES}"]}  # fmt: skip
+    if len(rest) > MAX_FACES:
+        settled = {"verdict": INCONCLUSIVE, "witnesses": [], "reasons": [
+            {"how": f"not evaluated: {len(rest)} non-planar faces > {MAX_FACES}"}]}  # fmt: skip
     elif rest or close:
-        pairs = box_pairs(face_boxes(handle), rest, p.clear_margin) if rest else []
-        pairs = sorted({tuple(ij) for ij in pairs} | set(close))
         try:
-            settled = settle(handle, rest, pairs, p, cancel_check or (lambda: None))
-            left, undecided = settled.pop("left"), settled.pop("undecided")
+            pairs = set(box_pairs(face_boxes(handle), rest, p.clear_margin)) | set(close)
+            settled = settle(handle, rest, sorted(pairs), p, cancel_check or (lambda: None),
+                             time_cap_s)  # fmt: skip
+            left, _, _ = (settled.pop(k) for k in ("left", "again", "reference_contacts"))
+            if (exact and exact["open_pairs"] and exact["verdict"] == INCONCLUSIVE
+                    and not any(("pair", *ij) in left for ij in close)):  # fmt: skip
+                planar = None  # decided since
         except KernelError as exc:
-            left, undecided = [("face", k) for k in rest] + [("pair", *ij) for ij in pairs], pairs
-            settled = {"verdict": INCONCLUSIVE, "witnesses": [], "open": len(left),
+            settled = {"verdict": INCONCLUSIVE, "witnesses": [],
                        "reasons": [{"how": f"kernel failure: {exc.issue.message}"}]}  # fmt: skip
-        close = [ij for ij in close if ij in undecided]
-        if settled["verdict"] == INCONCLUSIVE and len(left) == settled["open"] and not close:
-            sampled = restricted_check(
-                handle, [c[1] for c in left if c[0] == "face"],
-                [c[1:] for c in left if c[0] == "pair"], p, cancel_check=cancel_check,
-                time_cap_s=time_cap_s)  # fmt: skip
-        if exact and exact["open_pairs"] and exact["verdict"] == INCONCLUSIVE and not close:
-            planar = None  # decided since
-    parts = [r for r in (planar, sampled or settled) if r is not None]
+    parts = [r for r in (planar, settled) if r is not None]
     verdicts = {r["verdict"] for r in parts}
     verdict = (INTERSECTING if INTERSECTING in verdicts
                else INCONCLUSIVE if INCONCLUSIVE in verdicts else CLEAR)  # fmt: skip
-    keys = ("verdict", "level", "seconds", "reasons", "witnesses")
     return {
         "verdict": verdict,
         "witnesses": [w for r in parts for w in r.get("witnesses", [])][:5],
         "reasons": [x for r in parts for x in r.get("reasons", [])][:8],
+        "margin_mm": p.clear_margin if verdict == CLEAR else None,
         "seconds": time.perf_counter() - t0,
         "planar_faces": int(poly.sum()),
         "planar": ({k: v for k, v in exact.items() if k != "open_pairs"} if exact else None),
-        "sampled": ({k: sampled.get(k) for k in keys}
-                    | {k: sampled.get(k, 0) for k in ("n_faces_checked", "n_pairs_checked")}
-                    if sampled else None),
         "exact_stages": settled,
     }
 
@@ -576,5 +548,5 @@ def _verify(handle, pf, ia, ja, cand, p) -> tuple[list[dict], list[tuple]]:
     return wit, bad
 
 
-__all__ = ["MAX_SAMPLED_FACES", "absolute_s4", "box_pairs", "candidate_pairs", "contact_point",
-           "fold_angle", "planar_check", "sector_gap", "sector_gaps", "tri_tri_distance"]
+__all__ = ["MAX_FACES", "absolute_s4", "candidate_pairs", "contact_point", "fold_angle",
+           "planar_check", "sector_gap", "sector_gaps", "tri_tri_distance"]  # fmt: skip

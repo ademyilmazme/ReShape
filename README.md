@@ -268,7 +268,7 @@ print(result.status, [i.code for i in result.issues])
 | 1 | `failed`: invalid solid, confirmed self-intersection, failed round trip or non-local deviation (partial outputs carry a `partial_` prefix) | a check failed |
 | 2 | usage error | usage error |
 | 3 | `not_resolvable` (target below the achievability floor, or a Mode 1 mesh too coarse to verify it) or `inconclusive` (S4 undecided); results are kept, never reported as success | - |
-| 4 | `success_with_warnings`: valid and verified, deviation above the target only locally (at most 5 % of the judged points) | - |
+| 4 | `success_with_warnings`: valid and verified, deviation above the target only locally (at most 5 % of the judged points), or not proven for every edge that it lies on its faces within the target | - |
 | 130 | cancelled | - |
 
 Reference: [docs/api/mode3.md](docs/api/mode3.md) (API, job directory, report schema, issue

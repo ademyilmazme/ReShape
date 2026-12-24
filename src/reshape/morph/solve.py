@@ -28,7 +28,7 @@ import scipy.sparse as sp
 from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
 
 from ..geometry.bspline import Patch, greville
-from ..geometry.nets import POLE_TIE_MM, design, pole_ties, second_differences, tie_matrix
+from ..geometry.nets import POLE_TIE_MM, PoleTies, design, pole_ties, second_differences
 from .large import LARGE, damped_lsq
 
 RCOND = 1e-8  # fallback TSVD cut (rows unknown); the data stage uses ``gaun_rcond``
@@ -39,6 +39,9 @@ RCOND_C = 1e-6  # TSVD cut of the shared-boundary stage: a pole whose influence 
 CLAMP_FLOOR_MM = 1e-3  # least widening of the local affine field's clamp (``local_affine_field``)
 QR_CHUNK = 4096  # rows per block of the chunked QR (``r_factor``)
 COVERAGE = 0.5  # a pole is determined by the data if one point sees half its basis peak
+PRIOR_ROUNDS = 12  # iterations of the prior (``pole_prior``)
+SUPPORT = 1.2  # of the squared distance of the farthest neighbour: where the weights end
+CORRECTIONS = 2  # of the values the local field goes through (``local_affine_field``)
 
 
 def lengths(patch: Patch) -> tuple[float, float]:
@@ -60,33 +63,32 @@ def artificial_samples(
     least half of its basis function's peak (``COVERAGE``). Gaun puts one node at the centre of
     an empty knot patch; a pole whose patches hold data only at their far edge is just as
     undetermined (a 1-row system is never truncated, its basis value near zero amplifies the
-    data), and an empty patch is the extreme case. Values: linear interpolation over the
-    Delaunay triangulation of the face's own data in length-scaled (u, v) (Gaun's barycentric
-    interpolation); outside its hull the local affine field of the nearest training nodes in
-    3D (``ambient``, Gaun's extrapolation; P5.2, SimJEB 576), else the nearest sample. A face
-    without any node takes every Greville point from ``ambient``. Flagged in the report: they
-    are not data."""
+    data), and an empty patch is the extreme case. Values: the local field of the nearest
+    training nodes in 3D (``ambient``). Without it (no caller of the package) they are Gaun's
+    barycentric interpolation of the face's own data in length-scaled (u, v), and the nearest
+    sample outside their hull. That interpolation was used wherever the hull reached until report
+    39, but the hull of a trimmed face spans its notches and holes: on an L-shaped face such rows
+    were up to 3.5 mm wrong and pulled the surface 0.2 mm off its nodes. Flagged in the report:
+    they are not data."""
     u0, u1 = patch.u_range
     v0, v1 = patch.v_range
     gu = np.clip(greville(patch.uknots, patch.p), u0, u1)
     gv = np.clip(greville(patch.vknots, patch.q), v0, v1)
     g = np.array(np.meshgrid(gu, gv, indexing="ij")).reshape(2, -1).T  # pole order i * nv + j
-    if len(uv) == 0:
-        if ambient is None:
-            return np.zeros((0, 2)), np.zeros((0, 3))
-        cen = np.unique(g, axis=0)
+    if len(uv):
+        n = patch.n_poles
+        peak = design(patch, g).toarray()[np.arange(n), np.arange(n)]
+        cover = design(patch, uv).max(axis=0).toarray().ravel()
+        g = g[cover < COVERAGE * peak]
+    cen = np.unique(g, axis=0)
+    if ambient is not None and len(cen):
         return cen, ambient(patch.evaluate(cen[:, 0], cen[:, 1]))
-    n = patch.n_poles
-    peak = design(patch, g).toarray()[np.arange(n), np.arange(n)]
-    cover = design(patch, uv).max(axis=0).toarray().ravel()
-    cen = np.unique(g[cover < COVERAGE * peak], axis=0)
-    if len(cen) == 0:
+    if not len(cen) or not len(uv):
         return np.zeros((0, 2)), np.zeros((0, 3))
     lu, lv = lengths(patch)
     sc = np.array([lu / max(u1 - u0, 1e-300), lv / max(v1 - v0, 1e-300)])
     pts = uv * sc
     vals = NearestNDInterpolator(pts, U)(cen * sc)
-    good = np.zeros(len(cen), bool)
     if len(uv) >= 4:
         try:
             lin = LinearNDInterpolator(pts, U)(cen * sc)
@@ -94,81 +96,98 @@ def artificial_samples(
             vals[good] = lin[good]
         except Exception:  # noqa: BLE001 - collinear samples (qhull); nearest values stay
             pass
-    if ambient is not None and not good.all():
-        out = ~good
-        vals[out] = ambient(patch.evaluate(cen[out, 0], cen[out, 1]))
     return cen, np.asarray(vals, float).reshape(-1, 3)
 
 
-def boundary_poles(patch: Patch, red: np.ndarray, C_red: np.ndarray) -> np.ndarray:
-    """The edge control points of a trimmed face (Gaun Eq. 32 generalised): the reduced
-    unknowns that some boundary collocation point sees with at least ``COVERAGE`` of the
-    basis function's peak (the basis value at the pole's Greville point)."""
+def boundary_poles(patch: Patch, ties: PoleTies, C_red: np.ndarray) -> np.ndarray:
+    """The edge control points of a trimmed face (Gaun Eq. 32 generalised): the unknowns
+    that some boundary collocation point sees with at least ``COVERAGE`` of the peak of their
+    basis function (its largest value at the poles' Greville points)."""
     if not len(C_red):
-        return np.zeros(int(red.max()) + 1, bool)
+        return np.zeros(ties.n, bool)
     gu = np.clip(greville(patch.uknots, patch.p), *patch.u_range)
     gv = np.clip(greville(patch.vknots, patch.q), *patch.v_range)
     g = np.array(np.meshgrid(gu, gv, indexing="ij")).reshape(2, -1).T
-    n = patch.n_poles
-    peak = design(patch, g).toarray()[np.arange(n), np.arange(n)]
-    peak_red = np.zeros(int(red.max()) + 1)
-    np.maximum.at(peak_red, red, peak)
-    return np.abs(C_red).max(axis=0) >= COVERAGE * peak_red
+    peak = (design(patch, g) @ ties.matrix).toarray().max(axis=0)
+    return np.abs(C_red).max(axis=0) >= COVERAGE * peak
+
 
 def local_affine_field(P: np.ndarray, V: np.ndarray, k: int = 16) -> Callable:
-    """``f(Q)``: per query point, the value at ``Q`` of the least-squares affine fit of ``V``
-    over the ``k`` nearest points ``P``, centred at their centroid (truncated solve: directions
-    in which the neighbours spread less than 1e-3 of their extent carry no gradient, so the
-    field is constant off a plane of coplanar neighbours; collinear ones are widened to
-    ``4 k``), clamped to the neighbours' value range widened by its own width (at
-    least ``CLAMP_FLOOR_MM``) on each
-    side: an extrapolation to a pole or cell centre beyond the neighbours stays affine, a wild
-    one is bounded (an unclamped first version gave 6680 mm on SimJEB 576). Reproduces an affine
-    field exactly where the neighbours span it."""
+    """``f(Q)``: per query point, the value at ``Q`` of the weighted least-squares affine fit over
+    the ``k`` nearest points ``P``. The weights fall to nearly zero at the farthest of them, so the
+    field stays smooth where the neighbours change. One such fit flattens every wave: with equal
+    weights, until report 39, it was up to 0.57 mm off at the points themselves for a wave of 3 mm
+    over 20 of their spacings. The fits therefore go through corrected values ``W``
+    (``W += V - f(P)``, ``CORRECTIONS`` times): between the points of three waves the error fell
+    from 0.19, 0.088 and 0.0053 mm RMS to 0.022, 0.011 and 0.0007 mm. Directions in which the
+    neighbours spread less than 1e-3 of their extent carry no gradient, so the field is constant
+    off a plane of coplanar neighbours; collinear ones are widened to ``4 k``. The value is clamped
+    to the neighbours' range widened by its own width (at least ``CLAMP_FLOOR_MM``) on each side: an
+    extrapolation to a pole or cell centre beyond the neighbours stays affine, a wild one is bounded
+    (an unclamped first version gave 6680 mm on SimJEB 576). Reproduces an affine field exactly
+    where the neighbours span it.
+
+    ``f.gradient(Q)`` ``(m, 3, 3)``: the slope of these fits, ``d f_i / d x_j``."""
     from scipy.spatial import cKDTree
 
     tree = cKDTree(P)
     k = int(min(k, len(P)))
     k_wide = int(min(4 * k, len(P)))
 
-    def fits(Q: np.ndarray, near: np.ndarray):
-        """Per point the fit over its neighbours ``near`` (m, n): ``(their displacements, their
-        centroid, mean displacement, dV_k / dx_j at [m, j, k], collinear)``."""
-        c = P[near].mean(axis=1)  # centred: the intercept never mixes with the gradient
+    def stencil(Q: np.ndarray, n: int, slope: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Per point its ``n`` neighbours, what each value counts (for the ``slope`` of the fit:
+        in each direction), and if they are collinear."""
+        r, near = tree.query(Q, k=n)
+        r2, near = np.asarray(r).reshape(len(Q), n) ** 2, np.asarray(near).reshape(len(Q), n)
+        w = (1.0 - r2 / np.maximum(SUPPORT * r2[:, -1:], 1e-300)) ** 2
+        w /= w.sum(axis=1, keepdims=True)
+        c = np.einsum("mn,mni->mi", w, P[near])  # centred: no intercept mixes with the gradient
         d = P[near] - c[:, None]
-        scale = np.maximum(np.abs(d).max(axis=(1, 2)), 1e-12)[:, None, None]
-        Vn = V[near]
-        vm = Vn.mean(axis=1)
-        W, s, Zt = np.linalg.svd(d / scale, full_matrices=False)
-        inv = np.where(s > 1e-3 * s[:, :1], 1.0 / np.maximum(s, 1e-300), 0.0)
-        g = np.swapaxes(Zt, 1, 2) @ (inv[:, :, None] * (np.swapaxes(W, 1, 2) @ (Vn - vm[:, None])))
-        flat = s[:, 1] < 1e-3 * s[:, 0] if s.shape[1] > 1 else np.ones(len(Q), bool)
-        return Vn, c, vm, g / scale, flat
+        scale = np.maximum(np.abs(d).max(axis=(1, 2)), 1e-12)[:, None]
+        d /= scale[:, None]
+        wd = w[:, :, None] * d
+        lam, E = np.linalg.eigh(np.swapaxes(wd, 1, 2) @ d)
+        inv = np.where(lam > 1e-6 * lam[:, -1:], 1.0 / np.maximum(lam, 1e-300), 0.0)
+        if slope:
+            a = (wd @ E) @ (np.swapaxes(E, 1, 2) * (inv / scale)[:, :, None])
+        else:
+            a = w + np.einsum("mnj,mij,mi,mj->mn", wd @ E, E, (Q - c) / scale, inv, optimize=True)
+        return near, a, lam[:, 1] < 1e-6 * lam[:, 2]
 
-    def local(Q: np.ndarray, use: Callable) -> np.ndarray:
-        """``use(Q, fits)`` over the ``k`` nearest points, ``k_wide`` where they are collinear."""
-        fit = fits(Q, np.asarray(tree.query(Q, k=k)[1]).reshape(len(Q), k))
-        out, flat = use(Q, fit), fit[4]
-        if flat.any() and k_wide > k:  # neighbours along an edge
-            wide = np.asarray(tree.query(Q[flat], k=k_wide)[1]).reshape(-1, k_wide)
-            out[flat] = use(Q[flat], fits(Q[flat], wide))
+    def stencils(Q: np.ndarray, slope: bool = False
+                 ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:  # fmt: skip
+        """``(rows, neighbours, weights)``, with ``k_wide`` neighbours where ``k`` are collinear."""
+        near, a, flat = stencil(Q, k, slope)
+        if k_wide == k or not flat.any():  # else neighbours along an edge
+            return [(np.arange(len(Q)), near, a)]
+        rest, line = np.flatnonzero(~flat), np.flatnonzero(flat)
+        return [(rest, near[rest], a[rest]), (line, *stencil(Q[line], k_wide, slope)[:2])]
+
+    def values(parts: list, W: np.ndarray) -> np.ndarray:
+        out = np.zeros((sum(len(rows) for rows, *_ in parts), 3))
+        for rows, near, a in parts:
+            Vn = V[near]
+            lo, hi = Vn.min(axis=1), Vn.max(axis=1)
+            w = np.maximum(hi - lo, CLAMP_FLOOR_MM)
+            out[rows] = np.clip(np.einsum("mn,mnk->mk", a, W[near]), lo - w, hi + w)
         return out
 
-    def value(Q: np.ndarray, fit) -> np.ndarray:
-        Vn, c, vm, g, _ = fit
-        lo, hi = Vn.min(axis=1), Vn.max(axis=1)
-        w = np.maximum(hi - lo, CLAMP_FLOOR_MM)
-        return np.clip(vm + np.einsum("mj,mjk->mk", Q - c, g), lo - w, hi + w)
+    W = V = np.asarray(V, float)
+    at_points = stencils(P)
+    for _ in range(CORRECTIONS):
+        W = W + (V - values(at_points, W))
+    del at_points
 
     def f(Q: np.ndarray) -> np.ndarray:
         Q = np.asarray(Q, float).reshape(-1, 3)
-        return local(Q, value) if len(Q) else np.zeros((0, 3))
+        return values(stencils(Q), W) if len(Q) else np.zeros((0, 3))
 
     def gradient(Q: np.ndarray) -> np.ndarray:
-        """Jacobian ``dV/dx`` (m, 3, 3) of the same local fits at ``Q``."""
         Q = np.asarray(Q, float).reshape(-1, 3)
-        return (local(Q, lambda _, fit: np.swapaxes(fit[3], 1, 2).copy()) if len(Q)
-                else np.zeros((0, 3, 3)))  # fmt: skip
+        out = np.zeros((len(Q), 3, 3))
+        for rows, near, b in stencils(Q, True) if len(Q) else ():
+            out[rows] = np.einsum("mnj,mni->mij", b, W[near])
+        return out
 
     f.gradient = gradient  # type: ignore[attr-defined]
     return f
@@ -215,19 +234,6 @@ def r_factor(A: sp.csr_array, B: np.ndarray, chunk: int = QR_CHUNK) -> tuple[np.
         q, R = sla.qr(M, mode="economic")
         QB = q.T @ Bm
     return R, QB
-
-
-def null_split(C: np.ndarray, rcond: float = RCOND_C) -> tuple[np.ndarray, np.ndarray,
-                                                              np.ndarray, np.ndarray, int]:
-    """SVD pieces of the constraint matrix: ``(U_r, s_r, V_r, N, rank)`` with ``N`` an
-    orthonormal basis of the (numerical) null space."""
-    m, n = C.shape
-    if m == 0:
-        return np.zeros((0, 0)), np.zeros(0), np.zeros((n, 0)), np.eye(n), 0
-    u, s, vt = sla.svd(C, full_matrices=m < n)
-    cut = rcond * s[0] if len(s) and s[0] > 0 else np.inf
-    r = int((s > cut).sum())
-    return u[:, :r], s[:r], vt[:r].T, vt[r:].T, r
 
 
 def _data_stage(A: np.ndarray, B: np.ndarray, rcond: float, n_rows: int | None,
@@ -415,18 +421,28 @@ def lsqi(A, B, C, d, *, prior, fit_sigma: float, bnd_disc: float, n_rows: int,
                      "rank": di["rank"], "cond": di["cond"], **extra,
                      "R": R0 * fit_sigma}  # fmt: skip
 
-def pole_prior(points: np.ndarray, red: np.ndarray, ambient) -> np.ndarray | None:
-    """Prior pole displacements: the local affine field of the training nodes at the poles'
-    Greville points (``points``, nominal 3D), averaged over tied poles. Exact for an affine
-    field (a linear map of the poles maps the surface exactly); otherwise the interpolated
-    displacement a pole takes where no data or boundary determines it."""
+def pole_prior(points: np.ndarray, B, ambient, ties: PoleTies) -> np.ndarray | None:
+    """Prior displacements of the unknown poles (``ties``): the local affine field of the training
+    nodes, as a spline on the same net. ``points``: the nominal points at the poles' Greville
+    parameters, ``B``: the (rational) basis there, one row per pole.
+
+    A linear map of the poles maps the curve or surface exactly, but the poles of an arc lie off
+    it, and what the field does at the points is not what it does at the poles: taken for the
+    poles directly (until report 39), a quarter circle turned by 0.7 degrees missed its nodes by
+    0.018 mm. The spline has to take the field's values at the points. Solving for that amplifies
+    the differences between neighbouring points by up to ``2^p`` on a net of degree ``p``. The
+    iteration ``x += F - B x`` (``B`` is positive and its rows sum to 1) reaches the smooth part
+    of the field first, and amplifies nothing more than ``PRIOR_ROUNDS`` times. What it leaves of
+    the linear map of an arc of 90 degrees is 0.002 of the move, of one of 120 degrees 0.008 (the
+    weights of its poles differ by 2), and it is only where the solve starts from."""
     if ambient is None:
         return None
-    vals = ambient(points)
-    out = np.zeros((int(red.max()) + 1, 3))
-    cnt = np.bincount(red, minlength=len(out)).astype(float)
-    np.add.at(out, red, vals)
-    return out / np.maximum(cnt, 1.0)[:, None]
+    F = ambient(points)
+    x = ties.reduce(F)
+    for _ in range(PRIOR_ROUNDS):
+        x += ties.reduce(F - B @ (ties.matrix @ x))
+    return x
+
 
 __all__ = [
     "POLE_TIE_MM",
@@ -439,10 +455,8 @@ __all__ = [
     "local_affine_field",
     "lsqi",
     "lstsq_tsvd",
-    "null_split",
     "pole_prior",
     "pole_ties",
     "r_factor",
     "second_differences",
-    "tie_matrix",
 ]

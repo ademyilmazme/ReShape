@@ -88,10 +88,11 @@ def check_geometry(handle: ShapeHandle, tol_mm: float = 0.1, *, self_intersectio
         f"{len(open_e)} open and {len(nm_e)} non-manifold edges", (), open_e + nm_e)  # fmt: skip
     sr = solid_report(handle)
     solid_ok = sr.n_solids >= 1 and all(sr.shells_closed) and sr.volume_mm3 > 0 \
-        and sr.far_point_outside  # fmt: skip
+        and sr.far_point_outside and not sr.n_loose  # fmt: skip
     add("solids", "pass" if solid_ok else "fail",
         f"{sr.n_solids} solid(s), volume {sr.volume_mm3:.6g} mm^3"
-        + ("" if solid_ok else " (open shell, reversed or inside out)"))
+        + ("" if solid_ok else f" ({sr.n_loose} loose in a cavity)" if sr.n_loose else
+           " (open shell, reversed or inside out)"))
     small = small_faces(g, tol_mm)
     add("small_faces", "pass" if not small else "warning",
         f"{len(small)} faces narrower than {tol_mm:g} mm" if small else "none", small)

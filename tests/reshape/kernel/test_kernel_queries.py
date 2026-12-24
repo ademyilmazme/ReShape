@@ -7,6 +7,7 @@ import math
 
 import numpy as np
 import pytest
+from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
 from OCC.Core.BRepPrimAPI import (
@@ -29,7 +30,7 @@ from reshape.kernel import (
     tessellate,
     volume,
 )
-from reshape.kernel.queries import _entity_box
+from reshape.kernel.extent import boxes
 
 BOX_HOLE_VOLUME = 40 * 30 * 20 - math.pi * 25 * 20
 BOX_HOLE_AREA = 2 * (40 * 30 + 40 * 20 + 30 * 20) - 2 * math.pi * 25 + 2 * math.pi * 5 * 20
@@ -113,8 +114,12 @@ def test_distance_after_tessellation_uses_exact_boxes(part_shape):
     """Regression: boxes from an (inscribed) triangulation could skip the nearest face."""
     shape = BRepPrimAPI_MakeSphere(5.0).Shape()
     BRepMesh_IncrementalMesh(shape, 2.0, False, 1.0)  # very coarse
-    lo, hi = _entity_box(shape, 0.0)
-    assert hi == pytest.approx([5, 5, 5], abs=1e-9) and lo == pytest.approx([-5, -5, -5], abs=1e-9)
+    index = ShapeHandle.from_shape(shape, "sphere").index
+    faces, edges = ([of(x) for x in ids] for of, ids in ((index.face, index.faces),
+                                                         (index.edge, index.edges)))  # fmt: skip
+    lo, hi = boxes(faces, [e for e in edges if not BRep_Tool.Degenerated(e)], 0.0)[0][0]
+    r = 5.0 + BRep_Tool.Tolerance(faces[0])  # what the sphere's own tolerance allows
+    assert hi == pytest.approx([r, r, r], abs=1e-9) and lo == pytest.approx([-r, -r, -r], abs=1e-9)
     p = np.array([[5.5, 0.0, 0.0], [0.0, 3.0, 4.0]])
     assert BRepDistance(shape).distance(p).distance == pytest.approx([0.5, 0.0], abs=1e-9)
 
@@ -184,3 +189,24 @@ def test_mass_memo_integrates_each_object_once_inside_the_block(part_handle, mon
         volume_precision(part_handle, 1e-6)  # another eps: integrated
     volume_precision(part_handle)  # the block has ended: integrated again
     assert calls == ["volume", "volume", "area", "volume", "volume"]
+
+
+def test_a_mass_memo_in_another_one_keeps_its_values(part_handle, monkeypatch):
+    from reshape.kernel import mass_memo, queries, solid_report, volume_precision
+
+    calls = []
+    real = queries.brepgprop
+
+    class Counting:
+        @staticmethod
+        def VolumeProperties(*a):
+            calls.append(a[2])
+            return real.VolumeProperties(*a)
+
+    monkeypatch.setattr(queries, "brepgprop", Counting)
+    with mass_memo():
+        volume = volume_precision(part_handle, queries.MASS_EPS)
+        with mass_memo():
+            assert solid_report(part_handle).volume_mm3 == volume.value
+        volume_precision(part_handle, queries.MASS_EPS)
+    assert calls == [queries.MASS_EPS]

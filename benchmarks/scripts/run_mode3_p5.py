@@ -39,7 +39,7 @@ from rsbench.mode3_p5 import (  # noqa: E402
     build_p5_final_cases,
     subset_description,
 )
-from rsbench.mode3_simjeb import run_tree  # noqa: E402
+from rsbench.mode3_simjeb import SRC, run_tree  # noqa: E402
 from run_mode3_bench import _jsonl  # noqa: E402
 from run_mode3_vs5 import git_head, sha_tree  # noqa: E402
 
@@ -63,7 +63,7 @@ def _worker(spec, timeout: float, tier: str, module: str, root: Path) -> dict:
     """One case in its own process (as ``run_mode3_bench._worker``); on timeout the whole process
     tree is killed (the product worker is a grandchild)."""
     cmd = [sys.executable, "-m", module, json.dumps(asdict(spec)), str(root), tier]
-    env = {**os.environ, "PYTHONPATH": f"{ROOT / 'benchmarks'};{ROOT / 'src'}"}
+    env = {**os.environ, "PYTHONPATH": f"{ROOT / 'benchmarks'};{SRC}"}
     t0 = time.perf_counter()
     try:
         p = run_tree(cmd, timeout, env)
@@ -148,7 +148,7 @@ def _final_tasks(split: str):
 def summarise_final() -> dict:
     """P5.5 acceptance numbers over the final rows (dev, val, test; standard and coarse)."""
     out: dict = {"increment": "P5.5 final runs", "code": {"git_head": git_head(),
-                 "src_tree_sha256": sha_tree(ROOT / "src" / "reshape")}, "splits": {}}  # fmt: skip
+                 "src_tree_sha256": sha_tree(SRC / "reshape")}, "splits": {}}  # fmt: skip
     for split in ("dev", "val", "test"):
         std = {r["case_id"]: r for r in _jsonl(rows_path(f"final_{split}"))} \
             if rows_path(f"final_{split}").exists() else {}  # fmt: skip
@@ -231,8 +231,9 @@ def deciding(row: dict, tier: str) -> tuple[str, list[str]]:
         failing.append("accuracy")
     if row.get("run_status") == "success" and not failing:
         return "none", []
-    if not failing:
-        failing = ["other"]
+    if not failing:  # a warning about shared edges has its own class (report 39)
+        warned = row.get("run_status") == "success_with_warnings"
+        failing = [v.get("result_class", "other") if warned else "other"]
     return failing[0], failing
 
 
@@ -245,25 +246,17 @@ def s4_summary(s4: dict) -> dict:
                 "seconds": ind.get("seconds"), "level": ind.get("level"),
                 "reasons": ind.get("reasons"), "margin_mm": ind.get("margin_mm"),
                 "kernel_state": (s4.get("kernel") or {}).get("state")}  # fmt: skip
-    fb = rel.get("fallback") or {}
-    ref = rel.get("reference") or {}
+    ref, search = rel.get("reference") or {}, rel.get("sampled_search") or {}
     return {"verdict": s4.get("verdict"), "semantics": "relative",
             "seconds": rel.get("seconds"), "seconds_split": rel.get("seconds_split"),
             "basis_counts": rel.get("basis_counts"),
             "non_adjacent_pairs": rel.get("non_adjacent_pairs"),
-            "adjacent_pairs": {k: (rel.get("adjacent_pairs") or {}).get(k)
-                               for k in ("total", "clear", "undecided", "reasons",
-                                         "contact_band_max_mm")},
-            "faces": rel.get("faces"),
+            "adjacent_pairs": rel.get("adjacent_pairs"), "faces": rel.get("faces"),
+            "work": rel.get("work"), "together": (rel.get("hull") or {}).get("together"),
             "reference_contacts": ref.get("contacts"),
             "n_reference_contacts": ref.get("n_contacts"),
-            "reference_sample_points": ref.get("n_sample_points"),
-            "delta_max_mm": (rel.get("motion") or {}).get("delta_max_mm"),
-            "lipschitz_max": (rel.get("motion") or {}).get("lipschitz_max"),
-            "motion_exact_estimated": [(rel.get("motion") or {}).get("n_exact"),
-                                       (rel.get("motion") or {}).get("n_estimated")],
-            "fallback": {k: fb.get(k) for k in ("verdict", "level", "seconds", "n_faces_checked",
-                                                "n_pairs_checked", "n_points", "reasons")},
+            "sampled_search": {k: search.get(k) for k in ("level", "seconds", "n_faces_checked",
+                                                          "n_pairs_checked", "n_points")},
             "witnesses": rel.get("witnesses"), "reasons": rel.get("reasons"),
             "similarity": rel.get("how")}  # fmt: skip
 
@@ -422,7 +415,7 @@ def summarise_baseline(rows: list[dict], tier: str, excluded: list[dict]) -> dic
     head = git_head()
     return {
         "increment": "P5.0 baseline", "tier": tier, "split": "dev",
-        "code": {"git_head": head, "src_tree_sha256": sha_tree(ROOT / "src" / "reshape")},
+        "code": {"git_head": head, "src_tree_sha256": sha_tree(SRC / "reshape")},
         "timeout_s": SIMJEB_TIMEOUT_S, "max_workers": 2, "job_budget_min": 45,
         "subset": subset_description(), "excluded_dev_models": excluded,
         "deciding_criterion_rule": "first of: timeout, crash, floor (tier not resolvable), "
@@ -453,11 +446,10 @@ def p5_1_line(r: dict, tier: str) -> dict:
         "s4_seconds_split": s4.get("seconds_split"),
         "s4_n_reference_contacts": s4.get("n_reference_contacts"),
         "s4_reference_contacts": (s4.get("reference_contacts") or [])[:10],
-        "s4_fallback": s4.get("fallback"), "s4_reasons": s4.get("reasons"),
+        "s4_sampled_search": s4.get("sampled_search"), "s4_reasons": s4.get("reasons"),
         "s4_witnesses": s4.get("witnesses"),
         "s4_adjacent": s4.get("adjacent_pairs"), "s4_faces": s4.get("faces"),
-        "s4_non_adjacent": s4.get("non_adjacent_pairs"),
-        "s4_delta_max_mm": s4.get("delta_max_mm"), "s4_lipschitz_max": s4.get("lipschitz_max"),
+        "s4_non_adjacent": s4.get("non_adjacent_pairs"), "s4_work": s4.get("work"),
         "s4_roundtrip_verdict": rt.get("verdict"), "s4_roundtrip_seconds": rt.get("seconds"),
         "s4_roundtrip_basis_counts": rt.get("basis_counts"),
         "strict_validation_s": secs.get("strict_validation"),
@@ -482,7 +474,7 @@ def summarise_p5_1(
         "increment": "P5.1 relative S4 (decision D2)" if name == part else name,
         "part": part, "tag": None if name == part else name, "only": sorted(only) if only else None,
         "tier": tier,
-        "code": {"git_head": git_head(), "src_tree_sha256": sha_tree(ROOT / "src" / "reshape")},
+        "code": {"git_head": git_head(), "src_tree_sha256": sha_tree(SRC / "reshape")},
         "timeout_s": SIMJEB_TIMEOUT_S if part != "p5_1_synth" else 400.0, "max_workers": 2,
         "deciding_criterion_rule": "first of: timeout, crash, floor (tier not resolvable), "
                                    "S1..S6 not pass, accuracy at the tier not pass; none = success",

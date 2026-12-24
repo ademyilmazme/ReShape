@@ -56,8 +56,7 @@ configuration hash of the report) - defaults in brackets:
 | option | meaning |
 |---|---|
 | `holdout_fraction` (0.2) | nodes kept out of the fit to measure the transfer error (seeded, per node) |
-| `smoothing` (0.1), `nodes_per_pole` (4.0) | control-net smoothing weight, node density that stops knot refinement |
-| `coupling_weight_g0` (10), `coupling_weight_g1` (1) | joint edge coupling (position, tangent) |
+| `refinement_max_rounds` (6) | rounds in which the net of a face or an edge curve is refined where its measured error asks for it |
 | `keep_analytic` (True) | keep analytic faces where the data allow (plan per face, section 6) |
 | `preserve_parametrisation` (False) | `True` forces every face to B-spline (the fixed (u, v) parametrisation is kept; no analytic face survives) |
 | `require_certified_accuracy` (False) | reserved |
@@ -88,6 +87,7 @@ factor to mm and is never inferred.
 | `Status` | meaning | CLI exit code |
 |---|---|---|
 | `SUCCESS` | S1-S6 pass, the STEP round trip passes and the accuracy verdict at the target is `pass` | 0 |
+| `SUCCESS_WITH_WARNINGS` | as `SUCCESS`, but with a finding that the user should see: at most 5 % of the judged points are beyond the target, or the gap at an edge is beyond it, or not proven to be within it. The issue and `verdicts.result_class` say which | 4 |
 | `FAILED` | a strict criterion fails, the round trip fails, the accuracy verdict is `fail`, or a fatal input / kernel problem; partial artefacts carry a `partial_` prefix | 1 |
 | `NOT_RESOLVABLE` | valid solid, nothing fails, but the target is below the achievability floor or the accuracy bracket straddles the target; result files are kept | 3 |
 | `INCONCLUSIVE` | nothing fails but S4 (self-interference, independent three-valued check) could not be decided, in memory or after the round trip; result files are kept; **never upgraded** | 3 |
@@ -164,18 +164,25 @@ Top level: `schema_version`, `created_utc`, `mode` (`"mode3"`), `status`, `envir
 * `tolerance`: `spec`, `target_mm`, `floor_mm`, `floor_terms_mm`, `resolvable`, `vertex_tol_mm`,
   `budget` (shares and mm), `resolvable_tiers`.
 * `verdicts`: `strict_predicate` (`pass` / `fail` / `inconclusive`), `S1`..`S6`,
-  `step_roundtrip`, `accuracy_target`, `accuracy_<tier>` (`pass`, `fail`, `inconclusive`,
+  `step_roundtrip`, `shared_boundary`, `accuracy_target`, `accuracy_<tier>` (`pass`, `fail`, `inconclusive`,
   `not_resolvable`).
 * `sections`: `reference` (counts, surface types, bounding box, unit), `nodal_field`,
   `nodal_validation` (checks, thresholds), `affine_test` (the rigid / similarity fits and the
   residuals), `morph` (association, solver info, `face_plans` with the evidence and reason per
   face, `analytic_faces` kept / total, `analytic_revert_rounds`, `neighbour_rule`,
-  `analytic_slip`, the update report with edge/vertex tolerances and `edge_fit_fallbacks`,
-  reference checksum before/after), `strict_validation` (S1-S6 with details; S4 carries the
+  `analytic_slip`, `converted_reference` (what the B-spline copy the morph starts from changed:
+  trimming curves projected again, loose edges put where the faces meet), `transfer.network` (the
+  surface network: corrected faces, corners met, joint changes of analytic faces), the update
+  report with edge/vertex tolerances, `edge_fit_fallbacks` and the `readback` of the realized
+  shape, reference checksum before/after), `network_consistency` (what was measured at every stage
+  from the reference to the solid, also on the exact path; `first_unresolved` names the first stage
+  with an open finding, its kind and its faces, `origin_of_open_criteria` the one at which the entities
+  of a criterion that did not pass were first open), `strict_validation` (S1-S6 with details; S4 carries the
   independent check, the kernel analyzer result, margin and witnesses; S6 the absolute maxima
-  and the increase over the reference), `roundtrip`, `deviation` (nodal misfit at training and
-  held-out nodes, node-to-result distance, combined bracket with its basis, tier verdicts,
-  mass change, edge-curve and G1 consistency).
+  and the increase over the reference), `roundtrip` (with `shared_boundary`: the distance of every
+  edge from its faces in the re-read file, bounded along the whole edge), `deviation` (nodal misfit
+  at training and held-out nodes, node-to-result distance, combined bracket with its basis, tier
+  verdicts, mass change, edge-curve and G1 consistency).
 
 Every measured number is a bracket with a basis (`exact`, `bounded`, `estimated`). The report
 states, in the deviation section, that **no claim is made between the nodes**.
@@ -185,19 +192,31 @@ states, in the deviation section, that **no claim is made between the nodes**.
 * **Affine fields** (rigid or similarity within `0.5 tau` on all nodes) take the **exact
   transform path**: all analytic faces stay analytic, ids and topology are unchanged. A *general*
   affine field (e.g. anisotropic stretch) is **not** on this path: it goes to the B-spline path.
-* **Other fields** take the **B-spline morph**: the reference is converted to rational B-splines
-  (topology preserved), one joint least-squares solve with edge coupling, topology-preserving
-  geometry update. A per-face plan keeps an analytic face (plane, cylinder, cone, sphere,
-  torus) when its free refit on the training nodes meets `0.5 tau` and every adjacent edge and
-  vertex stays within `0.25 tau`; otherwise the face becomes a B-spline (reasons in the report).
+* **Other fields** take the **B-spline morph** (Gaun et al. 2014): the reference is copied as exact
+  rational B-splines with the same topology, its vertices and edges are moved first, then the
+  faces. A per-face plan keeps an analytic face (plane, cylinder, cone, sphere, torus) when its
+  free refit on the training nodes meets `0.5 tau`; otherwise the face becomes a B-spline (reasons
+  in the report). The prediction is then made a **surface network**
+  ([architecture 39](../architecture/39_surface_network.md)): analytic faces that meet at an edge
+  or a corner are changed together by the least amount that makes them meet, vertices and edge
+  curves are fixed, and B-spline faces are corrected only where they leave an edge by more than
+  `0.0125` mm (at the 0.10 mm target; less where two edges run close together). An analytic face
+  that cannot follow its edges within `0.25 tau` becomes a B-spline. The solved geometry is put into
+  OpenCascade without a further fit and read back.
+* **Shared boundaries:** the distance of every edge from each of its faces is bounded along the
+  whole edge, not only at samples, and the stated tolerance of an edge is never less than what is
+  proven. A gap proven to exceed the target (`VALIDATION.SHARED_BOUNDARY_GAP`), or an edge for which
+  no bound within the target was found (`VALIDATION.SHARED_BOUNDARY_UNPROVEN`), makes an otherwise
+  successful run `success_with_warnings`.
 * **Strict solid predicate** (each reported separately; nothing is repaired or relaxed):
   S1 `BRepCheck`, S2 closure, S3 solid structure (count, closed shells, volume, orientation),
   S4 no self-interference (independent three-valued check), S5 topology equal to the reference,
   S6 entity tolerances. **S6 judges what the morph adds:** for every entity id
-  `max(result tolerance - reference tolerance, 0) <= 0.25 tau`; the absolute maxima are reported
-  as well. The reference's own entity tolerances (SimJEB STEP files: 0.010-0.19 mm) are
-  inherited by a morph and cannot be removed by it. The same maximum enters the achievability
-  floor, so a target below it is `NOT_RESOLVABLE`, not a failure.
+  `max(result tolerance - reference tolerance, 0) <= tau`; above `0.25 tau` there is a warning, and
+  the absolute maxima are reported as well. The tolerances that an imported file states (SimJEB: 0.010
+  to 0.19 mm) enter the achievability floor, so a target below them is `NOT_RESOLVABLE`, not a failure.
+  Where edges of the file lie beside their faces, the morph starts from a copy on which they lie where
+  the faces meet, as far as that is possible (`REFERENCE.LOOSE_EDGES`).
 * **Accuracy** (S7) is a statement about the nodes: the exact misfit of the result at the
   fixed (u, v) of each node and the exact node-to-result distance, training and held-out
   separately, judged against the tier by the interval rule of architecture 07.
@@ -215,11 +234,11 @@ Codes are `FAMILY.NAME`; severities `info`, `warning`, `error`, `fatal`; each ha
 | `UNITS` | scale mismatch and suspect scale, declared-unit mismatch, applied factor, coordinate-system hint |
 | `NODAL` | duplicate / non-positive ids, id gaps, offset to the CAD, far nodes, uncovered faces, displacement size / outliers / neighbour jumps, subset checks |
 | `TOLERANCE` | target below the floor, target within 10x of the floor |
-| `MORPH` | semantics unknown / reversed, affine model selected, non-affine field, unassociated nodes, faces without nodes, artificial samples, types converted |
+| `MORPH` | semantics unknown / reversed, affine model selected, non-affine field, unassociated nodes, faces without nodes, artificial samples, types converted, faces that miss their shared edges (`NETWORK_INCONSISTENT`), smooth edges with a kink (`SMOOTH_EDGE_KINKED`) |
 | `KERNEL` | OpenCascade errors and failed builders, tessellation failure and its angular fallback, edge-fit fallback, worker crash (`KERNEL.CRASH`) |
-| `VALIDATION` | S1-S6 failures, S4 inconclusive, kernel false positive (info), accuracy above target / inconclusive / not resolvable |
+| `VALIDATION` | S1-S6 failures, S4 inconclusive, kernel false positive (info), accuracy above target / inconclusive / not resolvable, shared boundary not proven / with a gap (`SHARED_BOUNDARY_UNPROVEN`, `SHARED_BOUNDARY_GAP`) |
 | `IO` | STEP round-trip mismatch |
-| `REFERENCE` | reference mutated (fatal) |
+| `REFERENCE` | reference mutated (fatal); warnings at the import: open shell (`OPEN_SHELL`), edges of more than two faces (`NON_MANIFOLD_EDGE`), edges stored twice (`EDGES_JOINED`), edges beside their faces (`LOOSE_EDGES`), a face or edge that could not be copied exactly (`INEXACT_COPY`), corners that touch at a point (`PINCHED_VERTEX`) |
 | `RESOURCE` | wall-time or memory budget exceeded |
 | `CANCELLED` | requested / terminated |
 | `PIPELINE`, `INTERNAL` | stage not available, unexpected exception (bug barrier) |

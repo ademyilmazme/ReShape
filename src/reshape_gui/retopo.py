@@ -15,11 +15,13 @@ curve's continuity (G0, G1). Every edit is a version: **Undo** and **Redo** move
 fitted (unchanged regions come from the session's cache, so a patch is reconstructed
 independently of the others), the patches are sewn into a solid, and the solid is checked and
 measured against the mesh. The solid and the deviation of every mesh vertex are shown;
-**Export STEP** writes the solid.
+**Export STEP** writes the solid, compares the file with it and puts the report of its build beside it.
 """
 
 from __future__ import annotations
 
+import html
+import json
 import tempfile
 import time
 from pathlib import Path
@@ -56,6 +58,8 @@ START_TIMEOUT_S = 1800.0
 BUILD_TIMEOUT_S = 3600.0
 KINDS = {"auto": "Automatic (as Mode 1)", "plane": "Plane", "cylinder": "Cylinder", "cone": "Cone",
          "sphere": "Sphere", "torus": "Torus", "bspline": "B-spline", "tube": "Closed tube (B-spline)"}  # fmt: skip
+CROSSING = {"pass": "does not cross itself", "fail": "<b>crosses itself</b>",
+            "inconclusive": "self-intersection not decided"}  # fmt: skip
 CONTINUITY = {"auto": "Automatic (from the mesh)", "G0": "G0 (position)", "G1": "G1 (tangent)"}
 SELECT = ("region", "curve", "vertex")
 TOOLS = {  # name: (button text, tooltip); tools that take clicks
@@ -159,7 +163,7 @@ class RetopoPanel(QFrame):
         surf.addWidget(self.kind, 1)
         lay.addLayout(surf)
         self.locked = QCheckBox("Locked")
-        self.locked.setToolTip("A locked region keeps its triangles: merges, splits and the brush leave it alone")
+        self.locked.setToolTip("A locked region keeps its triangles: merges, splits, the brush and the repairs of a build leave it alone")
         self.locked.clicked.connect(lambda _c: self.requested.emit("set_spec"))
         lay.addWidget(self.locked)
 
@@ -253,6 +257,25 @@ class RetopoPanel(QFrame):
         self.tolerance.setEnabled(not busy)
         for b in self.show_group.buttons()[1:]:
             b.setEnabled(built)
+
+
+LISTED = 6  # lines of the window on what is to blame
+
+
+def _blamed(r: dict[str, Any]) -> list[str]:
+    """What a build says of the regions that did not get a sound face of their own: what kind of
+    problem it is, and the neighbours whose surfaces have no curve in common with theirs; then of
+    the solid (but for ``failed``, which stands above), and how much is not listed."""
+    stages = (r.get("network_consistency") or {}).get("stages", ())
+    found = [f for s in stages for f in s["listed"] if not f["resolved"]]
+    here = [f for f in found if f["entity"] != "solid" or f["detail"] != r.get("failed")]
+    out = []
+    for f in sorted(here, key=lambda f: f["entity"] == "solid"):
+        beside = "no common curve with" if f["entity"] != "solid" else "to blame:"
+        beside = f"; {beside} {', '.join(f['faces'])}" if f.get("faces") else ""
+        out.append(html.escape(f"{f['entity']}, {f['kind']}: {f['detail']}{beside}"))
+    more = sum(s["unresolved"] for s in stages) - (len(found) - len(here)) - len(out[:LISTED])
+    return out[:LISTED] + ([f"and {more} more"] if more > 0 else [])
 
 
 class RetopoSession(QObject):
@@ -648,24 +671,39 @@ class RetopoSession(QObject):
 
     @staticmethod
     def _report_html(r: dict[str, Any]) -> str:
+        blamed = _blamed(r)
         if not r.get("brep"):
-            return f"<b>Not built</b>: {r.get('failed') or 'the patches did not sew into a solid'}"
+            why = r.get("failed") or "the patches did not sew into a solid"
+            return "<br>".join([f"<b>Not built</b>: {html.escape(why)}", *blamed])
         level = {"complete": "Complete solid", "partial": "Partial solid (some regions faceted)"}.get(r.get("level"), r.get("level", "built"))
         c = r.get("checks") or {}
         lines = [f"<b>{level}</b>: {c.get('faces', '?')} faces, "
                  f"{'valid' if c.get('valid') else '<b>not valid</b>'}, "
                  f"{'closed' if c.get('closed') and not c.get('free_edges') else '<b>open</b>'}, "
-                 f"{c.get('solids', '?')} solid(s)"]  # fmt: skip
+                 f"{c.get('solids', '?')} solid(s), "
+                 f"{CROSSING.get(c.get('self_intersection'), 'self-intersection not checked')}"]  # fmt: skip
+        if c.get("crossing_regions"):
+            pairs = ", ".join(" and ".join(f"R{x}" for x in dict.fromkeys(p)) for p in c["crossing_regions"])
+            lines.append(f"<b>faces cut through each other</b>: {pairs}")
+        if c.get("pinched_vertices"):
+            lines.append(f"<b>separate corners of the solid touch at {c['pinched_vertices']} point(s)</b>")
         dev = r.get("deviation")
         tol = 2.0 * float(r.get("tolerance_mm") or 0.05)  # the target (fit tolerance = half)
         if dev is not None and len(dev):
             d = np.abs(np.asarray(dev, float))
             lines.append(f"deviation from the mesh: max {d.max():.3g} mm, p95 {np.percentile(d, 95):.3g} mm, "
                          f"{100.0 * float(np.mean(d > tol)):.2g} % of vertices above {tol:.3g} mm")  # fmt: skip
+        gap = float(r.get("edge_gap_mm") or 0.0)
+        if gap > tol:
+            lines.append(f"<b>an edge lies {gap:.3g} mm from one of its faces</b> (target {tol:.3g} mm)")
         if r.get("faceted_regions"):
             lines.append(f"faceted regions (no accepted surface): {', '.join(f'R{x}' for x in r['faceted_regions'][:12])}")
         if r.get("demoted_regions"):
             lines.append(f"regions demoted by the builder: {r['demoted_regions']}")
+        if r.get("changed_regions"):
+            to = [f"R{x['region']} of {' and '.join(f'R{q}' for q in x['now'])}" for x in r["changed_regions"][:12]]
+            lines.append(f"regions that became part of another face: {', '.join(to)}")
+        lines += blamed
         g1 = [x for x in r.get("curves", ()) if x.get("continuity") == "G1" and x.get("angle_deg") is not None]
         if g1:
             lines.append(f"G1 curves: largest normal angle {max(x['angle_deg'] for x in g1):.3g}°")
@@ -686,7 +724,16 @@ class RetopoSession(QObject):
         path, _ = QFileDialog.getSaveFileName(self.w, "Export STEP", default, "STEP (*.step *.stp)")
         if path:
             self._run("retopo.export_step", {"brep_file": self.built["brep"], "step_file": path}, START_TIMEOUT_S,
-                      "Writing STEP", lambda p: self.w.bottom.append_log(f"retopology: exported {p}"))  # fmt: skip
+                      "Writing STEP", self._exported)  # fmt: skip
+
+    def _exported(self, path: str) -> None:
+        """Say where the file is, and whether it holds the solid that was built."""
+        said = json.loads(Path(path).with_suffix(".report.json").read_text(encoding="utf-8"))["roundtrip"]
+        same = "read back, it is the same solid" if said["passed"] else \
+            f"read back, it is NOT the same solid: {'; '.join(said['reasons'])}"
+        self.w.bottom.append_log(f"retopology: exported {path} (its checks beside it, .report.json); {same}")
+        if not said["passed"]:
+            self.panel.message.setText(f"{Path(path).name}: {same}")
 
     # -- worker ----------------------------------------------------------------------------------
     def _run(self, name: str, params: dict[str, Any], timeout: float, what: str, then) -> None:

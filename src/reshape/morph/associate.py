@@ -184,6 +184,8 @@ def _inside_refit(result: ShapeHandle, k: int, af: AnalyticFace, foot: np.ndarra
     """Do points on the refit of a kept face lie inside its trimmed result face? Periodic
     parameters are tried at their whole-period shifts (the face's pcurves may use any)."""
     uv = af.uv_of(foot)
+    if (pole := np.isnan(uv[:, 0])).any():  # every u is right there: one the face has
+        uv[pole, 0] = 0.0 if pole.all() else np.median(uv[~pole, 0])
     pu, pv = _PERIODIC.get(af.kind, (False, False))
     shifts = [(du, dv) for du in ((0.0, 2 * np.pi, -2 * np.pi) if pu else (0.0,))
               for dv in ((0.0, 2 * np.pi, -2 * np.pi) if pv else (0.0,))]  # fmt: skip

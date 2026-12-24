@@ -42,10 +42,11 @@ separate folder (`-PyInstallerSite`, see `packaging/requirements-build.txt`).
 ```powershell
 reshape morph --reference part.step --nodes field.csv --semantics forward --out job3
 reshape mode2 --reference part.step --mesh deformed.stl --tier standard --out job2   # 0.050 mm
-reshape mode1 --mesh scan.stl --design-intent --out job1   # default target 0.100 mm
+reshape mode1 --mesh scan.stl --out job1                     # default target 0.100 mm
+reshape mode1 --mesh scan.stl --design-intent --out job1f    # with relations and a feature history
 reshape-gui
 reshape-adapters nx --step job1/outputs/result.step --out part.prt
-reshape-adapters nx --step job1/outputs/result.step --out part.prt --features --feature-graph job1/outputs/feature_graph.json
+reshape-adapters nx --step job1f/outputs/result.step --out part.prt --features --feature-graph job1f/outputs/feature_graph.json
 ```
 
 - **Tiers.** `ultra` 0.001, `high` 0.005, `engineering` 0.010, `standard` 0.050, `coarse`
@@ -56,10 +57,18 @@ reshape-adapters nx --step job1/outputs/result.step --out part.prt --features --
   `--memory-budget-mb`.
 - **Mode 3 labels.** `--semantics` and `--direction` are recorded labels; vectors are never
   reversed.
+- **What the reference should be.** Modes 2 and 3 keep the topology of the reference, its faults
+  included. The import warns when the shell is open (no solid can come out of it) or an edge
+  bounds more than two faces, and when edges of the file lie beside the faces they bound: the
+  run then starts from a copy in which they lie where the faces meet, moved by at most twice the
+  tolerance the file states (or a few micrometres where it states less).
 - **Mode 2.** `--register` first aligns the STL rigidly with the reference. Mesh vertices and
   sharp feature edges anchor the estimated field; facets are weighted by their chordal error, so
   coarse STLs bias the result less. A target finer than the STL's faceting is
   `not_resolvable`.
+- **One body per file.** Mode 1 and the Retopology workspace build one solid. Cavities closed on all
+  sides are part of it; a mesh with several bodies, one of them perhaps loose in a cavity of another,
+  is refused with `MESH.SEVERAL_BODIES`: save each body as a file of its own.
 - **Mode 1 accuracy.** The original CAD is not an input, so accuracy against it is only estimated,
   never certified. A solid built from the facets is at distance zero from the mesh and still as
   far from the part as the mesh is. The output lists the quantities one by one: distance to the
@@ -67,7 +76,9 @@ reshape-adapters nx --step job1/outputs/result.step --out part.prt --features --
   accuracy. See [report 38](architecture/38_accuracy_certification.md).
 - **Mode 1 options.** `--design-intent` adds relations, features and a replay check, and writes
   `outputs/feature_graph.json` when verified, and `outputs/feature_history.json` (see
-  [Siemens NX](#siemens-nx)).
+  [Siemens NX](#siemens-nx)). The solid with the relations built in is delivered only when it is
+  valid, lies within the target of the solid without them and its edges are as close to its faces;
+  else the solid without them is.
 
 ## Desktop GUI
 
@@ -200,8 +211,9 @@ When Mode 1's automatic segmentation is not what the part needs (a region that s
 faces, two regions that are one surface, a boundary in the wrong place), the mesh can be rebuilt
 as CAD by hand: **Retopology** (toolbar, Run menu, Ctrl+T; Modes 1 and 2, with a mesh open). The
 panel takes the property panel's place. It starts from Mode 1's own segmentation at the
-tolerance (default 0.10 mm), so an untouched session gives Mode 1's result; every edit then
-changes only what you touch. Design notes: [report 34](architecture/34_retopology_workspace.md).
+tolerance (default 0.10 mm) and builds with Mode 1's own steps, so an untouched session gives
+Mode 1's result (two exceptions: see **Compared with Mode 1** below); every edit then changes only
+what you touch. Design notes: [report 34](architecture/34_retopology_workspace.md).
 
 - **What you see.** Each region (the mesh data of one face) in its own colour; the boundary
   curves between regions (G1 curves blue); topology vertices as dots (the ones you added
@@ -219,7 +231,8 @@ changes only what you touch. Design notes: [report 34](architecture/34_retopolog
   into separate pieces is refused, with the reason.
 - **Surfaces.** For the selected regions: **Automatic** (Mode 1 chooses), plane, cylinder, cone,
   sphere, torus, B-spline or closed tube. A forced kind that does not fit within the tolerance is
-  reported as refused, not stretched. **Locked** keeps a region's triangles out of later edits.
+  reported as refused, not stretched. **Locked** keeps a region's triangles out of later edits
+  and of the build's repairs (below).
 - **Curves.** **Continuity** of the selected curve: G0 (the patches meet) or G1 (they meet
   tangentially; a B-spline patch is fitted to its neighbour's tangent plane along the curve);
   Automatic takes it from the mesh's edges there.
@@ -228,12 +241,31 @@ changes only what you touch. Design notes: [report 34](architecture/34_retopolog
   **Remove** takes it away again.
 - **Reconstruct.** **Fit selected** fits only the selected regions and shows their errors;
   **Build solid** fits every region (regions that did not change since the last fit come from
-  the session's cache, so each patch is reconstructed independently), sews the patches into a
-  solid with Mode 1's builder and checks, and measures every mesh vertex against it. Show
-  **Regions**, **Solid** or **Deviation** (the mesh coloured by its distance from the solid).
-  **Export STEP** writes the solid. An untouched session gives Mode 1's result (B-spline patches
-  beside tangent boundaries may be refitted for G1 within the tolerance); where Mode 1's
-  assembly fails, Build fails the same way and names the region to edit.
+  the session's cache, so each patch is reconstructed independently), adjusts surfaces that meet
+  to each other as far as the mesh leaves it open, sews the patches into a solid with Mode 1's
+  builder and checks, and measures every mesh vertex against it. Show **Regions**, **Solid** or
+  **Deviation** (the mesh coloured by its distance from the solid). Where a region gets no sound
+  face the report below the buttons lists up to six regions, and says how many more there are, with
+  the kind of problem (no surface fits, no common curve with a neighbour, the face could not be
+  trimmed) and the neighbours concerned: these are the regions or curves to edit.
+- **Repairs of a build.** Where the face of a region cannot be built, the build does what Mode 1
+  does: it gives the region to its neighbours, fits it again or fits one surface to it and a
+  neighbour. It does so only with regions whose surface is **Automatic** and that are not
+  **Locked**, and the report names every region that became part of another face; your regions stay
+  as they are. A region that you decided on keeps its triangles and its kind of surface: where its
+  face cannot be built it becomes facets, and the report says so.
+- **Checks of a build.** The kernel's validity, a closed shell, separate corners that touch at a
+  point, and whether the solid crosses itself. A solid that crosses itself is shown all the same:
+  the report says **crosses itself** and names the regions whose faces cut through each other
+  (often two walls closer together than the error of the fits, or a mesh that crosses itself).
+  This check can take longer than the build when faces are curved, above all freeform. **Export
+  STEP** writes the solid, reads the file back and compares the two. Beside it comes
+  `NAME.report.json` with these checks, that comparison, the deviation and the regions concerned;
+  read it before you use a solid with a warning.
+- **Compared with Mode 1.** An untouched session gives Mode 1's faces, with two exceptions. A
+  B-spline patch beside a tangent boundary may be refitted for G1 within the tolerance. And where
+  the regions do not give a complete solid whose edges lie on its faces, Mode 1 divides the mesh a
+  second time and delivers the better of both; the workspace keeps the regions it shows you.
 - **A split along one surface stays one face.** Splitting a plane in two gives two regions on the
   same plane, and the solid keeps one face there (that is the right CAD). Split the built face
   with Split Face in the repair workspace if you need two.
@@ -245,8 +277,8 @@ changes only what you touch. Design notes: [report 34](architecture/34_retopolog
 | Status | Exit code | Meaning |
 |---|---|---|
 | `success` | 0 | valid solid and every check passes at the target |
-| `success_with_warnings` | 4 | valid, verified solid; deviations above the target are local (at most 5 % of the judged points); delivered as `result.step` with a `VALIDATION.LOCAL_DEVIATION` warning |
-| `failed` | 1 | an invalid solid (S1-S3, S5), a confirmed self-intersection (S4 witness), a failed STEP round trip, an edge gap beyond the target, or a deviation above the target that is not local; outputs carry a `partial_` prefix |
+| `success_with_warnings` | 4 | valid, verified solid; deviations above the target are local (at most 5 % of the judged points); delivered as `result.step` with a `VALIDATION.LOCAL_DEVIATION` warning. Also a solid within the target with edges that could not be shown to lie within the target of both their faces, or (Modes 2 and 3) with an edge that lies farther off in the reference already ("Edges and faces" below) |
+| `failed` | 1 | an invalid solid (S1-S3, S5), a confirmed self-intersection (S4 witness), a failed STEP round trip, a tolerance of an edge or vertex above the target (S6), or a deviation above the target that is not local; outputs carry a `partial_` prefix |
 | `inconclusive` | 3 | unverified: the solid is exported, but a check could not be decided (usually self-interference, S4) or the validation budget (`--validation-timeout-s`) ended; never a success |
 | `not_resolvable` | 3 | valid solid, delivered as `result.step`, but its accuracy cannot be verified: the target is below what the inputs can resolve, or (Mode 1) the mesh is too coarse to tell. Use a finer mesh or a coarser tier |
 | `cancelled` | 130 | cancelled by the user |
@@ -257,7 +289,7 @@ sub-budgets: an edge or vertex tolerance within the target is a warning
 (`VALIDATION.ENTITY_TOLERANCE_ABOVE_SHARE`), not a failure. Each report names the deciding case in
 `verdicts.result_class` (`within_target`, `local_deviation`, `unverified`, `invalid_solid`,
 `self_intersection`, `entity_tolerance_above_target`, `step_roundtrip_failed`,
-`accuracy_above_target`). Mode 3 measures accuracy as Gaun et al. (2014) Eq. (21): the distance
+`accuracy_above_target`, `shared_boundary_unproven`, `shared_boundary_gap`). Mode 3 measures accuracy as Gaun et al. (2014) Eq. (21): the distance
 of each displaced foot point to the result, at training and held-out nodes; the distance of the
 displaced FE nodes and the fixed-parameter residual are reported, not judged.
 
@@ -270,9 +302,26 @@ The console summary names the deciding criterion, the finest tier the result mee
 action, and three separate statements: **valid solid** (S1–S3), **geometrically accurate** (a
 tier met with S4 clear; `undecided` while S4 is open) and **parametric model** (`verified` only
 when a feature history was rebuilt and matched the solid). Checks: S1 kernel validity, S2 closed shell, S3 one solid, S4 no
-self-interference, S5 topology and ids (Modes 2–3), S6 entity tolerances (Modes 2–3), STEP round
-trip, accuracy. In Mode 3 accuracy is measured at the nodes; in Modes 1–2 it is the two-sided
+self-interference, S5 topology and ids (Modes 2–3), S6 entity tolerances (Modes 2–3: what they add
+to the reference's; Mode 1: the largest in the written STEP file), STEP round trip, accuracy. In Mode 3 accuracy is measured at the nodes; in Modes 1–2 it is the two-sided
 distance to the mesh.
+
+**Edges and faces.** The written STEP file is read again and the distance of every edge from each of
+its faces is bounded along the whole edge, not only at samples. An edge that lies farther from a face
+than the target as a rule states that distance as its tolerance in the file, and the run fails by S6. If
+the file states less, or if the reference (Modes 2 and 3) has the gap already, the run is
+`success_with_warnings`: the warning gives the size of the gap, so look at that edge before you use the
+part. If it cannot be shown for every edge that it lies within the target, the run is
+`success_with_warnings` as well: no gap was found then, but it is not excluded either. The section
+`network_consistency` of `report.json` lists what was measured at each stage, from the reference to
+the finished solid, and names the first stage at which something did not fit together, with its kind
+(topology, trimming, fitting or realization) and its faces. The summary of a run that is not a plain
+success repeats it ("first inconsistent stage"). Look there first when a run fails.
+[Report 39](architecture/39_surface_network.md) describes how edges and faces are made to agree.
+
+**Smooth edges.** Where two faces go over smoothly in the reference, the result may have a small kink:
+the displacements can demand more than the faces can follow. A kink above 1 degree is reported
+(`MORPH.SMOOTH_EDGE_KINKED`, with the edges); both faces are still within the target there.
 
 ## Siemens NX
 
@@ -323,8 +372,10 @@ installation, or `UGII_BASE_DIR`). Every run has a hard timeout (300 s for the f
 - Mode 1 fits planes, spheres, cylinders, cones, tori and freeform B-spline faces. Regions without
   a surface, or whose face cannot be built, stay faceted (a mixed solid), or the whole solid does;
   the report says which regions and why.
-- S4 stays `inconclusive` where two faces meet within the tolerance of a third face's edge, beside a
-  corner. The report names the edge, its tolerance and the place.
+- S4 may stay `inconclusive` where two faces come very close to each other beside a corner. The
+  report names the faces, the edge, its tolerance and the place.
+- A morph does not repair the reference: faces of the file that do not meet, or that touch each
+  other, do so in the result as well, and the report says so.
 - Design Intent records holes, fillets and circular hole patterns; the parametric history adds
   extrude/revolve bases, pockets and fillet edges, but no chamfers, drafts or freeform
   features (they stay in the base).
@@ -333,5 +384,6 @@ installation, or `UGII_BASE_DIR`). Every run has a hard timeout (300 s for the f
 
 Measured results and open limitations: [release benchmark](architecture/35_release_benchmark.md),
 [Mode 1 segmentation](architecture/36_global_segmentation.md),
-[self-intersection check](architecture/37_certified_s4.md) and
-[accuracy of Mode 1 results](architecture/38_accuracy_certification.md).
+[self-intersection check](architecture/37_certified_s4.md),
+[accuracy of Mode 1 results](architecture/38_accuracy_certification.md) and
+[shared edges and assembly](architecture/39_surface_network.md).

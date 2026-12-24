@@ -12,6 +12,7 @@ ReShape/
 │   │   ├── core/                 foundation: units, tolerances, errors, diagnostics, run context
 │   │   ├── mesh/                 indexed mesh, I/O, preprocessing, mesh topology, spatial index
 │   │   ├── geometry/             NumPy geometry: analytic and B-spline surfaces/curves, frames
+│   │   ├── surfnet/              shared vertices and edges, and faces that follow them (report 39)
 │   │   ├── fitting/              analytic and B-spline fitting, model selection, constraints
 │   │   ├── kernel/               the ONLY OpenCascade importer: conversion, topology, builders,
 │   │   │                         healing audit, exact queries, validity, STEP/BREP I/O
@@ -53,6 +54,7 @@ re-implements them.
 | `mesh` | everything on triangle meshes | `IndexedMesh`, `MeshTopology` (edges, incidence, adjacency, boundary loops, components), attributes (normals, areas, dihedrals), STL/OBJ readers, welding, orientation, statistics, spatial index (rtree/cKDTree), mesh sampling | import OCC; know about faces of a CAD model |
 | `geometry` | evaluable NumPy geometry | `Frame` (centring and scaling), analytic surface and curve models, `BSplineSurfaceModel`/`BSplineCurveModel` (evaluation, derivatives, design matrices, knot refinement), point–surface distances | fit; import OCC |
 | `fitting` | estimate geometry from samples | analytic fits (algebraic starts, faithful and orthogonal refinement), facet-consistency test, model selection, B-spline least squares (scattered, fixed-parameter, regularised), constrained multi-surface fitting, `FitReport` | import OCC; decide topology |
+| `surfnet` | surface networks: what the faces of a B-Rep share, and the smallest changes that make them meet ([39](39_surface_network.md)) | authoritative vertices and edge curves, per-edge budgets, bounded corrections of pole nets, joint adjustment of analytic faces, settling of loose edges, bounds of the distance between an edge and its face, consistency stages | import OCC; fit data (it starts from the fits of `fitting`, `recon` and `morph`); repair silently |
 | `kernel` | all OpenCascade use | `ShapeHandle`, `TopologyIndex` (stable ids), NumPy↔`Geom_*` conversion, B-Rep builders (shared-topology builder, topology-preserving updater), sewing/healing with audit, exact queries (projection, distance, `BRepGProp`), validity predicate, STEP/BREP I/O, tessellation for display/export | contain reconstruction decisions (which face, which type) |
 | `ir` | CAD-independent model exchange | `TopologyGraph` (persistent entity ids, provenance), `FeatureGraph` (datums, sketches, features, relations with tolerance intervals), JSON schema and versioning | import anything outside the Python standard library (it must run inside NX's interpreter) |
 | `validation` | self-checks used by every mode at runtime | strict solid predicate, deviation measurement through `kernel` exact queries, displacement preservation, continuity, measurement-floor bookkeeping, report assembly | judge itself against benchmark ground truth (that is `rsbench`) |
@@ -74,7 +76,7 @@ Inside a package, modules follow the stages of the methodology, e.g.
 past about 600 lines or two responsibilities is split. No module named `utils` or `helpers`:
 shared code moves to the package that owns the concept.
 
-### 2.2 Modules of the two redesigned parts (reports 36 and 37)
+### 2.2 Modules of the redesigned parts (reports 36, 37 and 39)
 
 **Mode 1, `recon`:**
 
@@ -88,16 +90,36 @@ shared code moves to the package that owns the concept.
 | regions and their network of curves | `regions`, `network`, `topology`, `boundary` |
 | assembly with feedback | `reconstruct`, `repair`; in `kernel`: `arrangement`, `build`, `buildface`, `edgecurve`, `seam`, `borders`, `tangency` |
 
-**S4, `validation`:** one engine, the subdivision of Bezier cells in `hullsep`.
+**S4, `validation`:** one engine, the subdivision of Bezier cells in `hullsep`. Only its exact
+steps can clear a face or a pair; samples look for a contact in what they leave open.
 
 | Step | Modules |
 |---|---|
-| relative check and its bounds of the motion | `selfint_rel`, `relstages`, `motion`, `localbound`, `cellmotion` |
-| exact stages, in order | `exact`: `facesep`, `facenet` (within a face), `hullsep`, `hullcells`, `curvedsep` (pairs) |
-| shared boundaries, trimming, contacts of the reference | `sharedband`, `trimdomain`, `inherited`; in `kernel`: `bezier`, `curvehull` |
+| check of a result against its reference | `selfint_rel` |
+| exact check of the faces, then of the pairs | `exact`; faces: `facesep`, `facenet`, `netcone`; pairs: `hullstage`, `hullsep`, `hullcells`, `together`, `curvedsep` |
+| beside a shared edge: its tolerance and angle at every place, the certificate of an edge | `sharedband`, `edgerun`, `edgebox` |
+| corners at which a third face comes to a point | `needle` |
+| trimmed outline and control hulls | `trimdomain`; in `kernel`: `outline`, `bezier`, `curvehull` |
+| contacts the reference has as well | `inherited`, `sameplace`, `passed` |
 | common points and their proof | `meeting`, `witness` |
-| absolute check, shapes without a reference (Mode 1) | `planar_si` (planar pairs), `exact.settle` (all others), `selfint` (sampled, for what these leave open) |
+| shapes without a reference (Mode 1, Retopology) | `planar_si` (planar pairs), `exact.settle` (all others) |
+| search for a contact by samples | `selfint` |
 | after STEP | `roundtrip` |
+
+**Surface network, `surfnet` and the packages that use it:** prediction, correction and
+realization are separate steps ([39](39_surface_network.md)).
+
+| Step | Modules |
+|---|---|
+| the reference as exact B-splines, its loose edges | `surfnet`: `exact`, `settle`; `kernel`: `preflight`, `convert`, `exactcopy`, `settle` |
+| shared vertices and edges, budgets | `surfnet`: `skeleton`, `clearance`, `tips` |
+| analytic faces changed together | `surfnet`: `joint`, `tangent` |
+| B-spline faces that follow the edges and corners | `surfnet`: `correction`, `bounded`, `corners` |
+| the solved network in OpenCascade, read back | `kernel`: `realize`, `update`, `network`, `stated` |
+| proof along whole edges | `surfnet`: `span`; `geometry`: `bernstein`, `unroll`; `kernel`: `certify` |
+| where a network first becomes inconsistent | `surfnet`: `diagnose` |
+| Modes 2 and 3 | `morph`: `network`, `transfer`, `edges`, `faces`, `solve` |
+| Mode 1 and Retopology | `recon`: `follow`, `accept`, `blame`, `misfit`, `borrowed`, `sortout`, `swept`, `sweptjoin`; `kernel`: `build`, `buildface`, `trims`, `foot` |
 
 ## 3. Dependency rules
 
@@ -109,7 +131,8 @@ flowchart BT
     geometry[geometry] --> core
     fitting[fitting] --> geometry
     fitting --> mesh
-    kernel[kernel<br/>only OCC importer] --> geometry
+    surfnet[surfnet] --> geometry
+    kernel[kernel<br/>only OCC importer] --> surfnet
     kernel --> mesh
     kernel --> ir
     validation[validation] --> kernel
@@ -138,7 +161,7 @@ Arrows point from a package to what it may import (transitively allowed downward
 
 1. `core` imports only the standard library and NumPy; `ir` only the standard library.
 2. Only `kernel` (and `reshape_gui`, for display) import `OCC.*`. The numerical packages
-   (`mesh`, `geometry`, `fitting`) never see an OCC object.
+   (`mesh`, `geometry`, `fitting`, `surfnet`) never see an OCC object.
 3. Mode front ends do not import each other, with one exception: `reference` (Mode 2) uses
    `morph` (Mode 3) for its geometry update, because Mode 2 is registration followed by a
    morph ([04 §3](04_pipelines.md)).
@@ -158,7 +181,7 @@ table. No new dependency is needed for this.
 | `core` | numpy |
 | `ir` | — |
 | `mesh` | numpy, scipy (sparse, csgraph, spatial), trimesh (I/O only, optional), rtree |
-| `geometry`, `fitting` | numpy, scipy |
+| `geometry`, `fitting`, `surfnet` | numpy, scipy |
 | `kernel` | OCC (pythonocc-core), numpy |
 | `validation`, `recon`, `features`, `reference`, `morph` | numpy, scipy, rtree (through `mesh`) |
 | `pipeline`, `api`, `cli` | standard library (multiprocessing, logging, argparse, json) |

@@ -33,9 +33,13 @@ from scipy.sparse.csgraph import connected_components
 from ..core.tolerance import ErrorBudget
 from ..mesh.stl import mesh_sagitta
 from ..recon.edges import SHARP
+from ..recon.fits import residuals
 from ..recon.network import CONTINUITY, KINDS, Network, PatchSpec
 from ..recon.reconstruct import chord_cap
-from ..recon.regions import find_regions
+from ..recon.regions import Regions, find_regions
+from ..recon.repair import Repair
+from ..recon.segment import FREEFORM
+from ..recon.sortout import sort_out
 
 # -- mesh topology (vectorised) ---------------------------------------------------------------
 
@@ -217,15 +221,38 @@ def fit_kind(fit: tuple[str, dict] | None) -> str:
     return kind if kind in KINDS else "auto"
 
 
+def mode1_regions(V, T, tau: float, cap: float,
+                  cancel: Callable[[], None] | None = None) -> Regions:  # fmt: skip
+    """The regions a Mode 1 run assembles: its segmentation at the fit tolerance ``tau`` and the
+    facet cap ``cap`` (``recon.regions``) after the step that follows it (``recon.sortout``):
+    regions that are no faces of the part go to the surfaces beside them or become one surface.
+    It is done once, before the user sees the network: a region they draw later is theirs."""
+    reg = find_regions(V, T, fit_tol_mm=tau, facet_cap_mm=cap, cancel_check=cancel)
+    V, T, sharp = reg.table.vertices, reg.table.triangles, reg.edge_label == SHARP
+    labels, fits, _ = sort_out(V, T, reg.table, sharp, reg.labels, reg.fits, tau_mm=tau,
+                               cap_mm=cap,
+                               join=Repair(reg.table, sharp, tau, cap).surface)  # fmt: skip
+    other = labels != reg.labels
+    new = {r for r, f in fits.items() if f is not reg.fits.get(r)}
+    errors = {r: e for r, e in reg.errors.items() if r in fits}
+    for r in new | (set(np.unique(labels[other]).tolist()) & set(fits)):
+        d = np.abs(residuals(*fits[r], V[np.unique(T[labels == r])]))
+        errors[r] = (float(d.max()), float(np.sqrt(np.mean(d * d))))
+    ids = np.unique(labels).tolist()
+    return replace(reg, labels=labels, fits=fits, errors=errors,
+                   types={r: fits[r][0] if r in fits else FREEFORM for r in ids},
+                   free=[r for r in ids if r not in fits])  # fmt: skip
+
+
 def from_segmentation(V, T, tol_mm: float, origin: str = "",
                       cancel: Callable[[], None] | None = None,
                       regions: list | None = None) -> Network:  # fmt: skip
     """Mode 1's automatic segmentation of the mesh as the initial network.
 
-    The regions are ``recon.regions.find_regions`` exactly as a Mode 1 run at the target
-    ``tol_mm`` finds them: fitted at the run's surface budget (``ErrorBudget.surface_share`` x
-    ``tol_mm``, as ``ToleranceContext.surface_budget_mm``), with the facet cap of the mesh's
-    chord error (``recon.reconstruct.chord_cap`` of ``mesh.stl.mesh_sagitta``, as
+    The regions are those a Mode 1 run at the target ``tol_mm`` assembles (``mode1_regions``):
+    fitted at the run's surface budget (``ErrorBudget.surface_share`` x ``tol_mm``, as
+    ``ToleranceContext.surface_budget_mm``), with the facet cap of the mesh's chord error
+    (``recon.reconstruct.chord_cap`` of ``mesh.stl.mesh_sagitta``, as
     ``pipeline.mode1.facet_cap``).
     Every region's spec is ``auto``: an untouched region keeps Mode 1's choice and fit (the
     session's fit cache is seeded with them, ``fit.seed_segmentation``); forcing a kind is the
@@ -234,16 +261,15 @@ def from_segmentation(V, T, tol_mm: float, origin: str = "",
     them: only sharp edges ``G0``, no sharp edge
     (tangent, or smooth where the segmentation split a smooth group) ``G1``, both ``auto``.
     ``cancel`` is called between the stages and may raise to stop. ``regions``: a list that
-    receives Mode 1's ``Regions`` (its fits seed the session's fit cache)."""
+    receives these ``Regions`` (their fits seed the session's fit cache)."""
     V = np.asarray(V, float)
     T = np.asarray(T, np.int64)
     if not tol_mm > 0:
         raise ValueError(f"the tolerance must be positive, got {tol_mm!r}")
     if V.ndim != 2 or V.shape[1] != 3 or T.ndim != 2 or T.shape[1] != 3 or len(T) == 0:
         raise ValueError("need vertices (n, 3) and a non-empty triangle array (m, 3)")
-    reg = find_regions(V, T, fit_tol_mm=ErrorBudget().surface_share * float(tol_mm),
-                       facet_cap_mm=chord_cap(mesh_sagitta(V, T)),
-                       cancel_check=cancel)  # fmt: skip
+    tau, cap = ErrorBudget().surface_share * float(tol_mm), chord_cap(mesh_sagitta(V, T))
+    reg = mode1_regions(V, T, tau, cap, cancel)
     if regions is not None:
         regions.append(reg)
     t = reg.table
@@ -496,5 +522,5 @@ def set_continuity(net: Network, a: int, b: int, value: str) -> Network:
 
 __all__ = ["add_corner", "adjacent_pairs", "assign_triangles", "boundary_vertices", "fit_kind",
            "from_segmentation", "interior_edges", "junction_mask", "merge_regions",
-           "move_corner", "pieces", "regions_at", "remove_corner", "set_continuity",
-           "set_spec", "split_region"]  # fmt: skip
+           "mode1_regions", "move_corner", "pieces", "regions_at", "remove_corner",
+           "set_continuity", "set_spec", "split_region"]  # fmt: skip

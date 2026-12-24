@@ -7,6 +7,10 @@ to ``benchmarks/manifests/redesign/<tag>_<job>.jsonl``; ``--summary`` writes
     python benchmarks/scripts/run_redesign_bench.py --job seg --tag v130 [--filter synth]
     python benchmarks/scripts/run_redesign_bench.py --job mode1 --tag v130
     python benchmarks/scripts/run_redesign_bench.py --job seg --tag v130 --summary
+    python benchmarks/scripts/run_redesign_bench.py --job true --tag r37  # of WORKTAG's shapes
+
+``--job true`` measures the shapes a campaign saved (WORKTAG) against the CAD again: up to report 38
+the samples of faces the mesher left too far off were missing (report 39).
 
 RESHAPE_BENCH_INTENT=1: Mode 1 with design intent (rows carry the NX feature history).
 RESHAPE_BENCH_TIER=coarse: run at another target tier (default standard, as the 1.3 baseline).
@@ -30,7 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "benchmarks" / "manifests" / "redesign"
 WORK = Path(os.environ.get("RESHAPE_BENCH_DATA", str(ROOT / "data"))) / "benchmarks" / "redesign"
-TIMEOUT_S = {"seg": 600, "mode1": 900}
+TIMEOUT_S = {"seg": 600, "mode1": 900, "true": 600}
 # the ReShape sources under test (a clean export of a tagged release for a baseline)
 SRC = Path(os.environ.get("RESHAPE_BENCH_SRC", str(ROOT / "src")))
 METHODS = ("v13", "partition")
@@ -107,6 +111,54 @@ def _topo(h) -> dict:
             "vertices": len(h.index.vertices), "types": h.index.surface_type_counts()}  # fmt: skip
 
 
+def true_error(ref, out, target_mm: float) -> dict:
+    """Distances both ways between a result and the CAD the mesh was made of, at area samples
+    0.5 mm apart (at most 30 000 each way, the same choice in every campaign)."""
+    import numpy as np
+    from rsbench.metrics.dstats import distance_summary
+
+    from reshape.kernel import BRepDistance
+    from reshape.kernel.sampling import area_samples
+
+    rng = np.random.default_rng(0)
+
+    def sub(P):
+        return P[rng.choice(len(P), 30000, replace=False)] if len(P) > 30000 else P
+
+    d1 = BRepDistance(out).distance(sub(area_samples(ref, 0.5)[0])).distance
+    d2 = BRepDistance(ref).distance(sub(area_samples(out, 0.5)[0])).distance
+    d = np.concatenate([d1, d2])
+    return {
+        "true_error_max_mm": float(d.max()),
+        "true_error_rms_mm": float(np.sqrt(np.mean(d * d))),
+        "true_error": distance_summary(d, target_mm),
+    }
+
+
+def job_folder(case_id: str) -> Path:
+    from rsbench.redesign.cases import TIER
+
+    tag = os.environ.get("RESHAPE_BENCH_WORKTAG", "")
+    return WORK / (f"mode1_{TIER}_{tag}" if tag else f"mode1_{TIER}") / case_id.replace(":", "_")
+
+
+def run_true(case_id: str, method: str) -> dict:
+    """The true error of the shape an earlier campaign saved for this case."""
+    from rsbench.redesign.cases import TIER, build
+
+    from reshape.core.tolerance import TIERS_MM
+    from reshape.kernel import ShapeHandle, read_step
+
+    c, out = build(case_id, WORK / "meshes"), job_folder(case_id) / "outputs"
+    saved = (out / "result.step", out / "partial_result.step")
+    step = next((p for p in saved if p.is_file()), None)
+    row = {"case": case_id, "method": method, "shape": step and step.name}
+    if step is not None and c.shape is not None:
+        ref = ShapeHandle.from_shape(c.shape, "gt")
+        row.update(true_error(ref, read_step(step).handle, TIERS_MM[TIER]))
+    return row
+
+
 def run_mode1(case_id: str, method: str) -> dict:
     import numpy as np
     from rsbench.metrics.continuity import edge_continuity
@@ -117,12 +169,10 @@ def run_mode1(case_id: str, method: str) -> dict:
     from reshape.core.tolerance import TIERS_MM
     from reshape.kernel import BRepDistance, ShapeHandle, read_step
     from reshape.kernel.checks import analyzer_report
-    from reshape.kernel.sampling import area_samples
 
     c = build(case_id, WORK / "meshes")
     target = TIERS_MM[TIER]
-    tag = os.environ.get("RESHAPE_BENCH_WORKTAG", "")
-    work = WORK / (f"mode1_{TIER}_{tag}" if tag else f"mode1_{TIER}") / case_id.replace(":", "_")
+    work = job_folder(case_id)
     t0 = time.perf_counter()
     intent = os.environ.get("RESHAPE_BENCH_INTENT") == "1"  # design intent + NX feature history
     r = reconstruct_mesh(c.stl_path, tolerance=TIER, output_dir=work, design_intent=intent)
@@ -167,17 +217,7 @@ def run_mode1(case_id: str, method: str) -> dict:
         if len(out.index.faces) <= 3000:
             row["result_continuity"] = edge_continuity(out.shape, g1_tol_deg=1.0).summary()
         if ref is not None:
-            rng = np.random.default_rng(0)  # the same samples as the earlier campaigns
-
-            def sub(P):
-                return P[rng.choice(len(P), 30000, replace=False)] if len(P) > 30000 else P
-
-            d1 = BRepDistance(out).distance(sub(area_samples(ref, 0.5)[0])).distance
-            d2 = BRepDistance(ref).distance(sub(area_samples(out, 0.5)[0])).distance
-            d = np.concatenate([d1, d2])
-            row.update(true_error_max_mm=float(d.max()),
-                       true_error_rms_mm=float(np.sqrt(np.mean(d * d))),
-                       true_error=distance_summary(d, target))  # fmt: skip
+            row.update(true_error(ref, out, target))
         # the mesh vertices (at most 30 000, a random sample) to the STEP result, exact at the
         # vertices (the product's two-sided measure: mesh_deviation_product). Measured last and
         # only with time to spare: the case limit (TIMEOUT_S) is the same as in earlier campaigns
@@ -198,7 +238,7 @@ def _one(case_id: str, job: str, method: str) -> None:
     from run_segmentation_bench import _peak_mb
 
     try:
-        row = (run_seg if job == "seg" else run_mode1)(case_id, method)
+        row = {"seg": run_seg, "mode1": run_mode1, "true": run_true}[job](case_id, method)
         row["status_run"] = "ok"
     except Exception as exc:  # noqa: BLE001 - recorded per case
         row = {"case": case_id, "method": method, "status_run": "error",
@@ -231,7 +271,7 @@ def main() -> int:
         _one(*sys.argv[2:5])
         return 0
     ap = argparse.ArgumentParser()
-    ap.add_argument("--job", choices=("seg", "mode1"), required=True)
+    ap.add_argument("--job", choices=("seg", "mode1", "true"), required=True)
     ap.add_argument("--tag", required=True)
     ap.add_argument("--method", choices=METHODS, default="v13")
     ap.add_argument("--filter", default="", help="comma-separated substrings of case ids")
@@ -271,7 +311,8 @@ def main() -> int:
                 continue
             fh.write(json.dumps(row, default=str) + "\n")
             fh.flush()
-            keys = ("accuracy", "extra_segments", "seconds", "status", "level", "wall_s")
+            keys = ("accuracy", "extra_segments", "seconds", "status", "level", "wall_s",
+                    "true_error_max_mm")  # fmt: skip
             print(row["case"], row.get("status_run"),
                   {k: row[k] for k in keys if k in row}, flush=True)  # fmt: skip
     return 0

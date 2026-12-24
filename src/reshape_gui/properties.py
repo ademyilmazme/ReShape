@@ -107,6 +107,7 @@ def info_rows(key: str, info: dict[str, Any] | None, unit: str = "mm") -> list[R
             ("Vertices", f"{info['n_vertices']:,}"),
             ("Format", "binary STL" if info.get("binary") else "ASCII STL"),
             ("Watertight", "yes" if info.get("watertight") else "no"),
+            ("Bodies", str(info.get("n_bodies", 1))),
             (
                 "Faceting error",
                 f"{info.get('sagitta_estimate_mm', 0.0) * MESH_UNITS.get(unit, 1.0):.3g} mm",

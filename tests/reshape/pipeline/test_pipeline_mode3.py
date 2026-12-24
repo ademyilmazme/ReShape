@@ -315,6 +315,11 @@ def test_two_runs_make_identical_decisions_affine(part_step, part_nodes):
     b = _run(part_step, part_nodes.csv_path)
     assert a.report.sections["affine_test"]["is_affine"] and a.status is Status.SUCCESS
     assert "morph" not in a.report.sections  # exact path: nothing converted
+    network = a.report.sections["network_consistency"]
+    assert [s["stage"] for s in network["stages"]] == ["reference", "transformed"]
+    assert network["first_unresolved"] is None and network["origin_of_open_criteria"] == {}
+    gaps = [s["measured"]["edge_gap_mm"] for s in network["stages"]]
+    assert max(gaps) < 1e-6
     _assert_deterministic(a, b, morph=False)
 
 

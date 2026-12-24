@@ -1,19 +1,68 @@
 """The B-spline of a whole group of the segmentation (``segment``): fitted with and without
 its creases cut open, accepted like an analytic fit, and split into two twin regions when the
-group wraps around; or, for a tube no crease opens (``tube_fit``), one surface closed in u."""
+group wraps around; or, for a tube no crease opens (``tube_fit``), one surface closed in u.
+
+Where its vertices show a profile that was turned or extruded, the surface is that one (``swept``).
+
+A group that false creases cut to rags is fitted together with its scraps (``with_scraps``). A
+surface within the tolerance of the vertices that leaves some of the facets is held to those
+(``held``) before the facets of the whole region become data."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
 
 from . import fits as F
 from . import workclock
+from .holdfacets import hold_facets
 from .meshgraph import EdgeTable
+from .swept import fit_swept
 
 BSPLINE = "bspline"
 SPLIT_OVERLAP = 0.03  # parameter overlap of the two surfaces of a split wrapped region
+FEW = 0.05  # share of the facets a surface may leave to be held to them (``held``)
+SCRAP_TURN = np.radians(60.0)  # a crease that turns by less may be false (as ``MERGE_CAP``)
+SCRAP_SHARE = 0.1  # the scraps joined to a group: together at most this share of its area
+
+
+def held(ctx, tris: np.ndarray, res: Any, tau: float) -> Any:
+    """The fit ``res`` of the triangles ``tris``, if all their facets are consistent with its
+    surface, else with the surface held to those it leaves (``holdfacets``), where these are
+    ``FEW``: a surface that leaves many has too few vertices to be known between them. ``None``
+    unless it then passes the tests of any other fit and nowhere faces the other way."""
+    ok = ctx.facet_ok(BSPLINE, {"surface": res.surface}, tris, tau)
+    if ok.all():
+        return res
+    cap = ctx.cap(tris)
+    if cap is None or (~ok).mean() > FEW:
+        return None
+    surface = hold_facets(res.surface, ctx.V, ctx.T[tris], cap + tau, tau)
+    if surface is None or not ctx.facet_ok(BSPLINE, {"surface": surface}, tris, tau).all():
+        return None
+    d = np.abs(surface.distance(ctx.V[np.unique(ctx.T[tris])]))
+    at = surface.closest(ctx.cen[tris])[0]
+    _x, su, sv = surface.derivatives(at[:, 0], at[:, 1], 1)
+    side = np.einsum("ij,ij->i", np.cross(su, sv), ctx.fn[tris])
+    if d.max() > tau or side.min() <= 0.0 <= side.max():
+        return None
+    rms, median = float(np.sqrt(np.mean(d * d))), float(np.median(d))
+    return replace(res, surface=surface, max_resid=float(d.max()), rms=rms, median_resid=median)
+
+
+def swept_fit(ctx, tris: np.ndarray, params: Any, steady: bool = False
+              ) -> tuple[F.Fit, Any] | None:  # fmt: skip
+    """The turned or extruded surface of the triangles ``tris``, accepted like any other fit."""
+    vi, inv = np.unique(ctx.T[tris], return_inverse=True)
+    res = fit_swept(ctx.V[vi], inv.reshape(-1, 3), params.tau_mm, steady=steady)
+    if res is None:
+        return None
+    g = {"surface": res.surface}
+    if params.facet_check and not ctx.facet_ok(BSPLINE, g, tris, params.tau_mm).all():
+        return None
+    return F.Fit(BSPLINE, g, res.max_resid, res.rms), res
 
 
 def freeform_fit(ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarray,
@@ -23,6 +72,8 @@ def freeform_fit(ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarr
     both triangles in ``tris`` (the region is cut open there). ``(Fit, FreeformResult)``."""
     from .freeform import FACET_WEIGHT, fit_freeform
 
+    if (got := swept_fit(ctx, tris, params)) is not None:
+        return got
     vi, inv = np.unique(ctx.T[tris], return_inverse=True)
     crease = np.searchsorted(vi, table.edges[crease_edges]) if len(crease_edges) else None
     # cut open along the creases and not: a real crease (a trailing edge) smoothed over leaves
@@ -39,9 +90,10 @@ def freeform_fit(ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarr
                            mdl_sigma0=getattr(params, "mdl_sigma0", None))  # fmt: skip
         if res is None or res.max_resid > params.tau_mm:
             continue
-        g = {"surface": res.surface}
-        if params.facet_check and not ctx.facet_ok(BSPLINE, g, tris, params.tau_mm).all():
+        res = held(ctx, tris, res, params.tau_mm) if params.facet_check else res
+        if res is None:
             continue
+        g = {"surface": res.surface}
         far = float(F.facet_distance(BSPLINE, g, ctx.V, ctx.T[tris]).max())
         if best is None or far < best[0]:
             best = (far, F.Fit(BSPLINE, g, res.max_resid, res.rms), res)
@@ -71,6 +123,8 @@ def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
     from .sections import fit_sections
     from .tube import tube_topology
 
+    if (got := swept_fit(ctx, tris, params)) is not None:
+        return got
     vi, inv = np.unique(ctx.T[tris], return_inverse=True)
     # a vertex where two boundary loops touch (an island at a corner of another) is split, one
     # copy per fan of triangles around it: the loops are then each a simple cycle
@@ -80,22 +134,58 @@ def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
     if topo is None:
         return None
 
-    def accepted(res) -> bool:
+    def accepted(res):
         if res is None or res.max_resid > params.tau_mm:
-            return False
-        g = {"surface": res.surface}
-        return not params.facet_check or bool(ctx.facet_ok(BSPLINE, g, tris, params.tau_mm).all())
+            return None
+        return held(ctx, tris, res, params.tau_mm) if params.facet_check else res
 
     best = _map_tube(ctx, table, tris, params, deadline, vi, un, P, lt, topo, accepted)
+
+    def better(res) -> bool:
+        nonlocal best
+        got = accepted(res) if best is None or res.max_resid < best.max_resid else None
+        best = best if got is None else got
+        return got is not None
+
     if deadline is None or workclock.now() <= deadline:
-        sec = fit_sections(P, lt, *topo, params.tau_mm, deadline=deadline,
-                           accept=lambda r: (best is None or r.max_resid < best.max_resid)
-                           and accepted(r))  # fmt: skip
-        if sec is not None:
-            best = sec
+        fit_sections(P, lt, *topo, params.tau_mm, deadline=deadline, accept=better)
     if best is None:
         return None
     return F.Fit(BSPLINE, {"surface": best.surface}, best.max_resid, best.rms), best
+
+
+def with_scraps(ctx, table: EdgeTable, tris: np.ndarray, piece: np.ndarray,
+                fixed: np.ndarray) -> np.ndarray | None:  # fmt: skip
+    """The group ``tris`` with the scraps beside it, ``None`` when it has none. On a coarse mesh
+    the facets of a tightly curved strip (the edges of a vane) meet at angles like those of a
+    crease here and there, and what lies between such edges, one triangle or a few, is a group of
+    its own. No closed surface holds what is left, a tube with forty ragged holes; one through all
+    of it does (NASA LPT vane: 7502 of 7783 triangles). A piece (``piece``: its number per triangle)
+    is a scrap where the greater part of its border with the group, and with the scraps found
+    before it, turns by less than ``SCRAP_TURN``. Triangles that are ``fixed`` are none."""
+    inside = np.zeros(ctx.m, bool)
+    inside[tris] = True
+    a, b = table.tri.T
+    long = np.linalg.norm(ctx.V[table.edges[:, 1]] - ctx.V[table.edges[:, 0]], axis=1)
+    low = long * (table.alpha < SCRAP_TURN)
+    n = int(piece.max()) + 1
+    size = np.bincount(piece, weights=ctx.area, minlength=n)
+    left = SCRAP_SHARE * float(ctx.area[tris].sum())
+    grown = False
+    while True:
+        e = np.flatnonzero(inside[a] != inside[b])
+        out = np.where(inside[a[e]], b[e], a[e])
+        e, out = e[~fixed[out]], out[~fixed[out]]
+        border = np.bincount(piece[out], weights=long[e], minlength=n)
+        smooth = np.bincount(piece[out], weights=low[e], minlength=n)
+        new = np.flatnonzero((border > 0.0) & (smooth > 0.5 * border))
+        new = new[np.argsort(size[new], kind="stable")]
+        new = new[np.cumsum(size[new]) <= left]
+        if not len(new):
+            return np.flatnonzero(inside) if grown else None
+        inside |= np.isin(piece, new)
+        left -= float(size[new].sum())
+        grown = True
 
 
 def _map_tube(ctx, table, tris, params, deadline, vi, un, P, lt, topo, accepted):
@@ -125,8 +215,9 @@ def _map_tube(ctx, table, tris, params, deadline, vi, un, P, lt, topo, accepted)
     for closure, w in order:
         if deadline is not None and workclock.now() > deadline:
             return None
-        res = fit_tube(P, par, params.tau_mm, closure, facet_weight=w, deadline=deadline)
-        if accepted(res):
+        res = accepted(fit_tube(P, par, params.tau_mm, closure, facet_weight=w,
+                                deadline=deadline))  # fmt: skip
+        if res is not None:
             return res
     return None
 
@@ -151,4 +242,12 @@ def freeform_regions(tris: np.ndarray, fit: F.Fit, res: Any, first_label: int):
     return out
 
 
-__all__ = ["SPLIT_OVERLAP", "freeform_fit", "freeform_regions", "tube_fit"]
+__all__ = [
+    "SPLIT_OVERLAP",
+    "freeform_fit",
+    "freeform_regions",
+    "held",
+    "swept_fit",
+    "tube_fit",
+    "with_scraps",
+]

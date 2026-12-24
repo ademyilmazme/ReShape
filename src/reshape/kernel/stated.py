@@ -5,8 +5,9 @@ kernel sets it from 23 points of the edge and never lowers it again: an edge can
 after a projection that was corrected since (ABC 2062, 0.02 mm proven), and another 0.039 mm with
 a gap of 0.050 mm between the points. ``stated`` gives every edge whose distance is bounded over
 its whole length (``certify.boundary_spans``) that bound as its tolerance, up or down, and every
-vertex the ball that holds the ends of its edges. No geometry changes and no gap is closed or
-hidden: the number is the proven one. An edge without a proof keeps its tolerance."""
+vertex the ball that holds the ends of its edges and the whole image of a degenerate one. No
+geometry changes and no gap is closed or hidden: the number is the proven one. An edge without a
+proof keeps its tolerance."""
 
 from __future__ import annotations
 
@@ -22,24 +23,37 @@ from OCC.Core.TopExp import topexp
 from OCC.Core.TopoDS import topods
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
-from .certify import MAX_PIECES, boundary_spans
+from .certify import MAX_PIECES, EdgeUse, boundary_spans
 from .checks import analyzer_report
 from .guard import occ_guard
 from .shapes import ShapeHandle
 
 CONFUSION_MM = 1e-7  # the kernel's smallest tolerance
-SAME = 0.01  # a tolerance within this share of the proven one is left as it is
+SAME = 0.01  # a tolerance larger than the proven one by less than this share is left as it is
+ROUNDING = 1e-9  # ... and one as large, computed twice
+NOISE_MM = 1e-11  # an edge that ends this close to its vertex ends there: the coordinates of a part
+# of some metres say no more, and a tolerance larger by 1e-15 mm is no change
+
+
+def _other(was: float, proven: float) -> bool:
+    """Does the tolerance ``was`` state less than was proven, or needlessly more?"""
+    return proven > was * (1.0 + ROUNDING) or was > proven * (1.0 + SAME)
 
 
 def stated(
-    handle: ShapeHandle, *, max_pieces: int = MAX_PIECES
+    handle: ShapeHandle,
+    *,
+    max_pieces: int = MAX_PIECES,
+    spans: tuple[list[EdgeUse], int] | None = None,
 ) -> tuple[ShapeHandle, dict[str, Any]]:
-    """``handle`` with proven tolerances and what changed; ``handle`` itself when nothing does or
-    when the kernel's check refuses the result."""
-    uses, left = boundary_spans(handle, max_pieces=max_pieces)
+    """``handle`` with proven tolerances and what changed (``lowered``, ``raised`` and ``kept``
+    count edges, the two maxima are theirs); ``handle`` itself when nothing does or when the
+    kernel's check refuses the result. ``spans``: its ``boundary_spans``, if known."""
+    uses, left = spans or boundary_spans(handle, max_pieces=max_pieces)
     proven: dict[str, float] = {}
     for u in uses:
-        proven[u.edge] = max(proven.get(u.edge, CONFUSION_MM), u.bound.upper_mm)
+        upper = u.bound.upper_mm if math.isfinite(u.bound.upper_mm) else math.inf
+        proven[u.edge] = max(proven.get(u.edge, CONFUSION_MM), upper)
     if left:  # the faces of an edge that was left out are not all examined
         n_uses = {str(handle.index.edges[e]): len(dict.fromkeys(f))
                   for e, f in enumerate(handle.index.edge_faces)}  # fmt: skip
@@ -49,7 +63,7 @@ def stated(
         proven = {e: x for e, x in proven.items() if len(seen[e]) == n_uses[e]}
     out = handle.copy_for_update()
     idx, fix = out.index, ShapeFix_ShapeTolerance()
-    info: dict[str, Any] = {"lowered": 0, "raised": 0, "kept": 0,
+    info: dict[str, Any] = {"lowered": 0, "raised": 0, "kept": 0, "vertices": 0,
                             "max_before_mm": 0.0, "max_after_mm": 0.0}  # fmt: skip
     with occ_guard("stated"):
         balls = TopTools_IndexedMapOfShape()
@@ -58,9 +72,11 @@ def stated(
         for name in idx.edges:
             edge = idx.edge(name)
             was = tol = float(BRep_Tool.Tolerance(edge))
-            bound = proven.get(str(name), math.inf)
-            sure = math.isfinite(bound) and not BRep_Tool.Degenerated(edge)
-            if sure and abs(bound - was) > SAME * was:
+            bound, point = proven.get(str(name), math.inf), BRep_Tool.Degenerated(edge)
+            sure = math.isfinite(bound)
+            if point and sure:
+                tol = max(was, bound)  # its vertex has to hold the image; it states nothing
+            elif sure and _other(was, bound):
                 fix.SetTolerance(edge, bound, TopAbs_EDGE)
                 tol = bound
                 info["lowered" if bound < was else "raised"] += 1
@@ -72,19 +88,22 @@ def stated(
                 k = balls.Add(vertex)
                 p = np.array(BRep_Tool.Pnt(vertex).Coord())
                 gap = 0.0 if end is None else float(np.linalg.norm(p - end))
-                need[k] = max(need.get(k, CONFUSION_MM), gap + tol)
+                need[k] = max(need.get(k, CONFUSION_MM), tol + (gap if gap > NOISE_MM else 0.0))
                 if not sure:
                     fixed.add(k)
         for k, r in need.items():
             vertex = balls.FindKey(k)
             was = float(BRep_Tool.Tolerance(topods.Vertex(vertex)))
             r = max(r, was) if k in fixed else r
-            if abs(r - was) > SAME * was:
+            if _other(was, r):
                 fix.SetTolerance(vertex, r, TopAbs_VERTEX)
-    if not info["lowered"] and not info["raised"]:
+                info["vertices"] += 1
+    if not (info["lowered"] or info["raised"] or info["vertices"]):
         return handle, info
     if analyzer_report(handle).valid and not analyzer_report(out).valid:
-        return handle, {**info, "refused": "the kernel's check does not accept them"}
+        return handle, {**info, "lowered": 0, "raised": 0, "vertices": 0,
+                        "max_after_mm": info["max_before_mm"],
+                        "refused": "the kernel's check does not accept them"}  # fmt: skip
     return ShapeHandle.from_shape(out.shape, handle.origin, prefix=idx.prefix), info
 
 

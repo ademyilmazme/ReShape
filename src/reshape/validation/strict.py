@@ -5,13 +5,14 @@ come from the ``ToleranceContext`` (S6: the target, warning above ``edge_budget_
 0.25 tau; report 29) and a failed check is
 never repaired or relaxed.
 
-S4 (VS2) is the independent three-valued check of ``validation.selfint``: ``clear`` passes,
-``intersecting`` fails with the witness, ``inconclusive`` leaves S4 ``inconclusive`` (never
+S4 (VS2) is an independent three-valued check (``validation.planar_si.absolute_s4``): ``clear``
+passes, ``intersecting`` fails with the witness, ``inconclusive`` leaves S4 ``inconclusive`` (never
 upgraded). The kernel analysis (``BOPAlgo_ArgumentAnalyzer``) is reported alongside; a kernel
 flag with an independent ``clear`` is logged as ``VALIDATION.KERNEL_SI_FALSE_POSITIVE`` (info).
 P5.1 (D2): given a ``RelativeS4`` context, S4 judges what the morph *adds* relative to the
 reference (``validation.selfint_rel``); reference contacts are warned
 (``VALIDATION.REFERENCE_SELF_CONTACT``) and excluded; the kernel analysis is not run there.
+Either way only exact tests on the shape itself make a ``clear`` (``validation.exact``).
 """
 
 from __future__ import annotations
@@ -32,7 +33,9 @@ from ..kernel import (
     tolerance_report,
     topology_signature,
 )
-from .selfint import CLEAR, INTERSECTING, SIParams, independent_check
+from ..kernel.pinch import pinched_ids
+from .planar_si import absolute_s4
+from .selfint import CLEAR, INTERSECTING, SIParams
 from .selfint_rel import RelativeS4, relative_check
 
 ALL_CRITERIA = ("S1", "S2", "S3", "S4", "S5", "S6")
@@ -116,17 +119,37 @@ def _s1(h: ShapeHandle) -> CriterionResult:
                 list(rep.statuses))  # fmt: skip
 
 
-def _s2(h: ShapeHandle) -> CriterionResult:
+def _s2(h: ShapeHandle, ref: ShapeHandle | None = None, ordered: bool = True) -> CriterionResult:
+    """Closed, and a 2-manifold at its edges and vertices. Vertices where separate corners touch
+    are a property of the topology: those the reference has as well are inherited (a warning).
+    Without the reference's order of the vertices (``ordered``) only their number is compared."""
     c = closure_report(h)
-    ok = not c.free_edges and not c.non_manifold_edges and c.free_bounds_edge_count == 0
-    return _res("S2", "closure (free edges, edge-face incidence)", ok,
-                {"free_edges": list(c.free_edges), "non_manifold_edges": list(c.non_manifold_edges),
-                 "free_bounds_edge_count": c.free_bounds_edge_count,
-                 "incidence_histogram": {str(k): v for k, v in c.incidence_histogram.items()}},
-                "VALIDATION.NOT_CLOSED",
-                f"{len(c.free_edges)} free edge(s), {len(c.non_manifold_edges)} non-manifold, "
-                f"{c.free_bounds_edge_count} in free wires",
-                c.free_edges + c.non_manifold_edges)  # fmt: skip
+    pinched = pinched_ids(h)
+    known = {v.split(":", 1)[1] for v in (pinched_ids(ref) if ref and pinched else ())}
+    inherited = len(known)
+    if ordered and ref and len(h.index.vertices) == len(ref.index.vertices):
+        added = tuple(v for v in pinched if v.split(":", 1)[1] not in known)
+    else:
+        added = pinched if len(pinched) > inherited else ()
+    ok = (not c.free_edges and not c.non_manifold_edges and c.free_bounds_edge_count == 0
+          and not added)  # fmt: skip
+    res = _res("S2", "closure (free edges, edge-face incidence, vertex links)", ok,
+               {"free_edges": list(c.free_edges), "non_manifold_edges": list(c.non_manifold_edges),
+                "free_bounds_edge_count": c.free_bounds_edge_count,
+                "pinched_vertices": list(pinched), "pinched_in_reference": inherited,
+                "incidence_histogram": {str(k): v for k, v in c.incidence_histogram.items()}},
+               "VALIDATION.NOT_CLOSED",
+               f"{len(c.free_edges)} free edge(s), {len(c.non_manifold_edges)} non-manifold, "
+               f"{c.free_bounds_edge_count} in free wires, {len(pinched)} vertices where separate "
+               f"corners touch ({inherited} in the reference)",
+               c.free_edges + c.non_manifold_edges + added)  # fmt: skip
+    if pinched and not added:
+        warn = Issue("REFERENCE.PINCHED_VERTEX", Severity.WARNING, _STAGE,
+                     f"S2: separate corners of the reference touch at {len(pinched)} "
+                     "vertex/vertices; the result keeps them", tuple(pinched)[:20])  # fmt: skip
+        res = CriterionResult(res.id, res.name, res.passed, res.status, res.details,
+                              (*res.issues, warn))  # fmt: skip
+    return res
 
 
 def _s3(h: ShapeHandle, expected_solids: int) -> CriterionResult:
@@ -168,10 +191,9 @@ def _s4_relative(h: ShapeHandle, rel: RelativeS4, si_params, cancel_check):
         d_ref = float(contacts[0].get("d_ref_mm", SIParams().clear_margin))
         issues.append(Issue(
             "VALIDATION.REFERENCE_SELF_CONTACT", Severity.WARNING, _STAGE,
-            f"S4: {n} face pair(s) of the reference already touch (non-adjacent: kernel distance "
-            f"below {SIParams().clear_margin:g} mm; adjacent or one face: verified frozen-rule "
-            f"witness), e.g. {contacts[0]['pair']} at {d_ref:.3g} mm; "
-            "excluded from the morph verdict",
+            f"S4: {n} face(s) or pair(s) of faces are as close on the reference, at the same "
+            f"place, as no result may be without it, e.g. {contacts[0]['pair']} within "
+            f"{d_ref:.3g} mm; excluded from the morph verdict",
             tuple(x for c in contacts[:10] for x in c["pair"]),
             measured=d_ref, unit="mm"))  # fmt: skip
     if r["verdict"] == CLEAR:
@@ -208,7 +230,7 @@ def _s4(
         if out is not None:
             return out
     k = check_self_interference(h)
-    ind = independent_check(h, si_params, cancel_check=cancel_check)
+    ind = absolute_s4(h, params=si_params, cancel_check=cancel_check)
     details = {"independent": ind, "verdict": ind["verdict"],
                "kernel": {"state": k.state, "n_reports": k.n_reports, "method": k.method,
                           "flagged_faces": list(k.flagged_faces), "detail": k.detail}}  # fmt: skip
@@ -295,9 +317,10 @@ def _s6(h: ShapeHandle, tc: ToleranceContext, ref: ShapeHandle | None = None) ->
     """Entity tolerances within the edge/vertex budget share.
 
     With a reference (VS5 deviation, 18 VS5 #1): what the morph *adds* is judged. For every
-    entity id, ``max(result tolerance - reference tolerance, 0) <= 0.25 tau``; the reference's
-    own entity tolerances are inherited and cannot be removed by a morph. The absolute maxima
-    are reported as well. Without a reference the absolute maximum is compared (as in VS1).
+    entity id, ``max(result tolerance - reference tolerance, 0) <= tau`` (report 29; above
+    ``0.25 tau``, a warning); the reference's own entity tolerances are inherited and cannot be
+    removed by a morph. The absolute maxima are reported as well. Without a reference (Mode 1)
+    the absolute maximum is compared.
     """
     t = tolerance_report(h)
     # policy of report 29: an entity tolerance is judged against the target itself (the final
@@ -336,8 +359,9 @@ def _s6(h: ShapeHandle, tc: ToleranceContext, ref: ShapeHandle | None = None) ->
                "VALIDATION.ENTITY_TOLERANCE_EXCEEDED", message, culprit, measured, limit,
                unit="mm")  # fmt: skip
     if ok and measured > share:
+        what = "largest entity tolerance" if ref is None else "entity tolerance increase"
         warn = Issue("VALIDATION.ENTITY_TOLERANCE_ABOVE_SHARE", Severity.WARNING, _STAGE,
-                     f"S6: entity tolerance increase {measured:.3g} mm is above its share "
+                     f"S6: {what} {measured:.3g} mm is above its share "
                      f"{share:.3g} mm of the target (within the target {limit:.3g} mm)",
                      tuple(culprit or [details.get("excess_worst_entity", "")])[:1], measured,
                      share, "mm")  # fmt: skip
@@ -358,6 +382,7 @@ def evaluate_strict(
     cancel_check: Callable[[], None] | None = None,
     s4_relative: RelativeS4 | None = None,
     surface_types: tuple[str, ...] | None = None,
+    s4_shape: ShapeHandle | None = None,
 ) -> StrictReport:
     """Evaluate the requested criteria of S1-S6 (each reported separately).
 
@@ -367,9 +392,10 @@ def evaluate_strict(
     ``MapShapes`` index; it is for shapes re-read from an exchange format, which may renumber
     entities. The default compares ids and adjacency by index. ``s4_relative`` switches S4 to
     the check relative to the reference (P5.1, ``validation.selfint_rel``); if one of its
-    premises fails, the absolute independent check runs. ``surface_types`` replaces
+    premises fails, the absolute check runs. ``surface_types`` replaces
     ``handle``'s face types in the order-independent S5 (the STEP round trip: a representation
-    the exchange changed, verified there).
+    the exchange changed, verified there). ``s4_shape``: the same shape with other tolerances, on
+    which S4 is judged (the STEP round trip: proven ones instead of the reader's).
     """
     exp = len(reference.index.solids) if expected_solids is None else expected_solids
     out = []
@@ -377,11 +403,11 @@ def evaluate_strict(
         if cid == "S1":
             out.append(_s1(handle))
         elif cid == "S2":
-            out.append(_s2(handle))
+            out.append(_s2(handle, reference, ordered_topology))
         elif cid == "S3":
             out.append(_s3(handle, exp))
         elif cid == "S4":
-            out.append(_s4(handle, si_params, cancel_check, s4_relative))
+            out.append(_s4(s4_shape or handle, si_params, cancel_check, s4_relative))
         elif cid == "S5":
             out.append(_s5(handle, reference, ordered_topology, surface_types))
         elif cid == "S6":

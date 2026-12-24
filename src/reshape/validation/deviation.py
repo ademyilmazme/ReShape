@@ -29,7 +29,14 @@ from typing import Any
 import numpy as np
 
 from ..core.tolerance import TIERS_MM, Measurement, ToleranceContext, Verdict, judge
-from ..kernel import BRepDistance, ShapeHandle, area_precision, volume_precision
+from ..kernel import (
+    MASS_EPS,
+    MASS_FINE_EPS,
+    BRepDistance,
+    ShapeHandle,
+    area_precision,
+    volume_precision,
+)
 from ..kernel.projection import edge_curve_deviation, normal_jump
 
 NO_CLAIM_STATEMENT = (
@@ -37,7 +44,6 @@ NO_CLAIM_STATEMENT = (
     "listed nodes; between the nodes the target geometry is not defined by the input, so no "
     "geometric claim is made there."
 )
-MASS_EPS = 1e-9
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,10 +90,12 @@ def _exact_max(d: np.ndarray, method: str, *, complete: bool = True) -> Measurem
 
 
 def mass_report(reference: ShapeHandle, result: ShapeHandle, det: float | None) -> dict[str, Any]:
-    v0, v1 = volume_precision(reference, MASS_EPS), volume_precision(result, MASS_EPS)
-    a0, a1 = area_precision(reference, MASS_EPS), area_precision(result, MASS_EPS)
+    """Volume and area before and after; ``det``: the ratio of the volumes where it is known."""
+    eps = MASS_EPS if det is None else MASS_FINE_EPS
+    v0, v1 = volume_precision(reference, eps), volume_precision(result, eps)
+    a0, a1 = area_precision(reference, eps), area_precision(result, eps)
     out: dict[str, Any] = {
-        "integrator_eps_relative": MASS_EPS,
+        "integrator_eps_relative": eps,
         "volume_reference_mm3": v0.value,
         "volume_result_mm3": v1.value,
         "volume_rel_change": v1.value / v0.value - 1.0,

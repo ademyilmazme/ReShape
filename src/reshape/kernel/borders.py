@@ -1,48 +1,125 @@
-"""The borders of a segmented mesh's regions: half-edges, loops, and segments by neighbour."""
+"""The borders of a segmented mesh's regions: loops of half-edges, and segments by neighbour."""
 
 from __future__ import annotations
 
+from collections import Counter
+
 import numpy as np
 
+HalfEdge = tuple[int, int, int]  # vertex, next vertex, neighbour label (-1: no triangle there)
 
-def region_borders(T: np.ndarray, labels: np.ndarray) -> dict[int, dict[int, tuple[int, int]]]:
-    """Per region its border half-edges ``{vertex: (next vertex, neighbour label)}`` (-1: no
-    triangle there), in the triangles' orientation. One pass over the mesh for all regions."""
-    e = np.asarray(T, np.int64)[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+CORNER_DEG = 45.0  # a border that turns by this at a vertex, and by three times what it turns at
+CORNER_TURNS = 3.0  # the two beside it, has a corner there,
+SQUARE_DEG = 75.0  # ... beside a B-spline any that turns by this: no curve is sampled so coarsely
+
+
+def region_borders(
+    T: np.ndarray, labels: np.ndarray
+) -> tuple[dict[int, list[list[HalfEdge]]], set[int]]:
+    """Per region its border loops in the triangles' orientation (material on the left for an
+    outward-oriented mesh), and the vertices that some region passes more than once. One pass
+    over the mesh for all regions.
+
+    A pit whose rim touches the rim of the face around it in a point takes the face's border
+    through that vertex twice. So a loop follows the region's own triangles round every vertex,
+    and is cut where it comes to a vertex again: no loop passes a vertex twice, and no half-edge
+    is lost (report 39: with one successor per vertex the second half-edge overwrote the first,
+    and the largest face of such a part was given up for its broken wire)."""
+    e = np.asarray(T, np.int64)[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)  # 3 t + i: of triangle t
+    if not len(e):
+        return {}, set()
     lab = np.repeat(np.asarray(labels), 3)
-    n = int(e.max()) + 1 if len(e) else 1
-    key = e[:, 0] * n + e[:, 1]
+    n = int(e.max()) + 1
+    key, back = e[:, 0] * n + e[:, 1], e[:, 1] * n + e[:, 0]
     order = np.argsort(key, kind="stable")
-    back = e[:, 1] * n + e[:, 0]
-    # the last half-edge of that key, as a dictionary filled in triangle order keeps it
     at = np.searchsorted(key[order], back, side="right") - 1
     found = at >= 0
     found[found] = key[order][at[found]] == back[found]
-    other = np.where(found, lab[order][np.maximum(at, 0)], -1)
-    border = np.flatnonzero(~found | (other != lab))
-    out: dict[int, dict[int, tuple[int, int]]] = {}
-    for r, x, y, nb in zip(lab[border].tolist(), e[border, 0].tolist(), e[border, 1].tolist(),
-                           other[border].tolist(), strict=True):  # fmt: skip
-        out.setdefault(r, {})[x] = (y, nb)
-    return out
-
-
-def border_loops(nxt: dict[int, tuple[int, int]]) -> list[list[tuple[int, int, int]]]:
-    """Boundary loops of a region (its ``region_borders``) as (vertex, next vertex, neighbour
-    label) half-edges, in the triangles' orientation (material on the left for an
-    outward-oriented mesh)."""
-    loops, seen = [], set()
-    for start in sorted(nxt):
+    twin = np.where(found, order[np.maximum(at, 0)], -1)
+    other = np.where(found, lab[twin], -1)
+    border = other != lab
+    after = np.arange(len(e)) + np.tile([1, 1, -2], len(e) // 3)  # in its triangle
+    out = np.flatnonzero(border)
+    to = after[out]  # the border half-edge that leaves the end vertex, through the region's fan
+    turn = np.flatnonzero(~border[to])
+    for _ in range(int(np.bincount(e[:, 0]).max())):
+        if not len(turn):
+            break
+        to[turn] = after[twin[to[turn]]]
+        turn = turn[~border[to[turn]]]
+    follows = dict(zip(out.tolist(), to.tolist(), strict=True))
+    for i in out[turn].tolist():  # a fan without an end: no manifold, the loop stays open
+        del follows[i]
+    loops: dict[int, list[list[HalfEdge]]] = {}
+    seen: set[int] = set()
+    for start in out[np.lexsort((e[out, 0], lab[out]))].tolist():
         if start in seen:
             continue
-        loop, v = [], start
-        while v not in seen and v in nxt:
-            seen.add(v)
-            w, nb = nxt[v]
-            loop.append((v, w, nb))
-            v = w
-        loops.append(loop)
-    return loops
+        run, h = [], start
+        while h is not None and h not in seen:
+            seen.add(h)
+            run.append((int(e[h, 0]), int(e[h, 1]), int(other[h])))
+            h = follows.get(h)
+        loops.setdefault(int(lab[start]), []).extend(_simple(run))
+    for ls in loops.values():
+        ls.sort(key=lambda loop: loop[0][0])
+    twice = {v for ls in loops.values()
+             for v, k in Counter(h[0] for loop in ls for h in loop).items() if k > 1}  # fmt: skip
+    return loops, twice
+
+
+def _simple(run: list[HalfEdge]) -> list[list[HalfEdge]]:
+    """A closed run of half-edges cut where it passes a vertex again; every loop from its vertex
+    of smallest index."""
+    out, left = [], []
+    at: dict[int, int] = {}
+    for h in run:
+        k = at.get(h[0])
+        if k is not None:
+            out.append(left[k:])
+            for q in left[k:]:
+                del at[q[0]]
+            left = left[:k]
+        at[h[0]] = len(left)
+        left.append(h)
+    out.append(left)
+    firsts = [min(range(len(loop)), key=lambda i, loop=loop: loop[i][0]) for loop in out]
+    return [loop[i:] + loop[:i] for loop, i in zip(out, firsts, strict=True)]
+
+
+def sharp_corners(
+    V: np.ndarray, borders: dict[int, list[list[HalfEdge]]], free=frozenset(), sides=frozenset()
+) -> set[int]:
+    """The vertices at which a border turns a corner between the same two regions, on a mesh whose
+    vertices are the part's own points. Such a border is several edges, not one: a curve through a
+    corner swings out beside it (by 0.014 and 0.067 mm on the ends of fillets of 0.14 mm whose
+    neighbour, a B-spline, had taken two faces of the part, or the fillet's last row).
+
+    A coarsely sampled curve turns at every vertex, and the same way. Between analytic surfaces a
+    turn there and back is a step of the labels, not of the edge: their intersection has none.
+    Beside a B-spline region (``free``) the edge goes where the labels go. ``sides``: closed sides,
+    whose closed borders stay whole."""
+    out: set[int] = set()
+    for r, loops in borders.items():
+        for loop in loops:
+            nb = np.array([h[2] for h in loop])
+            if len(loop) < 3 or (np.all(nb == nb[0]) and sides & {r, int(nb[0])}):
+                continue
+            step = np.diff(np.asarray(V)[[h[0] for h in [*loop, loop[0]]]], axis=0)
+            step /= np.maximum(np.linalg.norm(step, axis=1), 1e-300)[:, None]
+            last = np.roll(step, 1, axis=0)
+            axis = np.cross(last, step)
+            turn = np.degrees(np.arctan2(np.linalg.norm(axis, axis=1), (last * step).sum(1)))
+            turn[nb != np.roll(nb, 1)] = 0.0  # (the neighbour changes: cut there as it is)
+            loose = np.isin(nb, list(free)) | (r in free)
+            beside = np.zeros(len(turn))
+            for k in (1, -1):
+                same = (axis * np.roll(axis, k, axis=0)).sum(1) > 0.0
+                beside = np.maximum(beside, np.where(same | ~loose, np.roll(turn, k), 0.0))
+            sharp = (turn >= CORNER_DEG) & (turn >= CORNER_TURNS * beside)
+            sharp |= loose & (turn >= SQUARE_DEG)
+            out.update(loop[i][0] for i in np.flatnonzero(sharp).tolist())
+    return out
 
 
 def start_key(v: int) -> int:
@@ -56,12 +133,14 @@ def start_key(v: int) -> int:
     return (int(v) * 2654435761) % 4294967296
 
 
-def border_segments(loop: list[tuple[int, int, int]]) -> list[tuple[list[int], int]]:
-    """Split a loop where the neighbour changes: (vertex chain, neighbour) segments. A loop with
-    one neighbour is one closed segment starting at the vertex of smallest ``start_key`` (the
-    same vertex from both faces of the edge)."""
+def border_segments(loop: list[HalfEdge], corners=frozenset()) -> list[tuple[list[int], int]]:
+    """Split a loop where the neighbour changes and at the vertices ``corners`` (those a region
+    passes twice, which every edge there has to share, and those where the border turns a corner,
+    ``sharp_corners``): (vertex chain, neighbour) segments. A loop
+    without such a place is one closed segment starting at the vertex of smallest ``start_key``
+    (the same vertex from both faces of the edge)."""
     nbs = [h[2] for h in loop]
-    cut = [i for i in range(len(loop)) if nbs[i] != nbs[i - 1]]
+    cut = [i for i in range(len(loop)) if nbs[i] != nbs[i - 1] or loop[i][0] in corners]
     if not cut:
         k = int(np.argmin([start_key(h[0]) for h in loop]))
         rot = loop[k:] + loop[:k]
@@ -75,4 +154,4 @@ def border_segments(loop: list[tuple[int, int, int]]) -> list[tuple[list[int], i
     return segs
 
 
-__all__ = ["border_loops", "border_segments", "region_borders", "start_key"]
+__all__ = ["border_segments", "region_borders", "sharp_corners", "start_key"]

@@ -4,9 +4,10 @@ Kernel-neutral (NumPy, SciPy). Three steps are kept apart: a *prediction* (the m
 surfaces), the *constrained correction* here, and the *realization* in ``reshape.kernel``, which
 builds exactly what was solved and reads it back."""
 
+from .clearance import Clearance, EdgeInput
 from .correction import Conformed, Data, Status, Trace, conform
 from .joint import Contact, joint_primitives
-from .skeleton import Clearance, EdgeInput, Skeleton, SolvedEdge, build_skeleton
+from .skeleton import Skeleton, SolvedEdge, build_skeleton
 
 __all__ = [
     "Clearance",

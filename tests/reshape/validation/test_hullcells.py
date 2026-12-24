@@ -19,11 +19,13 @@ from OCC.Core.gp import gp_Pnt
 from OCC.Core.TColgp import TColgp_Array1OfPnt, TColgp_Array2OfPnt
 
 from reshape.kernel import ShapeHandle
-from reshape.kernel.bezier import face_patches, shared_vertex_points
+from reshape.kernel.bezier import face_patches
 from reshape.kernel.curvehull import edge_polyline
 from reshape.kernel.selfint import SIGeometry
 from reshape.validation.hullcells import _Cells
-from reshape.validation.hullsep import CLEAR, HullSeparation, hull_stage
+from reshape.validation.hullsep import CLEAR, HullSeparation
+from reshape.validation.hullstage import hull_stage
+from reshape.validation.selfint import SIParams
 from reshape.validation.sharedband import TIGHT_MM, Boundary, tight_band
 
 
@@ -48,7 +50,8 @@ def test_an_edge_lies_within_the_sag_of_its_polyline():
     t = np.linspace(curve.FirstParameter(), curve.LastParameter(), 4001)
     X = np.array([curve.Value(float(s)).Coord() for s in t])
     for sag in (5e-3, 1e-3, 5e-5):
-        assert _far(edge_polyline(h, 0, sag), X).max() <= sag
+        line = edge_polyline(h, 0, sag)
+        assert _far(line.points, X).max() <= line.sag <= sag
 
 
 def test_the_trimming_polygon_holds_its_bound():
@@ -94,7 +97,7 @@ def test_a_cell_beside_a_curved_edge_is_within_the_radius_claimed():
         nets.append(np.stack([np.column_stack([mid + [0, 0, z], np.ones(4)]) for z in (0.0, w)], 1))
         rect.append([0.0, 1.0, 0.0, 1.0])
     c = _Cells.of(np.array(nets), np.array(rect), np.zeros((len(nets), 2)))
-    got = b.beside(c)
+    got = b.beside(c, None, 0)
     assert 20 < got.in_band.sum() < 180
     far = np.array([_far(edge, X).max() for X in c.X])  # the hull's farthest point is a control one
     assert (far[got.in_band] <= b.band).all()
@@ -110,15 +113,18 @@ def test_faces_at_an_edge_are_told_apart_down_to_the_tolerance(shape):
     hs = HullSeparation(h)
     e, (a, b) = next((e, sorted(set(f))) for e, f in enumerate(h.index.edge_faces)
                      if len(set(f)) == 2)  # fmt: skip
-    st, info = hs.pair(a, b, 1e-3, edges=[e], vertices=shared_vertex_points(h, a, b),
+    st, info = hs.pair(a, b, 1e-3, edges=[e], vertices=list(hs.corners(a, b).values()),
                        band=TIGHT_MM, near=1.0, work_cap=60_000, time_cap_s=30)  # fmt: skip
     assert st == CLEAR, info
 
 
 def test_the_band_of_the_tolerance_follows_the_edges_tolerance_and_angle():
-    assert tight_band({"eps_mm": 0.0, "wedge_deg": 90.0}) == TIGHT_MM
-    assert tight_band({"eps_mm": 0.01, "wedge_deg": 180.0}) == pytest.approx(0.01001 / 0.75)
-    assert tight_band({"eps_mm": 0.01, "wedge_deg": 60.0}) == pytest.approx(0.02002)
+    assert tight_band(0.0, math.pi / 2) == TIGHT_MM
+    # one tolerance, several places of an edge; where the angle is not known: as if it were flat
+    got = tight_band(0.005, np.array([math.pi, math.pi / 3, math.nan]))
+    assert got == pytest.approx([0.01001 / 0.75, 0.02002, 0.01001 / 0.75])
+    # an angle of nothing is not an unknown one: two faces on top of each other
+    assert tight_band(0.005, 0.0) == pytest.approx(0.01001 / math.sin(math.radians(0.25)))
 
 
 def _corner(gap):
@@ -146,10 +152,9 @@ def test_a_contact_close_beside_the_shared_edge_is_not_passed():
     res = _corner(crossing)
     adj = SIGeometry(res).adjacency()
     assert list(adj[0]) == [(0, 1)]
-    p = SimpleNamespace(clear_margin=1e-3, rho_h=1.0)
     for ref, inherited in ((lambda x: 2.0 * x * (x + 0.5), False), (crossing, True)):
         rel = SimpleNamespace(cache={"adj": adj}, base=_corner(ref))
-        out = hull_stage(res, rel, None, [], [(0, 1)], p, lambda: None, {})
+        out = hull_stage(res, rel, 1.0, [], [(0, 1)], SIParams(), lambda: None, {})
         assert not out["adjacent_cleared"]
         assert bool(out["reference_contacts"]) == inherited
         if not inherited:
@@ -162,23 +167,22 @@ def test_a_contact_close_beside_the_shared_edge_is_not_passed():
 def test_the_last_open_pair_may_use_what_the_others_left(monkeypatch):
     # report 38: the limit per pair protects the other pairs; for the only one left, what counts
     # is the limit of the whole check, and beyond that nothing is passed
-    from reshape.validation import hullsep
+    from reshape.validation import hullstage
 
     res = _corner(lambda x: 2.0 * x * (x + 0.05))
     rel = SimpleNamespace(cache={"adj": SIGeometry(res).adjacency()}, base=res,
                           loose=frozenset((0, 1)))  # fmt: skip
-    p = SimpleNamespace(clear_margin=1e-3, rho_h=1.0)
 
     def check(times=1, **kw):
-        return hull_stage(res, rel, None, [], times * [(0, 1)], p, lambda: None, {}, **kw)
+        return hull_stage(res, rel, 1.0, [], times * [(0, 1)], SIParams(), lambda: None, {}, **kw)
 
     needs = check()["work"]
-    monkeypatch.setattr(hullsep, "FIRST_WORK", needs // 8)
-    monkeypatch.setattr(hullsep, "HULL_PAIR_WORK", needs // 3)
+    monkeypatch.setattr(hullstage, "FIRST_WORK", needs // 8)
+    monkeypatch.setattr(hullstage, "HULL_PAIR_WORK", needs // 3)
     capped = check()
     assert not capped["adjacent_cleared"]
     assert capped["open"][0]["why"] == "work cap"
     assert check(lone=True)["adjacent_cleared"] == [(0, 1)]
     assert not check(times=2, lone=True)["adjacent_cleared"]  # two are left
-    monkeypatch.setattr(hullsep, "HULL_WORK", needs // 2)
+    monkeypatch.setattr(hullstage, "HULL_WORK", needs // 2)
     assert not check(lone=True)["adjacent_cleared"]

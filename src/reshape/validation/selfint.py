@@ -63,7 +63,7 @@ class _FS:
     """Samples of one face (mutable working data of one level)."""
 
     __slots__ = ("k", "analytic", "pts", "nrm", "uv", "tri", "met", "h_cov", "tree", "poles",
-                 "period", "lo", "hi")  # fmt: skip
+                 "period", "once", "lo", "hi")  # fmt: skip
 
 
 def _refine(geo: SIGeometry, k: int, uv, tri, pts, h: float, cap: int):
@@ -141,7 +141,7 @@ def _samples(
         fs.tree = cKDTree(fs.pts)
         fs.analytic = geo.analytic_embedded(k)
         fs.poles = geo.poles(k)
-        fs.period = geo.period(k)
+        fs.period, fs.once = geo.period(k), geo.once(k)
         out[k] = fs
         total += len(fs.pts)
         if max_points is not None and total > max_points:
@@ -321,7 +321,9 @@ def _face_self(geo: SIGeometry, fs: _FS, p: SIParams, max_pairs: int = 60_000_00
                 return out
         out.update(status=INCONCLUSIVE, how="far sample pairs closer than twice the cover radius")
         return out
-    if angle > p.smooth_deg:
+    if not fs.once:  # a place that is there twice is one place of the surface, not two (``turns``)
+        out.update(status=INCONCLUSIVE, how="not shown to go round its surface only once")
+    elif angle > p.smooth_deg:
         out.update(status=INCONCLUSIVE, how=f"normals change by {angle:.0f} deg between samples")
     elif (bad_normal & ~near_pole).any():
         out.update(status=INCONCLUSIVE, how="singular parametrisation (zero normal) in the face")

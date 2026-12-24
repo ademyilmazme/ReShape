@@ -32,6 +32,9 @@ from .bernstein import product
 
 KNOT_EPS = 1e-14  # knot identity, relative to the knots' magnitude (``knot_tol``)
 STEP_TRIALS = 4  # lengths tried for a foot-point step, each a quarter of the last
+ROUND = 1e-15  # share of the coordinates: a distance is not known any better
+IN_LINE = 1e-3  # |Su x Sv| below this share of |Su||Sv|: no tangent plane, nor where one of them
+COLLAPSED = 1e-6  # across the whole patch is below this share of its size (poles of a STEP sphere)
 
 
 def knot_tol(knots: np.ndarray) -> float:
@@ -52,23 +55,35 @@ def basis_ders(x: np.ndarray, knots: np.ndarray, p: int, nd: int) -> tuple[np.nd
     x = np.asarray(x, dtype=np.float64)
     nd_all, nd = nd, min(nd, p)
     m = len(x)
-    span = np.clip(np.searchsorted(knots, x, side="right") - 1, p, len(knots) - p - 2)
-    ndu = np.zeros((p + 1, p + 1, m))
-    ndu[0, 0] = 1.0
-    left = np.zeros((p + 1, m))
-    right = np.zeros((p + 1, m))
-    for j in range(1, p + 1):
-        left[j] = x - knots[span + 1 - j]
-        right[j] = knots[span + j] - x
-        saved = np.zeros(m)
-        for r in range(j):
-            ndu[j, r] = right[r + 1] + left[j - r]
-            temp = ndu[r, j - 1] / ndu[j, r]
-            ndu[r, j] = saved + right[r + 1] * temp
-            saved = left[j - r] * temp
-        ndu[j, j] = saved
+    span = np.searchsorted(knots, x, side="right") - 1
+    span = np.minimum(np.maximum(span, p), len(knots) - p - 2)
+    near = knots[span + np.arange(1 - p, p + 1)[:, None]]
+    left, right = x - near[:p], near[p:] - x
+    ndu = np.zeros((p + 1, p + 1, m)) if nd > 1 else None  # basis functions and knot differences
+    fun = np.zeros((p + 1, m))
+    fun[0] = 1.0
+    before = diff = fun[:0]
+    for j in range(1, p + 1):  # from degree j - 1 to j, all functions at once
+        lo, hi, before = left[p - j:], right[:j], fun[:j].copy()  # fmt: skip
+        diff = hi + lo
+        if ndu is not None:
+            ndu[:j, j - 1], ndu[j, :j] = before, diff
+        part = before / diff
+        fun[0] = 0.0
+        fun[1 : j + 1] = lo * part
+        fun[:j] += hi * part
+    if nd_all == 0:
+        return span, fun[None]
     ders = np.zeros((nd_all + 1, p + 1, m))
-    ders[0] = ndu[:, p]
+    ders[0] = fun
+    if ndu is None:  # one derivative (or none: degree 0) needs no more than the last step
+        q = (1.0 / diff) * before
+        if p:
+            ders[1, 1:] = q
+            ders[1, :-1] -= q
+            ders[1] *= float(p)
+        return span, ders
+    ndu[:, p] = fun
     a = np.zeros((2, p + 1, m))
     for r in range(p + 1):
         s1, s2 = 0, 1
@@ -157,7 +172,8 @@ class Patch:
     def clip_uv(self, u, v) -> tuple[np.ndarray, np.ndarray]:
         u0, u1 = self.u_range
         v0, v1 = self.v_range
-        return np.clip(np.asarray(u, float), u0, u1), np.clip(np.asarray(v, float), v0, v1)
+        return (np.minimum(np.maximum(np.asarray(u, float), u0), u1),
+                np.minimum(np.maximum(np.asarray(v, float), v0), v1))  # fmt: skip
 
     def basis(self, u, v, deriv: int = 0):
         """Rational basis at ``(u, v)``: ``cols (m, K)``, ``R`` and, if ``deriv``, ``Ru, Rv``."""
@@ -193,9 +209,21 @@ class Patch:
         return rows, cols.ravel(), [a.ravel() for a in out[1:]]
 
     def evaluate(self, u, v, poles: np.ndarray | None = None) -> np.ndarray:
-        pts = (self.poles if poles is None else poles).reshape(-1, 3)
-        cols, r = self.basis(u, v, 0)
-        return np.einsum("mk,mkc->mc", r, pts[cols])
+        return self.weighted(u, v, poles)[0]
+
+    def weighted(self, u, v, poles: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """The points at ``(u, v)`` and the weight function there, from one pass."""
+        u, v = self.clip_uv(np.atleast_1d(u), np.atleast_1d(v))
+        w = self.weights.reshape(-1, 1)
+        pw = np.hstack([(self.poles if poles is None else poles).reshape(-1, 3) * w, w])
+        su, du = basis_ders(u, self.uknots, self.p, 0)
+        sv, dv = basis_ders(v, self.vknots, self.q, 0)
+        first = (su - self.p) * self.nv + (sv - self.q)
+        out = np.zeros((len(u), 4))
+        for i in range(self.p + 1):
+            for j in range(self.q + 1):
+                out += (du[0, i] * dv[0, j])[:, None] * pw[first + i * self.nv + j]
+        return out[:, :3] / out[:, 3:], out[:, 3]
 
     def derivatives(self, u, v, poles: np.ndarray | None = None):
         pts = (self.poles if poles is None else poles).reshape(-1, 3)
@@ -203,6 +231,23 @@ class Patch:
         pc = pts[cols]
         return (np.einsum("mk,mkc->mc", r, pc), np.einsum("mk,mkc->mc", ru, pc),
                 np.einsum("mk,mkc->mc", rv, pc))  # fmt: skip
+
+    def tangent_normals(self, u, v) -> np.ndarray:
+        """Unit normals, NaN where there is no tangent plane: the two derivatives in line, or one
+        of them nothing against the size of the patch. On a collapsed side (the pole of a sphere)
+        it is rounding noise, and so would be a normal made of it."""
+        return self.normals_from(*self.derivatives(u, v)[1:])
+
+    def normals_from(self, du: np.ndarray, dv: np.ndarray) -> np.ndarray:
+        """``tangent_normals`` where the derivatives are known already."""
+        a, b = np.linalg.norm(du, axis=1), np.linalg.norm(dv, axis=1)
+        n = np.cross(du, dv)
+        size = np.linalg.norm(n, axis=1)
+        extent = COLLAPSED * float(np.linalg.norm(np.ptp(self.poles.reshape(-1, 3), axis=0)))
+        (u0, u1), (v0, v1) = self.u_range, self.v_range
+        ok = size > IN_LINE * a * b
+        ok &= (a * (u1 - u0) > extent) & (b * (v1 - v0) > extent)
+        return np.where(ok[:, None], n / np.maximum(size, 1e-300)[:, None], np.nan)
 
     def normals(self, u, v, poles: np.ndarray | None = None) -> np.ndarray:
         """Unit ``Su x Sv`` (natural orientation; zero where the parametrisation degenerates)."""
@@ -218,21 +263,40 @@ def project_points(
     uv0: np.ndarray,
     iters: int = 8,
     poles: np.ndarray | None = None,
+    stop_mm: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
+    """Foot parameters and distances of ``points`` on the (untrimmed) patch (``feet``)."""
+    return feet(patch, points, uv0, iters, poles, stop_mm)[:2]
+
+
+def feet(
+    patch: Patch,
+    points: np.ndarray,
+    uv0: np.ndarray,
+    iters: int = 8,
+    poles: np.ndarray | None = None,
+    stop_mm: float = 0.0,
+    known: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Foot parameters and distances of ``points`` on the (untrimmed) patch: damped Gauss-Newton
     steps on ``|S(u, v) - x|^2`` from ``uv0`` (Gaun Eq. 21: for a small displacement the material
-    parameter is an excellent start), clipped to the parameter box. Returns ``(uv, dist)``.
+    parameter is an excellent start), clipped to the parameter box. Returns ``(uv, dist)`` and the
+    points and derivatives ``S, S_u, S_v`` there. A point whose distance falls by no more than
+    ``stop_mm`` in a step is done. ``known``: ``S, S_u, S_v`` at ``uv0`` (inside the box).
 
     The distance never increases: a step that does not lower it is cut to a quarter, and dropped
     after ``STEP_TRIALS`` lengths (report 39). Undamped steps left the foot where ``S_u`` nearly
     vanishes (SimJEB 473, face 22: 0.505 mm reported at a node 0.038 mm from the surface at its
-    own parameters), and the refinement was then steered by an error that did not exist."""
+    own parameters), and the refinement was then steered by an error that did not exist. A step
+    ``s`` in the tangent plane lowers the distance ``d`` to ``sqrt(d^2 - s^2)`` at best: where that
+    is no gain, or none that rounding would show, the point is at its foot."""
     x = np.asarray(points, float).reshape(-1, 3)
     uv = np.c_[patch.clip_uv(uv0[:, 0], uv0[:, 1])]
     if not len(uv):
-        return uv, np.zeros(0)
-    s, su, sv = patch.derivatives(uv[:, 0], uv[:, 1], poles)
+        return uv, np.zeros(0), *(np.zeros((0, 3)) for _ in range(3))
+    s, su, sv = known if known is not None else patch.derivatives(uv[:, 0], uv[:, 1], poles)
     dist = np.linalg.norm(s - x, axis=1)
+    least = max(stop_mm, ROUND * float(np.abs(x).max()))
     live = np.arange(len(uv))
     for _ in range(iters):
         r = s[live] - x[live]
@@ -245,6 +309,12 @@ def project_points(
         safe = np.where(ok, det, 1.0)
         step = np.c_[np.where(ok, (g22 * b1 - g12 * b2) / safe, 0.0),
                      np.where(ok, (g11 * b2 - g12 * b1) / safe, 0.0)]  # fmt: skip
+        s2, d = b1 * step[:, 0] + b2 * step[:, 1], dist[live]
+        root = np.sqrt(np.maximum(d * d - s2, 0.0))
+        go = s2 > least * (d + root)  # d - root > least
+        live, step = live[go], step[go]
+        if not len(live):
+            break
         todo = np.arange(len(live))  # points whose step has not been accepted yet
         moved = np.zeros(len(live), bool)
         for _ in range(STEP_TRIALS):
@@ -254,8 +324,8 @@ def project_points(
             dn = np.linalg.norm(sn - x[k], axis=1)
             good = dn < dist[k]
             g = k[good]
+            moved[todo[good]] = dist[g] - dn[good] > stop_mm
             uv[g], s[g], su[g], sv[g], dist[g] = new[good], sn[good], un[good], vn[good], dn[good]
-            moved[todo[good]] = True
             todo = todo[~good]
             if not len(todo):
                 break
@@ -263,7 +333,7 @@ def project_points(
         live = live[moved]
         if not len(live):
             break
-    return uv, dist
+    return uv, dist, s, su, sv
 
 
 # -- exact refinement ------------------------------------------------------------------------

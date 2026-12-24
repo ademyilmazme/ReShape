@@ -3,10 +3,10 @@
 ``BRepDistance`` is promoted from ``research/prototypes/exact_eval/occ_distance.py`` (Phase 3
 probe, ``exact_eval``), reviewed, changes:
 
-- the prefilter boxes now use ``AddOptimal(shape, box, False, False)``. The prototype passed
-  ``True`` as the *useTriangulation* argument, so a shape that had been tessellated got boxes
-  from the (inscribed) triangulation, which can be smaller than the surface and make the box
-  prefilter skip the nearest face. Regression test: ``test_kernel_queries``.
+- the prefilter boxes are those of ``extent``, which contain each face. The prototype's came from
+  the (inscribed) triangulation of a shape that had been tessellated, which can be smaller than
+  the surface and make the box prefilter skip the nearest face. Regression test:
+  ``test_kernel_queries``.
 - sub-shapes are enumerated with ``TopExp.MapShapes``, so face and edge indices equal the
   ``TopologyIndex`` order (the prototype used an explorer plus a map, which only coincided);
 - the trim classifier is built from the face with forward orientation and the foot parameters
@@ -33,6 +33,7 @@ from OCC.Core.BRepBndLib import brepbndlib
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCC.Core.BRepExtrema import BRepExtrema_DistShapeShape
 from OCC.Core.BRepGProp import brepgprop
+from OCC.Core.BRepTools import breptools
 from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
 from OCC.Core.Extrema import Extrema_ExtPC
 from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
@@ -44,6 +45,8 @@ from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Shape, topods
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
 from ..core.errors import KernelError
+from ..geometry.boxes import Near, neighbours
+from .extent import boxes
 from .guard import check_status, occ_guard
 from .shapes import ShapeHandle
 
@@ -73,7 +76,9 @@ class BoundingBox:
 def bounding_box(
     shape: ShapeHandle | TopoDS_Shape, *, gap_mm: float = 0.0, use_shape_tolerance: bool = False
 ) -> BoundingBox:
-    """Exact (geometry, not triangulation) axis-aligned bounding box in mm."""
+    """Axis-aligned bounding box (geometry, not triangulation) in mm, as OpenCascade finds it. A
+    wavy face can reach out of it, and an edge on a parabola, of which only the ends and the apex
+    are seen: ``extent`` has boxes that hold these."""
     box = Bnd_Box()
     with occ_guard("bounding_box"):
         if gap_mm:
@@ -164,20 +169,6 @@ def reference_distance(shape: ShapeHandle | TopoDS_Shape, points: np.ndarray) ->
 # -- exact point-to-B-Rep distance -----------------------------------------------------------
 
 
-def _entity_box(shape: TopoDS_Shape, gap: float) -> tuple[np.ndarray, np.ndarray]:
-    box = Bnd_Box()
-    box.SetGap(gap)
-    brepbndlib.AddOptimal(shape, box, False, False)  # geometry, never the triangulation
-    x0, y0, z0, x1, y1, z1 = box.Get()
-    return np.array([x0, y0, z0]), np.array([x1, y1, z1])
-
-
-def _box_lower_bound(p: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
-    """Distance from ``p`` to each box (``lo``/``hi`` are (m, 3))."""
-    d = np.maximum(np.maximum(lo - p, p - hi), 0.0)
-    return np.sqrt((d * d).sum(axis=1))
-
-
 FINITE = 1e99  # surface parameter bounds beyond this are infinite (planes, cylinders, ...)
 
 
@@ -186,11 +177,14 @@ class Projectors:
     per entity: a surface with finite bounds gets its own ``GeomAPI_ProjectPointOnSurf``,
     initialised on its bounds and then ``Perform``-ed per point (the sample grid of the general
     extrema is built for the first point and reused; ``Init(point, surface)`` per point rebuilt
-    it every time, the same bounds and tolerance); an unbounded (elementary) surface, solved in
-    closed form without a grid, keeps one shared projector re-initialised per point. Each edge
-    gets its own ``Extrema_ExtPC``, initialised once on its range (report 33, item 6)."""
+    it every time, the same bounds and tolerance); an unbounded elementary surface, solved in
+    closed form without a grid, keeps one shared projector re-initialised per point. A swept
+    surface without an end gets that of its face: the kernel looks for feet from samples of the
+    whole range it is given, and in an endless one it missed all feet on a turned hyperbola. Each
+    edge gets its own ``Extrema_ExtPC``, initialised once on its range (report 33, item 6)."""
 
-    def __init__(self, surfaces: list, edges: list) -> None:
+    def __init__(self, faces: list, surfaces: list, edges: list) -> None:
+        self._faces = faces
         self._surfaces = surfaces
         self._edges = edges  # (adaptor, first, last)
         self._own: dict[int, GeomAPI_ProjectPointOnSurf | None] = {}
@@ -200,12 +194,10 @@ class Projectors:
     def surface(self, k: int, point: gp_Pnt) -> GeomAPI_ProjectPointOnSurf:
         """The projector of face ``k`` after projecting ``point``."""
         if k not in self._own:
-            surf = self._surfaces[k]
-            bounds = surf.Bounds()
-            own = None
-            if all(abs(b) < FINITE for b in bounds):
+            own, bounds = None, self._bounds(k)
+            if bounds is not None:
                 own = GeomAPI_ProjectPointOnSurf()
-                own.Init(surf, *bounds)
+                own.Init(self._surfaces[k], *bounds)
             self._own[k] = own
         own = self._own[k]
         if own is not None:
@@ -213,6 +205,17 @@ class Projectors:
             return own
         self._shared.Init(point, self._surfaces[k])
         return self._shared
+
+    def _bounds(self, k: int) -> tuple[float, ...] | None:
+        """The parameters between which feet on face ``k`` are looked for, or ``None``."""
+        surface = self._surfaces[k]
+        bounds = surface.Bounds()
+        if all(abs(b) < FINITE for b in bounds):
+            return bounds
+        if surface.IsKind("Geom_ElementarySurface"):
+            return None
+        own = breptools.UVBounds(self._faces[k])
+        return tuple(b if abs(b) < FINITE else c for b, c in zip(bounds, own, strict=True))
 
     def edge(self, j: int, point: gp_Pnt) -> Extrema_ExtPC:
         """The extrema of edge ``j`` (list position) after projecting ``point``."""
@@ -228,7 +231,7 @@ class Projectors:
 
 @dataclass(frozen=True, slots=True)
 class DistanceResult:
-    """Exact unsigned distances of n points to the faces of a shape."""
+    """Unsigned distances of n points to the faces of a shape (``BRepDistance``)."""
 
     distance: np.ndarray  # (n,) mm
     face: np.ndarray  # (n,) 0-based index of the nearest face when the foot is interior, else -1
@@ -239,15 +242,20 @@ class DistanceResult:
 
 
 class BRepDistance:
-    """Exact unsigned distance from points to the faces of a shell, solid or compound.
+    """Unsigned distance from points to the faces of a shell, solid or compound: the nearest foot
+    on the exact geometry that OpenCascade finds.
 
     For a trimmed face F, ``d(p, F) = min(interior critical points of |S(u,v) - p| inside the
     trim, min over the boundary edges)``: the minimum of a continuous function on the closed
     trimmed domain is attained in the interior (a critical point) or on the boundary. Foot
-    points come from ``GeomAPI_ProjectPointOnSurf`` (all extrema), the trim test from
+    points come from ``GeomAPI_ProjectPointOnSurf``, the trim test from
     ``BRepTopAdaptor_FClass2d``, the boundary from ``Extrema_ExtPC`` on every edge curve plus
     its end points. Bounding-box lower bounds prune faces and edges. No tessellation is used.
     Faces and edges are indexed in ``TopExp.MapShapes`` order (the ``TopologyIndex`` order).
+
+    The feet are searched from samples of the surface. On planes, cylinders, cones, spheres and tori
+    all are found; on a very wavy swept or spline surface one is missed now and then, and the
+    distance is then too large, never too small.
     """
 
     def __init__(
@@ -266,7 +274,6 @@ class BRepDistance:
         with occ_guard("distance_engine_init"):
             fmap = TopTools_IndexedMapOfShape()
             topexp.MapShapes(shp, TopAbs_FACE, fmap)
-            f_lo, f_hi = [], []
             for i in range(1, fmap.Size() + 1):
                 face = topods.Face(fmap.FindKey(i))
                 self._faces.append(face)
@@ -274,12 +281,8 @@ class BRepDistance:
                 self._classifiers.append(
                     BRepTopAdaptor_FClass2d(topods.Face(face.Oriented(TopAbs_FORWARD)), trim_tol_mm)
                 )
-                lo, hi = _entity_box(face, box_gap_mm)
-                f_lo.append(lo)
-                f_hi.append(hi)
-            emap = TopTools_IndexedMapOfShape()
+            emap, edges = TopTools_IndexedMapOfShape(), []
             topexp.MapShapes(shp, TopAbs_EDGE, emap)
-            e_lo, e_hi = [], []
             for i in range(1, emap.Size() + 1):
                 edge = topods.Edge(emap.FindKey(i))
                 if BRep_Tool.Degenerated(edge):
@@ -287,27 +290,27 @@ class BRepDistance:
                 adaptor = BRepAdaptor_Curve(edge)
                 self._edges.append((adaptor, adaptor.FirstParameter(), adaptor.LastParameter()))
                 self._edge_ids.append(i - 1)
-                lo, hi = _entity_box(edge, box_gap_mm)
-                e_lo.append(lo)
-                e_hi.append(hi)
-            self._f_lo = np.array(f_lo).reshape(-1, 3)
-            self._f_hi = np.array(f_hi).reshape(-1, 3)
-            self._e_lo = np.array(e_lo).reshape(-1, 3)
-            self._e_hi = np.array(e_hi).reshape(-1, 3)
-            self._proj = Projectors(self._surfaces, self._edges)
+                edges.append(edge)
+            of_face, of_edge = boxes(self._faces, edges, box_gap_mm)
+            self._f_lo, self._f_hi = of_face[:, 0], of_face[:, 1]
+            self._e_lo, self._e_hi = of_edge[:, 0], of_edge[:, 1]
+            self._proj = Projectors(self._faces, self._surfaces, self._edges)
 
     @property
     def n_faces(self) -> int:
         return len(self._faces)
 
     # -- single-entity distances ----------------------------------------------------------
-    def face_interior(self, k: int, p: np.ndarray) -> tuple[float, np.ndarray | None]:
-        """Best (distance, foot) over critical points inside the trim of face ``k``."""
+    def face_interior(
+        self, k: int, p: np.ndarray, below: float = np.inf
+    ) -> tuple[float, np.ndarray | None]:
+        """Best (distance, foot) over critical points inside the trim of face ``k``, if it is
+        ``below`` this distance."""
         surface = self._surfaces[k]
         if surface is None:
             return np.inf, None
         proj = self._proj.surface(k, gp_Pnt(*map(float, p)))
-        best, foot = np.inf, None
+        best, foot = below, None
         for i in range(1, proj.NbPoints() + 1):
             d = proj.Distance(i)
             if d >= best:
@@ -316,7 +319,7 @@ class BRepDistance:
             state = self._classifiers[k].Perform(gp_Pnt2d(u, v), True)
             if state == TopAbs_IN or state == TopAbs_ON:
                 best, foot = d, np.array(surface.Value(u, v).Coord())
-        return best, foot
+        return (np.inf if foot is None else best), foot
 
     def edge_distance(self, j: int, p: np.ndarray) -> tuple[float, np.ndarray | None]:
         """Best (distance, foot) on non-degenerate edge ``j`` (end points included)."""
@@ -340,8 +343,8 @@ class BRepDistance:
     def distance(
         self, points: np.ndarray, *, cancel_check: Callable[[], None] | None = None
     ) -> DistanceResult:
-        """Exact distance of every point. ``cancel_check`` is called every 32 points and may
-        raise ``Cancelled``."""
+        """Distance of every point (infinite for one that is not finite). ``cancel_check``
+        is called every 32 points and may raise ``Cancelled``."""
         pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
         n = len(pts)
         dist = np.full(n, np.inf)
@@ -350,44 +353,62 @@ class BRepDistance:
         foot = np.zeros((n, 3))
         n_faces = n_edges = 0
         with occ_guard("distance_query"):
-            for i, p in enumerate(pts):
-                if cancel_check is not None and i % 32 == 0:
+            for rows in neighbours(pts):
+                if cancel_check is not None:
                     cancel_check()
-                lb_f = _box_lower_bound(p, self._f_lo, self._f_hi)
-                for k in np.argsort(lb_f, kind="stable"):
-                    if lb_f[k] >= dist[i]:
-                        break
-                    n_faces += 1
-                    d, q = self.face_interior(int(k), p)
-                    if d < dist[i]:
-                        dist[i], foot[i], face[i], edge[i] = d, q, k, -1
-                lb_e = _box_lower_bound(p, self._e_lo, self._e_hi)
-                for j in np.argsort(lb_e, kind="stable"):
-                    if lb_e[j] >= dist[i]:
-                        break
-                    n_edges += 1
-                    d, q = self.edge_distance(int(j), p)
-                    if d < dist[i]:
-                        dist[i], foot[i], face[i], edge[i] = d, q, -1, self._edge_ids[int(j)]
+                faces = Near(self._f_lo, self._f_hi, pts[rows])
+                edges = Near(self._e_lo, self._e_hi, pts[rows])
+                for i in rows:
+                    dist[i], q, face[i], edge[i], nf, ne = self._nearest(pts[i], faces, edges)
+                    foot[i] = 0.0 if q is None else q
+                    n_faces, n_edges = n_faces + nf, n_edges + ne
         return DistanceResult(dist, face, edge, foot, n_faces, n_edges)
+
+    def _nearest(self, p: np.ndarray, faces: Near, edges: Near):
+        """Distance and foot of ``p``, the nearest face or edge (the other one is -1), and how
+        many of both were asked."""
+        best, foot, face, edge, nf, ne = np.inf, None, -1, -1, 0, 0
+
+        def limit() -> float:
+            return best
+
+        for k in faces.first(p, limit):
+            nf += 1
+            d, q = self.face_interior(k, p, best)
+            if d < best:
+                best, foot, face = d, q, k
+        for j in edges.first(p, limit):
+            ne += 1
+            d, q = self.edge_distance(j, p)
+            if d < best:
+                best, foot, face, edge = d, q, -1, self._edge_ids[j]
+        return best, foot, face, edge, nf, ne
 
 
 @dataclass(frozen=True, slots=True)
 class MassProperty:
     value: float
-    eps: float  # relative precision requested from the integrator
-    error_estimate: float  # returned by OpenCascade; an upper limit, not the measured error
+    eps: float  # relative precision requested from the integrator, not the one reached
+    # what OpenCascade returns for it, no upper limit: on spline faces the error was 2e-7 of the
+    # value where 1e-9 was asked for and the estimate was below 1e-13
+    error_estimate: float
 
 
-_MASS_MEMOS: list[dict] = []  # active ``mass_memo`` blocks, innermost last
+MASS_EPS = 1e-6  # the relative precision that reports and checks ask for. 1e-9 takes three times as
+# long on a part of many spline faces and is no better there: where a surface is folded in the hole
+# of a ring, both are 8e-4 off (SimJEB 220; ``facearea``)
+MASS_FINE_EPS = 1e-9  # ... and where the values are compared with what is known exactly. Analytic
+# faces are right to 1e-12 then, spline faces to 2e-7 of the value (with 1e-6: to 3e-6)
+_MASS_MEMOS: list[dict] = []  # the active ``mass_memo`` block's values
 
 
 @contextmanager
 def mass_memo() -> Iterator[None]:
     """Within the block, ``volume_precision`` and ``area_precision`` of the same object (the
     same ``ShapeHandle`` or ``TopoDS_Shape`` instance) and ``eps`` are integrated once. Only
-    for blocks that do not modify the shapes they measure (export and deviation)."""
-    _MASS_MEMOS.append({})
+    for blocks that do not modify the shapes they measure (export and deviation). A block within
+    another one goes on with the values of that."""
+    _MASS_MEMOS.append(_MASS_MEMOS[-1] if _MASS_MEMOS else {})
     try:
         yield
     finally:

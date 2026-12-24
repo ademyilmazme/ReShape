@@ -140,6 +140,24 @@ def test_the_attempts_of_one_part_are_limited(monkeypatch):
     assert info["stopped"].startswith("work budget: 3 attempts")
 
 
+def test_the_region_the_solid_does_not_reach_is_blamed():
+    V, T, labels = _mesh(_box())
+    missed = np.r_[np.flatnonzero(labels == 3), np.flatnonzero(labels == 1)[:1]]
+    found = suspects(_box(), V, T, labels, list(range(6)), 0.1, missed)
+    assert list(found) == [3, 1]
+    assert found[3] == f"the solid does not reach {(labels == 3).sum()} of its triangles"
+
+
+def test_an_edge_off_its_face_is_the_faces_fault():
+    h = _box()
+    V, T, labels = _mesh(h)
+    faces = [str(h.index.faces[k]) for k in (2, 5)]
+    loose = {("ref:E1", faces[0]): 0.12, ("ref:E1", faces[1]): 0.3, ("ref:E4", faces[1]): 0.11}
+    found = suspects(h, V, T, labels, list(range(6)), 0.1, loose=loose)
+    assert list(found) == [5, 2]  # the largest gap first
+    assert found[5] == "its edge ref:E1 lies 0.3 mm from its surface"
+
+
 def _plane(V, T, labels, r):
     a, b, c = V[T[labels == r][0]]
     n = np.cross(b - a, c - a)

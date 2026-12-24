@@ -10,9 +10,11 @@ Promoted from ``research/prototypes/morphing/analytic.read_primitive``,
 - the second pcurve of a seam is the first shifted by the reference offset between the two;
 - pcurves of degenerate edges (sphere poles, cone apex) are straight segments between the
   corner values of the neighbouring new pcurves, with the pole coordinate exact;
-- a pcurve is interpolated through a subset of the samples (every 4th, 2nd, then every one) and
-  accepted as soon as its evaluation on the surface agrees with the 3D samples within the fit
-  tolerance (``densify where needed``).
+- a pcurve is interpolated through a subset of the samples, every 4th at first, and through
+  others where its evaluation on the surface does not agree with the 3D samples within the fit
+  tolerance (``densify where needed``). At the tip of a narrow face two of them are 1e-6 to
+  1e-4 mm apart: towards the ends of an edge the tolerance falls with the square of the distance
+  (``TIP_OPENS``, report 39).
 
 Changes: failures raise ``AnalyticFaceError`` carrying the 0-based face index (the prototype
 parsed the face out of the message text); the kernel frame of a cone is normalised
@@ -46,6 +48,10 @@ from OCC.Core.TColStd import TColStd_HArray1OfReal
 
 from ..geometry.primitives import PERIODIC_U, PERIODIC_V, TWO_PI, AnalyticFace, eval_primitive
 from .guard import occ_guard
+
+TIP_OPENS = 0.002  # 1/mm: this times r^2 is allowed at the distance r from the end of an edge,
+TIP_LEAST_MM = 1e-7  # and no less than this
+ROUNDS = 6
 
 _KINDS = {
     GeomAbs_Plane: "plane",
@@ -122,15 +128,12 @@ def to_geom(af: AnalyticFace):
         return Geom_ToroidalSurface(ax, float(prm["R"]), float(prm["r"]))
 
 
-def _interp_pcurve(T: np.ndarray, uv: np.ndarray, step: int):
-    idx = np.arange(0, len(T), step)
-    if idx[-1] != len(T) - 1:
-        idx = np.r_[idx, len(T) - 1]
-    pts = TColgp_HArray1OfPnt2d(1, len(idx))
-    prm = TColStd_HArray1OfReal(1, len(idx))
-    for k, j in enumerate(idx):
-        pts.SetValue(k + 1, gp_Pnt2d(float(uv[j, 0]), float(uv[j, 1])))
-        prm.SetValue(k + 1, float(T[j]))
+def _interp_pcurve(T: np.ndarray, uv: np.ndarray):
+    pts = TColgp_HArray1OfPnt2d(1, len(T))
+    prm = TColStd_HArray1OfReal(1, len(T))
+    for k, (t, p) in enumerate(zip(T.tolist(), uv.tolist(), strict=True)):
+        pts.SetValue(k + 1, gp_Pnt2d(*p))
+        prm.SetValue(k + 1, t)
     it = Geom2dAPI_Interpolate(pts, prm, False, 1e-12)
     it.Perform()
     if not it.IsDone():
@@ -139,22 +142,30 @@ def _interp_pcurve(T: np.ndarray, uv: np.ndarray, step: int):
 
 
 def fit_pcurve(af: AnalyticFace, T: np.ndarray, uv: np.ndarray, tol_fit: float):
-    """2D B-spline through ``uv`` at ``T``, densest subset only if needed; the deviation is the
-    3D distance between the surface at the fitted pcurve and at the samples."""
+    """2D B-spline through ``uv`` at ``T``, at all of them only if needed; the deviation is the
+    3D distance between the surface at the fitted pcurve and at the samples. It is allowed to be
+    ``tol_fit``, and less towards the ends (module docstring)."""
     frame = af.kernel_frame()
     ref = eval_primitive(af.kind, frame, uv[:, 0], uv[:, 1])
+    run = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(ref, axis=0), axis=1))]
+    r = np.minimum(run, run[-1] - run)
+    allowed = np.clip(TIP_OPENS * r**2, min(TIP_LEAST_MM, tol_fit), tol_fit)
+    use = np.arange(len(T)) % 4 == 0
+    use[-1] = True
     best = None
-    for step in (4, 2, 1):
+    for _ in range(ROUNDS):
         try:
-            pc = _interp_pcurve(T, uv, step)
+            pc = _interp_pcurve(T[use], uv[use])
         except Exception:  # noqa: BLE001 - close points etc.; try a denser subset
+            use[:] = True
             continue
         uvf = np.array([pc.Value(float(t)).Coord() for t in T])
-        dev = float(np.linalg.norm(eval_primitive(af.kind, frame, uvf[:, 0], uvf[:, 1]) - ref,
-                                   axis=1).max())  # fmt: skip
-        best = (pc, dev)
-        if dev <= tol_fit:
+        dev = np.linalg.norm(eval_primitive(af.kind, frame, uvf[:, 0], uvf[:, 1]) - ref, axis=1)
+        best = (pc, float(dev.max()))
+        over = dev > allowed
+        if not (over & ~use).any():
             break
+        use |= over
     if best is None:
         raise RuntimeError("no interpolating pcurve could be built")
     return best
@@ -238,7 +249,7 @@ def degenerate_pcurves(
         T = np.array([a, 0.5 * (a + b), b])
         uv = np.array([ends[0], 0.5 * (ends[0] + ends[1]), ends[1]])
         try:
-            pcs.append(_interp_pcurve(T, uv, 1))
+            pcs.append(_interp_pcurve(T, uv))
         except RuntimeError as exc:
             raise AnalyticFaceError(face, str(exc)) from exc
     return pcs

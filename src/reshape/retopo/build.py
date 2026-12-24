@@ -1,9 +1,18 @@
 """The solid of a patch network (report 34 section 4.4), built and checked as Mode 1 builds and
-checks its own: the network's labels and its regions' fits (``retopo.fit``) go to Mode 1's
-assembly (``recon.reconstruct.checked_solid``: ``kernel.arrangement.arrangement_solid`` with the
-label assembly as its fallback, a region whose face cannot be built demoted to facets and
-reported, BRepCheck, one closed solid with its outside out, the distance of its faces from the
-mesh and the volume gap), at Mode 1's fit and sewing tolerances. No second assembly exists.
+checks its own: the network's labels and its regions' fits (``retopo.fit``) go through Mode 1's
+joint adjustment (``recon.harmonize``) and assembly (``recon.reconstruct.checked_solid``:
+``kernel.arrangement.arrangement_solid`` with the label assembly as its fallback, BRepCheck, one
+closed solid with its outside out, the distance of its faces from the mesh and the volume gap), at
+Mode 1's fit and sewing tolerances. No second assembly exists.
+
+A region whose face cannot be built is changed as Mode 1 changes it (given to its neighbours, a
+B-spline of its own or with them), but only when its surface was left automatic and it is not
+locked (``Allowed``); any other is faceted. What the build changed is reported in the regions of
+the network (``changed_regions``), which itself stays as the user drew it.
+
+**Checks.** A solid is examined as a Mode 1 run examines its own (``recon.checks``: validity,
+closure, one solid, self-intersection). A solid that crosses itself is still returned, for the user
+to see where; ``checks`` says so, and names the regions of the faces that cross.
 
 **Continuity across the boundary curves.** G0 holds by construction: two neighbouring faces
 share the edge the assembly builds on their surfaces' intersection. G1 is asked for per curve
@@ -37,21 +46,18 @@ from typing import Any
 import numpy as np
 
 from ..core.errors import KernelError
-from ..kernel import (
-    BRepDistance,
-    ShapeHandle,
-    analyzer_report,
-    closure_report,
-    solid_report,
-    tessellate,
-)
+from ..kernel import BRepDistance, ShapeHandle, tessellate
 from ..kernel.facegeom import edge_points
 from ..kernel.projection import edge_continuity
 from ..mesh import TriangleIndex
+from ..recon.checks import solid_checks
 from ..recon.edges import SHARP
+from ..recon.harmonize import harmonize
 from ..recon.network import Curve, Network, curves
-from ..recon.reconstruct import checked_solid
+from ..recon.reconstruct import checked_solid, region_surfaces
+from ..recon.repair import Repair
 from ..recon.seamhold import held_tangent, normal_angles, surface_frames
+from ..surfnet.diagnose import assembly_stages, consistency
 from .fit import MeshContext, RegionFit, accepted, mesh_context, tolerances
 
 G1_MIN_DEG = 0.05  # a G1 curve this close to tangent already is left as it is
@@ -100,6 +106,36 @@ def continuities(net: Network, cs: list[Curve], md: MeshContext) -> dict[tuple, 
         sharp = float(np.mean(labels[e] == SHARP)) if len(e) else 0.0
         out[c.key] = "G0" if sharp >= 0.5 else "G1"
     return out
+
+
+class Allowed(Repair):
+    """Mode 1's changes of a region whose face cannot be built, without the regions the user has
+    decided on (a surface asked for, or locked): they are not changed and get no triangles."""
+
+    def __init__(self, net: Network, md: MeshContext) -> None:
+        super().__init__(md.table, md.edge_labels() == SHARP, md.tol, md.facet_cap)
+        self.held = {r for r, s in net.specs.items() if s.kind != "auto" or s.locked}
+
+    def dissolve(self, V, T, labels: np.ndarray, fits: dict, r: int) -> np.ndarray | None:
+        others = {q: f for q, f in fits.items() if q not in self.held}
+        return None if r in self.held else super().dissolve(V, T, labels, others, r)
+
+    def refit(self, labels: np.ndarray, r: int, tube: bool = False) -> tuple[str, dict] | None:
+        return None if r in self.held else super().refit(labels, r, tube)
+
+    def merge(self, V, T, labels: np.ndarray, fits: dict, r: int, allowed):
+        if r in self.held:
+            return None
+        return super().merge(V, T, labels, fits, r, set(allowed) - self.held)
+
+
+def _changes(before: np.ndarray, after: np.ndarray) -> list[dict[str, Any]]:
+    """The regions of the network that the build gave to others (``now``)."""
+    moved, out = before != after, {}
+    pairs = np.unique(np.stack([before[moved], after[moved]], axis=1), axis=0)
+    for a, b in pairs.tolist():
+        out.setdefault(a, []).append(b)
+    return [{"region": a, "now": to} for a, to in out.items()]
 
 
 def _refittable(value: tuple[str, dict]) -> bool:
@@ -226,12 +262,12 @@ def _to_polyline(P: np.ndarray, X: np.ndarray) -> float:
     return float(d.mean())
 
 
-def measure_curves(net: Network, handle: ShapeHandle, cs: list[Curve]) -> dict[tuple, dict]:
+def measure_curves(net: Network, handle: ShapeHandle, cs: list[Curve],
+                   face_region: np.ndarray) -> dict[tuple, dict]:  # fmt: skip
     """Per curve key: the solid's edges between faces of its two regions (``edges``) and the
     largest of their ``kernel.projection.edge_continuity`` values (``gap_mm``, ``parameter_mm``,
     ``angle_deg``); the curves of one region pair share those edges by proximity to their mesh
-    chains."""
-    face_region = _face_regions(net, handle)
+    chains. ``face_region``: the region of every face (``_face_regions``)."""
     by_pair: dict[tuple[int, int], list[Curve]] = {}
     for c in cs:
         by_pair.setdefault(c.regions, []).append(c)
@@ -262,11 +298,29 @@ def measure_curves(net: Network, handle: ShapeHandle, cs: list[Curve]) -> dict[t
     return out
 
 
+def _checks(handle: ShapeHandle, face_region: np.ndarray) -> dict[str, Any]:
+    """The solid checks of a Mode 1 run (``recon.checks``) as the workspace shows them:
+    ``self_intersection`` is ``pass``, ``fail`` or ``inconclusive``, with places where faces cross
+    (``crossings``: at most five, and the regions of those faces) or the reasons why it is not
+    decided (``undecided``)."""
+    checks = {c["id"]: c for c in solid_checks(handle)}
+    one, s4 = checks["S3"]["details"], checks["S4"]["details"]
+    # (faces are numbered from 1; one that crosses itself is named alone)
+    faces = [w.get("pair") or [w["face"], w["face"]] for w in s4["witnesses"]]
+    regions = {tuple(sorted(int(face_region[k - 1]) for k in pair)) for pair in faces}
+    return {"valid": checks["S1"]["status"] == "pass", **checks["S2"]["details"],
+            "solids": one["n_solids"], "closed": one["shells_closed"],
+            "outside_out": one["outside_out"], "faces": len(handle.index.faces),
+            "self_intersection": checks["S4"]["status"], "crossings": s4["witnesses"],
+            "crossing_regions": sorted(regions), "undecided": s4["reasons"]}  # fmt: skip
+
+
 def build_solid(net: Network, fits: dict[int, RegionFit]) -> tuple[ShapeHandle | None, dict]:
     """The network's solid and what was done and measured (module notes): ``level``
     (``complete``: every region on a fitted surface; ``partial``: some regions faceted;
     ``failed``), the tolerances, the faceted and demoted regions, the build record, the solid
-    checks, its distance from the mesh, and per curve its continuity, gap and angle."""
+    checks, its distance from the mesh, and per curve its continuity, gap and angle. Regions are
+    those of ``net``; what the build made of them is in ``changed_regions``."""
     t0 = time.perf_counter()
     fit_tol, sew_tol = tolerances(net)
     md = mesh_context(net)
@@ -278,33 +332,44 @@ def build_solid(net: Network, fits: dict[int, RegionFit]) -> tuple[ShapeHandle |
     refused = sorted(r for r in members if r not in use)
     cs = curves(net)
     cont = continuities(net, cs, md)
+    use, adjusted = harmonize(net.vertices, net.triangles, net.labels, use, tau_mm=fit_tol)
     use, g1, weights = enforce_g1(net, cs, cont, use, md, members)
     info: dict[str, Any] = {"tolerance_mm": fit_tol, "sew_tolerance_mm": sew_tol,
                             "facet_cap_mm": md.facet_cap, "regions": len(members),
-                            "faceted_regions": refused, "g1_refits": weights}  # fmt: skip
+                            "faceted_regions": refused, "joint_adjustment": adjusted,
+                            "g1_refits": weights}  # fmt: skip
+    lacking = {r: fits[r].reason if r in fits else "no surface was fitted to it" for r in refused}
     handle = None
     if not use:
         info["failed"] = "no region has a surface"
+        info["network_consistency"] = consistency(
+            assembly_stages({"failed": info["failed"]}, without=lacking))  # fmt: skip
     else:
+        repair = Allowed(net, md)
         handle, binfo, kept, free = checked_solid(
             net.vertices, net.triangles, net.labels, use, refused, fit_tol_mm=fit_tol,
-            sew_tol_mm=sew_tol, facet_cap_mm=md.facet_cap, origin="retopo")  # fmt: skip
-        info.update(faceted_regions=sorted(free), demoted_regions=binfo.get("demoted_regions"),
+            sew_tol_mm=sew_tol, facet_cap_mm=md.facet_cap, origin="retopo",
+            repair=repair)  # fmt: skip
+        faceted = np.unique(net.labels[np.isin(repair.labels, free)]).tolist()
+        off = region_surfaces(net.vertices, net.triangles, repair.labels, kept)
+        info.update(faceted_regions=faceted, demoted_regions=binfo.get("demoted_regions"),
+                    changed_regions=_changes(net.labels, repair.labels),
                     build=binfo, mesh_distance_mm=binfo.get("mesh_distance_mm"),
-                    volume_gap_mm3=binfo.get("volume_gap_mm3"))  # fmt: skip
+                    volume_gap_mm3=binfo.get("volume_gap_mm3"),
+                    edge_gap_mm=binfo.get("edge_gap_mm"),
+                    network_consistency=consistency(assembly_stages(
+                        binfo, off["fit_max_residual_mm"], 2.0 * fit_tol,
+                        without=lacking)))  # fmt: skip
         if handle is None:
             info["failed"] = binfo.get("failed", "the solid is not valid")
-    meas = {} if handle is None else measure_curves(net, handle, cs)
+    meas = {}
+    if handle is not None:
+        face_region = _face_regions(net, handle)
+        meas = measure_curves(net, handle, cs, face_region)
+        info["checks"] = _checks(handle, face_region)
     info["curves"] = [{"key": list(c.key), "regions": list(c.regions), "continuity": cont[c.key],
                        **meas.get(c.key, {}), **({"g1": g1[c.key]} if c.key in g1 else {})}
                       for c in cs]  # fmt: skip
-    if handle is not None:
-        an, cl, so = analyzer_report(handle), closure_report(handle), solid_report(handle)
-        info["checks"] = {"valid": an.valid, "free_edges": len(cl.free_edges),
-                          "non_manifold_edges": len(cl.non_manifold_edges),
-                          "solids": so.n_solids, "closed": all(so.shells_closed),
-                          "outside_out": so.far_point_outside,
-                          "faces": len(handle.index.faces)}  # fmt: skip
     info["level"] = ("failed" if handle is None else
                      "partial" if info["faceted_regions"] else "complete")  # fmt: skip
     info["seconds"] = time.perf_counter() - t0
@@ -327,4 +392,4 @@ def deviation(net: Network, handle: ShapeHandle, *, with_bound: bool = False):
     return d, max(fm.linear_deflection_mm, measured)
 
 
-__all__ = ["build_solid", "continuities", "deviation", "enforce_g1", "measure_curves"]
+__all__ = ["Allowed", "build_solid", "continuities", "deviation", "enforce_g1", "measure_curves"]

@@ -147,7 +147,7 @@ def test_a_foot_point_is_never_farther_than_its_start():
     X = patch.evaluate(uv[:, 0], uv[:, 1]) + rng.normal(0, 0.03, (400, 3))
     start = np.linalg.norm(patch.evaluate(uv[:, 0], uv[:, 1]) - X, axis=1)
     foot, dist = project_points(patch, X, uv)
-    assert np.all(dist <= start)
+    assert np.all(dist <= start + 1e-12)  # two ways to evaluate the same point
     assert np.abs(np.linalg.norm(patch.evaluate(*foot.T) - X, axis=1) - dist).max() < 1e-12
     line = Curve(poles[:, 1], np.ones(6), patch.uknots, 3)
     t0 = uv[:, 0]

@@ -61,7 +61,7 @@ sphere, cylinder, cone and torus fits (E3)) and `kernel.build`.
   the surfaces meeting there intersect; edges lie on the intersection of the two surfaces (a
   segment between two planes, else a B-spline through the boundary points moved onto both).
   Faces are built from these shared edges, fixed by ShapeFix and sewn. The solid must keep
-  every face in one shell.
+  every face, in one shell and one more for each cavity closed on all sides.
 - **R1, faceted fallback.** When a region has no analytic fit (freeform) or the assembly
   fails: the mesh triangles as planar faces on shared edges, coplanar faces merged. It is a
   valid solid identical to the mesh, but curved regions stay faceted (`BREP.FACETED_FALLBACK`).

@@ -5,23 +5,31 @@ handles the one case that is a matter of bookkeeping only: two open edges that a
 within the tolerances the file already states, stored twice instead of shared (SimJEB 630: edges
 123 and 186, 0.19 mm long, less than 1e-11 mm apart, on the only two faces with a free boundary).
 They become one edge, a closed shell becomes a solid, and no tolerance is raised beyond the ones
-of the two edges. Any other opening is a missing or incompatible piece of the reference and is
-reported, not closed."""
+of the two edges and their ends, whatever another edge of the part states. A part keeps its
+solids, however many there are and whatever cavities they have. Any other opening is a missing or
+incompatible piece of the reference and is reported, not closed."""
 
 from __future__ import annotations
 
 from typing import Any
 
 import numpy as np
-from OCC.Core.BRep import BRep_Tool
+from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
 from OCC.Core.BRepLib import breplib
-from OCC.Core.TopAbs import TopAbs_SHELL, TopAbs_SOLID
+from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHAPE, TopAbs_SHELL, TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer
-from OCC.Core.TopoDS import topods
+from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Shell, TopoDS_Solid, topods
+from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
-from .checks import analyzer_report, closure_report, tolerance_report
+from .checks import (
+    analyzer_report,
+    closure_report,
+    entity_tolerances,
+    tolerance_report,
+    vertex_positions,
+)
 from .guard import occ_guard
 from .queries import bounding_box
 from .shapes import ShapeHandle
@@ -83,24 +91,97 @@ def same_curve_pairs(handle: ShapeHandle) -> tuple[list[tuple[int, int, float]],
     return pairs, [e for e in free if e not in used]
 
 
+def _each(shape, kind, outside=TopAbs_SHAPE) -> list:
+    """The sub-shapes of a kind; those within one of the kind ``outside`` are left out."""
+    out, ex = [], TopExp_Explorer(shape, kind, outside)
+    while ex.More():
+        out.append(ex.Current())
+        ex.Next()
+    return out
+
+
 def _solid_of(shape):
     """``shape`` with its single closed shell made a solid, material inside."""
-    shells = TopExp_Explorer(shape, TopAbs_SHELL)
-    if not shells.More() or TopExp_Explorer(shape, TopAbs_SOLID).More():
-        return shape
-    shell = topods.Shell(shells.Current())
-    shells.Next()
-    if shells.More() or not BRep_Tool.IsClosed(shell):
+    shells = _each(shape, TopAbs_SHELL)
+    if len(shells) != 1 or not BRep_Tool.IsClosed(shell := topods.Shell(shells[0])):
         return shape
     solid = BRepBuilderAPI_MakeSolid(shell).Solid()
     breplib.OrientClosedSolid(solid)
     return solid
 
 
+def _with_solids(given, sew: BRepBuilderAPI_Sewing):
+    """The sewn shape, which has no solids, with those of ``given``: each of the shells its
+    own faces are in now, those of its cavities too, on the side of them it was on. ``None`` when a
+    face cannot be told from the sewn ones; without solids in ``given`` see ``_solid_of``."""
+    sewn, solids, bld = sew.SewedShape(), _each(given, TopAbs_SOLID), BRep_Builder()
+    if not solids:
+        return _solid_of(sewn)
+    shells, faces, home = _each(sewn, TopAbs_SHELL), TopTools_IndexedMapOfShape(), {}
+    for face in _each(sewn, TopAbs_FACE, TopAbs_SHELL):  # a ball comes back without its shell
+        shell = TopoDS_Shell()
+        bld.MakeShell(shell)
+        bld.Add(shell, face)
+        shell.Closed(BRep_Tool.IsClosed(shell))
+        shells.append(shell)
+    for i, shell in enumerate(shells):
+        for f in _each(shell, TopAbs_FACE):
+            home[faces.Add(f)] = i, f.Orientation()
+    out, used = [], set()
+    for old in solids:
+        way: dict[int, int] = {}  # of the shells: positive where the faces look the same way
+        for f in _each(old, TopAbs_FACE):
+            if (at := faces.FindIndex(sew.ModifiedSubShape(f))) not in home:
+                return None
+            i, now = home[at]
+            way[i] = way.get(i, 0) + (1 if now == f.Orientation() else -1)
+        solid = TopoDS_Solid()
+        bld.MakeSolid(solid)
+        for i, same in way.items():
+            bld.Add(solid, shells[i] if same > 0 else shells[i].Reversed())
+        breplib.OrientClosedSolid(solid)
+        out.append(solid)
+        used |= way.keys()
+    out += [shell for i, shell in enumerate(shells) if i not in used]
+    if len(out) == 1:
+        return out[0]
+    whole = TopoDS_Compound()
+    bld.MakeCompound(whole)
+    for x in out:
+        bld.Add(whole, x)
+    return whole
+
+
+def _joint_raised(old: ShapeHandle, new: ShapeHandle, pairs) -> bool:
+    """Does the shared edge of a pair, or a vertex at its ends, state more than the larger
+    tolerance of the two edges and of their ends did?"""
+    V, W = vertex_positions(old), vertex_positions(new)
+    before, after = entity_tolerances(old), entity_tolerances(new)
+    tol = np.array([before[v] for v in old.index.vertices])
+    got = np.array([after[v] for v in new.index.vertices])
+    middle = np.array([_points(new, e)[N_COMPARE // 2] for e in range(len(new.index.edges))])
+    for a, b, _ in pairs:
+        P = [_points(old, e) for e in (a, b)]
+        stated = max(before[old.index.edges[e]] for e in (a, b))
+        ends = np.vstack([p[[0, -1]] for p in P])
+        apart = np.linalg.norm(V[:, None] - ends[None], axis=2).min(axis=1)
+        limit = max(stated, tol[apart <= 2.0 * stated].max(initial=0.0))
+        limit = limit * (1 + 1e-9) + 1e-9
+        near = np.linalg.norm(W[:, None] - ends[None], axis=2).min(axis=1) <= 2.0 * limit
+        shared = np.flatnonzero(
+            np.linalg.norm(middle - P[0][N_COMPARE // 2], axis=1) <= 2.0 * limit
+        )
+        edges = [after[new.index.edges[e]] for e in shared]
+        if max([*edges, got[near].max(initial=0.0)]) > limit:
+            return True
+    return False
+
+
 def join_open_edges(handle: ShapeHandle) -> tuple[ShapeHandle, dict[str, Any]]:
     """``(handle, report)``: the reference with its doubled edges shared, or the same handle when
     there is nothing to join or the joined shape is not better in every respect checked here:
-    the same faces, a closed shell, valid, no larger entity tolerance."""
+    the same faces, as many solids, closed shells, valid, no larger tolerance at a joint or
+    anywhere."""
     idx = handle.index
     n_open = len(open_edges(handle))
     report: dict[str, Any] = {"open_edges": n_open, "joined": [], "left_open": []}
@@ -115,13 +196,19 @@ def join_open_edges(handle: ShapeHandle) -> tuple[ShapeHandle, dict[str, Any]]:
     with occ_guard("join_open_edges"):
         sew = BRepBuilderAPI_Sewing(max(1.5 * gap, 1e-6))
         sew.SetSameParameterMode(False)
-        sew.Add(handle.copy_for_update().shape)  # the given shape is never changed
+        work = handle.copy_for_update().shape  # the given shape is never changed
+        sew.Add(work)
         sew.Perform()
-        shape = _solid_of(sew.SewedShape())
+        shape = _with_solids(work, sew)
+    if shape is None:
+        report["note"] = "joining the doubled edges does not keep the faces of the reference"
+        return handle, report
     new = ShapeHandle.from_shape(shape, f"joined:{handle.origin}", prefix=idx.prefix)
     before, after = tolerance_report(handle), tolerance_report(new)
+    solids = idx.counts["solids"]
     same = (
         len(new.index.faces) == len(idx.faces)
+        and (not solids or new.index.counts["solids"] == solids)
         and new.index.surface_type_counts() == idx.surface_type_counts()
         and bool(np.allclose(bounding_box(new).lo, bounding_box(handle).lo, atol=1e-6))
         and bool(np.allclose(bounding_box(new).hi, bounding_box(handle).hi, atol=1e-6))
@@ -131,6 +218,9 @@ def join_open_edges(handle: ShapeHandle) -> tuple[ShapeHandle, dict[str, Any]]:
     raised = after.max_mm > before.max_mm * (1 + 1e-9) + 1e-9
     if not same or not closed or raised or not analyzer_report(new).valid:
         report["note"] = "joining the doubled edges does not close the reference"
+        return handle, report
+    if _joint_raised(handle, new, pairs):
+        report["note"] = "one edge for both would need a larger tolerance than the two state"
         return handle, report
     report["joined"] = [
         {"edges": [idx.edges[a], idx.edges[b]], "distance_mm": g} for a, b, g in pairs

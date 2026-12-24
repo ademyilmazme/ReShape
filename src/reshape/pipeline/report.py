@@ -10,6 +10,7 @@ values, stage timings, peak working set, issues and verdicts.
 from __future__ import annotations
 
 import json
+import math
 import platform
 import sys
 from dataclasses import dataclass, field
@@ -39,6 +40,16 @@ def environment_record() -> dict[str, str]:
             env[dist] = "unavailable"
     env.update(kernel_versions())
     return env
+
+
+def _standard(x: Any) -> Any:
+    """``x`` with ``None`` for every number that is not finite: JSON has no infinity and no NaN,
+    and what a report leaves unbounded or unmeasured reads as such in every parser."""
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: _standard(v) for k, v in x.items()}
+    return [_standard(v) for v in x] if isinstance(x, list | tuple) else x
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +109,7 @@ class RunReport:
         )
 
     def to_json(self) -> str:
-        return json.dumps(self.to_dict(), indent=2, sort_keys=False) + "\n"
+        return json.dumps(_standard(self.to_dict()), indent=2, allow_nan=False) + "\n"
 
     def to_markdown(self) -> str:
         lines = [

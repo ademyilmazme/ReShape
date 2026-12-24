@@ -140,10 +140,12 @@ def _theta(kind: str, frame: dict, Y: np.ndarray) -> dict:
     return {"c": org, "a": z, "R": frame["R"], "r": frame["r"]}
 
 
-def canonical_cond(kind: str, frame: dict, Y: np.ndarray, length: float) -> float:
+def canonical_cond(
+    kind: str, frame: dict, Y: np.ndarray, length: float, held: bool = False
+) -> float:
     """Identifiability of a (canonical) frame at the nodes ``Y``, to 6 significant digits (the
     SVD of the threaded LAPACK may differ in the last bits; the limit is 1e4)."""
-    return float(f"{identifiability(kind, _theta(kind, frame, Y), Y, length):.6g}")
+    return float(f"{identifiability(kind, _theta(kind, frame, Y), Y, length, held):.6g}")
 
 
 def plan_faces(
@@ -201,10 +203,10 @@ def _plan_one(model, reference, assoc, X, U, k, rtype, tau) -> FacePlan:
     refit = canonical_refit(kind, fit.refit)
     res = np.abs(primitive_distance(kind, refit, Y))
     fit_max = float(res.max())
-    cond = canonical_cond(kind, refit, Y, fit.length)
+    cond = canonical_cond(kind, refit, Y, fit.length, fit.held)
     ev.update(fit_max_mm=fit_max, fit_rms_mm=float(np.sqrt(np.mean(res**2))),
               identifiability_cond=cond, cond_limit=COND_MAX,
-              node_cloud_extent_mm=fit.length)  # fmt: skip
+              node_cloud_extent_mm=fit.length, sizes_held=fit.held)  # fmt: skip
     af = AnalyticFace(kind, prm, refit)
     P0 = model.patches[k].evaluate(assoc.uv[rows, 0], assoc.uv[rows, 1])
     slip = np.linalg.norm(af.map_points(P0) - Y, axis=1)
@@ -228,7 +230,8 @@ def _plan_one(model, reference, assoc, X, U, k, rtype, tau) -> FacePlan:
         return FacePlan(k, MORPH, f"refit residual {fit_max:.3g} mm at the training nodes "
                         f"exceeds {KEEP_FRACTION} tau = {KEEP_FRACTION * tau:.3g} mm",
                         ev)  # fmt: skip
-    return FacePlan(k, KEEP, f"free {kind} refit within {KEEP_FRACTION} tau at the training nodes "
+    how = f"{kind} refit with the sizes of the reference" if fit.held else f"free {kind} refit"
+    return FacePlan(k, KEEP, f"{how} within {KEEP_FRACTION} tau at the training nodes "
                     f"(max {fit_max:.3g} mm)", ev, af)  # fmt: skip
 
 
@@ -262,6 +265,19 @@ def adjusted(plan: FacePlan, frame: dict, Y: np.ndarray) -> FacePlan:
     return replace(plan, evidence=ev, analytic=replace(af, refit=refit, free=free))
 
 
+def unadjusted(plan: FacePlan, Y: np.ndarray) -> FacePlan:
+    """A kept face with its own refit again, as if it had never been ``adjusted``. ``Y``: its
+    displaced training nodes."""
+    af = plan.analytic
+    if af.free is None:
+        return plan
+    d = primitive_distance(af.kind, af.free, Y)
+    ev = {**plan.evidence, "fit_max_mm": float(np.abs(d).max()),
+          "fit_rms_mm": float(np.sqrt(np.mean(d**2)))}  # fmt: skip
+    ev.pop("joint_change_mm", None)
+    return replace(plan, evidence=ev, analytic=replace(af, refit=af.free, free=None))
+
+
 def kept(plans: tuple[FacePlan, ...]) -> dict[int, AnalyticFace]:
     return {p.face: p.analytic for p in plans if p.kind == KEEP and p.analytic is not None}
 
@@ -276,4 +292,5 @@ __all__ = [
     "kept",
     "plan_faces",
     "revert",
+    "unadjusted",
 ]

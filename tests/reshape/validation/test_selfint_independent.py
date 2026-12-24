@@ -5,9 +5,14 @@ from __future__ import annotations
 
 import pytest
 from OCC.Core.BRep import BRep_Builder
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Fuse
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeSolid
-from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeSphere
-from OCC.Core.gp import gp_Pnt
+from OCC.Core.BRepPrimAPI import (
+    BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCylinder,
+    BRepPrimAPI_MakeSphere,
+)
+from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCC.Core.TopAbs import TopAbs_FACE
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import TopoDS_Shell, topods
@@ -16,6 +21,7 @@ from reshape.core.tolerance import InputCharacteristics, ToleranceContext, Toler
 from reshape.kernel import ShapeHandle, inject_fault
 from reshape.kernel.convert import nurbs_convert
 from reshape.validation import SIParams, evaluate_strict, independent_check
+from reshape.validation.selfint_rel import RelativeS4, relative_check
 
 TC = ToleranceContext.from_spec(ToleranceSpec.tier("engineering"), InputCharacteristics(30.0, 50.0))
 FAULT = RuntimeError("OpenCASCADE Error [Standard_Failure]: forced by the test")
@@ -23,6 +29,12 @@ FAULT = RuntimeError("OpenCASCADE Error [Standard_Failure]: forced by the test")
 
 def _box(origin=(0, 0, 0), size=(10, 8, 6)):
     return BRepPrimAPI_MakeBox(gp_Pnt(*origin), *size).Shape()
+
+
+def _pinned_box():
+    """A box with a slanting pin through its top: planes, a cylinder, lines, circles, ellipses."""
+    pin = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(5, 4, 3), gp_Dir(0.2, 0.1, 1)), 2.0, 9.0).Shape()
+    return ShapeHandle.from_shape(BRepAlgoAPI_Fuse(_box(), pin).Shape(), "p")
 
 
 def _overlapping_boxes():
@@ -60,14 +72,28 @@ def test_intersecting_solid_has_a_verified_witness():
     assert all(w.get("witness") is not None for w in r["witnesses"])
 
 
-def test_kernel_failure_makes_s4_inconclusive_never_clear():
-    h = ShapeHandle.from_shape(_box(), "b")
-    with inject_fault("selfint_sampling", FAULT):
+QUERIES = ("topology_index", "vertex_positions", "corners", "bounding_box", "face_boxes",
+           "selfint_sampling", "selfint_adjacency", "entity_tolerances", "face_vertices",
+           "edge_pieces", "bezier_patches")  # fmt: skip
+
+
+@pytest.mark.parametrize("fault_at", QUERIES)
+def test_kernel_failure_makes_s4_inconclusive_never_clear(fault_at):
+    h = _pinned_box()  # (a box alone is judged by its polygons, without most of these queries)
+    splines = nurbs_convert(_pinned_box()).handle
+    with inject_fault(fault_at, FAULT):
         s4 = evaluate_strict(h, h, TC, criteria=("S4",)).criterion("S4")
+        rel = relative_check(splines, RelativeS4("morph", splines, splines))
     assert s4.status == "inconclusive" and not s4.passed
     assert [i.code for i in s4.issues] == ["VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE"]
-    rep = evaluate_strict(h, h, TC, criteria=("S1", "S4"))
-    assert rep.outcome == "pass"
+    assert rel["verdict"] == "inconclusive"
+
+
+def test_the_part_of_the_failures_is_clear_without_them():
+    h = _pinned_box()
+    assert evaluate_strict(h, h, TC, criteria=("S1", "S4")).outcome == "pass"
+    splines = nurbs_convert(h).handle
+    assert relative_check(splines, RelativeS4("morph", splines, splines))["verdict"] == "clear"
 
 
 @pytest.mark.slow

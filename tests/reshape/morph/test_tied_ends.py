@@ -32,10 +32,10 @@ def _cover(patch, *extent):
 ])  # fmt: skip
 def test_a_rounding_error_past_a_tied_end_keeps_its_points_together(closed, extent):
     patch = _tip(closed)
-    n = pole_ties(patch).max()
-    assert n < patch.n_poles - 1
+    n = pole_ties(patch).n
+    assert n < patch.n_poles
     out = _cover(patch, *extent)
-    assert pole_ties(out).max() == n
+    assert pole_ties(out).n == n
     assert out.u_range == patch.u_range
     assert out.v_range == patch.v_range
 

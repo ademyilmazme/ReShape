@@ -8,15 +8,15 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 from OCC.Core import BRepCheck as _bc
 from OCC.Core.BRep import BRep_Tool
+from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepCheck import BRepCheck_Analyzer
 from OCC.Core.BRepClass3d import BRepClass3d_SolidClassifier
-from OCC.Core.BRepGProp import brepgprop
 from OCC.Core.gp import gp_Pnt
-from OCC.Core.GProp import GProp_GProps
 from OCC.Core.ShapeAnalysis import ShapeAnalysis_FreeBounds
 from OCC.Core.TopAbs import (
     TopAbs_EDGE,
@@ -32,8 +32,9 @@ from OCC.Core.TopoDS import topods
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
 from .guard import occ_guard
-from .queries import bounding_box
+from .queries import MASS_EPS, bounding_box, volume_precision
 from .shapes import ShapeHandle
+from .shells import loose_shells
 
 _KINDS = {
     "vertex": TopAbs_VERTEX,
@@ -44,6 +45,7 @@ _KINDS = {
     "solid": TopAbs_SOLID,
 }
 _LETTER = {"vertex": "V", "edge": "E", "face": "F", "shell": "SH", "solid": "SO", "wire": "W"}
+POINT_MM = 1e-5  # an edge that reaches no farther than this is a point, its ends one corner
 
 
 def _map(shape, kind) -> TopTools_IndexedMapOfShape:
@@ -92,7 +94,9 @@ def analyzer_report(handle: ShapeHandle) -> AnalyzerReport:
 
 def _analyzer_report(handle: ShapeHandle) -> AnalyzerReport:
     with occ_guard("brep_check"):
-        an = BRepCheck_Analyzer(handle.shape, True, True)  # OCC's parallel mode: same statuses
+        # in one thread: with several the answer varies where edges are B-splines. The copy of a
+        # split cylinder is valid, and 22 of 3600 checks of it said that it is not
+        an = BRepCheck_Analyzer(handle.shape, True, False)
         valid = bool(an.IsValid())
         found: dict[str, list[str]] = {}
         if not valid:
@@ -177,26 +181,26 @@ class SolidReport:
     volume_mm3: float  # signed: negative for a reversed solid
     far_point: tuple[float, float, float]
     far_point_outside: bool  # classified OUT by BRepClass3d_SolidClassifier (every solid)
+    n_loose: int = 0  # shells that are no walls of cavities but bodies of their own in a solid
 
 
-def solid_report(handle: ShapeHandle, *, volume_eps: float = 1e-9) -> SolidReport:
+def solid_report(handle: ShapeHandle, *, volume_eps: float = MASS_EPS) -> SolidReport:
     shp = handle.shape
     solids, shells = _map(shp, TopAbs_SOLID), _map(shp, TopAbs_SHELL)
     with occ_guard("solid_report"):
         closed = tuple(
             bool(BRep_Tool.IsClosed(shells.FindKey(i))) for i in range(1, shells.Size() + 1)
         )
-        props = GProp_GProps()
-        brepgprop.VolumeProperties(shp, props, volume_eps, False, False)
-        vol = float(props.Mass())
+        vol = volume_precision(handle, volume_eps).value
         box = bounding_box(handle)
         far = box.hi + max(box.diagonal, 1.0)
         outside = solids.Size() > 0
         for i in range(1, solids.Size() + 1):
             clf = BRepClass3d_SolidClassifier(topods.Solid(solids.FindKey(i)), gp_Pnt(*far), 1e-7)
             outside = outside and clf.State() == TopAbs_OUT
+        loose = sum(loose_shells(solids.FindKey(i)) for i in range(1, solids.Size() + 1))
     return SolidReport(
-        solids.Size(), shells.Size(), closed, vol, tuple(float(x) for x in far), outside
+        solids.Size(), shells.Size(), closed, vol, tuple(float(x) for x in far), outside, loose
     )
 
 
@@ -331,9 +335,7 @@ def far_point_of(handle: ShapeHandle) -> np.ndarray:
 def face_vertices(handle: ShapeHandle, k: int) -> tuple[int, ...]:
     """0-based vertex indices (``vertex_positions`` order) of face ``k`` (0-based)."""
     with occ_guard("face_vertices"):
-        all_, own = _map(handle.shape, TopAbs_VERTEX), _map(handle.index.face(
-            handle.index.faces[k]), TopAbs_VERTEX)  # fmt: skip
-        return tuple(sorted(all_.FindIndex(own.FindKey(i)) - 1 for i in range(1, own.Size() + 1)))
+        return handle.index.vertices_of(handle.index.face(handle.index.faces[k]))
 
 
 def vertex_positions(handle: ShapeHandle) -> np.ndarray:
@@ -343,3 +345,44 @@ def vertex_positions(handle: ShapeHandle) -> np.ndarray:
         return np.array(
             [BRep_Tool.Pnt(topods.Vertex(m.FindKey(i))).Coord() for i in range(1, m.Size() + 1)]
         ).reshape(-1, 3)
+
+
+class Corners(NamedTuple):
+    """The vertices of a shape, those together that nothing can tell apart."""
+
+    of: np.ndarray  # per vertex (``vertex_positions`` order) the first one of its corner
+    points: frozenset[int]  # 0-based edges that reach no farther than ``POINT_MM``
+
+
+def corners(handle: ShapeHandle) -> Corners:
+    """The corners of a shape: the vertices joined by edges that reach no farther than ``POINT_MM``
+    are one, unless a chain of them reaches farther. Faces that end at such vertices meet there,
+    though they share none. Once per handle."""
+
+    def compute() -> Corners:
+        X, points = vertex_positions(handle), {}
+        with occ_guard("corners"):
+            m = _map(handle.shape, TopAbs_EDGE)
+            for i in range(1, m.Size() + 1):
+                edge = topods.Edge(m.FindKey(i))
+                a, b = topexp.FirstVertex(edge), topexp.LastVertex(edge)
+                if a.IsNull() or b.IsNull() or a.IsSame(b) or BRep_Tool.Degenerated(edge):
+                    continue
+                p = BRep_Tool.Pnt(a)
+                if p.Distance(BRep_Tool.Pnt(b)) > POINT_MM:
+                    continue
+                c = BRepAdaptor_Curve(edge)
+                at = np.linspace(c.FirstParameter(), c.LastParameter(), 9)
+                if max(c.Value(float(t)).Distance(p) for t in at) <= POINT_MM:
+                    points[i - 1] = handle.index.vertices_of(edge)
+        of = np.arange(len(X))
+        for ends in points.values():
+            a, b = sorted(of[list(ends)])
+            of[of == b] = a
+        for v in {int(of[a]) for a, _ in points.values()}:
+            own = np.flatnonzero(of == v)
+            if np.linalg.norm(X[own] - X[v], axis=1).max() > POINT_MM:  # a chain of them
+                of[own] = own
+        return Corners(of, frozenset(e for e, (a, b) in points.items() if of[a] == of[b]))
+
+    return _memo(handle, "corners", compute)

@@ -23,7 +23,10 @@ DEGREE = 3
 RESEEDS = 6  # nearest region vertices tried as closest-point seeds
 GRID_SEEDS = 200  # grid of surface points, the last closest-point seeds
 RESEED_MM = 1e-3  # a closest point farther than this is retried from the other seeds
+CHUNK = 1024  # points evaluated at once: their poles fit into the processor's cache
+SETTLED = 1e-12  # a closest point whose parameters move by less has been found
 PERIODIC, C0 = "periodic", "c0"
+TURNED, EXTRUDED = "turned", "extruded"  # methods: a profile that was moved (``recon.swept``)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -37,7 +40,7 @@ class FreeformSurface:
     vknots: np.ndarray
     seed_xyz: np.ndarray  # region vertices ...
     seed_uv: np.ndarray  # ... and their parameters on the surface
-    method: str  # "pca", "lscm" or "tube"
+    method: str  # "pca", "lscm", "tube", "turned" or "extruded"
     cache: dict = field(default_factory=dict, repr=False)  # closest-point seed trees
     closure: str = ""
     edf: float = 0.0  # effective degrees of freedom per coordinate (trace of the hat matrix)
@@ -52,6 +55,11 @@ class FreeformSurface:
     @property
     def closed(self) -> bool:
         return bool(self.closure)
+
+    @property
+    def swept(self) -> bool:
+        """Is it a turned or extruded profile, which its vertices show also between them?"""
+        return self.method in (TURNED, EXTRUDED)
 
     def wrap_u(self, u: np.ndarray) -> np.ndarray:
         """u in the domain: modulo 1 on a periodic surface, else clipped to ``[0, 1]`` (on a
@@ -70,11 +78,18 @@ class FreeformSurface:
         """``[S, Su, Sv]`` (nd 1) or ``[S, Su, Sv, Suu, Suv, Svv]`` (nd 2), each (m, 3)."""
         u, v = np.atleast_1d(np.asarray(u, float)), np.atleast_1d(np.asarray(v, float))
         iu, iv, du, dv = self._basis(u, v, nd)
-        pc = self.poles[iu[:, :, None], iv[:, None, :]].transpose(0, 1, 3, 2)  # (m, p+1, 3, q+1)
-        # the v basis first (one contraction per v order), then the u basis
-        T = [np.matmul(pc, dv[b].T[:, None, :, None])[..., 0] for b in range(min(nd, 2) + 1)]
+        nv = self.poles.shape[1]
+        P, first = self.poles.reshape(-1, 3), iu[:, 0] * nv + iv[:, 0]
+        span = (np.arange(self.p + 1)[:, None] * nv + np.arange(self.q + 1)).ravel()
         pairs = [(0, 0), (1, 0), (0, 1)] + ([(2, 0), (1, 1), (0, 2)] if nd >= 2 else [])
-        return [np.matmul(du[a].T[:, None, :], T[b])[:, 0, :] for a, b in pairs]
+        out = [np.empty((len(u), 3)) for _ in pairs]
+        for s in range(0, len(u), CHUNK):
+            e = slice(s, s + CHUNK)
+            near = P.take(first[e][:, None] + span, axis=0)  # (points, poles of a span, 3)
+            for x, (a, b) in zip(out, pairs, strict=True):
+                w = (du[a][:, None, e] * dv[b][None, :, e]).reshape(len(span), -1)
+                np.einsum("km,mkc->mc", w, near, out=x[e])
+        return out
 
     def evaluate(self, u, v) -> np.ndarray:
         return self.derivatives(u, v, 1)[0]
@@ -141,7 +156,7 @@ class FreeformSurface:
         uv[:, 0] = self.wrap_u(uv[:, 0])
         uv[:, 1] = np.clip(uv[:, 1], 0.0, 1.0)
         start = uv.copy()
-        act = np.arange(len(uv))  # the points still moving
+        act, last = np.arange(len(uv)), np.full(len(uv), 1e-99)  # points still moving, their steps
         for _ in range(iterations):
             if not len(act):
                 break
@@ -171,7 +186,11 @@ class FreeformSurface:
                 dv = np.clip(w[:, 1] + dv - s0[:, 1], -trust[1], trust[1]) - (w[:, 1] - s0[:, 1])
             uv[act, 0] = self.wrap_u(w[:, 0] + du)
             uv[act, 1] = np.clip(w[:, 1] + dv, 0.0, 1.0)
-            act = act[np.maximum(np.abs(du), np.abs(dv)) >= 1e-12]
+            step = np.minimum(np.maximum(np.abs(du), np.abs(dv)), 1.0)
+            # the steps shrink as squares: the next one is about C step^2, C = step / last^2
+            ahead = step * (step / last[act]) ** 2
+            last[act] = step
+            act = act[(step >= SETTLED) & (ahead >= SETTLED)]
         S, Su, Sv = self.derivatives(uv[:, 0], uv[:, 1], 1)
         n = np.cross(Su, Sv)
         r = X - S

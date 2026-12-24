@@ -57,6 +57,7 @@ from .extent import boxes
 from .guard import check_status, occ_guard
 from .ownperiod import measurable
 from .shapes import ShapeHandle
+from .splines import untrimmed
 
 
 def _shape(obj: ShapeHandle | TopoDS_Shape) -> TopoDS_Shape:
@@ -244,6 +245,18 @@ class DistanceResult:
     n_edges_tested: int
 
 
+def _under(face):
+    """The surface of ``face``. The kernel's own cutting of closed faces leaves some on a trimmed
+    surface that ends before they do, and no foot is found beyond: these get it untrimmed."""
+    surface = BRep_Tool.Surface(face)
+    if surface.DynamicType().Name() == "Geom_RectangularTrimmedSurface":
+        (a, b, c, d), (u0, u1, v0, v1) = surface.Bounds(), breptools.UVBounds(face)
+        near_u, near_v = 1e-9 * (b - a), 1e-9 * (d - c)
+        if u0 < a - near_u or u1 > b + near_u or v0 < c - near_v or v1 > d + near_v:
+            return untrimmed(surface)
+    return surface
+
+
 class BRepDistance:
     """Unsigned distance from points to the faces of a shell, solid or compound: the nearest foot
     on the exact geometry that OpenCascade finds.
@@ -280,7 +293,7 @@ class BRepDistance:
             for i in range(1, fmap.Size() + 1):
                 face = topods.Face(fmap.FindKey(i))
                 self._faces.append(face)
-                self._surfaces.append(BRep_Tool.Surface(face))
+                self._surfaces.append(_under(face))
                 self._classifiers.append(
                     BRepTopAdaptor_FClass2d(topods.Face(face.Oriented(TopAbs_FORWARD)), trim_tol_mm)
                 )

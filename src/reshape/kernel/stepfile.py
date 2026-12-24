@@ -6,6 +6,8 @@
   both ways (a torus) it then writes the boundary the wrong way round: the file describes the rest
   of the surface, beyond the boundary. The kernel's own reader repairs that without a word, so the
   solid read back looks right; Siemens NX takes the file at its word (3666 mm^2 became 5838).
+- **Walls across the end of a period** (``ownperiod``) are written with a surface that begins where
+  the wall does; NX otherwise loses the seam now and then, and the wall with it.
 - **The file's own word** (``edge_faults``). In a closed shell every edge is used twice, once in
   each direction (ISO 10303-42). This is read from the text of the file, without geometry and
   without the kernel, so it also sees what the kernel's reader repairs.
@@ -35,6 +37,8 @@ from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopLoc import TopLoc_Location
 from OCC.Core.TopoDS import TopoDS_Iterator, TopoDS_Shape, topods
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
+
+from .ownperiod import begun_at_faces
 
 _GROUPS = (TopAbs_COMPOUND, TopAbs_COMPSOLID, TopAbs_SOLID, TopAbs_SHELL)
 
@@ -114,10 +118,12 @@ def _rebuilt(shape: TopoDS_Shape) -> TopoDS_Shape:
 
 
 def writable(shape: TopoDS_Shape) -> TopoDS_Shape:
-    """``shape`` as the kernel's STEP writer writes it rightly: every elementary surface in a
-    right-handed frame, and no wire that runs against a face on a torus. The same points, edges,
-    vertices and tolerances; ``shape`` itself where nothing is to do, else a new shape that shares
-    the rest with it (``shape`` is not changed)."""
+    """``shape`` as the kernel's STEP writer writes it rightly and other systems read it so: no
+    face across the end of its surface's period, every elementary surface in a right-handed frame,
+    and no wire that runs against a face on a torus. The same points, edges, vertices and
+    tolerances; ``shape`` itself where nothing is to do, else a new shape (``shape`` is not
+    changed)."""
+    shape = begun_at_faces(shape)
     faces = _found(shape, TopAbs_FACE)
     if any(left_handed(f) for f in faces):
         shape = shapecustom.DirectFaces(shape)

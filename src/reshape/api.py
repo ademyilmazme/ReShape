@@ -7,12 +7,13 @@ with status ``FAILED`` and issues; only misuse (wrong argument types or values) 
 
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .core.config import FieldSemantics, Mode3Options, parse_direction
 from .core.context import CancelToken, ProgressSink, RunContext
@@ -32,6 +33,9 @@ from .pipeline import (
     run_mode2,
     run_mode3,
 )
+
+if TYPE_CHECKING:
+    from .kernel.handover import HandOver
 
 __all__ = [
     "DEFAULT_TIER",
@@ -443,7 +447,26 @@ def compare_step_solids(
     return out
 
 
-__all__ += ["compare_step_solids", "parametric_history"]
+def hand_over(
+    step_file: str | os.PathLike[str],
+    folder: str | os.PathLike[str],
+    *,
+    max_radius_mm: float = math.inf,
+) -> HandOver:
+    """The solid in ``step_file`` for another CAD system: STEP files in ``folder`` in the order to
+    try them, and numbers and points of the solid to measure the other system's body by
+    (``kernel.handover``). ``max_radius_mm``: the largest circle that system knows. Raises
+    ``ValueError`` for a file that cannot be read or holds no solid."""
+    from .kernel.handover import hand_over as write
+
+    step, out = _path(step_file, "step_file"), _path(folder, "folder")
+    try:
+        return write(step, out, max_radius_mm=max_radius_mm)
+    except ReShapeError as exc:
+        raise ValueError(exc.issue.message) from exc
+
+
+__all__ += ["compare_step_solids", "hand_over", "parametric_history"]
 
 
 # -- result classification (v1.1, appended) --------------------------------------------------

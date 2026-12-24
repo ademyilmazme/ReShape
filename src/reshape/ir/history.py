@@ -2,12 +2,12 @@
 
 An ordered list of CAD operations that rebuilds a solid: a base feature (``extrude`` of a planar
 sketch, ``revolve`` of a sketch in a half-plane, or ``imported_body``) followed by extrudes that
-add or cut, ``hole``, ``pattern_circular`` and ``fillet`` features. Lengths are millimetres, angles
-degrees, points and directions global coordinates. Sketch segments are 2D in their plane's (x_dir,
-y_dir) frame: ``line`` (start, end), ``arc`` (start, mid, end; centre and radius for information),
-``circle`` (centre, radius) and ``spline`` (a curve that is none of these, see ``Segment``). The
-history is ``verified`` only when its replay matched the input solid within the tolerance;
-``verification`` says how. No CAD-system concepts.
+add or cut, ``hole``, ``pattern_circular``, ``fillet`` and ``replace_face`` features. Lengths are
+millimetres, angles degrees, points and directions global coordinates. Sketch segments are 2D in
+their plane's (x_dir, y_dir) frame: ``line`` (start, end), ``arc`` (start, mid, end; centre and
+radius for information), ``circle`` (centre, radius) and ``spline`` (a curve that is none of these,
+see ``Segment``). The history is ``verified`` only when its replay matched the input solid within
+the tolerance; ``verification`` says how. No CAD-system concepts.
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ class HistoryFeature:
     """One operation. ``params`` holds JSON-compatible values (see ``FeatureHistory``)."""
 
     id: str
-    kind: str  # extrude, revolve, imported_body, pocket, hole, pattern_circular, fillet
+    kind: str  # see ``FeatureHistory``
     params: dict[str, Any]
     sketch: Sketch | None = None
     depends_on: tuple[str, ...] = ()
@@ -134,6 +134,9 @@ class FeatureHistory:
       ``angle_step_deg`` (right-handed about the axis), ``axis_point``, ``axis_direction``.
     - ``fillet``: ``radius`` and ``edges`` (each ``mid``, ``start``, ``end``: points of the
       sharp edge of the body before the fillet, for geometric matching).
+    - ``replace_face``: the flat face that holds ``point`` and has the outward ``normal`` there
+      takes the shape of the surface in ``file`` (STEP next to the history, one face that reaches
+      beyond the walls): the walls around it are led on to that surface.
 
     ``verification["volumes_mm3"]``: the volume of the body after each feature of the replay, by
     its id; whoever builds the history elsewhere can compare every step.

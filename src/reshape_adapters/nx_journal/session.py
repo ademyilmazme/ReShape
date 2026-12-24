@@ -12,6 +12,8 @@ import time
 import NXOpen
 import NXOpen.UF
 
+SURFACE = "RESHAPE_SURFACE"  # what the open body is called that has the shape of a freeform face
+
 
 class Fail(Exception):
     """Something that ends the job: ``code`` for programs, ``nx_code`` NX's error number."""
@@ -96,7 +98,12 @@ def solid_bodies(part):
 
 
 def sheet_bodies(part):
-    return [b for b in part.Bodies if not b.IsSolidBody]
+    """The open bodies, without the surfaces that a feature of the part uses."""
+    return [b for b in part.Bodies if not b.IsSolidBody and b.Name.upper() != SURFACE]
+
+
+def surfaces(part):
+    return [b for b in part.Bodies if b.Name.upper() == SURFACE]
 
 
 def import_step(part, path, optimize=False):

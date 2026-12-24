@@ -567,13 +567,15 @@ def test_nx_outcome_names_what_was_built():
     hole = {"name": "Hole_1", "kind": "hole", "way": "Hole", "numbers": {"Hole_1_Diameter": 6.0}}
     native = {"available": True, "prt": "a.prt", "verified": True, "native": True,
               "record": {"features": [base, hole, {**hole, "name": "Hole_2"}],
-                         "edits": {"refused": {"Hole_1_Diameter +0.06": "it breaks out"}}},
+                         "edits": {"refused": {"Hole_1_Diameter +0.06": "it breaks out"},
+                                   "idle": ["Base_Height"]}},
               "message": "3 features", "checks": {"remarks": []}}  # fmt: skip
     out = nx_outcome(0, json.dumps(native), features=True)
     assert out.ok and out.kind == "native feature tree" and out.state == "success"
     assert "native, editable feature tree (Extrude base + 2 features), verified" in out.summary
     assert "  Base: Extrude, Height 12.5, Width 40" in out.detail
     assert "NX does not accept Hole_1_Diameter +0.06 (it breaks out)" in out.detail
+    assert "Changing Base_Height has no effect on the part." in out.detail
     body = {"name": "Body", "kind": "imported_body", "way": "imported body (solid)", "numbers": {}}
     hybrid = {**native, "record": {"features": [body, hole]}}
     out = nx_outcome(0, json.dumps(hybrid), features=True)

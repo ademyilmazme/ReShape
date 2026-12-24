@@ -13,14 +13,14 @@ result at a named operation so tests can exercise failure paths.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
 from OCC.Core.Exception import ClassNotWrappedError
 from OCC.Core.Message import Message_Fail, message
 
-from ..core.errors import KernelError
+from ..core.errors import Cancelled, KernelError
 from ..core.issues import Issue, Severity
 
 _OCC_RE = re.compile(r"OpenCASCADE Error\s*\[(?P<name>[^\]]*)\](?P<rest>.*)", re.DOTALL)
@@ -84,6 +84,18 @@ def occ_guard(
         raise _kernel_error(
             "KERNEL.OCC_ERROR", operation, f"{name}: {rest}", ents, stage=stage, occ_name=name
         ) from exc
+
+
+def tried(operation: str, call: Callable[..., Any], *args: Any, **named: Any) -> tuple[Any, str]:
+    """``(call(...), "")``, or ``(None, reason)`` where it fails: for a trial whose failure is an
+    answer, whatever the kernel or a library raises in it. Only a request to stop passes."""
+    try:
+        with occ_guard(operation):
+            return call(*args, **named), ""
+    except Cancelled:
+        raise
+    except Exception as exc:  # noqa: BLE001 - see above
+        return None, str(exc) if isinstance(exc, KernelError) else f"{type(exc).__name__}: {exc}"
 
 
 def check_done(

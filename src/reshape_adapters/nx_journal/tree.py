@@ -20,6 +20,7 @@ from .session import (
     reason,
     sheet_bodies,
     solid_bodies,
+    surfaces,
     the_session,
     uf,
 )
@@ -29,6 +30,7 @@ STEP_REL = 2e-4  # the volume after a step may differ by this share of itself
 CHANGE_REL = 0.05  # and what the step adds or takes away by this share of that
 WILD = 10.0  # times the area times the change of a number: more than moving faces can do
 STEEP = 1e-9  # a relative change of the body that is smaller than this is none
+UNDONE = 670024  # NX's number of "Update undo happened"
 
 
 # ---- building ------------------------------------------------------------------------------
@@ -129,6 +131,20 @@ def troubled(part):
     return out
 
 
+def update_errors():
+    """What the last update stumbled over. Mostly NX says no more than that it took the change back
+    ("Update undo happened"), but it names the feature that it could not build."""
+    errors, said = the_session().UpdateManager.ErrorList, []
+    for k in range(errors.Length):
+        info = errors.GetErrorInfo(k)
+        at = str(info.ErrorObjectDescription or "").split("(")[0].strip()
+        if info.ErrorCode != UNDONE:
+            said.append(f"{at}: {info.Description}" if at else str(info.Description))
+        elif at:
+            said.append(f"{at} can then not be built")
+    return list(dict.fromkeys(said))
+
+
 def changes_for(name, value):
     if name.endswith("_Count"):
         return [-1.0] if value > 2 else [1.0]
@@ -146,7 +162,7 @@ def try_one(part, name, value, change, before):
         errors = s.UpdateManager.DoUpdate(mark)
         bad = troubled(part)
         if errors or bad:
-            return "; ".join(bad[:2]) or f"{errors} errors", True
+            return "; ".join(bad[:2] or update_errors()[:2]) or f"{errors} errors", True
         solids, now = body_now(part)
         if solids != before[0]:
             return f"{solids} solid bodies", True
@@ -156,7 +172,7 @@ def try_one(part, name, value, change, before):
             return f"the volume jumps by {moved:.4g} mm3", True
         return "", differ(before[1], now)
     except Exception as exc:
-        return reason(exc), True
+        return "; ".join(update_errors()[:2]) or reason(exc), True
     finally:
         s.UndoToMark(mark, "ReShape edit")
         s.DeleteUndoMark(mark, "ReShape edit")
@@ -211,7 +227,7 @@ def features_job(job):
         close(part)
         solid_job(job)
         return
-    the_session().DisplayManager.BlankObjects(list(part.Sketches))
+    the_session().DisplayManager.BlankObjects([*part.Sketches, *surfaces(part)])
     part = deliver(job, part, name, m, own)
     r.update(native=True, verdict=m["verdict"], ready=True)
     job.stage("edit")

@@ -34,6 +34,7 @@ CANCEL_GRACE_S = 40.0  # for the adapter to end NX and to remove its files
 STAGE = "stage: "  # what begins a line in which the adapter says what it is doing
 DIRECT_EDITS = ("In NX its faces can be changed with Move Face, Offset Region, Resize Face, Resize "
                 "Blend and Delete Face; it has no feature history.")  # fmt: skip
+SHOWN = 12  # numbers of one feature that are listed; NX lists them all
 EXPRESSIONS = "Each number can be changed in NX: Tools > Expressions, or a double click on its feature."
 
 
@@ -128,10 +129,13 @@ def _feature_tree(data: dict[str, Any]) -> NxOutcome:
     lines = [f"NX part {prt}", *checked, "Features in NX:"]
     for row in rows:
         numbers = {**row.get("numbers", {}), **(row.get("sketch") or {}).get("dimensions", {})}
-        lines.append(f"  {row['name']}: {row['way']}" + "".join(
-            f", {name[len(row['name']) + 1:]} {value:.6g}" for name, value in numbers.items()))  # fmt: skip
-    refused = (data["record"].get("edits") or {}).get("refused") or {}
-    lines += [f"NX does not accept {change} ({why})" for change, why in refused.items()]
+        said = [f"{name[len(row['name']) + 1:]} {value:.6g}" for name, value in numbers.items()]
+        rest = [f"and {len(said) - SHOWN} more"] if len(said) > SHOWN else []
+        lines.append(", ".join([f"  {row['name']}: {row['way']}", *said[:SHOWN], *rest]))
+    edits = data["record"].get("edits") or {}
+    lines += [f"NX does not accept {change} ({why})" for change, why in edits.get("refused", {}).items()]
+    if edits.get("idle"):
+        lines.append(f"Changing {', '.join(edits['idle'])} has no effect on the part.")
     lines.append(EXPRESSIONS)
     return NxOutcome(True, kind, f"NX part written: {summary}, {head}", "\n".join(lines), prt, state)
 

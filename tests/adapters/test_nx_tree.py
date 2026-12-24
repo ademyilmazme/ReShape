@@ -192,6 +192,54 @@ def test_the_places_of_holes_are_coordinates_of_the_part(journal):
     assert [journal["in_plane"](plane, p) for p in step["entries"]] == [[3, 4], [7, 4]]
 
 
+# -- a face that takes the shape of a surface ---------------------------------------------------
+STEP = {"name": "Freeform_1", "kind": "replace_face", "file": "history/s.step",
+        "point": [1.0, 2.0, 10.0], "normal": [0.0, 0.0, 1.0]}  # fmt: skip
+
+
+def _body(name="", solid=False):
+    body = types.SimpleNamespace(Name=name, IsSolidBody=solid, GetFaces=lambda: ["wave"])
+    body.SetName = lambda new: setattr(body, "Name", new)
+    return body
+
+
+def test_nx_is_told_the_surface_and_then_its_other_side(journal):
+    sheet, part, asked = _body(), MagicMock(), []
+    builder = part.Features.CreateReplaceFaceBuilder.return_value
+    journal |= {
+        "import_step": lambda part, file: ([], [sheet], []), "the_body": lambda part: "body",
+        "face_in": lambda body, plane, points: ("flat", body, plane["normal"], points),
+        "finish": lambda b, name: asked.append((name, b.ReverseDirection)) or "feature",
+    }  # fmt: skip
+    ways = journal["ways_of"](part, STEP, {}, 0.2)
+    assert [way for way, _ in ways] == ["Replace Face", "Replace Face (from the other side)"]
+    assert [make() for _, make in ways] == [("feature", {})] * 2
+    assert asked == [("Freeform_1", False), ("Freeform_1", True)]
+    assert builder.OffsetDistance.RightHandSide == "0"
+    chosen = [c.args[0] for c in part.ScRuleFactory.CreateRuleFaceDumb.call_args_list[:2]]
+    assert chosen == [[("flat", "body", [0.0, 0.0, 1.0], [[1.0, 2.0, 10.0]])], ["wave"]]
+    assert sheet.Name == journal["SURFACE"]
+
+
+def test_the_surface_of_a_feature_is_no_open_body_of_the_part(journal):
+    solid, own, stray = _body(solid=True), _body(journal["SURFACE"]), _body("LOST")
+    part = types.SimpleNamespace(Bodies=[solid, own, stray])
+    assert journal["sheet_bodies"](part) == [stray]
+    assert journal["surfaces"](part) == [own]
+
+
+@pytest.mark.parametrize(
+    ("sheets", "face", "why"),
+    [(0, "flat", "0 solid and 0 open bodies in history/s.step"),
+     (2, "flat", "0 solid and 2 open bodies"), (1, None, r"no flat face at \[1.0, 2.0, 10.0\]")],
+)  # fmt: skip
+def test_a_surface_that_cannot_be_used_says_why(journal, sheets, face, why):
+    journal |= {"import_step": lambda part, file: ([], [_body() for _ in range(sheets)], []),
+                "the_body": lambda part: "body", "face_in": lambda *a: face}  # fmt: skip
+    with pytest.raises(journal["Fail"], match=why):
+        journal["replaced"](MagicMock(), STEP, False)
+
+
 # -- trying it out ---------------------------------------------------------------------------------
 @pytest.mark.parametrize(
     ("name", "value", "changes"),
@@ -244,6 +292,31 @@ def test_numbers_are_tried_feature_by_feature_and_reported(journal, session):
 def test_what_was_not_tried_is_not_counted(journal, session):
     out, asked = _tried(journal, session, ROWS, lambda *a: ("", True), budget_s=-1.0)
     assert (out["tried"], out["numbers"], asked) == (0, 5, [])
+
+
+UNDONE = (670024, "Update undo happened.", "Hole_1(5)")
+
+
+@pytest.mark.parametrize(
+    ("listed", "why"),
+    [([UNDONE], "Hole_1 can then not be built"), ([UNDONE[:2] + ("",)], "Update undo happened."),
+     ([(7, "The section is open", "Cut_1(3)")] * 2, "Cut_1: The section is open"),
+     ([(7, "The section is open", None), UNDONE],
+      "The section is open; Hole_1 can then not be built"), ([], "Update undo happened.")],
+)  # fmt: skip
+def test_the_reason_of_a_refused_change_is_what_the_update_stumbled_over(
+    journal, session, listed, why
+):
+    def update(mark):
+        raise journal["NXOpen"].NXException("Update undo happened.")
+
+    session.UpdateManager.DoUpdate.side_effect = update
+    names = ("ErrorCode", "Description", "ErrorObjectDescription")
+    infos = [types.SimpleNamespace(**dict(zip(names, row, strict=True))) for row in listed]
+    session.UpdateManager.ErrorList = types.SimpleNamespace(
+        Length=len(infos), GetErrorInfo=lambda k: infos[k])  # fmt: skip
+    got = journal["try_one"](MagicMock(), "Base_Width", 20.0, -0.2, (1, []))
+    assert got == (why, True)
 
 
 @pytest.mark.parametrize(

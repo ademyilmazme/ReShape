@@ -1,6 +1,7 @@
 """Feature recognition of ``recon.parametric`` on a described B-Rep (``kernel.feature_geom``):
-holes, circular hole patterns, fillets with the sharp edges they replace, and the faces a set of
-features removes (see ``recon.parametric`` for the rules)."""
+holes, circular hole patterns and pockets, and the faces a set of features removes (see
+``recon.parametric`` for the rules; the fillets are in ``parametric_fillets``). ``in_runs`` puts
+equal holes next to each other, so that a CAD system can make one feature of them."""
 
 from __future__ import annotations
 
@@ -232,14 +233,18 @@ class Pocket:
 
 
 def find_pockets(F, E, holes: list[Hole], tol: float) -> list[Pocket]:
-    """Planar floors with one wire whose neighbours are walls parallel to the floor normal
-    (planes facing into the pocket, concave cylinders), every wall opening onto planes
-    across the normal at one level above the floor."""
+    """Planar floors whose neighbours are walls parallel to the floor normal (planes facing
+    into the pocket, concave cylinders), every wall opening onto planes across the normal at
+    one level above the floor. Holes in the floor or in a wall are features of their own and do
+    not count."""
     in_hole = {f for h in holes for f in h.faces}
     out = []
     for fl in F:
-        if fl.kind != "plane" or len(fl.wires) != 1:
+        if fl.kind != "plane":
             continue
+        if any(not in_hole.issuperset(g for g in E[e].faces if g != fl.index)
+               for wire in fl.wires[1:] for e in wire):  # fmt: skip
+            continue  # something stands on the floor
         n = fl.normal
         walls = sorted({g for e in fl.wires[0] for g in E[e].faces if g != fl.index})
         if not walls or any(w in in_hole for w in walls):
@@ -265,7 +270,7 @@ def find_pockets(F, E, holes: list[Hole], tol: float) -> list[Pocket]:
                 if E[e].degenerate or E[e].seam:
                     continue
                 for h in E[e].faces:
-                    if h == w or h == fl.index or h in walls:
+                    if h == w or h == fl.index or h in walls or h in in_hole:
                         continue
                     t = F[h]
                     if t.kind != "plane" or t.normal @ n < PARALLEL:
@@ -278,95 +283,6 @@ def find_pockets(F, E, holes: list[Hole], tol: float) -> list[Pocket]:
     return out
 
 
-def find_fillets(
-    F, E, holes: list[Hole], tol: float, exclude: set[int] = frozenset()
-) -> tuple[list[Fillet], list[dict]]:
-    in_hole = {f for h in holes for f in h.faces} | set(exclude)
-    cand: dict[int, float] = {}
-    for f in F:
-        if f.index in in_hole or f.kind not in ("cylinder", "torus", "sphere"):
-            continue
-        sm = [
-            e
-            for e in f.edges
-            if not E[e].degenerate and not E[e].seam and E[e].normal_angle_deg <= SMOOTH_DEG
-        ]
-        live = [e for e in f.edges if not E[e].degenerate and not E[e].seam]
-        if f.kind == "sphere" and sm and len(sm) == len(live):
-            cand[f.index] = float(f.frame["R"])
-        elif f.kind != "sphere" and len(sm) >= 2:
-            cand[f.index] = float(f.frame["R"] if f.kind == "cylinder" else f.frame["r"])
-    groups: list[list[int]] = []
-    for k in sorted(cand, key=cand.get):
-        if groups and abs(cand[groups[-1][0]] - cand[k]) <= tol:
-            groups[-1].append(k)
-        else:
-            groups.append([k])
-    fillets, rejected = [], []
-    for g in groups:
-        rails = []
-        bad = None
-        for f in g:
-            if F[f].kind == "sphere":
-                continue
-            nb = sorted(
-                {
-                    h
-                    for e in F[f].edges
-                    if E[e].normal_angle_deg <= SMOOTH_DEG
-                    for h in E[e].faces
-                    if h != f and h not in cand
-                }
-            )
-            if len(nb) != 2:
-                bad = f"fillet face {f} has {len(nb)} tangent neighbours (2 needed)"
-                break
-            rails.append((f, nb[0], nb[1]))
-        r = float(np.mean([cand[f] for f in g]))
-        if bad or not rails:
-            rejected.append(
-                {"kind": "fillet", "faces": g, "radius": r, "reason": bad or "only vertex blends"}
-            )
-            continue
-        fillets.append(Fillet(tuple(g), r, tuple(rails)))
-    return fillets, rejected
-
-
-def fillet_edges(fl: Fillet, F, E, D_faces, D_edges, tol: float) -> list[dict] | None:
-    """The sharp edges of the defeatured solid that ``fl`` rounds (``None`` if one is
-    missing)."""
-    out, seen = [], set()
-    for f, a, b in fl.rails:
-        near = np.vstack([E[e].points for e in F[f].edges])
-        best = None
-        for ed in D_edges:
-            if len(ed.faces) != 2 or ed.degenerate or ed.index in seen:
-                continue
-            fa, fb = (D_faces[i] for i in ed.faces)
-            if not (
-                (same_surface(fa, F[a], tol) and same_surface(fb, F[b], tol))
-                or (same_surface(fa, F[b], tol) and same_surface(fb, F[a], tol))
-            ):
-                continue
-            d = float(np.min(np.linalg.norm(ed.points[:, None] - near[None], axis=2)))
-            if d <= 3.0 * fl.radius + tol and (best is None or d < best[0]):
-                best = (d, ed)
-        if best is None:
-            return None
-        ed = best[1]
-        seen.add(ed.index)
-        out.append(
-            {
-                "mid": ed.points[len(ed.points) // 2].tolist(),
-                "start": ed.points[0].tolist(),
-                "end": ed.points[-1].tolist(),
-                "closed": bool(np.linalg.norm(ed.points[0] - ed.points[-1]) <= 1e-7),
-                "points": ed.points[[2, 4, 6]].tolist() if len(ed.points) >= 7 else [],
-            }
-        )
-    return out
-
-
 # -- units of features and their removal ---------------------------------------------------
 @dataclass(frozen=True, slots=True)
 class Unit:
@@ -375,6 +291,55 @@ class Unit:
     pattern: Pattern | None = None
     fillet: Fillet | None = None
     pocket: Pocket | None = None
+
+
+def same_hole(g: Hole, h: Hole, tol: float) -> bool:
+    """One size, one kind, one direction, and entries in one plane: one feature with two points."""
+    return (
+        abs(g.diameter - h.diameter) <= tol
+        and abs(g.depth - h.depth) <= tol
+        and g.through == h.through
+        and g.direction @ h.direction > PARALLEL
+        and abs((g.entry - h.entry) @ h.direction) <= tol
+    )
+
+
+def _begins_in(h: Hole, g: Hole, tol: float) -> bool:
+    """Does ``h`` begin on the flat bottom of ``g`` (a counterbore)?"""
+    if g.through or abs(g.direction @ h.direction) <= PARALLEL:
+        return False
+    q = h.entry - (g.entry + g.depth * g.direction)
+    off = float(q @ g.direction)
+    aside = float(np.linalg.norm(q - off * g.direction))
+    return abs(off) <= tol and aside + 0.5 * h.diameter <= 0.5 * g.diameter + tol
+
+
+def in_runs(units: list[Unit], holes: list[Hole], tol: float) -> list[Unit]:
+    """The hole and pattern units in the order they are made: equal holes that are no seed of a
+    pattern one after the other, where the first of them stood, and a hole that begins on the
+    bottom of another one after it. Nothing else moves."""
+
+    def one_feature(a: Unit, b: Unit) -> bool:
+        seeds = a.pattern is not None or b.pattern is not None
+        return not seeds and same_hole(holes[a.holes[0]], holes[b.holes[0]], tol)
+
+    runs: list[list[Unit]] = []
+    for u in units:
+        run = next((r for r in runs if one_feature(r[0], u)), None)
+        if run is None:
+            runs.append([u])
+        else:
+            run.append(u)
+    bored = [[holes[i] for u in run for i in u.holes] for run in runs]
+    left, out = list(range(len(runs))), []
+    while left:
+        free = (k for k in left if not any(
+            _begins_in(h, g, tol) for h in bored[k] for j in left if j != k for g in bored[j]
+        ))  # fmt: skip
+        k = next(free, left[0])  # none is free: they begin in one another, no order is right
+        left.remove(k)
+        out += runs[k]
+    return out
 
 
 def removal_faces(units: list[Unit], holes: list[Hole], F, E) -> list[int]:
@@ -400,11 +365,11 @@ __all__ = [
     "Pattern",
     "Pocket",
     "Unit",
-    "fillet_edges",
-    "find_fillets",
     "find_holes",
     "find_patterns",
     "find_pockets",
+    "in_runs",
     "removal_faces",
+    "same_hole",
     "same_surface",
 ]

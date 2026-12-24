@@ -100,10 +100,10 @@ sharp edges and fills the islands it encloses only when they meet it at no more 
 angle (a coarse trailing edge's steeper facets, never a boss or hole wall).
 
 **What an edit makes outdated.** The deviation contour is cleared (it belongs to the previous
-geometry); the run's feature history describes the original result, so the NX feature-tree
-export of an edited version is refused (the imported solid is exported); the run's report keeps
-describing its own result, and Check Geometry (run after every Apply, and on version 0 when the
-workspace opens) describes the current version.
+geometry). The run's feature history describes the original result, so an NX export with
+features recognises them again in the edited version (since report 40; before, it was refused).
+The run's report keeps describing its own result, and Check Geometry (run after every Apply, and
+on version 0 when the workspace opens) describes the current version.
 
 ## 4. NASA NGV results
 

@@ -44,7 +44,8 @@ SAME_MM = 1e-4  # holes that differ by less are made by one feature
 TIMEOUT_S = 600.0
 #: what the features are called in the part, by their kind or by what they do to the body
 NAMES = {"new": "Base", "add": "Boss", "cut": "Cut", "pocket": "Pocket", "hole": "Hole",
-         "imported_body": "Body", "pattern_circular": "Pattern", "fillet": "Blend"}  # fmt: skip
+         "imported_body": "Body", "pattern_circular": "Pattern", "fillet": "Blend",
+         "replace_face": "Freeform"}  # fmt: skip
 
 
 def size_problem(history: Mapping[str, Any]) -> str:
@@ -93,6 +94,8 @@ def _step(f: Mapping[str, Any], forms: Sequence[Mapping[str, Any]]) -> dict[str,
         step["entries"] = [step.pop("entry")]
     elif f["kind"] == "imported_body":
         step = {"kind": f["kind"], "forms": list(forms)}
+    elif f["kind"] == "replace_face":
+        step["file"] = f"history/{p['file']}"
     return step
 
 
@@ -187,6 +190,7 @@ def _said(record: Mapping[str, Any], found: str, why: str) -> str:
         n, tried, refused = (edits["numbers"], edits["tried"], len(edits["refused"]))
         said += f"; {n} named dimensions, {tried} of them changed as a test"
         said += f", NX refused {refused} of these changes" if refused else ""
+        said += f"; {', '.join(edits['idle'])}: no effect" if edits.get("idle") else ""
     elif edits.get("error"):
         said += f"; the test of editing them did not finish ({edits['error']})"
     return f"{said}; {found}"

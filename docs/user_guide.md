@@ -46,7 +46,7 @@ reshape mode1 --mesh scan.stl --out job1                     # default target 0.
 reshape mode1 --mesh scan.stl --design-intent --out job1f    # with relations and a feature history
 reshape-gui
 reshape-adapters nx --step job1/outputs/result.step --out part.prt
-reshape-adapters nx --step job1f/outputs/result.step --out part.prt --features --feature-graph job1f/outputs/feature_graph.json
+reshape-adapters nx --step job1/outputs/result.step --out part.prt --features   # native NX features
 ```
 
 - **Tiers.** `ultra` 0.001, `high` 0.005, `engineering` 0.010, `standard` 0.050, `coarse`
@@ -205,9 +205,9 @@ and 3 results, inconclusive ones included. Design notes: [report 31](architectur
   solids, small faces, short edges, entity tolerances, self-intersection (S4) and, in Modes 1
   and 2, the deviation from the target mesh. Failing faces are selected.
 - **What an edit makes outdated.** The deviation contour is cleared (compute it again for the
-  edited version); the feature history of the run describes the original result, so the NX
-  feature-tree export is refused for an edited version (export the imported solid). The run's
-  report describes its own result; Check Geometry describes the current version.
+  edited version). The run's report and its feature history describe the original result; Check
+  Geometry describes the current version, and an export to NX with features recognises them
+  again in it.
 - **Export.** STEP, BREP and NX in the panel (and the usual Export menu) take the current
   version. Closing the workspace keeps the current version as the run's result; the tree marks
   it `Result solid (edited, version N)`.
@@ -306,9 +306,9 @@ result, at training and held-out nodes; the distance of the displaced FE nodes a
 residual are reported, not judged.
 
 `reshape-adapters` exits 0 only when NX's part was measured to be the solid (see
-[Siemens NX](#siemens-nx)). A CATIA part is never checked, so CATIA exits 3. A part of which
-something could not be checked and a missing CAD system also exit 3; a failed import or build
-exits 1.
+[Siemens NX](#siemens-nx)) and, with `--features`, has the features. A CATIA part is never
+checked, so CATIA exits 3. A part of which something could not be checked, a part without the
+features that were asked for and a missing CAD system also exit 3; a failed export exits 1.
 
 The console summary names the deciding criterion, the finest tier the result meets, a suggested
 action, and three separate statements: **valid solid** (S1–S3), **geometrically accurate** (a
@@ -346,8 +346,9 @@ the displacements can demand more than the faces can follow. A kink above 1 degr
 
 `reshape-adapters nx` runs an NX Open journal in batch (`run_journal.exe` of the newest NX
 installation, or `UGII_BASE_DIR`). A start of NX takes half a minute to a minute and a half, most
-of it for the licence. Every run has a hard timeout (420 s for the import, 300 s for the feature
-tree); on timeout the whole NX process tree is ended.
+of it for the licence. The stages are shown as they come, and the export can be cancelled at any
+time (`--cancel-file` on the command line). Every run has a hard timeout (420 s for the import,
+600 s with features); on timeout the whole NX process tree is ended.
 
 - **Import (default).** The solid becomes a body in a new millimetre part. NX measures it against
   ReShape's solid: number of solids, volume, area, its own checks, and the distance to about 2000
@@ -363,39 +364,37 @@ tree); on timeout the whole NX process tree is ended.
 - **When it fails**, the message says why and what can be done: no licence, a target folder that
   cannot be written, a name NX refuses, a part larger than NX's 1 km box (almost always a wrong
   unit). The records of the run are kept in `%LOCALAPPDATA%\ReShape\logs\nx` (the newest ten).
-- **Feature tree (`--features`).** ReShape first turns the solid into a parametric feature
-  history (`reshape.api.parametric_history`; written as `<part>_history/feature_history.json`),
-  then the journal builds it as native, editable NX features:
 
-  | history feature | NX feature |
-  |---|---|
-  | `extrude` (planar profile of lines and arcs) | Sketch + Extrude |
-  | `revolve` (profile in a half-plane, closed along the axis) | Sketch + Revolve |
-  | `imported_body` (the solid without the recognised features) | imported STEP body |
-  | `pocket` (floor profile, depth) | Sketch + Extrude, subtract |
-  | `fillet` (radius, edges) | Edge Blend (edges found on the NX body by geometry) |
-  | `hole` (diameter, depth or through, axis) | Sketch circle + Extrude, subtract |
-  | `pattern_circular` (count, angle, axis) | Pattern Feature, circular |
+### Native features
 
-  The base is recognised after the holes, pockets and fillets are removed from the solid
-  (OpenCascade defeaturing): an extrusion, a revolution, or else the imported body. Before NX
-  runs, the history is replayed with OpenCascade and compared with the solid; only features
-  that verify are kept (falling back to fewer features, then to the imported body).
-- **Verification.** The journal saves the `.prt`, writes `<part>_nx_record.json` (features with
-  NX names and types, bodies, volume, area) and exports the NX body to `<part>_nx.step`.
-  `verified` (exit 0) only when every feature was built, NX has one solid, the NX body is within
-  the tier's tolerance of the history solid and of the input solid (two-sided sampled distance)
-  and its volume within 1e-4 of the history solid's. `--tier` sets the tolerance (default
-  `coarse`, 0.100 mm); `--feature-graph` records the Mode 1 design intent as provenance. The journal
-  (`<part>_features.py`, the history embedded) can be re-run in NX.
-- **Limits.** Holes are cut as extrudes (flat bottom; no drill-point, countersink or thread),
-  patterns are circular only, fillets are constant-radius edge blends, pockets have one floor
-  and straight walls. Sketches carry the inferred coincident constraints but no dimensions:
-  the values to edit are the feature parameters (extrude and pocket depths, hole diameters,
-  blend radii, pattern count and angle). Chamfers, drafts, bosses, linear patterns and
-  freeform faces stay in the base (revolve profile or imported body). Verified with NX 2506:
-  a feature-tree part opened in NX, its base Extrude's end expression changed from 20 to 22 mm,
-  updates with no error and its volume grows by the profile area times 2 mm.
+*Export to NX (feature tree)* in the GUI, `--features` on the command line. ReShape recognises the features of
+the solid, checks that rebuilding them gives the solid within the tolerance (`--tier`, default `coarse`,
+0.100 mm), and lets NX build them one by one:
+
+| in the solid | in NX | what you can change |
+|---|---|---|
+| extruded or turned base | `Base`: Sketch + Extrude or Revolve | height, angle, the dimensions of the sketch |
+| a base that is neither | `Body`: the imported solid without the features below | with Move Face and the like |
+| pocket | `Pocket_1`: Sketch on the face + Extrude | depth, the dimensions of the sketch |
+| hole | `Hole_1`: Hole (equal holes on one plane are one feature) | diameter, depth, places |
+| holes around an axis | `Pattern_1`: Pattern Feature | number, angle |
+| fillet | `Blend_1`: Edge Blend | radius |
+| a freeform face that closes the base | `Freeform_1`: Replace Face | the base's sketch; its height has no effect, the surface decides where the body ends |
+
+- **Where to change it.** Every number has a name (`Base_Height`, `Hole_1_Diameter`, `Base_Width`): *Tools >
+  Expressions*, or a double click on the feature or sketch.
+- **What was tested.** The body is measured after every feature, and the finished part like an imported solid.
+  Then the saved part is opened again and its numbers are changed by about 1 %, up and down, for at most half a
+  minute; the message says how many. If NX refuses a change, the message names it. In every sketch the
+  dimensions are changed and read back when it is made; one that does not drive its curve is left out.
+- **If it does not work out.** When no features are recognised, or NX cannot build one, the part holds the
+  solid without features, checked in the same way. The GUI shows that in amber with the reason; the command
+  line ends with exit code 3.
+- **Beside the part**, in `<name>_nx`: `feature_history.json` with its STEP files, a description of the
+  features without anything of NX in it, and `nx_record.json`, what NX built and measured.
+- **Limits.** Holes have a flat bottom and no countersink or thread; patterns are circular; blends have a
+  constant radius. Chamfers and drafts are lines of the base's sketch or part of the imported body. A part
+  from a noisy scan has the numbers of the scan (6.5694 mm rather than 6.5).
 
 ## What ReShape does not do
 

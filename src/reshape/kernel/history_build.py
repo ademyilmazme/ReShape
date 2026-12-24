@@ -9,7 +9,9 @@
 - ``hole``: a cylinder from ``entry - margin * direction`` cut with ``BRepAlgoAPI_Cut``;
 - ``pattern_circular``: the seed's tool rotated ``count - 1`` times and cut;
 - ``fillet``: the edges found geometrically (distance of the recorded mid point and end points
-  to the body's edges) and rounded by ``BRepFilletAPI_MakeFillet``.
+  to the body's edges) and rounded by ``BRepFilletAPI_MakeFillet``;
+- ``replace_face``: the walls around a flat face led on beyond the surface given by the caller, and
+  the body cut there (``BRepAlgoAPI_Splitter``).
 
 ``compare_solids`` measures two solids against each other: area samples of each, exact
 distance to the other's faces (``BRepDistance``), volumes and areas.
@@ -22,7 +24,8 @@ from typing import Any
 
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
-from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse, BRepAlgoAPI_Splitter
 from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
@@ -30,6 +33,7 @@ from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeWire,
     BRepBuilderAPI_Transform,
 )
+from OCC.Core.BRepClass3d import BRepClass3d_SolidClassifier
 from OCC.Core.BRepExtrema import BRepExtrema_DistShapeShape
 from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCC.Core.BRepPrimAPI import (
@@ -38,12 +42,14 @@ from OCC.Core.BRepPrimAPI import (
     BRepPrimAPI_MakeRevol,
 )
 from OCC.Core.GC import GC_MakeArcOfCircle
+from OCC.Core.GeomAbs import GeomAbs_Plane
 from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 from OCC.Core.ShapeFix import ShapeFix_Face
 from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_SOLID
+from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer, topexp
-from OCC.Core.TopoDS import topods
+from OCC.Core.TopoDS import TopoDS_Shape, topods
+from OCC.Core.TopTools import TopTools_ListOfShape
 
 from ..ir.history import FeatureHistory, HistoryFeature, Sketch
 from .checks import analyzer_report
@@ -51,7 +57,7 @@ from .edit_chains import bspline_curve
 from .facepoints import solid_points
 from .guard import occ_guard
 from .pinch import filleted
-from .queries import BRepDistance, area, volume
+from .queries import BRepDistance, area, bounding_box, volume
 from .shapes import ShapeHandle
 
 
@@ -107,12 +113,16 @@ def sketch_face(sketch: Sketch):
     return fix.Face()
 
 
-def _one_solid(shape, fid: str):
-    exp = TopExp_Explorer(shape, TopAbs_SOLID)
-    solids = []
+def _parts(shape, kind) -> list[TopoDS_Shape]:
+    exp, out = TopExp_Explorer(shape, kind), []
     while exp.More():
-        solids.append(exp.Current())
+        out.append(exp.Current())
         exp.Next()
+    return out
+
+
+def _one_solid(shape, fid: str):
+    solids = _parts(shape, TopAbs_SOLID)
     if len(solids) != 1:
         raise ReplayError(fid, f"{len(solids)} solids instead of one")
     return topods.Solid(solids[0])
@@ -233,6 +243,63 @@ def _fillet(body, f: HistoryFeature, tol: float):
     return _one_solid(out, f.id)
 
 
+def _flat_face(body, point: np.ndarray, normal: np.ndarray, tol: float):
+    """The flat face of ``body`` that looks along ``normal`` (to 1e-3 rad) and holds ``point``
+    within ``tol``: (it, the point on it, its own normal)."""
+    at = BRepBuilderAPI_MakeVertex(_pnt(point)).Vertex()
+    for shape in _parts(body, TopAbs_FACE):
+        ad = BRepAdaptor_Surface(topods.Face(shape))
+        if ad.GetType() != GeomAbs_Plane:
+            continue
+        n = np.array(ad.Plane().Axis().Direction().Coord())
+        n *= 1.0 if n @ normal > 0.0 else -1.0
+        if np.linalg.norm(n - normal) > 1e-3:
+            continue
+        near = BRepExtrema_DistShapeShape(at, shape)
+        if near.IsDone() and near.Value() <= tol:
+            return shape, np.array(near.PointOnShape2(1).Coord()), n
+    return None
+
+
+def _replaced(body, f: HistoryFeature, sheet, tol: float):
+    """The flat face at ``point`` gives way to ``sheet``, a surface that reaches beyond it: its
+    walls are led on past the surface, and what then lies on the far side is taken away."""
+    found = _flat_face(body, *(np.asarray(f.params[k], float) for k in ("point", "normal")), tol)
+    if found is None:
+        raise ReplayError(f.id, f"no flat face at {np.round(f.params['point'], 3).tolist()}")
+    face, point, normal = found
+    box = bounding_box(ShapeHandle.from_shape(sheet, f.id))
+    corners = np.array([[x, y, z] for x in (box.lo[0], box.hi[0]) for y in (box.lo[1], box.hi[1])
+                        for z in (box.lo[2], box.hi[2])])  # fmt: skip
+    size = float(np.linalg.norm(np.subtract(box.hi, box.lo)))
+    length = float(max(((corners - point) @ normal).max(), 0.0)) + 0.1 * size
+    more = BRepPrimAPI_MakePrism(face, gp_Vec(*map(float, length * normal))).Shape()
+    taller = BRepAlgoAPI_Fuse(body, more)
+    if not taller.IsDone() or taller.HasErrors():
+        raise ReplayError(f.id, "the walls could not be led on")
+    split, whole, tool = BRepAlgoAPI_Splitter(), TopTools_ListOfShape(), TopTools_ListOfShape()
+    whole.Append(_merged(taller.Shape()))
+    tool.Append(sheet)
+    split.SetArguments(whole)
+    split.SetTools(tool)
+    split.Build()
+    below, kept = _pnt(point - min(1e-3 * size, 0.1 * length) * normal), []
+    for piece in _parts(split.Shape(), TopAbs_SOLID):
+        if BRepClass3d_SolidClassifier(topods.Solid(piece), below, 1e-7).State() == TopAbs_IN:
+            kept.append(piece)
+    if len(kept) != 1 or len(_parts(split.Shape(), TopAbs_SOLID)) < 2:
+        raise ReplayError(f.id, "the surface does not close the walls")
+    return _one_solid(_merged(kept[0]), f.id)
+
+
+def flat_face_at(handle: ShapeHandle, point, normal, tolerance_mm: float
+                 ) -> tuple[np.ndarray, np.ndarray] | None:  # fmt: skip
+    """The point on the flat face of a solid nearest to ``point``, and the outward normal there."""
+    found = _flat_face(handle.shape, np.asarray(point, float), np.asarray(normal, float),
+                       tolerance_mm)  # fmt: skip
+    return None if found is None else found[1:]
+
+
 def replay(
     history: FeatureHistory,
     bodies: dict[str, ShapeHandle] | None = None,
@@ -240,9 +307,10 @@ def replay(
     edge_tol_mm: float = 1e-3,
     volumes: dict[str, float] | None = None,
 ) -> ShapeHandle:
-    """The solid of ``history``; ``bodies`` maps ``imported_body`` feature ids to solids.
-    ``volumes`` receives the volume of the body after each feature, by its id. Raises
-    ``ReplayError`` naming the feature that failed."""
+    """The solid of ``history``; ``bodies`` maps the ids of ``imported_body`` features to solids
+    and those of ``replace_face`` features to the surface, one face. ``volumes`` receives the
+    volume of the body after each feature, by its id. Raises ``ReplayError`` naming the feature
+    that failed."""
     body = None
     tools: dict[str, Any] = {}
     for f in history.features:
@@ -278,6 +346,10 @@ def replay(
                         body = _cut(body, tool, f.id)
                 elif f.kind == "fillet":
                     body = _fillet(body, f, edge_tol_mm)
+                elif f.kind == "replace_face":
+                    if not bodies or f.id not in bodies:
+                        raise ReplayError(f.id, "surface not supplied")
+                    body = _replaced(body, f, bodies[f.id].shape, edge_tol_mm)
                 else:
                     raise ReplayError(f.id, f"unknown feature kind {f.kind!r}")
                 if volumes is not None:
@@ -296,11 +368,7 @@ def replay(
 
 def solids_of(handle: ShapeHandle) -> tuple[ShapeHandle | None, int]:
     """The single solid of ``handle`` (a solid or a compound) and the number of solids."""
-    exp = TopExp_Explorer(handle.shape, TopAbs_SOLID)
-    solids = []
-    while exp.More():
-        solids.append(exp.Current())
-        exp.Next()
+    solids = _parts(handle.shape, TopAbs_SOLID)
     if len(solids) != 1:
         return None, len(solids)
     if handle.shape.ShapeType() == TopAbs_SOLID:
@@ -339,6 +407,7 @@ __all__ = [
     "ReplayError",
     "compare_solids",
     "find_edge",
+    "flat_face_at",
     "hole_tool",
     "replay",
     "sketch_face",

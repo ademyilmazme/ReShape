@@ -169,6 +169,16 @@ def test_an_imported_body_brings_its_files():
          "volume_mm3": 1000.0}]  # fmt: skip
 
 
+def test_a_face_that_takes_the_shape_of_a_surface_brings_its_file():
+    face = {"id": "F2", "kind": "replace_face", "params": {
+        "file": "feature_history_F2.step", "point": [1.0, 2.0, 10.0],
+        "normal": [0, 0, 1]}}  # fmt: skip
+    step = plan(_history(BASE, face))[1]
+    assert (step["name"], step["kind"]) == ("Freeform_1", "replace_face")
+    assert step["file"] == "history/feature_history_F2.step"  # where the job finds it
+    assert (step["point"], step["volume_mm3"]) == ([1.0, 2.0, 10.0], 999.0)
+
+
 # -- with a simulated NX -----------------------------------------------------------------------
 @WINDOWS
 def test_the_tree_is_published_with_its_history_beside_it(simulated, plate_step):
@@ -193,6 +203,13 @@ def test_a_feature_that_nx_cannot_build_leaves_the_solid_and_says_so(simulated, 
     assert (out.verified, out.native, out.prt) == (True, False, target)
     assert out.checks["without_features"] == why
     assert out.message.startswith(f"the part holds the solid without features, because {why}")
+
+
+@WINDOWS
+def test_a_number_without_effect_is_named(simulated, plate_step):
+    edits = {"numbers": 3, "tried": 3, "refused": {}, "idle": ["Base_Height"], "restored": True}
+    out, _, _ = simulated(build_nx_features, plate_step, result={"edits": edits})
+    assert "3 of them changed as a test; Base_Height: no effect; " in out.message
 
 
 @WINDOWS

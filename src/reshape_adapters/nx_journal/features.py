@@ -19,7 +19,7 @@ import NXOpen.GeometricUtilities
 
 from .define import make_sketch
 from .measure import box_gap
-from .session import Fail, import_step, reason, solid_bodies, the_session, uf
+from .session import SURFACE, Fail, import_step, reason, solid_bodies, the_session, uf
 from .sketch import (
     WITHIN,
     coordinates,
@@ -286,6 +286,28 @@ def circular_pattern(part, step):
     return finish(b, step["name"]), names
 
 
+# ---- a freeform face -----------------------------------------------------------------------
+def replaced(part, step, reverse):
+    """A flat face of the body takes the shape of a freeform surface that reaches beyond it. The
+    surface stays in the part as an open body: the faces around follow when they are changed.
+    NX has to be told on which side of the surface the body is, and refuses the wrong one."""
+    solids, sheets, _ = import_step(part, step["file"])
+    if solids or len(sheets) != 1:
+        raise Fail(f"{len(solids)} solid and {len(sheets)} open bodies in {step['file']}")
+    sheets[0].SetName(SURFACE)
+    face = face_in(the_body(part), {"origin": step["point"], "normal": step["normal"]},
+                   [step["point"]])
+    if face is None:
+        at = [round(c, 3) for c in step["point"]]
+        raise Fail(f"the body has no flat face at {at}")
+    b = part.Features.CreateReplaceFaceBuilder(NXOpen.Features.Feature.Null)
+    b.OffsetDistance.RightHandSide = "0"
+    for collector, faces in ((b.FaceToReplace, [face]), (b.ReplacementFaces, sheets[0].GetFaces())):
+        collector.ReplaceRules([part.ScRuleFactory.CreateRuleFaceDumb(list(faces))], False)
+    b.ReverseDirection = reverse
+    return finish(b, step["name"]), {}
+
+
 def ways_of(part, step, account, edge_tolerance_mm):
     """What is tried for a step, in order: makers, and what people read in the account."""
     kind = step["kind"]
@@ -301,6 +323,9 @@ def ways_of(part, step, account, edge_tolerance_mm):
                 (loose, lambda: blend(part, step, edge_tolerance_mm))]
     if kind == "pattern_circular":
         return [("Pattern Feature", lambda: circular_pattern(part, step))]
+    if kind == "replace_face":
+        return [("Replace Face", lambda: replaced(part, step, False)),
+                ("Replace Face (from the other side)", lambda: replaced(part, step, True))]
     make = {"extrude": extrude, "revolve": revolve}[kind]
     ways = [(kind.capitalize(), lambda: make(part, step, account))]
     if step["operation"] != "new":

@@ -6,27 +6,32 @@ Recognition (on the B-Rep, ``kernel.feature_geom``):
   faces face away from the hole) or a flat bottom (a plane across the axis facing into the
   hole); through (both ends open) or blind (one flat bottom). Equal holes whose entries lie on
   a circle with equal angular steps form a **circular pattern**.
-- **fillets**: cylinders and tori with at least two tangent edges (normals within
-  ``SMOOTH_DEG``) towards two other faces, grouped by radius; spheres whose edges are all
-  tangent are their vertex blends. The sharp edge a fillet replaces is the edge of the
-  defeatured solid between the two neighbouring surfaces, next to the fillet.
-- **base**: the solid without the recognised features (``BRepAlgoAPI_Defeaturing``) is an
-  **extrusion** (two parallel planar caps, every other face a plane or cylinder parallel to
-  the direction: the profile is the start cap's wires, each edge replaced by the exact trace of
-  its side surface, corners where neighbouring traces meet) or a **revolution** (every face a
-  surface of revolution about one axis: the profile is the meridian chain of the faces, closed
-  along the axis), else the imported (defeatured) body.
+- **fillets**: chains of connected cylinders and tori with tangent edges towards two other
+  faces, with the spheres that blend their corners (``parametric_fillets``). The sharp edge a
+  fillet replaces is the edge of the defeatured solid between the two neighbouring surfaces.
+- These and **pockets** are taken off the solid (``BRepAlgoAPI_Defeaturing``) in rounds, until
+  nothing more is found (``parametric_rounds``).
+- **base**: what is left is an **extrusion** (two parallel planar caps, every other face a plane
+  or cylinder parallel to the direction: the profile is the start cap's wires, each edge replaced
+  by the exact trace of its side surface, corners where neighbouring traces meet) or a
+  **revolution** (every face a surface of revolution about one axis: the profile is the meridian
+  chain of the faces, closed along the axis), else the imported (defeatured) body.
 
 Verification: the history is replayed with OpenCascade (``kernel.history_build``) and compared
 with the input solid: two-sided sampled distance within the tolerance and volume within
-``tolerance * area``. Attempts, in order: every recognised feature; the features that verify
-one by one; none (base only); the imported input body (always exact). Only a replay that
-passed is reported ``verified``; what failed is listed in ``rejected``.
+``tolerance * area``. Attempts, in order: the native base with every feature; the imported
+defeatured body with every feature, then with those of fewer rounds; the imported input body
+(always exact). Only a replay that passed is reported ``verified``; what is no feature of the
+history is listed in ``rejected``.
+
+There is always a result: a candidate that raises, in the kernel or anywhere else, is one that
+failed, and once the time budget is spent nothing new is looked for: what was found until then is
+verified, the imported input body if there is nothing.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -34,23 +39,22 @@ import numpy as np
 
 from ..ir.history import FeatureHistory, HistoryFeature
 from ..kernel import ShapeHandle, write_step
-from ..kernel.feature_geom import defeature, describe_solid
-from ..kernel.history_build import ReplayError, compare_solids, replay
+from ..kernel.feature_geom import describe_solid
+from ..kernel.guard import tried
+from ..kernel.history_build import ReplayError, replay
 from . import parametric_profile as PP
-from .parametric_features import (
-    Hole,
-    Unit,
-    _snap,
-    fillet_edges,
-    find_fillets,
-    find_holes,
-    find_patterns,
-    find_pockets,
-    removal_faces,
-    same_surface,
-)
+from .parametric_check import deviation, edge_tolerance, judge, rebuilt
+from .parametric_features import find_holes, find_patterns, same_surface
+from .parametric_fillets import find_fillets
+from .parametric_freeform import closed_by_surface
+from .parametric_rounds import Round, take_rounds
+from .workclock import Deadline
 
 MAX_FACES = 2000  # above this (a faceted solid) the body is imported as it is
+SAME_SHARE = 0.2  # of the tolerance: two side faces are one where the tolerance itself is too much
+SIZE_SHARE = 0.01  # of the part's size: a larger tolerance would make one of what is two
+BUDGET_S = 60.0  # seconds after which nothing new is looked for
+TURNED_FEATURES = 3  # so many on a cylinder, all about its axis: a turned part, not a disc
 
 
 # -- assembly and verification ---------------------------------------------------------------
@@ -61,163 +65,98 @@ class ParametricResult:
     bodies: dict[str, ShapeHandle]  # imported bodies by feature id
 
 
-def _hole_params(h: Hole, eps: float) -> dict[str, Any]:
+def _base_of(
+    D: ShapeHandle, tol: float, turned: bool
+) -> tuple[tuple[HistoryFeature, ...], list[str]]:
+    """The base features of ``D`` (none: no native base) and why others are none. Neighbouring
+    side faces on one surface within the tolerance are one profile element; where that profile
+    deviates, they are so within ``SAME_SHARE`` of it. A plain cylinder is an extrusion, that of
+    a ``turned`` part a revolution."""
+
+    def strictly(f, g, within: float) -> bool:
+        return same_surface(f, g, SAME_SHARE * within)
+
+    F, E = describe_solid(D)
+    notes: list[str] = []
+    ways = [(PP.extrusion, same_surface), (PP.extrusion, strictly), (PP.revolution, same_surface)]
+    for recognise, same in ways[::-1] if turned else ways:
+        name = recognise.__name__
+        if same is strictly and not (notes and "deviates" in notes[-1]):
+            continue
+        got, why = tried("history_base", recognise, F, E, tol, same)
+        if got is not None:
+            base, why = got
+            if base is not None:
+                body, why = tried("history_base", rebuilt, (base,), None, tol)
+                if body is not None:
+                    why, failure = tried("history_base", deviation, body, D, tol)
+                    if why == "":
+                        return (base,), notes
+                    why = why or failure
+        notes.append(f"{name}: {why}")
+    return (), notes
+
+
+def _imported(D: ShapeHandle, defeatured: bool) -> HistoryFeature:
+    return HistoryFeature(
+        "F1",
+        "imported_body",
+        {"file": "feature_history_F1.step", "faces": len(D.index.faces)},
+        evidence={"defeatured": defeatured},
+    )
+
+
+def _input_itself(S: ShapeHandle) -> dict[str, Any]:
+    """The last resort: nothing can fail in it."""
     return {
-        "diameter": h.diameter,
-        "depth": h.depth,
-        "through": h.through,
-        "entry": h.entry.tolist(),
-        "direction": _snap(h.direction, eps).tolist(),
-        "margin": max(0.2, 0.05 * h.diameter),
+        "units": [],
+        "ok": True,
+        "base": "imported",
+        "hist": FeatureHistory((_imported(S, False),), "imported", {}),
+        "solid": S,
+        "bodies": {"F1": S},
+        "check": {"distance_mm": 0.0, "volume_abs_diff_mm3": 0.0, "volume_rel_diff": 0.0},
+        "imported_input": True,
     }
 
 
-def _unit_features(
-    units: list[Unit], holes: list[Hole], F, E, DF, DE, tol: float, eps: float, first: int
-) -> tuple[list[HistoryFeature], list[dict]]:
-    """Pockets, fillets (their edges belong to the base), then holes and patterns."""
-    feats: list[HistoryFeature] = []
-    rejected: list[dict] = []
-
-    def fid() -> str:
-        return f"F{first + len(feats)}"
-
-    for u in units:
-        if u.pocket is None:
-            continue
-        pk = u.pocket
-        sk = PP.face_profile(F[pk.floor], F, E, tol, same_surface)
-        if sk is None:
-            rejected.append(
-                {
-                    "kind": "pocket",
-                    "faces": [pk.floor, *pk.walls],
-                    "reason": "the floor's walls do not give a closed profile",
-                }
-            )
-            continue
-        feats.append(
-            HistoryFeature(
-                fid(),
-                "pocket",
-                {"depth": pk.depth, "margin": max(0.2, 0.1 * pk.depth)},
-                sk,
-                evidence={"faces": [pk.floor, *pk.walls]},
-            )
-        )
-    for u in units:
-        if u.fillet is None:
-            continue
-        edges = fillet_edges(u.fillet, F, E, DF, DE, tol)
-        if edges is None:
-            rejected.append(
-                {
-                    "kind": "fillet",
-                    "faces": list(u.fillet.faces),
-                    "radius": u.fillet.radius,
-                    "reason": "sharp edge not found on the defeatured solid",
-                }
-            )
-            continue
-        feats.append(
-            HistoryFeature(
-                fid(),
-                "fillet",
-                {"radius": u.fillet.radius, "edges": edges},
-                evidence={"faces": list(u.fillet.faces)},
-            )
-        )
-    for u in units:
-        if not u.holes:
-            continue
-        h = holes[u.holes[0]]
-        seed = HistoryFeature(
-            fid(), "hole", _hole_params(h, eps), evidence={"faces": list(h.faces)}
-        )
-        feats.append(seed)
-        if u.pattern is not None:
-            pt = u.pattern
-            feats.append(
-                HistoryFeature(
-                    fid(),
-                    "pattern_circular",
-                    {
-                        "seed": seed.id,
-                        "count": len(pt.holes),
-                        "angle_step_deg": pt.step_deg,
-                        "axis_point": pt.center.tolist(),
-                        "axis_direction": _snap(pt.axis, eps).tolist(),
-                    },
-                    depends_on=(seed.id,),
-                    evidence={"faces": sorted(f for i in pt.holes for f in holes[i].faces)},
-                )
-            )
-    return feats, rejected
+def _assembled(
+    base: tuple[HistoryFeature, ...], rounds: list[Round]
+) -> tuple[HistoryFeature, ...]:
+    """The base, then the features of the last round to those of the first, numbered from F1."""
+    out: list[HistoryFeature] = []
+    for part in (base, *(r.features for r in reversed(rounds))):
+        name: dict[str, str] = {}
+        for f in part:
+            name[f.id] = f"F{len(out) + 1}"
+            params = dict(f.params)
+            if "seed" in params:
+                params["seed"] = name[params["seed"]]
+            needs = tuple(name[i] for i in f.depends_on)
+            out.append(replace(f, id=name[f.id], params=params, depends_on=needs))
+    return tuple(out)
 
 
-def _judge(R: ShapeHandle, S: ShapeHandle, tol: float) -> tuple[bool, dict[str, Any]]:
-    c = compare_solids(R, S)
-    dv = abs(c["volume_a_mm3"] - c["volume_b_mm3"])
-    lim = tol * c["area_b_mm2"]
-    c.update(volume_abs_diff_mm3=dv, volume_limit_mm3=lim)
-    return c["distance_mm"] <= tol and dv <= lim, c
-
-
-def _attempt(S, F, E, units, holes, tol, eps, *, recognise_base=True) -> dict[str, Any]:
-    rem = removal_faces(units, holes, F, E)
-    D, why = defeature(S, rem)
-    out: dict[str, Any] = {"units": [u.kind for u in units], "removed_faces": len(rem)}
-    if D is None:
-        return {**out, "ok": False, "reason": f"defeaturing failed: {why}"}
-    DF, DE = describe_solid(D) if units else (F, E)
-    base, notes = None, []
-    if recognise_base:
-        for fn in (PP.extrusion, PP.revolution):
-            base, why = fn(DF, DE, tol, same_surface)
-            if base is not None:
-                break
-            notes.append(f"{fn.__name__}: {why}")
-        if base is not None:
-            try:
-                B = replay(FeatureHistory((base,), base.kind, {}))
-                ok, c = _judge(B, D, tol)
-                if not ok:
-                    notes.append(f"{base.kind} profile deviates {c['distance_mm']:.3g} mm")
-                    base = None
-            except ReplayError as exc:
-                notes.append(f"{base.kind} replay failed: {exc}")
-                base = None
-    bodies = {}
-    if base is None:
-        base = HistoryFeature(
-            "F1",
-            "imported_body",
-            {"file": "feature_history_F1.step", "faces": len(D.index.faces)},
-            evidence={"defeatured": bool(units)},
-        )
-        bodies["F1"] = D
-    feats, rejected = _unit_features(units, holes, F, E, DF, DE, tol, eps, 2)
-    kind = {"extrude": "extrude", "revolve": "revolve"}.get(base.kind, "imported")
-    hist = FeatureHistory((base, *feats), kind, {})
-    out.update(base=kind, base_notes=notes, rejected=rejected)
-    if base.kind == "imported_body" and not feats:
-        if not units:
-            return {
-                **out,
-                "ok": True,
-                "hist": hist,
-                "solid": S,
-                "bodies": bodies,
-                "check": {"distance_mm": 0.0, "volume_abs_diff_mm3": 0.0, "volume_rel_diff": 0.0},
-                "imported_input": True,
-            }
-        return {**out, "ok": False, "reason": "no feature could be placed"}
+def _attempt(
+    S: ShapeHandle, base: tuple[HistoryFeature, ...], left: ShapeHandle, rounds: list[Round],
+    tol: float,
+) -> dict[str, Any]:  # fmt: skip
+    """The whole history on ``base``, or on ``left`` as an imported body, replayed and judged."""
+    kind = base[0].kind if base else "imported"
+    out: dict[str, Any] = {
+        "units": [u for r in rounds for u in r.units],
+        "removed_faces": sum(r.removed_faces for r in rounds),
+        "base": kind,
+    }
+    bodies = {} if base else {"F1": left}
+    features = _assembled(base or (_imported(left, True),), rounds)
+    hist = FeatureHistory(features, kind, {})
     volumes: dict[str, float] = {}
     try:
-        R = replay(hist, bodies, edge_tol_mm=max(1e-3, 2 * tol), volumes=volumes)
+        R = replay(hist, bodies, edge_tol_mm=edge_tolerance(tol), volumes=volumes)
     except ReplayError as exc:
-        return {**out, "ok": False, "reason": f"replay failed at {exc.feature}: {exc}"}
-    ok, c = _judge(R, S, tol)
+        return {**out, "ok": False, "reason": f"replay failed at {exc}"}
+    ok, c = judge(R, S, tol)
     out.update(ok=ok, hist=hist, solid=R, bodies=bodies, check=c, volumes=volumes)
     if not ok:
         out["reason"] = (
@@ -237,9 +176,14 @@ def _summary(a: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_history(
-    S: ShapeHandle, *, tolerance_mm: float, graph: dict[str, Any] | None = None
+    S: ShapeHandle,
+    *,
+    tolerance_mm: float,
+    graph: dict[str, Any] | None = None,
+    budget_s: float = BUDGET_S,
 ) -> ParametricResult:
-    """The verified feature history of solid ``S`` (see the module docstring)."""
+    """The verified feature history of solid ``S`` (see the module docstring); nothing new is
+    looked for after ``budget_s`` seconds."""
     tol = float(tolerance_mm)
     if len(S.index.faces) > MAX_FACES:
         return _imported_only(
@@ -248,65 +192,66 @@ def build_history(
             f"{len(S.index.faces)} faces > {MAX_FACES} (a faceted "
             "solid): imported as it is, not parametrised",
         )
+    clock = Deadline.after(budget_s)
+
+    def build(solid: ShapeHandle) -> ParametricResult:
+        closed, _ = tried("freeform_cap", closed_by_surface, solid, tol, build)
+        return closed or _recognised(solid, tol, graph, clock)
+
+    found, why = tried("feature_history", build, S)
+    if found is None:
+        return _imported_only(S, tol, f"the recognition failed ({why}): imported as it is")
+    return found
+
+
+def _recognised(
+    S: ShapeHandle, tol: float, graph: dict[str, Any] | None, clock: Deadline
+) -> ParametricResult:
     F, E = describe_solid(S)
     pts = np.vstack([e.points for e in E] + [f.point[None] for f in F])
     diag = float(np.linalg.norm(np.ptp(pts, axis=0)))
-    eps = 0.1 * tol / max(diag, 1e-9)
-    holes, rej_h = find_holes(F, E, tol)
-    pats = find_patterns(holes, tol)
-    pockets = find_pockets(F, E, holes, tol)
-    in_pocket = {f for pk in pockets for f in (pk.floor, *pk.walls)}
-    fills, rej_f = find_fillets(F, E, holes, tol, exclude=in_pocket)
-    in_pat = {i for p in pats for i in p.holes}
-    units = [Unit("pocket", pocket=pk) for pk in pockets]
-    units += [Unit("fillet", fillet=f) for f in fills]
-    units += [Unit("pattern", holes=p.holes, pattern=p) for p in pats]
-    units += [Unit("hole", holes=(i,)) for i in range(len(holes)) if i not in in_pat]
-    rejected = rej_h + rej_f
-    attempts = []
-    chosen = None
-    if units:
-        a = _attempt(S, F, E, units, holes, tol, eps)
-        attempts.append(a)
-        if a["ok"]:
-            chosen = a
-        elif len(units) > 1:
-            good = []
-            for u in units:
-                b = _attempt(S, F, E, [u], holes, tol, eps, recognise_base=False)
-                attempts.append(b)
-                if b["ok"]:
-                    good.append(u)
-                else:
-                    rejected.append({"kind": u.kind, "reason": b.get("reason", "")})
-            if good and len(good) < len(units):
-                a = _attempt(S, F, E, good, holes, tol, eps)
-                attempts.append(a)
-                chosen = a if a["ok"] else None
-            if good and chosen is None:  # combine one by one (removing all at once failed)
-                acc: list[Unit] = []
-                for u in good:
-                    b = _attempt(S, F, E, [*acc, u], holes, tol, eps)
-                    attempts.append(b)
-                    if b["ok"]:
-                        acc.append(u)
-                        chosen = b
-                    else:
-                        reason = b.get("reason", "")
-                        rejected.append(
-                            {"kind": u.kind, "reason": f"not with the others: {reason}"}
-                        )
-        elif not a["ok"]:
-            rejected.append({"kind": units[0].kind, "reason": a.get("reason", "")})
-    if chosen is None:
-        a = _attempt(S, F, E, [], holes, tol, eps)
-        attempts.append(a)
-        chosen = a if a["ok"] else None
-    if chosen is None:  # the base alone did not verify: the input body as such
-        a = _attempt(S, F, E, [], holes, tol, eps, recognise_base=False)
-        attempts.append(a)
-        chosen = a
-    rejected += chosen.get("rejected", [])
+    left_out: list[str] = []  # what was not begun because the time was up
+
+    def late(what: str) -> bool:
+        over = clock.over()
+        if over and what not in left_out:
+            left_out.append(what)
+        return over
+
+    near = min(tol, SIZE_SHARE * diag)
+    rounds, rejected = take_rounds(S, near, 0.1 * near / max(diag, 1e-9), late)
+    bodies = [S, *(r.after for r in rounds)]
+    turned = sum(len(r.features) for r in rounds) >= TURNED_FEATURES and PP.is_turned(F, near)
+    # the base: of the body with everything taken off, or of one with less
+    base: tuple[HistoryFeature, ...] = ()
+    notes: list[str] = []
+    used = len(rounds)
+    for k in range(len(rounds), -1, -1):
+        if late("the base"):
+            break
+        got, why = tried("history_base", _base_of, bodies[k], near, turned)
+        base, found = got if got is not None else ((), [why])
+        notes = notes or found
+        if base:
+            used = k
+            break
+    attempts: list[dict[str, Any]] = []
+
+    def verified(base: tuple[HistoryFeature, ...], k: int) -> bool:
+        a, why = tried("history_attempt", _attempt, S, base, bodies[k], rounds[:k], tol)
+        if a is None:
+            a = {"units": [u for r in rounds[:k] for u in r.units], "ok": False, "reason": why}
+        attempts.append({**a, "base_notes": notes})
+        return a["ok"]
+
+    if not (base and verified(base, used)):
+        for k in range(len(rounds), 0, -1):
+            if verified((), k) or late("the features of fewer rounds"):
+                break
+    chosen = attempts[-1] if attempts and attempts[-1]["ok"] else None
+    if chosen is None:  # the input body as such
+        chosen = {**_input_itself(S), "base_notes": notes}
+        attempts.append(chosen)
     c = chosen["check"]
     ver = {
         "verified": bool(chosen["ok"]),
@@ -326,17 +271,9 @@ def build_history(
         ),
         "attempts": [_summary(x) for x in attempts],
     }
-    src = {
-        "faces": len(F),
-        "edges": len(E),
-        "diagonal_mm": diag,
-        "recognised": {
-            "holes": len(holes),
-            "patterns": len(pats),
-            "fillets": len(fills),
-            "pockets": len(pockets),
-        },
-    }
+    if left_out:
+        ver["out_of_time"] = left_out  # what may have given a better history
+    src = {"faces": len(F), "edges": len(E), "diagonal_mm": diag, "recognised": _count(rounds)}
     if graph is not None:
         kinds: dict[str, int] = {}
         for f in graph.get("features", []):
@@ -353,13 +290,19 @@ def build_history(
     return ParametricResult(hist, chosen["solid"], chosen["bodies"])
 
 
+def _count(rounds: list[Round]) -> dict[str, int]:
+    """How many of each were taken off the input (the holes of a pattern counted one by one)."""
+    out = dict.fromkeys(("holes", "patterns", "fillets", "pockets"), 0)
+    for f in (f for r in rounds for f in r.features):
+        if f.kind == "pattern_circular":
+            out["patterns"] += 1
+            out["holes"] += int(f.params["count"]) - 1
+        else:
+            out[f"{f.kind}s"] += 1
+    return out
+
+
 def _imported_only(S: ShapeHandle, tol: float, reason: str) -> ParametricResult:
-    base = HistoryFeature(
-        "F1",
-        "imported_body",
-        {"file": "feature_history_F1.step", "faces": len(S.index.faces)},
-        evidence={"defeatured": False},
-    )
     ver = {
         "verified": True,
         "tolerance_mm": tol,
@@ -372,7 +315,7 @@ def _imported_only(S: ShapeHandle, tol: float, reason: str) -> ParametricResult:
     files = {"solid": "feature_history_solid.step", "F1": "feature_history_F1.step"}
     src = {"faces": len(S.index.faces), "not_parametrised": reason}
     return ParametricResult(
-        FeatureHistory((base,), "imported", ver, "mm", src, (), files), S, {"F1": S}
+        FeatureHistory((_imported(S, False),), "imported", ver, "mm", src, (), files), S, {"F1": S}
     )
 
 

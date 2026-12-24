@@ -40,14 +40,19 @@ def rebuilt(
     return replay(history, bodies, edge_tol_mm=edge_tolerance(tol))
 
 
+def volume_differs(R: ShapeHandle, S: ShapeHandle, tol: float) -> str:
+    """Why the volume of ``R`` is not that of ``S``, or nothing."""
+    dv, lim = abs(volume(R) - volume(S)), tol * area(S)
+    return f"the volume deviates {dv:.3g} mm3 (limit {lim:.3g})" if dv > lim else ""
+
+
 def deviation(R: ShapeHandle, S: ShapeHandle, tol: float) -> str:
     """Why ``R`` is not ``S`` at a quick look, or nothing. The volume comes first: it takes a few
     milliseconds."""
-    dv, lim = abs(volume(R) - volume(S)), tol * area(S)
-    if dv > lim:
-        return f"the volume deviates {dv:.3g} mm3 (limit {lim:.3g})"
+    if why := volume_differs(R, S, tol):
+        return why
     distance = compare_solids(R, S, max_points=QUICK_POINTS)["distance_mm"]
     return "" if distance <= tol else f"deviates {distance:.3g} mm (limit {tol:.3g})"
 
 
-__all__ = ["deviation", "edge_tolerance", "judge", "rebuilt"]
+__all__ = ["deviation", "edge_tolerance", "judge", "rebuilt", "volume_differs"]

@@ -52,6 +52,7 @@ from OCC.Core.TopoDS import TopoDS_Shape, topods
 from OCC.Core.TopTools import TopTools_ListOfShape
 
 from ..ir.history import FeatureHistory, HistoryFeature, Sketch
+from .booleans import boolean
 from .checks import analyzer_report
 from .edit_chains import bspline_curve
 from .facepoints import solid_points
@@ -129,10 +130,10 @@ def _one_solid(shape, fid: str):
 
 
 def _cut(body, tool, fid: str):
-    op = BRepAlgoAPI_Cut(body, tool)
-    if not op.IsDone() or op.HasErrors():
+    left = boolean(BRepAlgoAPI_Cut, body, tool)
+    if left is None:
         raise ReplayError(fid, "boolean cut failed")
-    return _one_solid(op.Shape(), fid)
+    return _one_solid(left, fid)
 
 
 def _merged(shape):
@@ -170,10 +171,10 @@ def _extended(body, f: HistoryFeature):
         raise ReplayError(f.id, "no base body before this feature")
     if operation not in ("add", "cut"):
         raise ReplayError(f.id, f"unknown operation {operation!r}")
-    op = BRepAlgoAPI_Fuse(body, tool) if operation == "add" else BRepAlgoAPI_Cut(body, tool)
-    if not op.IsDone() or op.HasErrors():
+    out = boolean(BRepAlgoAPI_Fuse if operation == "add" else BRepAlgoAPI_Cut, body, tool)
+    if out is None:
         raise ReplayError(f.id, f"boolean {operation} failed")
-    return _one_solid(_merged(op.Shape()), f.id)
+    return _one_solid(_merged(out), f.id)
 
 
 def hole_tool(p: dict[str, Any]):
@@ -274,14 +275,15 @@ def _replaced(body, f: HistoryFeature, sheet, tol: float):
     size = float(np.linalg.norm(np.subtract(box.hi, box.lo)))
     length = float(max(((corners - point) @ normal).max(), 0.0)) + 0.1 * size
     more = BRepPrimAPI_MakePrism(face, gp_Vec(*map(float, length * normal))).Shape()
-    taller = BRepAlgoAPI_Fuse(body, more)
-    if not taller.IsDone() or taller.HasErrors():
+    taller = boolean(BRepAlgoAPI_Fuse, body, more)
+    if taller is None:
         raise ReplayError(f.id, "the walls could not be led on")
     split, whole, tool = BRepAlgoAPI_Splitter(), TopTools_ListOfShape(), TopTools_ListOfShape()
-    whole.Append(_merged(taller.Shape()))
+    whole.Append(_merged(taller))
     tool.Append(sheet)
     split.SetArguments(whole)
     split.SetTools(tool)
+    split.SetNonDestructive(True)
     split.Build()
     below, kept = _pnt(point - min(1e-3 * size, 0.1 * length) * normal), []
     for piece in _parts(split.Shape(), TopAbs_SOLID):

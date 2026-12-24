@@ -25,6 +25,7 @@ from OCC.Core.TopAbs import TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer
 
 from . import splines
+from .booleans import boolean
 from .facegeom import edge_points
 from .facepoints import SolidPoints, solid_points
 from .guard import occ_guard
@@ -131,9 +132,11 @@ def levelled(handle: ShapeHandle, cap: int, tolerance_mm: float) -> Levelled | N
         plane = gp_Pln(gp_Pnt(*map(float, at)), gp_Dir(*map(float, n)))
         flat = BRepBuilderAPI_MakeFace(plane, -size, size, -size, size).Face()
         above = BRepPrimAPI_MakePrism(flat, gp_Vec(*map(float, size * n))).Shape()
-        op = BRepAlgoAPI_Cut(handle.shape, above)
-        exp = TopExp_Explorer(op.Shape(), TopAbs_SOLID)
-        if op.HasErrors() or not exp.More():
+        below = boolean(BRepAlgoAPI_Cut, handle.shape, above)
+        if below is None:
+            return None
+        exp = TopExp_Explorer(below, TopAbs_SOLID)
+        if not exp.More():
             return None
         solid = ShapeHandle.from_shape(exp.Current(), "levelled")
         exp.Next()

@@ -1,9 +1,10 @@
 """The base of a history: the solid that is left once its features are taken off.
 
 It is one extrusion or one revolution (``parametric_profile``) of the body with everything taken
-off or, where that is neither, of one with less; and only when none of the bodies is, several
-prisms along one direction (``parametric_slabs``). What is found is built and compared with the
-body before it counts.
+off or, where that is neither, of one with less; when none of the bodies is, several prisms along
+one direction (``parametric_slabs``); and at last, of the body with everything taken off, prisms in
+several directions (``parametric_directions``). What is found is built and compared with the body
+before it counts.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from ..ir.history import HistoryFeature
 from ..kernel import ShapeHandle
 from ..kernel.feature_geom import describe_solid
 from ..kernel.guard import tried
+from . import parametric_directions as PD
 from . import parametric_profile as PP
 from . import parametric_slabs as PS
 from .parametric_check import deviation, rebuilt
@@ -79,6 +81,16 @@ def _layered(body: _Body, tol: float, turned: bool, over) -> tuple[Features, lis
     return (), notes or [f"prisms along one direction: {why}"]
 
 
+def _crossed(body: _Body, tol: float, turned: bool, over) -> tuple[Features, list[str]]:
+    """Prisms in several directions."""
+    what = "prisms in several directions"
+    features = PD.in_directions(body.solid, body.F, body.E, tol, over)
+    if not features:
+        return (), [f"{what}: none that leaves few pieces"]
+    why = _wrong(features, body, tol)
+    return ((), [f"{what}: {why}"]) if why else (features, [])
+
+
 def find_base(
     bodies: list[ShapeHandle], tol: float, turned: bool, late: Callable[[str], bool]
 ) -> tuple[Features, int, list[str]]:
@@ -87,9 +99,14 @@ def find_base(
     described: dict[int, _Body] = {}
     notes: list[str] = []
     last = len(bodies) - 1
-    for way, what in ((_single, "the base"), (_layered, "a base of several prisms")):
+    ways = (
+        (_single, 0, "the base"),
+        (_layered, 0, "a base of several prisms"),
+        (_crossed, last, "a base of prisms in several directions"),
+    )
+    for way, first, what in ways:
         over = partial(late, what)
-        for k in range(last, -1, -1):
+        for k in range(last, first - 1, -1):
             if over():
                 return (), last, notes
             if k not in described:

@@ -17,8 +17,8 @@ from reshape.kernel.history_build import _merged, replay
 from reshape.kernel.queries import volume
 from reshape.recon.parametric import build_history
 from reshape.recon.parametric_check import deviation, rebuilt
-from reshape.recon.parametric_cuts import with_through_all
-from reshape.recon.parametric_slabs import cut_margin, layered
+from reshape.recon.parametric_cuts import cut_margin, with_through_all
+from reshape.recon.parametric_slabs import layered
 
 
 def box(x, y, z, a, b, c):
@@ -84,7 +84,7 @@ def test_a_cut_begins_on_its_open_side():
     (one, two) = sorted(cuts, key=lambda f: f.params["distance"])
     assert short(one) == ("cut", 1, 0.0, 4.0, [4])
     assert not one.params["through"]
-    assert one.params["margin"] == pytest.approx(0.1 * math.sqrt(160.0 / math.pi))
+    assert one.params["margin"] == pytest.approx(0.05 * 8.0)
     assert short(two)[0] == "cut"
     assert short(two)[3] == 8.0
     assert two.params["margin"] == 0.0

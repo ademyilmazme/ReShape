@@ -27,13 +27,14 @@ from OCC.Core.BRepTools import BRepTools_WireExplorer, breptools
 from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
 from OCC.Core.GCPnts import GCPnts_TangentialDeflection
 from OCC.Core.GeomAbs import GeomAbs_Circle, GeomAbs_Line
-from OCC.Core.gp import gp_Dir, gp_Pln, gp_Pnt, gp_Pnt2d, gp_Trsf, gp_Vec
+from OCC.Core.gp import gp_Ax3, gp_Dir, gp_Pln, gp_Pnt, gp_Pnt2d, gp_Trsf, gp_Vec
 from OCC.Core.GProp import GProp_GProps
 from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED, TopAbs_WIRE
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopLoc import TopLoc_Location
 from OCC.Core.TopoDS import TopoDS_Compound, topods
 
+from .booleans import boolean
 from .feature_geom import _uv_normal
 from .guard import occ_guard
 from .ownperiod import uv_bounds
@@ -116,10 +117,10 @@ def _one_shape(a: PlaneArea):
 
 
 def _boolean(kind, a, b, what: str):
-    op = kind(a, b)
-    if not op.IsDone() or op.HasErrors():
+    out = boolean(kind, a, b)
+    if out is None:
         raise RuntimeError(f"the {what} failed")
-    return op.Shape()
+    return out
 
 
 def section(handle: ShapeHandle, direction: np.ndarray, height: float) -> PlaneArea:
@@ -136,6 +137,19 @@ def section(handle: ShapeHandle, direction: np.ndarray, height: float) -> PlaneA
         back.SetTranslation(gp_Vec(*map(float, -height * d)))
         cut = _boolean(BRepAlgoAPI_Common, face, handle.shape, "section")
         return _area_of(cut.Moved(TopLoc_Location(back)), 0.0)
+
+
+def half_section(handle: ShapeHandle, point: np.ndarray, axis: np.ndarray, x) -> PlaneArea:
+    """The section of a solid by the half plane that begins at the line through ``point`` along
+    ``axis`` and goes towards ``x``, at its place."""
+    with occ_guard("half_section"):
+        box = bounding_box(handle)
+        r = box.diagonal + float(np.linalg.norm(box.centre - point))
+        normal = np.cross(x, axis)
+        place = gp_Ax3(*(kind(*map(float, v)) for kind, v in
+                         ((gp_Pnt, point), (gp_Dir, normal), (gp_Dir, x))))  # fmt: skip
+        half = BRepBuilderAPI_MakeFace(gp_Pln(place), 0.0, r, -r, r).Face()
+        return _area_of(_boolean(BRepAlgoAPI_Common, half, handle.shape, "half section"), 0.0)
 
 
 def minus(a: PlaneArea, b: PlaneArea, width: float) -> PlaneArea:
@@ -232,4 +246,13 @@ def leaning(handle: ShapeHandle, face: int, direction: np.ndarray) -> float:
     return worst
 
 
-__all__ = ["PlaneArea", "SectionCurve", "common", "leaning", "minus", "outlines", "section"]
+__all__ = [
+    "PlaneArea",
+    "SectionCurve",
+    "common",
+    "half_section",
+    "leaning",
+    "minus",
+    "outlines",
+    "section",
+]

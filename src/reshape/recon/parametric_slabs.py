@@ -18,14 +18,14 @@ from __future__ import annotations
 import heapq
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 from ..ir.history import HistoryFeature, Sketch
 from ..kernel import ShapeHandle
 from ..kernel.sections import PlaneArea, common, leaning, minus, outlines, section
+from .parametric_cuts import as_cut
 from .parametric_features import PARALLEL
 from .parametric_frame import Frame, clean_direction, unit
 from .parametric_loops import loop_of
@@ -100,8 +100,9 @@ class _Plan:
 
 
 # -- slabs -----------------------------------------------------------------------------------
-def _directions(F: list) -> list[np.ndarray]:
-    """The normals of the planar faces, by the area across them; along the global sense."""
+def normals(F: list, most: int = MAX_DIRECTIONS) -> list[np.ndarray]:
+    """The normals of the planar faces, those with the most area across them first, each in the
+    global sense."""
     found: list[list] = []
     for f in sorted((f for f in F if f.kind == "plane"), key=lambda f: -f.area):
         n = unit(f.frame["z"])
@@ -111,7 +112,19 @@ def _directions(F: list) -> list[np.ndarray]:
         else:
             same[1] += f.area
     found.sort(key=lambda q: -q[1])
-    return [clean_direction(n) for n, _ in found[:MAX_DIRECTIONS]]
+    return [clean_direction(n) for n, _ in found[:most]]
+
+
+def heights_across(caps: list, d: np.ndarray, tol: float) -> tuple[float, ...]:
+    """The heights along ``d`` of planar faces across it; what lies close together is one."""
+    levels: list[list[float]] = []  # height and area
+    for h, size in sorted((float(f.point @ d), f.area) for f in caps):
+        if levels and h - levels[-1][0] <= LEVEL_SHARE * tol:
+            whole = levels[-1][1] + size
+            levels[-1][:] = [(levels[-1][0] * levels[-1][1] + h * size) / whole, whole]
+        else:
+            levels.append([h, size])
+    return tuple(h for h, _ in levels)
 
 
 def _runs_along(D: ShapeHandle, f, d: np.ndarray) -> bool:
@@ -129,16 +142,9 @@ def _slabs_along(D: ShapeHandle, F: list, d: np.ndarray, tol: float) -> _Slabs |
     if amiss:
         kinds = ", ".join(sorted({f.kind if f.kind != "other" else "freeform" for f in amiss}))
         return len(amiss), f"faces neither across nor along the direction: {len(amiss)} ({kinds})"
-    levels: list[list[float]] = []  # height and area
-    for h, size in sorted((float(f.point @ d), f.area) for f in caps):
-        if levels and h - levels[-1][0] <= LEVEL_SHARE * tol:
-            whole = levels[-1][1] + size
-            levels[-1][:] = [(levels[-1][0] * levels[-1][1] + h * size) / whole, whole]
-        else:
-            levels.append([h, size])
-    if not 2 <= len(levels) <= MAX_SLABS + 1:
-        return 1, f"{len(levels)} heights of faces across the direction"
-    heights = tuple(h for h, _ in levels)
+    heights = heights_across(caps, d, tol)
+    if not 2 <= len(heights) <= MAX_SLABS + 1:
+        return 1, f"{len(heights)} heights of faces across the direction"
     middles = [0.5 * (a + b) for a, b in zip(heights[:-1], heights[1:], strict=True)]
     sections = tuple(section(D, d, h) for h in middles)
     if not all(sections):
@@ -289,79 +295,58 @@ def _best_plan(slabs: _Slabs, over: Callable[[], bool]) -> _Plan | None:
 
 
 # -- features --------------------------------------------------------------------------------
-def _extrude(
-    p: _Prism, slabs: _Slabs, down: bool, tol: float, operation: dict[str, Any]
+def prism_of(
+    piece: PlaneArea, d: np.ndarray, start: float, end: float, tol: float
 ) -> HistoryFeature:
-    """The prism with its sketch on its top (going ``down``) or on its bottom."""
-    d = -slabs.direction if down else slabs.direction
-    start = -slabs.levels[p.last] if down else slabs.levels[p.first]
-    frame = Frame.at(d, start)
-    loops = tuple(loop_of(run, frame, tol) for run in outlines(p.piece))
-    params = {"direction": frame.normal.tolist(), "distance": slabs.thickness(p.first, p.last)}
-    return HistoryFeature("", "extrude", params | operation, Sketch(frame.plane(), loops))
+    """The extrusion of a section from height ``start`` to ``end`` along ``d``, drawn at the
+    start; where the end is lower, it runs against ``d``."""
+    way = d if end > start else -d
+    frame = Frame.at(way, start if end > start else -start)
+    loops = tuple(loop_of(run, frame, tol) for run in outlines(piece))
+    params = {"direction": frame.normal.tolist(), "distance": abs(end - start)}
+    return HistoryFeature("", "extrude", params, Sketch(frame.plane(), loops))
 
 
 def _free(slabs: _Slabs, p: _Prism) -> tuple[float, float]:
-    """How far the next material inside the profile is below and above a cut (0: it is closed
+    """How far the next material inside the profile is above and below a cut (0: it is closed
     there, infinite: there is none)."""
     below = next((i for i in range(p.first - 1, -1, -1) if not slabs.free_of(i, p.piece)), None)
     above = next((i for i in range(p.last, slabs.count) if not slabs.free_of(i, p.piece)), None)
     return (
-        math.inf if below is None else slabs.thickness(below + 1, p.first),
         math.inf if above is None else slabs.thickness(p.last, above),
+        math.inf if below is None else slabs.thickness(below + 1, p.first),
     )
 
 
-def _cut(p: _Prism, slabs: _Slabs, tol: float) -> HistoryFeature:
-    """The cut from its open side, the upper one if both are; a round one is a hole."""
-    below, above = _free(slabs, p)
-    down = above > 0.0 or below == 0.0
-    through = above > 0.0 and below > 0.0
-    ahead = min(below, above) if through else max(below, above)
-    margin = cut_margin(2.0 * math.sqrt(p.piece.area / math.pi), ahead)
-    how = {"operation": "cut", "margin": margin, "through": through, "through_all": False}
-    f = _extrude(p, slabs, down, tol, how)
-    (first, *inner) = f.sketch.loops
-    if inner or first[0].kind != "circle" or margin == 0.0:
-        return f
-    params = {
-        "diameter": 2.0 * first[0].radius,
-        "depth": f.params["distance"],
-        "through": through,
-        "entry": list(f.sketch.plane.point(first[0].center)),
-        "direction": f.params["direction"],
-        "margin": margin,
-        "through_all": False,
-    }
-    return HistoryFeature("", "hole", params)
-
-
-def cut_margin(size: float, ahead: float) -> float:
-    """How far before its profile a cut of this ``size`` begins: well clear of the body, but no
-    more than half the way to what lies ``ahead``."""
-    return min(max(0.2, 0.05 * size), 0.5 * ahead)
-
-
 def _features(plan: _Plan, tol: float) -> tuple[HistoryFeature, ...]:
-    slabs, base = plan.slabs, plan.base
-    out = [_extrude(base, slabs, False, tol, {})]
+    """The base, the prisms that stand on it, outward, and the cuts, from above where they open
+    there."""
+    slabs, h = plan.slabs, plan.slabs.levels
+    d = slabs.direction
+    out = [prism_of(plan.base.piece, d, h[plan.base.first], h[plan.base.last], tol)]
     for p in plan.adds:
-        out.append(_extrude(p, slabs, p.last <= base.first, tol, {"operation": "add"}))
-    out += [_cut(p, slabs, tol) for p in plan.cuts]
-    named = []
-    for k, f in enumerate(out):
-        named.append(HistoryFeature(f"B{k + 1}", f.kind, f.params, f.sketch))
-    return tuple(named)
+        ends = (h[p.last], h[p.first]) if p.last <= plan.base.first else (h[p.first], h[p.last])
+        f = prism_of(p.piece, d, *ends, tol)
+        out.append(replace(f, params=f.params | {"operation": "add"}))
+    for p in plan.cuts:
+        f = prism_of(p.piece, d, h[p.last], h[p.first], tol)
+        out.append(as_cut(f, *_free(slabs, p)))
+    return named(out)
+
+
+def named(features: list[HistoryFeature]) -> tuple[HistoryFeature, ...]:
+    return tuple(replace(f, id=f"B{k + 1}") for k, f in enumerate(features))
 
 
 def layered(
-    D: ShapeHandle, F: list, tol: float, over: Callable[[], bool]
+    D: ShapeHandle, F: list, tol: float, over: Callable[[], bool], every_way: bool = False
 ) -> tuple[list[tuple[HistoryFeature, ...]], str]:
     """Histories of ``D`` as prisms along one direction, the simplest first, or why there is none.
-    ``over``: is the time up?"""
+    ``over``: is the time up? A single prism ends the search, unless ``every_way`` is asked for:
+    a box is one in three directions."""
     plans: list[_Plan] = []
     refused: list[tuple[int, str]] = []
-    for d in _directions(F):
+    for d in normals(F):
         if over():
             refused.append((0, "the time was up"))
             break
@@ -374,7 +359,7 @@ def layered(
             refused.append((0, "no section of one piece that the others could be made from"))
             continue
         plans.append(plan)
-        if plan.cost[0] <= 1.0:
+        if plan.cost[0] <= 1.0 and not every_way:
             break
     if plans:
         plans.sort(key=lambda p: p.cost)
@@ -382,4 +367,4 @@ def layered(
     return [], min(refused, key=lambda r: r[0])[1] if refused else "no planar faces"
 
 
-__all__ = ["cut_margin", "layered"]
+__all__ = ["heights_across", "layered", "named", "normals", "prism_of"]

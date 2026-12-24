@@ -374,7 +374,7 @@ the solid, checks that rebuilding them gives the solid within the tolerance (`--
 | in the solid | in NX | what you can change |
 |---|---|---|
 | extruded or turned base; walls that follow a curve are splines of its sketch | `Base`: Sketch + Extrude or Revolve | height, angle, the dimensions of the sketch |
-| what stands on the base, and steps, slots and other cuts in it | `Boss_1`, `Cut_1`: Sketch + Extrude | height or depth, the dimensions of the sketch |
+| what stands on the base, and steps, slots and other cuts in it, in any direction | `Boss_1`, `Cut_1`: Sketch + Extrude or Revolve | height or depth, the dimensions of the sketch |
 | a base that is none of these | `Body`: the imported solid without the features below | with Move Face and the like |
 | pocket | `Pocket_1`: Sketch on the face + Extrude | depth, the dimensions of the sketch |
 | hole | `Hole_1`: Hole (equal holes on one plane are one feature) | diameter, depth, places |
@@ -395,8 +395,10 @@ the solid, checks that rebuilding them gives the solid within the tolerance (`--
 - **Beside the part**, in `<name>_nx`: `feature_history.json` with its STEP files, a description of the
   features without anything of NX in it, and `nx_record.json`, what NX built and measured.
 - **Limits.** Holes have a flat bottom and no countersink or thread; patterns are circular; blends have a
-  constant radius. Chamfers and drafts are lines of the base's sketch or part of the imported body. A part
-  from a noisy scan has the numbers of the scan (6.5694 mm rather than 6.5).
+  constant radius. Chamfers and drafts are lines of the base's sketch or part of the imported body.
+- **Parts from a noisy scan** have the numbers of the scan (6.5694 mm rather than 6.5). Only what is off by no
+  more than the noise is made regular, if the solid then still agrees within the tolerance: a line that is almost
+  horizontal or vertical becomes so, lines that almost meet end to end lie on one line, radii that are almost equal are equal.
 
 ## What ReShape does not do
 
@@ -409,9 +411,9 @@ the solid, checks that rebuilding them gives the solid within the tolerance (`--
   report names the faces, the edge, its tolerance and the place.
 - A morph does not repair the reference: faces of the file that do not meet, or that touch each
   other, do so in the result as well, and the report says so.
-- Design Intent records holes, fillets and circular hole patterns; the parametric history adds
-  extrude/revolve bases, pockets and fillet edges, but no chamfers, drafts or freeform
-  features (they stay in the base).
+- Design Intent records holes, fillets and circular hole patterns. The feature history adds extrusions and
+  revolutions that add or cut, spline profiles, pockets, and a freeform face that closes a prism. It has no lofts,
+  drafts, chamfers or freeform walls of their own: they stay in the base.
 - The CATIA adapter was not run (no CATIA installation); the NX adapter (import and feature
   tree) was verified with NX 2506.
 

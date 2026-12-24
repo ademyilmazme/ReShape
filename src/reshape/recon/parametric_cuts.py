@@ -1,4 +1,8 @@
-"""Which cuts may go through everything.
+"""Where prisms begin that are added or cut, and which cuts may go through everything.
+
+An added prism is drawn on the face it stands on. A cut is drawn where it opens and begins a
+margin before that, well clear of the body, but no more than half the way to what lies ahead; one
+that is closed at both ends has no margin. A round cut is a hole.
 
 ``through_all`` of a hole or a cut says that the body has nothing inside the profile before the
 cut begins and beyond its end, neither when it is made nor after a later feature: a CAD system may
@@ -14,12 +18,79 @@ from dataclasses import replace
 
 import numpy as np
 
-from ..ir.history import HistoryFeature, Segment, Sketch
+from ..ir.history import HistoryFeature, Segment, Sketch, SketchPlane
 from ..kernel import ShapeHandle
 from ..kernel.cut_reach import gaps, span_along
-from .parametric_frame import Frame, plain
+from .parametric_frame import Frame, clean_point, plain
 
 
+# -- where they begin ------------------------------------------------------------------------
+def _seen_from_behind(s: Segment) -> Segment:
+    points = {k: getattr(s, k) for k in ("start", "end", "mid", "center")}
+    turned = {k: None if p is None else (p[0], -p[1]) for k, p in points.items()}
+    poles = None if s.poles is None else tuple((x, -y) for x, y in s.poles)
+    return replace(s, **turned, poles=poles)
+
+
+def from_the_other_end(f: HistoryFeature) -> HistoryFeature:
+    """The same prism, drawn on its other end and running back."""
+    plane, d = f.sketch.plane, np.asarray(f.params["direction"], float)
+    end = clean_point(np.asarray(plane.origin) + float(f.params["distance"]) * d)
+    behind = SketchPlane(plain(end), plain(-np.asarray(plane.normal)), plane.x_dir)
+    loops = tuple(tuple(map(_seen_from_behind, loop)) for loop in f.sketch.loops)
+    back = f.params | {"direction": list(plain(-d))}
+    return replace(f, sketch=Sketch(behind, loops), params=back)
+
+
+def _size(sketch: Sketch) -> float:
+    """The shorter side of the box around a profile; of a circle its diameter."""
+    if (first := sketch.loops[0][0]).kind == "circle":
+        return 2.0 * first.radius
+    points = [p for s in sketch.loops[0] for p in (s.start, s.end, s.mid, *(s.poles or ())) if p]
+    return float(np.ptp(np.array(points), axis=0).min())
+
+
+def cut_margin(size: float, ahead: float) -> float:
+    """How far before its profile a cut of this ``size`` begins."""
+    return min(max(0.2, 0.05 * size), 0.5 * ahead)
+
+
+def as_cut(f: HistoryFeature, before: float, beyond: float) -> HistoryFeature:
+    """The prism ``f`` as a cut. The next material inside its profile is that far ``before`` its
+    beginning and ``beyond`` its end (0: it is closed there, infinite: there is none)."""
+    if before == 0.0 < beyond:
+        f, before, beyond = from_the_other_end(f), beyond, before
+    through = beyond > 0.0
+    margin = cut_margin(_size(f.sketch), min(before, beyond) if through else before)
+    how = {"margin": margin, "through": through, "through_all": False}
+    (first, *more), *inner = f.sketch.loops
+    if inner or more or first.kind != "circle" or margin == 0.0:
+        return replace(f, params=f.params | {"operation": "cut"} | how)
+    size = {
+        "diameter": 2.0 * first.radius,
+        "depth": f.params["distance"],
+        "entry": list(f.sketch.plane.point(first.center)),
+        "direction": f.params["direction"],
+    }
+    return replace(f, kind="hole", params=size | how, sketch=None)
+
+
+def placed(f: HistoryFeature, body: ShapeHandle, cut: bool, thin: float) -> HistoryFeature:
+    """A prism that is added to make ``body``, or ``cut`` from it: drawn where it stands, or where
+    it opens."""
+    if f.kind == "revolve":
+        return replace(f, params=f.params | {"operation": "cut" if cut else "add"})
+    length = float(f.params["distance"])
+    before, beyond = gaps(body, f.sketch, f.params["direction"], length, thin)
+    before, beyond = (0.0 if g <= thin else g for g in (before, beyond))
+    if cut:
+        return as_cut(f, before, beyond)
+    if beyond == 0.0 < before:
+        f = from_the_other_end(f)
+    return replace(f, params=f.params | {"operation": "add"})
+
+
+# -- through all -----------------------------------------------------------------------------
 def _turned(v: np.ndarray, axis: np.ndarray, angle: float) -> np.ndarray:
     return (
         v * math.cos(angle)
@@ -91,4 +162,4 @@ def with_through_all(
     return tuple(out)
 
 
-__all__ = ["with_through_all"]
+__all__ = ["as_cut", "cut_margin", "from_the_other_end", "placed", "with_through_all"]

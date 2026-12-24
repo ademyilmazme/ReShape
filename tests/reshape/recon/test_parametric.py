@@ -21,6 +21,7 @@ from OCC.Core.BRepPrimAPI import (
     BRepPrimAPI_MakeCone,
     BRepPrimAPI_MakeCylinder,
     BRepPrimAPI_MakeRevol,
+    BRepPrimAPI_MakeWedge,
 )
 from OCC.Core.GeomAbs import GeomAbs_Circle, GeomAbs_Line
 from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt
@@ -117,15 +118,20 @@ def flange() -> ShapeHandle:
     return _solid(s, "flange")
 
 
-def boss_block(cone: bool = False) -> ShapeHandle:
-    """Block with a cylindrical boss, a vertical hole through boss and block and a horizontal cross
-    hole. With a conical boss it is neither made of extrusions nor a revolution."""
+def boss_block(boss: str = "cylinder") -> ShapeHandle:
+    """Block with a boss, a vertical hole through boss and block and a horizontal cross hole. With a
+    pyramid for a boss it is made neither of extrusions nor of revolutions."""
     s = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 40.0, 30.0, 20.0).Shape()
-    boss = _cyl(20, 15, 20, 8.0, 10)
-    if cone:
-        boss = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(20, 15, 20), gp_Dir(0, 0, 1)), 8.0, 6.0, 10.0)
-        boss = boss.Shape()
-    s = BRepAlgoAPI_Fuse(s, boss).Shape()
+    on_top = {
+        "cylinder": lambda: _cyl(20, 15, 20, 8.0, 10),
+        "cone": lambda: BRepPrimAPI_MakeCone(
+            gp_Ax2(gp_Pnt(20, 15, 20), gp_Dir(0, 0, 1)), 8.0, 6.0, 10.0
+        ).Shape(),
+        "pyramid": lambda: BRepPrimAPI_MakeWedge(  # 16 mm square below, 12 mm above
+            gp_Ax2(gp_Pnt(12, 23, 20), gp_Dir(0, -1, 0), gp_Dir(1, 0, 0)), 16, 10, 16, 2, 2, 14, 14
+        ).Shape(),
+    }
+    s = BRepAlgoAPI_Fuse(s, on_top[boss]()).Shape()
     s = BRepAlgoAPI_Cut(s, _cyl(20, 15, -1, 4.0, 40)).Shape()
     s = BRepAlgoAPI_Cut(s, _cyl(-1, 6, 8, 2.5, 50, d=(1, 0, 0))).Shape()
     return _solid(s, "boss_block")
@@ -237,8 +243,15 @@ def test_a_block_with_a_boss_is_two_extrusions_with_their_holes():
     assert h.features[1].sketch.loops[0][0].radius == pytest.approx(8.0)
 
 
+def test_a_boss_that_was_turned_is_a_revolution_of_its_own():
+    h = build_history(boss_block("cone"), tolerance_mm=TOL).history
+    assert h.verified
+    assert _kinds(h) == ["extrude", "revolve", "hole", "hole"]
+    assert h.features[1].params["operation"] == "add"
+
+
 def test_a_part_that_is_neither_gets_an_imported_base_with_hole_features():
-    S = boss_block(cone=True)
+    S = boss_block("pyramid")
     res = build_history(S, tolerance_mm=TOL)
     h = res.history
     assert h.verified

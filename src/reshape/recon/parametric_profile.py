@@ -241,7 +241,7 @@ def _meridian(f, A: np.ndarray, a: np.ndarray) -> Trace | None:
     return None
 
 
-def _axes(F, tol: float) -> list[tuple[np.ndarray, np.ndarray]]:
+def axes_of(F, tol: float) -> list[tuple[np.ndarray, np.ndarray]]:
     """The axes (point, direction) a revolution may have, the largest face's first: those of
     cylinders, cones and tori. With spheres only, an axis goes through their centres or, from a
     single centre, across a plane; that of a ball is free: the global z."""
@@ -268,7 +268,7 @@ def _axes(F, tol: float) -> list[tuple[np.ndarray, np.ndarray]]:
 
 def revolution(F, E, tol: float, same_surface) -> tuple[HistoryFeature | None, str]:
     refused: list[tuple[int, str]] = []  # per axis: how many faces do not turn about it, and why
-    for o, a in _axes(F, tol):
+    for o, a in axes_of(F, tol):
         got = _turned_about(o, clean_direction(a if a[int(np.argmax(np.abs(a)))] > 0 else -a),
                             F, E, tol, same_surface)  # fmt: skip
         if isinstance(got, HistoryFeature):
@@ -281,10 +281,10 @@ def revolution(F, E, tol: float, same_surface) -> tuple[HistoryFeature | None, s
 
 def is_turned(F, tol: float) -> bool:
     """Is every face a surface of revolution about one axis?"""
-    return any(all(_turns_about(f, o, a, tol) for f in F) for o, a in _axes(F, tol))
+    return any(all(turns_about(f, o, a, tol) for f in F) for o, a in axes_of(F, tol))
 
 
-def _turns_about(f, o: np.ndarray, a: np.ndarray, tol: float) -> bool:
+def turns_about(f, o: np.ndarray, a: np.ndarray, tol: float) -> bool:
     fr = f.frame
     if f.kind == "plane":
         return abs(_unit(fr["z"]) @ a) > PARALLEL
@@ -298,7 +298,7 @@ def _turned_about(
 ) -> HistoryFeature | tuple[int, str]:
     """The revolution about the axis ``a`` through ``o``, or the number of faces that do not
     belong to one and the reason."""
-    others = sum(not _turns_about(f, o, a, tol) for f in F)
+    others = sum(not turns_about(f, o, a, tol) for f in F)
     if others:
         return others, f"{others} faces are not surfaces of revolution about the axis"
     A = clean_point(o - (o @ a) * a)  # axis point nearest the global origin
@@ -420,4 +420,13 @@ def _axis_end(tr: Trace, corner: np.ndarray, mid: np.ndarray) -> np.ndarray | No
     return np.array([0.0, c[1] + (h if up else -h)])
 
 
-__all__ = ["extrusion", "face_profile", "is_turned", "meeting", "profile_segment", "revolution"]
+__all__ = [
+    "axes_of",
+    "extrusion",
+    "face_profile",
+    "is_turned",
+    "meeting",
+    "profile_segment",
+    "revolution",
+    "turns_about",
+]

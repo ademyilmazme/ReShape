@@ -16,7 +16,11 @@ Recognition (on the B-Rep, ``kernel.feature_geom``):
   each edge replaced by the exact trace of its side surface, corners where neighbouring traces
   meet), a **revolution** (every face a surface of revolution about one axis: the profile is the
   meridian chain of the faces, closed along the axis) or several extrusions along one direction
-  that add or cut (``parametric_slabs``), else the imported (defeatured) body.
+  that add or cut (``parametric_slabs``) or along several (``parametric_directions``), else the
+  imported (defeatured) body.
+
+Lines that are off the axes of their sketch by the noise of the part only are put on them
+(``parametric_straight``); where the part is not matched then, the history stays as it was found.
 
 Verification: the history is replayed with OpenCascade (``kernel.history_build``) and compared
 with the input solid: two-sided sampled distance within the tolerance and volume within
@@ -51,6 +55,7 @@ from .parametric_features import find_holes, find_patterns, same_surface
 from .parametric_fillets import find_fillets
 from .parametric_freeform import closed_by_surface
 from .parametric_rounds import Round, take_rounds
+from .parametric_straight import straightened
 from .workclock import Deadline
 
 MAX_FACES = 2000  # above this (a faceted solid) the body is imported as it is
@@ -109,18 +114,19 @@ def _assembled(
 
 
 def _attempt(
-    S: ShapeHandle, base: tuple[HistoryFeature, ...], left: ShapeHandle, rounds: list[Round],
+    S: ShapeHandle, features: tuple[HistoryFeature, ...], left: ShapeHandle, rounds: list[Round],
     tol: float,
 ) -> dict[str, Any]:  # fmt: skip
-    """The whole history on ``base``, or on ``left`` as an imported body, replayed and judged."""
-    kind = base[0].kind if base else "imported"
+    """The whole history, with ``left`` as its body where it begins with an imported one, replayed
+    and judged."""
+    native = features[0].kind != "imported_body"
+    kind = features[0].kind if native else "imported"
     out: dict[str, Any] = {
         "units": [u for r in rounds for u in r.units],
         "removed_faces": sum(r.removed_faces for r in rounds),
         "base": kind,
     }
-    bodies = {} if base else {"F1": left}
-    features = _assembled(base or (_imported(left, True),), rounds)
+    bodies = {} if native else {"F1": left}
     hist = FeatureHistory(features, kind, {})
     volumes: dict[str, float] = {}
     steps: dict[str, ShapeHandle] = {}
@@ -142,7 +148,7 @@ def _attempt(
 
 
 def _summary(a: dict[str, Any]) -> dict[str, Any]:
-    keep = ("units", "removed_faces", "ok", "reason", "base", "base_notes")
+    keep = ("units", "removed_faces", "ok", "reason", "base", "base_notes", "straightened")
     s = {k: a[k] for k in keep if k in a}
     if "check" in a:
         s["distance_mm"] = a["check"].get("distance_mm")
@@ -201,11 +207,18 @@ def _recognised(
     attempts: list[dict[str, Any]] = []
 
     def verified(base: tuple[HistoryFeature, ...], k: int) -> bool:
-        a, why = tried("history_attempt", _attempt, S, base, bodies[k], rounds[:k], tol)
-        if a is None:
-            a = {"units": [u for r in rounds[:k] for u in r.units], "ok": False, "reason": why}
-        attempts.append({**a, "base_notes": notes})
-        return a["ok"]
+        exact = _assembled(base or (_imported(bodies[k], True),), rounds[:k])
+        neat, _ = tried("history_straight", straightened, exact, near)
+        for features, done in ([neat] if neat else []) + [(exact, None)]:
+            a, why = tried("history_attempt", _attempt, S, features, bodies[k], rounds[:k], tol)
+            if a is None:
+                a = {"units": [u for r in rounds[:k] for u in r.units], "ok": False, "reason": why}
+            if done:
+                a["straightened"] = done
+            attempts.append({**a, "base_notes": notes})
+            if a["ok"]:
+                return True
+        return False
 
     if not (base and verified(base, used)):
         for k in range(len(rounds), 0, -1):
@@ -234,6 +247,8 @@ def _recognised(
         ),
         "attempts": [_summary(x) for x in attempts],
     }
+    if "straightened" in chosen:
+        ver["straightened"] = chosen["straightened"]
     if left_out:
         ver["out_of_time"] = left_out  # what may have given a better history
     src = {"faces": len(F), "edges": len(E), "diagonal_mm": diag, "recognised": _count(rounds)}

@@ -20,6 +20,7 @@ from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopLoc import TopLoc_Location
 
 from ..ir.history import Sketch
+from .booleans import boolean
 from .guard import occ_guard
 from .history_build import sketch_face
 from .queries import area, volume
@@ -49,10 +50,10 @@ def _found(body, face, d: np.ndarray, start: float, end: float, thin: float) -> 
     there.SetTranslation(gp_Vec(*map(float, start * d)))
     begin = face.Moved(TopLoc_Location(there))
     prism = BRepPrimAPI_MakePrism(begin, gp_Vec(*map(float, (end - start) * d))).Shape()
-    op = BRepAlgoAPI_Common(body, prism)
-    if not op.IsDone() or op.HasErrors():
+    inside = boolean(BRepAlgoAPI_Common, body, prism)
+    if inside is None:
         raise RuntimeError("the material inside a profile could not be found")
-    exp, spans = TopExp_Explorer(op.Shape(), TopAbs_SOLID), []
+    exp, spans = TopExp_Explorer(inside, TopAbs_SOLID), []
     while exp.More():
         piece = ShapeHandle.from_shape(exp.Current(), "piece")
         exp.Next()

@@ -34,10 +34,10 @@ def drilled():
     return ShapeHandle.from_shape(s, "drilled")
 
 
-@pytest.fixture
-def no_prisms(monkeypatch):
-    """Without the plans of several prisms, which find the holes in the sections of the body."""
+def without_prisms(monkeypatch):
+    """No plans of several prisms: these find the holes in the sections of the body."""
     monkeypatch.setattr(base.PS, "layered", lambda *args: ([], "switched off"))
+    monkeypatch.setattr(base.PD, "in_directions", lambda *args: ())
 
 
 def kinds(history):
@@ -68,12 +68,11 @@ def test_faces_that_the_kernel_does_not_come_back_from_stay(drilled):
 @pytest.mark.parametrize("error", [TypeError("in method 'x'"), RuntimeError("Standard_Failure"),
                                    ClassNotWrappedError("Geom_Something")])  # fmt: skip
 @pytest.mark.parametrize("call", ["defeature", "replay", "compare_solids"])
-def test_an_error_in_a_kernel_call_costs_its_candidate_only(
-    drilled, no_prisms, monkeypatch, call, error
-):
+def test_an_error_in_a_kernel_call_costs_its_candidate_only(drilled, monkeypatch, call, error):
     def fails(*args, **named):
         raise error
 
+    without_prisms(monkeypatch)
     for module in (P, check, rounds):
         monkeypatch.setattr(module, call, fails, raising=False)
     res = P.build_history(drilled, tolerance_mm=TOL)
@@ -92,6 +91,7 @@ def test_a_base_recogniser_that_raises_leaves_the_features(drilled, monkeypatch)
     monkeypatch.setattr(base.PP, "extrusion", fails)
     monkeypatch.setattr(base.PP, "revolution", fails)
     monkeypatch.setattr(base.PS, "layered", fails)
+    monkeypatch.setattr(base.PD, "in_directions", fails)
     h = P.build_history(drilled, tolerance_mm=TOL).history
     assert kinds(h) == ["imported_body", "hole", "hole"]
     assert h.verified
@@ -138,7 +138,7 @@ def test_a_feature_that_cannot_be_removed_costs_no_other(drilled, monkeypatch, s
     """The blind hole cannot be removed here: it stays in the body, the other one is a feature.
     The sections of the body show it all the same, unless that way is switched off."""
     if switched_off:
-        monkeypatch.setattr(base.PS, "layered", lambda *args: ([], "switched off"))
+        without_prisms(monkeypatch)
     real = rounds.defeature
 
     def defeature(body, faces, sign=0):

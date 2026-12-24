@@ -320,6 +320,19 @@ def test_the_reason_of_a_refused_change_is_what_the_update_stumbled_over(
 
 
 @pytest.mark.parametrize(
+    ("name", "file", "by", "felt"),
+    [("Base_Height", "RESHAPE_SURFACE", 5e-4, False), ("Base_Height", "", 5e-4, True),
+     ("Base_Height", "RESHAPE_SURFACE", 5e-3, True), ("Hole_1_X", "RESHAPE_SURFACE", 5e-4, True)],
+)  # fmt: skip
+def test_a_height_that_a_surface_ends_has_no_effect(journal, session, name, file, by, felt):
+    before = [600.0, 1000.0, 0, 5, 5, 5, 0, 0, 0, 1, 1, 1]
+    journal["body_now"] = lambda part: (1, [600.0, 1000.0 + by, *before[2:]])
+    part = MagicMock(Features=[], Bodies=[_body(solid=True), *([_body(file)] if file else [])])
+    part.Expressions.FindObject.return_value = types.SimpleNamespace(Value=10.0)
+    assert journal["try_one"](part, name, 10.0, 0.1, (1, before)) == ("", felt)
+
+
+@pytest.mark.parametrize(
     ("place", "by", "notice"), [(0, 0.0, False), (1, 1e-3, True), (3, 1e-4, True), (9, 1e-6, True)])
 def test_a_body_that_changed_is_noticed(journal, place, by, notice):
     before = [600.0, 1000.0, 0, 5, 5, 5, 0, 0, 0, 1, 1, 1]

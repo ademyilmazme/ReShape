@@ -30,6 +30,7 @@ STEP_REL = 2e-4  # the volume after a step may differ by this share of itself
 CHANGE_REL = 0.05  # and what the step adds or takes away by this share of that
 WILD = 10.0  # times the area times the change of a number: more than moving faces can do
 STEEP = 1e-9  # a relative change of the body that is smaller than this is none
+REMADE = 2e-6  # ... of a height that ends at a freeform face: NX makes the face anew (up to 7e-7)
 UNDONE = 670024  # NX's number of "Update undo happened"
 
 
@@ -111,13 +112,13 @@ def body_now(part):
         [b.Tag for b in bodies], len(bodies), 1, 3, 1.0, 1, [0.99] + [0.0] * 10)[0]
 
 
-def differ(p, q):
+def differ(p, q, least=STEEP):
     """Two mass properties are of different bodies: area, volume, centre or moments of inertia, each
     against the largest of its kind. A bolt circle that grows shows only in the last."""
     size = abs(p[1]) ** (1.0 / 3.0)
     kinds = ((p[0:1], q[0:1]), (p[1:2], q[1:2]), ([*p[3:6], size], [*q[3:6], size]),
              (p[9:12], q[9:12]))
-    return any(abs(a - b) > STEEP * max(map(abs, x))
+    return any(abs(a - b) > least * max(map(abs, x))
                for x, y in kinds for a, b in zip(x, y, strict=True))
 
 
@@ -170,7 +171,8 @@ def try_one(part, name, value, change, before):
         if not name.endswith(("_Count", "_Pitch", "_Angle")) and (
                 moved > WILD * 1e2 * before[1][0] * abs(change)):
             return f"the volume jumps by {moved:.4g} mm3", True
-        return "", differ(before[1], now)
+        least = REMADE if name.endswith("_Height") and surfaces(part) else STEEP
+        return "", differ(before[1], now, least)
     except Exception as exc:
         return "; ".join(update_errors()[:2]) or reason(exc), True
     finally:

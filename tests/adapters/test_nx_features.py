@@ -26,6 +26,7 @@ from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import topods
 
 import reshape.api
+from reshape.core.errors import KernelError
 from reshape.kernel import ShapeHandle, write_step
 from reshape_adapters import NxExport, build_nx_features, find_run_journal
 from reshape_adapters.nx_features import plan
@@ -213,7 +214,9 @@ def test_a_number_without_effect_is_named(simulated, plate_step):
 
 
 @WINDOWS
-@pytest.mark.parametrize("wrong", [ValueError("it holds 2 solids"), RuntimeError("a kernel error")])
+@pytest.mark.parametrize(
+    "wrong", [ValueError("it holds 2 solids"), KernelError.create("KERNEL.CRASH", "a crash"),
+              IndexError("a bug")])  # fmt: skip
 def test_what_is_not_recognised_is_exported_as_a_solid(simulated, plate_step, monkeypatch, wrong):
     def recognise(*args, **kwargs):
         raise wrong
@@ -222,7 +225,8 @@ def test_what_is_not_recognised_is_exported_as_a_solid(simulated, plate_step, mo
     out, _, _ = simulated(build_nx_features, plate_step)
     assert (out.verified, out.native) == (True, False)
     assert simulated.request()["job"] == "solid"
-    assert str(wrong) in out.message
+    said = wrong.issue.message if isinstance(wrong, KernelError) else str(wrong)
+    assert f"the features could not be recognised: {said}; " in out.message
 
 
 @WINDOWS
@@ -254,7 +258,8 @@ def test_features_cli_exit_codes(monkeypatch, tmp_path, verified, native, availa
 
     seen = {}
 
-    def fake(step, out, *, feature_graph, tolerance, on_stage, cancelled):
+    def fake(step, out, *, feature_graph, tolerance, on_stage, cancelled, isolated):
+        assert isolated  # what ends the recognition must not end the export
         seen.update(step=step, graph=feature_graph, tier=tolerance, stop=cancelled())
         on_stage("building the features (2 of 5)")
         part = Path(out) if available and verified is not False else None

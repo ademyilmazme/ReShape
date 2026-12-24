@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+import multiprocessing
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from ..core.tolerance import (
     InputCharacteristics,
     Measurement,
     ToleranceContext,
+    ToleranceSpec,
     Verdict,
     judge,
 )
@@ -274,13 +276,18 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             fg = layout.outputs / "feature_graph.json"
             fg.write_text(graph.to_json(), encoding="utf-8")
             outputs["feature_graph"] = fg
-            # -- v1.1 parametric feature history (recon.parametric), next to feature_graph.json
+            # -- v1.1 parametric feature history (recon.parametric), next to feature_graph.json; a
+            # worker process has another one do it, which may end without costing the run
             try:
-                from ..recon.parametric import build_history, write_outputs
+                from . import history as H
 
-                ph = build_history(result, tolerance_mm=tc.target_mm, graph=graph.to_dict())
-                outputs["feature_history"] = write_outputs(ph, layout.outputs)["history"]
-                hd = ph.history.to_dict()
+                request = step, ToleranceSpec(absolute_mm=tc.target_mm), graph.to_dict()
+                if multiprocessing.parent_process() is None:
+                    ph = H.recognise(*request, layout.outputs)
+                else:
+                    ph = H.recognise_apart(*request, layout.outputs, cancelled=ctx.cancel.is_set)
+                outputs["feature_history"] = layout.outputs / "feature_history.json"
+                hd = ph.to_dict()
                 sections["feature_history"] = {k: hd[k] for k in ("base", "verified", "parametric")}
                 sections["feature_history"]["features"] = [f["kind"] for f in hd["features"]]
             except Exception as exc:  # optional output: never fails the run

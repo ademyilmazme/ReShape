@@ -23,6 +23,9 @@ the edge). A ball that rolls between two faces has no strip between its contacts
 can end at such a point (Fusion 109857) but not pass it: of sixteen that should, the builder gave
 up on eleven, ended the process on two and called three done, with a vertex tolerance of 3.2 mm on
 a fillet of radius 1.5. ``SMOOTH_DEG`` is the angle below which two faces count as tangent.
+
+These are the reasons that are known. So the builder is also ``guard.announced``: a process that
+ends on a fillet can be begun anew without it (``pipeline.history``).
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ from OCC.Core.TopTools import (
     TopTools_IndexedMapOfShape,
 )
 
-from .guard import occ_guard
+from .guard import LOST, announced, occ_guard
 from .shapes import ShapeHandle
 
 SHORT_MM = 1e-5
@@ -215,6 +218,17 @@ def _loosest(shape) -> float:
                 for i in range(1, found.Size() + 1)), default=0.0)  # fmt: skip
 
 
+def _name(maker) -> str:
+    """The same for the same fillet in another process: its contours, where they begin, how long and
+    how large they are."""
+    parts = []
+    for c in range(1, maker.NbContours() + 1):
+        p = BRep_Tool.Pnt(maker.FirstVertex(c))
+        size = (p.X(), p.Y(), p.Z(), maker.Length(c), maker.Radius(c))
+        parts.append(f"{maker.NbEdges(c)} " + " ".join(f"{v:.8g}" for v in size))
+    return "fillet " + "; ".join(parts)
+
+
 def filleted(maker, shape) -> tuple[object | None, str]:
     """``shape`` with the fillets of ``maker``, or ``None`` and why there are none.
 
@@ -225,7 +239,8 @@ def filleted(maker, shape) -> tuple[object | None, str]:
     why = fillet_ends_process(maker, shape)
     if why:
         return None, why
-    maker.Build()
+    if not announced(_name(maker), maker.Build):
+        return None, LOST
     if not maker.IsDone():
         return None, "the kernel cannot build it"
     out = maker.Shape()

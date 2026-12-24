@@ -8,6 +8,10 @@ explicitly. Some failures are silent (a builder that is not done, a reader statu
 
 A test-only fault hook (``inject_fault``, 08 section 6) forces an exception or a ``not_done``
 result at a named operation so tests can exercise failure paths.
+
+What no exception reports is a call that ends the process (an access violation) or never comes back.
+Those that have done so are made through ``announced``: whoever runs them in a process of its own is
+told beforehand (``watched``).
 """
 
 from __future__ import annotations
@@ -26,6 +30,8 @@ from ..core.issues import Issue, Severity
 _OCC_RE = re.compile(r"OpenCASCADE Error\s*\[(?P<name>[^\]]*)\](?P<rest>.*)", re.DOTALL)
 
 _FAULTS: dict[str, BaseException | str] = {}
+_WATCHERS: list[Callable[[str], bool]] = []
+LOST = "the kernel does not come back from it"  # why an announced call was not made
 
 
 def parse_occ_error(text: str) -> tuple[str, str] | None:
@@ -96,6 +102,30 @@ def tried(operation: str, call: Callable[..., Any], *args: Any, **named: Any) ->
         raise
     except Exception as exc:  # noqa: BLE001 - see above
         return None, str(exc) if isinstance(exc, KernelError) else f"{type(exc).__name__}: {exc}"
+
+
+@contextmanager
+def watched(tell: Callable[[str], bool]) -> Iterator[None]:
+    """Inside the block ``tell`` hears the name of every ``announced`` call before it is made, and
+    "" when it has come back. A call it answers with False is not made."""
+    _WATCHERS.append(tell)
+    try:
+        yield
+    finally:
+        _WATCHERS.remove(tell)
+
+
+def announced(name: str, call: Callable[[], Any]) -> bool:
+    """Make a ``call`` that can end the process or never come back, unless someone who watches says
+    no (``LOST``). ``name`` is the same for the same call in another process. Was it made?"""
+    if not all([tell(name) for tell in _WATCHERS]):
+        return False
+    try:
+        call()
+    finally:
+        for tell in _WATCHERS:
+            tell("")
+    return True
 
 
 def check_done(

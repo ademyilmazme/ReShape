@@ -140,17 +140,16 @@ def plan(history: Mapping[str, Any], forms: Sequence[Mapping[str, Any]] = ()
 
 
 # -- the export -------------------------------------------------------------------------------
-def _recognise(job: NxJob, source: Path, tolerance: Any, feature_graph: Any
-               ) -> tuple[dict[str, Any], str]:  # fmt: skip
+def _recognise(job: NxJob, source: Path, **asked: Any) -> tuple[dict[str, Any], str]:
     """The history of the solid, written into the job's folder, and why it cannot be built in NX
-    ("" when it can)."""
+    ("" when it can). Whatever goes wrong here, there is still the solid to export."""
     from reshape.api import parametric_history
 
     try:
-        found = parametric_history(source, tolerance=tolerance, feature_graph=feature_graph,
-                                   output_dir=job.folder / "history")  # fmt: skip
-    except (ValueError, RuntimeError) as exc:
-        return {}, f"the features could not be recognised: {exc}"
+        found = parametric_history(source, output_dir=job.folder / "history", **asked)
+    except Exception as exc:  # noqa: BLE001 - see above
+        issue = getattr(exc, "issue", None)
+        return {}, f"the features could not be recognised: {issue.message if issue else exc}"
     history = found.to_dict()
     if not (found.verified and found.parametric):
         return history, "no features were recognised in it"
@@ -218,11 +217,14 @@ def build_nx_features(
     timeout_s: float = TIMEOUT_S,
     on_stage: Tell = lambda text: None,
     cancelled: Ask = lambda: False,
+    isolated: bool = False,
 ) -> NxExport:
     """The solid of ``step`` as the NX part ``prt`` with native features (see the module text).
     ``tolerance``: how far the recognised features may be from the solid; ``feature_graph``: of the
     same Mode 1 run, recorded as provenance. ``on_stage`` is told what is being done;
-    ``cancelled`` is asked several times a second while NX runs, and before."""
+    ``cancelled`` is asked several times a second while NX runs, and before. ``isolated``: the
+    features are recognised in a process of its own, as the command line and the GUI do: a fillet
+    can end it (``reshape.api.parametric_history``)."""
     exe = run_journal or find_run_journal()
     if exe is None:
         return NOT_FOUND
@@ -236,7 +238,8 @@ def build_nx_features(
         with NxJob(target.stem) as job:
             hand, request = prepare(job, source, on_stage, cancelled)
             on_stage("recognising the features")
-            history, why = _recognise(job, source, tolerance, feature_graph)
+            history, why = _recognise(job, source, tolerance=tolerance, cancelled=cancelled,
+                                      feature_graph=feature_graph, isolated=isolated)  # fmt: skip
             if not why:
                 request |= _native(job, history)
             if cancelled():

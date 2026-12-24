@@ -37,7 +37,7 @@ from OCC.Core.TopTools import TopTools_IndexedMapOfShape, TopTools_ListOfShape
 
 from .analytic import read_primitive
 from .checks import analyzer_report
-from .guard import occ_guard
+from .guard import LOST, announced, occ_guard
 from .shapes import ShapeHandle
 
 
@@ -246,7 +246,8 @@ def defeature(
     """``handle`` without ``faces`` (0-based), or ``(None, reason)``: one valid solid, built
     without warnings (one is a feature that could not be removed), whose volume changes no
     more than the removed faces' region can hold, in the direction ``sign`` asks for when it is
-    given (``confined_change``), with fewer faces than before."""
+    given (``confined_change``), with fewer faces than before. The kernel may never come back from
+    it (ABC 8122, 79 faces), so it is ``guard.announced``."""
     if not faces:
         return handle, ""
     try:
@@ -255,16 +256,19 @@ def defeature(
             # of the input's edges and vertices in place
             work = ShapeHandle.from_shape(BRepBuilderAPI_Copy(handle.shape).Shape(),
                                           handle.origin)  # fmt: skip
-            idx = work.index
+            idx, size = work.index, GProp_GProps()
             lst = TopTools_ListOfShape()
             for k in faces:
                 lst.Append(idx.face(idx.faces[k]))
+                brepgprop.SurfaceProperties(idx.face(idx.faces[k]), size)
+            name = f"without {sorted(faces)} of {len(idx.faces)} faces, {size.Mass():.8g} mm2"
             df = BRepAlgoAPI_Defeaturing()
             df.SetShape(work.shape)
             df.AddFacesToRemove(lst)
             df.SetRunParallel(False)
             df.SetToFillHistory(False)
-            df.Build()
+            if not announced(name, df.Build):
+                return None, LOST
             if not df.IsDone() or df.HasErrors():
                 return None, "BRepAlgoAPI_Defeaturing failed"
             if df.HasWarnings():

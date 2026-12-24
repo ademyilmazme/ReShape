@@ -27,6 +27,7 @@ from OCC.Core.TopoDS import topods
 from reshape.kernel import ShapeHandle, analyzer_report
 from reshape.kernel.arrangement_blends import _edge_points as points
 from reshape.kernel.arrangement_blends import _fillet
+from reshape.kernel.guard import LOST, watched
 from reshape.kernel.pinch import (
     LOOSE_MM,
     _loosest,
@@ -211,6 +212,28 @@ def test_a_fillet_may_end_at_a_tangent_point():
     out, why = filleted(mk, s)
     assert why == ""
     assert analyzer_report(ShapeHandle.from_shape(out, "part")).valid
+
+
+def test_a_fillet_is_announced_and_not_built_when_that_is_refused():
+    """A process that ended on one is begun anew without it (``pipeline.history``)."""
+
+    def maker(r):
+        s = BRepPrimAPI_MakeBox(20.0, 10.0, 5.0).Shape()
+        mk = BRepFilletAPI_MakeFillet(s)
+        mk.Add(r, _vertical_edge(s, 0.0, 0.0, 2.0))
+        return mk, s
+
+    heard: list[str] = []
+    with watched(lambda name: heard.append(name) or True):
+        assert filleted(*maker(1.0))[1] == ""
+        assert filleted(*maker(1.0))[1] == ""
+        assert filleted(*maker(1.5))[1] == ""
+    assert heard[1::2] == ["", "", ""]  # it has come back
+    assert heard[0] == heard[2] != heard[4]  # the same for the same fillet
+    with watched(lambda name: name not in heard[:1]):
+        assert filleted(*maker(1.0)) == (None, LOST)
+        assert filleted(*maker(1.5))[1] == ""
+    assert filleted(*maker(1.0))[1] == ""  # nobody listens
 
 
 def _slab(half: float, r: float, along: str):

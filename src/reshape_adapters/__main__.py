@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--features is available for nx only")
     if a.system == "nx" and a.features:
         res = build_nx_features(a.step, a.out, feature_graph=a.feature_graph, tolerance=a.tier,
-                                on_stage=told, cancelled=cancelled)  # fmt: skip
+                                on_stage=told, cancelled=cancelled, isolated=True)  # fmt: skip
     elif a.system == "nx":
         res = export_to_nx(a.step, a.out, on_stage=told, cancelled=cancelled)
     else:

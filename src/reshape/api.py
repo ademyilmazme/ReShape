@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -399,34 +399,27 @@ def parametric_history(
     tolerance: ToleranceSpec | str = DEFAULT_TIER,
     feature_graph: str | os.PathLike[str] | Mapping[str, Any] | None = None,
     output_dir: str | os.PathLike[str] | None = None,
+    isolated: bool = False,
+    cancelled: Callable[[], bool] = lambda: False,
 ) -> Any:
     """The ordered, verified feature history (``reshape.ir.FeatureHistory``) of the solid in
     ``step_file``: base extrude or revolve (else the imported, defeatured body), fillets, holes
     and circular patterns, replayed with OpenCascade and compared with the solid within the
     tolerance (``history.verified``). ``feature_graph`` (Mode 1 ``feature_graph.json`` or its
     content) is recorded as provenance. With ``output_dir``: ``feature_history.json``, the
-    replayed solid and any imported body are written there as STEP. Raises ``ValueError`` when
-    the file does not hold exactly one solid."""
+    replayed solid and any imported body are written there as STEP. ``isolated``: in a process of
+    its own, since OpenCascade may end it or not come back (``pipeline.history``); ``cancelled``
+    stops it. Raises ``ValueError`` when the file does not hold exactly one solid."""
     import json
 
-    from .kernel import bounding_box, read_step
-    from .kernel.history_build import solids_of
-    from .recon.parametric import build_history, write_outputs
+    from .pipeline.history import recognise, recognise_apart
 
-    spec = _tolerance(tolerance)
-    solid, n = solids_of(read_step(_path(step_file, "step_file")).handle)
-    if solid is None:
-        raise ValueError(f"the STEP file holds {n} solids; one is needed")
-    graph = None
-    if isinstance(feature_graph, Mapping):
-        graph = dict(feature_graph)
-    elif feature_graph is not None:
+    graph = dict(feature_graph) if isinstance(feature_graph, Mapping) else None
+    if graph is None and feature_graph is not None:
         graph = json.loads(_path(feature_graph, "feature_graph").read_text(encoding="utf-8"))
-    tol = spec.value_mm(bounding_box(solid).diagonal)
-    res = build_history(solid, tolerance_mm=tol, graph=graph)
-    if output_dir is not None:
-        write_outputs(res, _path(output_dir, "output_dir"))
-    return res.history
+    out = None if output_dir is None else _path(output_dir, "output_dir")
+    request = _path(step_file, "step_file"), _tolerance(tolerance), graph, out
+    return recognise_apart(*request, cancelled=cancelled) if isolated else recognise(*request)
 
 
 def compare_step_solids(

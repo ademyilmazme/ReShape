@@ -143,8 +143,8 @@ cost a morph little time, but it stops at the very edge of the budgets and leave
   beyond the turn of the whole face, or a strip that loses more than 99 % of its area. This is looked at along the
   edges, at the nodes and at one place in every knot cell inside the face (of 219 folds in 700 random corrections two
   stay hidden from it).
-- **Outcome by name:** `within`, `corrected`, `net_limit` (proved impossible on each of the largest nets tried), `data_conflict`
-  (a node and an edge contradict each other; asked before the net is blamed), `fold`, `not_converged`. The numbers beside
+- **Outcome by name:** `within`, `corrected`, `net_limit` (proved impossible on each of the largest nets tried),
+  `data_conflict` (a node and an edge contradict each other; asked before the net is blamed), `fold`, `not_converged`. The numbers beside
   the name describe the face that is delivered, after the steps at its corners.
 - **Its trimming curves.** All this asks a face to have its edges at the parameters they have in the reference. That is
   more than is needed: an edge may lie elsewhere on the face. For a corrected face that still misses a budget, the points
@@ -165,7 +165,18 @@ and removed:
    difference of 0.004 mm between two of them 0.05 mm apart is a kink of 5 degrees. Moves of close poles
    against each other now cost as much as the kink they make.
 
-{{KINKS}}
+The final benchmark (section 13), on the 31 SimJEB parts with a result in Report 37 and now, at the 10 004 edges that are
+smooth in the reference:
+
+| Kinks at smooth edges | Report 37 | Now |
+|---|---|---|
+| Largest | 178.2 degrees | 12.8 degrees |
+| Sum over all edges | 6378 degrees | 3162 degrees |
+| Edges above 1 degree | 1170 | 655 |
+| Edges above 5 degrees | 120 | 19 |
+
+Not every part gained. The largest kink grew in SimJEB 459 (2.8 to 12.8 degrees), 518 (4.9 to 8.0), 148 (6.8 to 7.7), 290
+(3.8 to 4.2) and 121 (0.65 to 0.85). SimJEB 220 has more edges above one degree than before (255 to 338).
 
 Exact tangency is not imposed as a constraint, and curvature continuity is not asked for. A kink of more than
 one degree at a smooth edge is reported (`MORPH.SMOOTH_EDGE_KINKED`).
@@ -189,7 +200,8 @@ edges, also when a face is given the direction of its edge at a tip. A finer net
 the face by more than 0.05 mm between its nodes (SimJEB 345, one face: 0.14 mm). What a face misses its edge by in the
 reference is turned with the part at a corner, but not stretched.
 
-{{CORNERS}}
+Corners of the 15 largest stored parts but SimJEB 394 that a face meets exactly, in part or not: 3019, 45 and 0 before
+this step, 2979, 43 and 1 after it, with 41 fewer free faces.
 
 ## 5. The reference model (P4, P5; Modes 2 and 3)
 
@@ -201,7 +213,16 @@ had moved anything.
 OpenCascade's converter (`BRepBuilderAPI_NurbsConvert`) keeps every trimming curve as it is, although the
 parameters of a B-spline circle are not angles. On ordinary CAD files (at most 80 faces each):
 
-{{SCAN}}
+| Set | Files | Copied and valid | Skipped (more than 80 faces, or no solid) | Refused | Crashed |
+|---|---|---|---|---|---|
+| ABC | 300 | 171 | 129 | 0 | 0 |
+| Fusion 360 Gallery | 300 | 295 | 4 | 1 | 0 |
+| SimJEB | 38 | 36 | 0 | 2 | 0 |
+
+With OpenCascade's converter, as ReShape 1.4 had it before, 171 ABC files were tried: 3 crashed, 6 were refused, and of
+the 162 copies 43 had edges more than 0.0125 mm off, up to 53 mm. The table is from 23 December. The Fusion file that was
+refused (32074) has been repaired since. The two SimJEB files are broken (section 5.2). In one ABC file (9080) two
+outlines of a face touch at a point; the copy is as invalid as the file.
 
 `kernel/exactcopy.py`, `kernel/convert.py` and `surfnet/exact.py` now make the copy. Surfaces, edges and
 trimming curves of analytic faces are converted *exactly*, with the closed form of the parameter map
@@ -209,8 +230,8 @@ trimming curves of analytic faces are converted *exactly*, with the closed form 
 their own seam, at any angle. Offset surfaces are interpolated in their own parameters to 1e-6 mm; only
 the cells that miss this are halved, up to 250 000 nodes. An edge that runs over the seam of its own closed curve gets
 this curve from its start on. A face or edge whose copy stays more than 0.001 mm off is
-named in a warning (`REFERENCE.INEXACT_COPY`). Nothing is projected, except a trimming curve that the file does not have, or one that lies more
-than twice as far from its edge as the file states (ten edges of SimJEB 473, up to 0.86 mm off).
+named in a warning (`REFERENCE.INEXACT_COPY`). Nothing is projected, except a trimming curve that the file does not
+have, or one that lies more than twice as far from its edge as the file states (ten edges of SimJEB 473, up to 0.86 mm off).
 
 ### 5.2 Loose edges of the file
 
@@ -227,7 +248,21 @@ out of step with its edge, or an edge that lies beside both faces. `kernel/settl
 
 Largest proved gap of the file, and what is left on the copy:
 
-{{SETTLE}}
+| SimJEB | File (mm) | Copy (mm) |
+|---|---|---|
+| 473 | 0.8732 | 0.0041 |
+| 459 | 0.2958 | 0.0043 |
+| 466 | 0.2068 | 0.0492 |
+| 630 | 0.1972 | 0.0229 |
+| 248 | 0.1967 | 0.0081 |
+| 121 | 0.1917 | 0.0179 |
+| 348 | 0.1830 | 0.0258 |
+| 169 | 0.1664 | 0.0450 |
+| 417 | 0.1467 | 0.0101 |
+| 268 | 0.1233 | 0.0324 |
+| 183 | 0.1015 | 0.0239 |
+| 9 | 0.0501 | 0.0158 |
+| 270 | 0.0300 | 0.0054 |
 
 What stays open is reported (`REFERENCE.LOOSE_EDGES`), with the number of edges that stay more than 0.0125 mm from a
 face and the largest distance, also where nothing could be moved. It is carried along and not blamed on the morph.
@@ -258,9 +293,9 @@ ended first), `estimated` (no polynomial form, or a trimming curve that runs too
 continue it). An estimate is never counted as a proof.
 
 **Tolerances.** On the copy of the reference and in Mode 1 the edges state the proved distance, vertices the ball that
-holds the ends of their edges. A tolerance goes down as well as up, which OpenCascade never does by itself (Fusion 2062:
-0.283 mm stated, {{T2062}} proved). The edges of a morphed solid state the largest of 23 to 257 samples and 2 % more; the
-proof after the STEP round trip does not rest on them. No tolerance is raised to close anything.
+holds the ends of their edges. A tolerance goes down as well as up, which OpenCascade never does by itself (one edge of
+ABC 2062 stated 0.283 mm during the development, long after it had been corrected to 0.02 mm). The edges of a
+morphed solid state the largest of 23 to 257 samples and 2 % more; the proof after the STEP round trip does not rest on them. No tolerance is raised to close anything.
 
 **What it means for the result.** The verdict `shared_boundary` is about the solid read back from the STEP file. An edge
 that is shown to lie farther than the target from one of its faces makes the result a *success with warnings*
@@ -317,7 +352,12 @@ edges (the correction of section 4.3, with a lower bound that ends it within 10 
 rebuilds the solid on the same corners and edges. The new solid replaces the old one only if every check
 passes and the largest proved gap is not larger.
 
-{{FOLLOW}}
+| Mode 1 | Largest proved gap, before (mm) | after | Share of the edges above 0.0125 mm, before | after |
+|---|---|---|---|---|
+| aerofoil, fine | 0.0881 | 0.0125 | 6.44 % | 0 |
+| aerofoil, noisy | 0.0937 | 0.0126 | 7.8 % | 0.05 % |
+| Fusion 133389, coarse | 0.039 | 0.0001 | | |
+| bracket, noisy | 0.026 | 0.011 | | |
 
 ### 8.2 Most freeform faces are swept profiles
 
@@ -341,7 +381,8 @@ comes from the narrower facet at each edge, and the bulges of the profile over i
 factor of two. Before, walls were taken in with errors of up to 1.38 mm. None of 325 true swept faces of ABC and Fusion
 parts is lost by it.
 
-{{SWEPT}}
+Example: ABC 2562, coarse, had 2571 faces, most of them facets, and 15 % of its samples were off the target. It is now a
+solid of 47 faces, 0.035 mm from the part at most.
 
 ### 8.3 Where surfaces touch
 
@@ -414,7 +455,21 @@ circles is a cone or a cylinder: a sphere through the two circles is as close to
 so chamfers and the sides of V-grooves were spheres before. On a mesh exact enough to tell,
 `recon/sortout.py` finds the regions that are no faces of the part, because their misfit stands out from the noise of
 the others. Their triangles go to the surface beside them that holds them as exactly as its own, or several of them
-become one surface. {{BOXES}}
+become one surface.
+
+Example: a box with three different roundings that meet at its corners, 26 faces, meshed with noise. Radii and angular
+step (rad) are in the first column, the true error is measured from the part and from the result. All six now have their
+26 faces; one is a success, five are "too coarse to tell".
+
+| Radii (mm), step | Before (23 December) | Largest gap now (mm) | True error now (mm) | Time (s) |
+|---|---|---|---|---|
+| 2, 4, 1 at 0.2 | failed after 200 s | 0.0113 | 0.0279 / 0.0126 | 131 |
+| 3, 2, 1.5 at 0.2 | 2668 faces, partly facets, 0.0382 / 0.0366 mm, 285 s | 0.0026 | 0.0116 / 0.0080 | 124 |
+| 4, 2, 3 at 0.2 | 10 faces, gap 0.20 mm, 0.1381 / 0.1595 mm, 84 s | 0.0045 | 0.0128 / 0.0095 | 109 |
+| 3, 3, 2 at 0.2 | 13 faces, gap 0.24 mm, undecided, 135 s | 0.0033 | 0.0129 / 0.0147 | 90 |
+| 3, 3, 2 at 0.35 | 11 faces, gap 0.050 mm, 73 s | 0.0040 | 0.0135 / 0.0146 | 66 |
+| 3, 2, 1.5 at 0.35 | 1690 faces, partly facets, gap 0.15 mm, 234 s | 0.0023 | 0.0119 / 0.0081 | 52 |
+
 
 **A wall between two equal roundings is no curved face** (`recon/bands.py`). Four parallel lines that lie symmetrically
 are always on one cylinder, so a wall together with one strip of the rounding at either end fits a cylinder as closely as
@@ -583,7 +638,10 @@ most 1.05 million steps (107 results of Mode 1, 32 of Mode 3), all its faces 25 
 and 900 s) is a guard against a hang. One thing still has a time limit: the search for a common point in what is left
 open (150 s). It can turn `inconclusive` into `failed`, never into `clear`.
 
-{{S4}}
+**Checked on stored shapes** (before the campaign): 30 of 32 results of Mode 3 and 105 of 107 saved Mode 1 solids of
+Report 37 are shown to be clear, the latter in 317 s together. Of 135 CAD files examined without a reference 118 are clear,
+14 intersect (several are bodies that touch) and 3 stay undecided. The large parts need 24 to 33 s (SimJEB 55, 268, 345,
+473), 123 s (220) and 194 s (394).
 
 ## 10. Speed (P6)
 
@@ -604,9 +662,9 @@ open (150 s). It can turn `inconclusive` into `failed`, never into `clear`.
 | B-spline basis functions of a degree computed together | half the time per call, the same bits |
 | Distances between edges near a corner: only the points in reach | SimJEB 220: 18 -> 11 s, the same bits |
 | Sample points on faces started from the mesher's own parameters | SimJEB 248: 58 -> 1.3 s, and no point is lost (section 12) |
-| Nearest points on planes, cylinders, cones, spheres and tori written down (`kernel/foot.py`); on splines without arrays of three numbers | 25 -> 6 microseconds each; {{FEET}} |
+| Nearest points on planes, cylinders, cones, spheres and tori written down (`kernel/foot.py`); on splines without arrays of three numbers | 25 -> 6 microseconds each; assembly of SimJEB 169 in Mode 1: 587 -> 181 s (not measured under equal conditions) |
 | Derivatives of a fitted surface at many points: all poles of a span at once, in portions that fit into the cache | 2.6 times as fast (`recon/bsurface.py`) |
-| One BLAS thread per worker | {{BLAS}} |
+| One BLAS thread per worker | SimJEB 248 and 459: 23 and 29 s with one thread, 22 and 31 s with six. Six threads gain nothing and disturb other workers |
 
 Two changes cost time and give more results. The edges of a solid are proved up to one million polynomial pieces, about
 100 s; SimJEB 394 needs 670 000, and with the older limit its result kept a warning. A face for which the kernel's mesher
@@ -643,7 +701,34 @@ instead of 0.2 to 3 s on parts of 400 to 2800 faces.
 
 ## 12. Tests and review
 
-{{TESTS}}
+The test suite has 2833 tests. In the last full run 2831 passed, one was skipped and one failed: a test of the desktop
+program that stopped waiting too early. Its wait was corrected and it passes since; the full suite was not run again
+after that. The new tests are of three kinds: constructed cases with a known answer (solids that cross themselves by a
+known depth, faces with a known gap, files with a known defect), the defects that were found on benchmark parts, each
+as a small case, and the examples of the two reviews.
+
+**Two reviews** read the code independently of its author and tried to get wrong results past it. The first one built
+solids that cross themselves and passed (section 9.1); that ended the use of estimates in S4. The second one looked at
+the repaired code and made 23 findings. Nine of them were *false passes*:
+
+| Where | What passed | Now |
+|---|---|---|
+| STEP round trip | a face that came back 0.1 mm elsewhere, where the reader numbers the faces anew | every face is compared with its counterpart, whatever its number |
+| STEP round trip | an extruded or turned face whose profile changed by 0.03 to 0.2 mm between the points looked at | surfaces compared by bounds |
+| STEP round trip | an edge curve 0.6 mm beside the written one | edge curves are compared |
+| Accuracy, coarse mesh | flat strips in place of a rounding, up to 1.3 mm from the part | a warning (`VALIDATION.STRIPS_MAY_BE_ROUND`), no plain success |
+| S4 | a pipe wall that covers a place twice | fails (`validation/turns.py`) |
+| S4 | two faces pushed 4e-4 to 1e-3 mm through each other where the reference has a gap | `inconclusive`, fails above the margin |
+| S4 | two neighbours that swap sides on a thin blade | the same |
+| Solids | a body of the file delivered as a loose shell | S3 fails; the bodies are kept as the file states them |
+| Reports | the report of an earlier run stayed in the folder of a run that was stopped | the folder is cleared when a run starts |
+
+All nine are closed, each with a test that fails on the code before. Closing them brought up one more: edges past the end
+of a periodic spline were not compared where they run. It is closed as well. The other findings were
+needless refusals, poor or slow results and unclear messages. Most of them are repaired; what is left is in section 14. Two
+repairs were taken out again before the campaign, because they made other cases worse.
+A last independent look at the repairs of the round trip and of the solids was completed, the one at the repairs of Mode 1
+was not.
 
 **An error in our own measuring.** The largest distance between a result and the part is measured at points on all
 faces. These come from the kernel's mesh of the face, and a point was left out if it was more than 0.02 mm off the
@@ -654,8 +739,246 @@ report 38. The mesh also knows the surface parameters of its points, so none is 
 
 ## 13. Results at 0.10 mm
 
-{{RESULTS}}
+One campaign, run once, code `b01757b`, on the 199 cases of reports 35 and 37 (Mode 1: 114 meshes, Mode 2: 53, Mode 3:
+32 SimJEB parts), with the same time limits as in report 37 (Mode 1: 900 s for a case with its error measurement). It took
+1 h 29 min with four cases at a time. No case was run twice. Data:
+`benchmarks/manifests/release_r39.json` (every case against report 37), `redesign/r39_mode1.jsonl`,
+`p6_mode2_devval_coarse_r39.json` and `shapes_r39.jsonl` (the measurements of 13.3) in the same folder.
+
+ReShape was developed with these cases, and its repairs were tried on many of them. They are no blind test. Parts that it
+has never seen may do worse.
+
+### 13.1 Status
+
+Report 35 → report 37 → now:
+
+| Status | Mode 1 | Mode 2 | Mode 3 | All |
+|---|---|---|---|---|
+| Success | 55 → 69 → 65 | 47 → 49 → 49 | 9 → 15 → 32 | 111 → 133 → 146 |
+| Success with warnings | 4 → 3 → 10 | 0 → 0 → 1 | 0 → 0 → 0 | 4 → 3 → 11 |
+| Inconclusive | 32 → 4 → 0 | 5 → 3 → 0 | 16 → 12 → 0 | 53 → 19 → 0 |
+| Not resolvable (the mesh is too coarse to tell) | 12 → 28 → 33 | 0 → 0 → 0 | 0 → 0 → 0 | 12 → 28 → 33 |
+| Failed, time limits included | 11 → 10 → 6 | 1 → 1 → 3 | 7 → 5 → 0 | 19 → 16 → 9 |
+
+Report 38 changed Mode 1 only and ran 24 cases again. With these in the table of report 37, Mode 1 stood at 66 successes, 3
+with warnings, 4 inconclusive, 33 not resolvable and 8 failed.
+
+| Mode 1, what was built | Report 35 | Report 37 | Now |
+|---|---|---|---|
+| Complete CAD solid | 70 | 87 | 104 |
+| Mixed (CAD faces and facets) | 13 | 7 | 4 |
+| Faceted | 22 | 12 | 0 |
+| No result | 9 | 8 | 6 |
+| Valid solids | 105 | 106 | 108 |
+
+**Why Mode 1 has fewer successes than in report 37.** 69 lost seven and gained three.
+
+- *Four of the 69 were wrong*: more than 0.10 mm from the true part. The coarse bracket (0.44 mm) is not resolvable now.
+  NASA LPT vane 5 coarse (0.24 mm) and SimJEB 205 (now 0.073 mm) are complete CAD and succeed with warnings. The fine
+  aerofoil has come closer, 0.102 → 0.073 mm, and is a true success.
+- *Four are held back by the new warning* that flat strips may stand for a rounding (section 8.4): the fine and the noisy
+  disk and both meshes of ABC 1496. All four are within 0.006 mm of the true part. The mesh alone does not show that.
+- *Three are new*: ABC 2238 fine, Fusion 117695 coarse and NASA LPT vane 5 medium.
+
+No Mode 1 success is farther than 0.073 mm from the true part.
+
+**Not resolvable** is a statement about the mesh, not about the solid. 30 of the 33 are complete CAD solids, and 30 are within
+0.10 mm of the true part. ReShape does not know the true part and cannot claim it.
+
+**What failed**
+
+| Case | Reason |
+|---|---|
+| Mode 1: SimJEB 148, 166, 192; NASA combustor, both meshes | time limit of 900 s |
+| Mode 1: SimJEB 21 | the CAD file of the part is not a single valid solid, so there is no mesh to start from |
+| Mode 2: flange, rigid; disk, rigid and bending | **new, see 13.5** |
+
+### 13.2 Accuracy
+
+| Largest deviation per case | Report 35 | Report 37 | Now |
+|---|---|---|---|
+| Mode 1, true error, median / 95th percentile | 0.0087 / 0.305 mm | 0.0047 / 0.320 mm | 0.0001 / 0.130 mm |
+| Mode 1, within 0.10 mm | 91 of 105 | 95 of 109 | 102 of 108 |
+| Mode 2, true error, median / 95th percentile / largest | 0.030 / 0.085 / 0.100 mm | the same | 0.033 / 0.094 / 0.124 mm |
+| Mode 2, within 0.10 mm | 51 of 52 | 51 of 52 | 48 of 50 |
+| Mode 3, Eq. 21, median / 95th percentile / largest | 0.044 / 0.179 / 0.629 mm | the same | 0.048 / 0.054 / 0.060 mm |
+| Mode 3, within 0.10 mm | 28 of 31 | 28 of 31 | 32 of 32 |
+
+The Mode 1 values of report 37 are measured again with the corrected method of section 12, for the 109 shapes that exist. So
+they differ from the table in report 37.
+
+- **Mode 1.** Of 108 cases measured in both, 28 came closer by more than 0.001 mm and 8 moved away. The largest loss is the
+  noisy aerofoil, 0.100 → 0.159 mm at 0.04 % of the points; it has a warning, as before.
+- **Mode 2** is slightly less accurate than before. The likely reason is that faces now also follow the shared edges. Of the two cases above
+  0.10 mm one is `block_features_000` bending, 0.100002 mm, as in report 37, a success. The other is new: `bspline_solid_002`
+  combined, 0.047 → 0.124 mm at one of 20 000 points, delivered with a warning.
+- **Mode 3.** The median rose by 0.004 mm. The four worst parts of report 37 (SimJEB 268 at 0.629 mm, 220, 473 and 459) are at 0.046
+  to 0.060 mm.
+
+### 13.3 Do the faces, edges and vertices fit?
+
+The delivered shapes of both reports, measured afterwards by the same code: the proved distance of every edge from its
+faces along its whole length, the tolerances the shape states, and the gaps between consecutive trimming curves.
+
+| Report 37 → now | Mode 1 | Mode 3 | Mode 2, now only |
+|---|---|---|---|
+| Shapes in both | 108 | 31 | 53 |
+| Faces, analytic ones | 118 101 → 4274 (facets before) | 9782, 3410 → 4592 | 1025, 992 |
+| Largest proved gap between an edge and its face | 0.375 → 0.091 mm | 0.208 → 0.035 mm | 0.013 mm |
+| Sum of the largest gap of each shape | 1.05 → 0.27 mm | 1.61 → 0.53 mm | |
+| Edges on faces with a gap above 0.025 mm | 59 → 14 | 725 → 2 of 52 376 | 0 of 4580 |
+| Corners of trimming loops open by more than 0.001 mm | 12 → 0 | 6 → 0 | 0 |
+
+| All shapes of this campaign | Mode 1 (108) | Mode 2 (53) | Mode 3 (32) |
+|---|---|---|---|
+| Valid and closed | 108 | 53 | 32 |
+| Largest edge or vertex tolerance, median / 95th percentile / largest | 0.0000 / 0.011 / 0.091 mm | 0.0000 / 0.010 / 0.013 mm | 0.013 / 0.025 / 0.035 mm |
+| Trimming loops that close (corners looked at) | all (17 322) | all (4580) | all (67 200) |
+
+The folder of the Mode 2 shapes of report 37 no longer exists, so there is no comparison. The 53 now include the three
+solids of the failed cases. The gaps above 0.025 mm are in SimJEB 169 (0.091 mm), ABC 1349 coarse (0.048 mm) and SimJEB 205
+(0.038 mm) in Mode 1, and in SimJEB 459 (0.035 mm) and 220 (0.0252 mm) in Mode 3. In 9 shapes of Mode 2 and 17 of Mode 3,
+some edges (146 and 106) state a tolerance below their proved gap, as their tolerance comes from samples (section 14). The
+self-intersection check of the written file uses the proved gap.
+
+The check that each run makes on the STEP file it wrote gives the same picture: shared boundaries pass in all 190 cases
+with a result, by proof along the whole edge, never by sampling.
+
+### 13.4 Checks
+
+| | Mode 1 | Mode 2 | Mode 3 |
+|---|---|---|---|
+| Closed, valid solid (S1 to S3) | 106 → 108 | 52 → 50 | 30 → 32 |
+| S4 pass | 102 → 108 | 49 → 50 | 17 → 32 |
+| S4 inconclusive | 4 → 0 | 3 → 0 | 12 → 0 |
+| S4 fail | 0 → 0 | 0 → 0 | 2 → 0 |
+| Topology as in the reference (S5) | – | 52 → 50 | 31 → 32 |
+| Entity tolerances within the target (S6) | new: 108 | 52 → 50 | 29 → 32 |
+| Shared boundaries, proved | new: 108 | new: 50 | new: 32 |
+| STEP round trip pass | 106 → 108 | 49 → 50 | 15 → 32 |
+| No result to check | 8 → 6 | 1 → 3 | 1 → 0 |
+
+Report 37 → now. Every result that exists passes every check of this table. Accuracy is in 13.2.
+
+**No estimate is left in S4.** In report 37, 47 754 pairs of faces in Mode 3 (2 %) and 1 470 in Mode 2 were decided from
+samples. Now all are decided by bounds. In Mode 3, 6.21 million pairs are apart by their boxes, 47 665 by the hulls of their
+exact pieces, and 39 950 neighbours are shown to meet only along what they share, up to the proved gap of that edge.
+Two pairs are contacts that the reference has as well.
+
+**Analytic faces.** In the 87 Mode 1 cases that are complete CAD in both reports, 1273 → 1291 of the 1310 analytic faces of the
+true parts are there. Over all complete cases it is 1759 of 1798 (104 cases), against 1273 of 1310 (87 cases). In 90 of the
+104 the number of planes, cylinders, cones, spheres and tori is exactly that of the true part. In Mode 3, 4592 instead of
+3410 of the 9782 faces of the 31 common parts are analytic after the morph.
+
+**Smooth edges** are in section 4.4.
+
+### 13.5 Recovered, and lost
+
+**Recovered in Mode 3** (17 parts): SimJEB 220, 270, 394, 473 and 630 failed before; 9, 55, 192, 268, 275, 280, 337, 345, 417, 459,
+466 and 518 were inconclusive.
+**Mode 2** (4): `bracket_000` bending, torsion and combined, `bracket_001` bending.
+**Mode 1:** the coarse shaft and the coarse cylinder with cone failed, both meshes of ABC 2238, Fusion 117695 coarse and ABC 2562
+coarse were inconclusive. NASA LPT vane 5 medium and SimJEB 169 ran out of time. Seventeen cases more are complete CAD,
+among them all twelve faceted ones but three; those three (coarse aerofoil, coarse bracket, coarse spline solid) are mixed.
+
+**Lost: three Mode 2 cases that report 37 passed.** The flange with a rigid motion, and the disk with a rigid motion and
+with bending, end as `failed` with `KERNEL.TESSELLATION_FAILED`. The morphed solid exists and OpenCascade calls it valid. But
+its mesher puts no triangles on one to three full-turn cone faces: at every fineness tried for the disk (0.1 to 0.005 mm),
+from 0.0125 mm down for the flange. ReShape needs these triangles for its checks, so it stops. The solid is not judged and
+is only kept as `unverified_result.brep`.
+
+This is a lost result, not a wrong success. It concerns turned parts in Mode 2, and is the first thing to repair. As decided
+before the campaign, no further repair was started after it.
+
+### 13.6 Time and memory
+
+| Time per case, median (mean) | Report 35 | Report 37 | Now |
+|---|---|---|---|
+| Mode 1, reconstruction | 8.4 s (23.9 s) | 13.7 s (36.2 s) | 5.0 s (15.7 s) |
+| Mode 1, validation | 7.3 s (30.6 s) | 11.9 s (18.9 s) | 2.0 s (5.4 s) |
+| Mode 2, reconstruction | 3.3 s (7.7 s) | 2.8 s (6.3 s) | 2.3 s (4.5 s) |
+| Mode 2, validation | 8.7 s (13.9 s) | 5.3 s (8.4 s) | 4.0 s (12.7 s) |
+| Mode 3, reconstruction | 152 s (174 s) | 142 s (168 s) | 67 s (94 s) |
+| Mode 3, validation | 170 s (185 s) | 123 s (139 s) | 71 s (90 s) |
+| Mode 3, whole run | 363 s (389 s) | 284 s (326 s) | 149 s (192 s) |
+
+| Peak memory, median / largest | Report 35 | Report 37 | Now |
+|---|---|---|---|
+| Mode 1 | 276 / 4421 MB | 268 / 2487 MB | 271 / 4441 MB |
+| Mode 2 | 589 / 1745 MB | 587 / 1134 MB | 479 / 1148 MB |
+| Mode 3 | 1010 / 3629 MB | 735 / 3623 MB | 632 / 3136 MB |
+
+- The 106 Mode 1 cases that finished in both took 5846 s in report 37 and 1646 s now.
+- The mean validation time of Mode 2 rose because of the three lost cases: 73 to 175 s each, spent on trying finer meshes.
+- The largest Mode 1 memory is SimJEB 169, which had no result in report 37. ABC 2286 needs 1.4 GB, 0.6 GB before.
+- The slowest part of Mode 3 is SimJEB 394 with 904 s, 433 s of them for the check. It ran out of time in report 37.
 
 ## 14. What is not proven or not done
 
-{{LIMITS}}
+**First to repair: turned parts in Mode 2.** The final campaign lost three cases that report 37 passed (section 13.5).
+OpenCascade cannot mesh full-turn cone faces of the morphed solid, and the run ends as `failed`. A check that measures such
+a face on its exact surface, without the kernel's mesh, would decide these cases.
+
+**Not done of the proposal**
+
+- *Exact natural sides.* Two faces do not have the same poles along their common edge. Asking for that moves surfaces by
+  0.1 to 0.55 mm on the nets at hand. Each face stays within 0.0125 mm of the shared curve instead.
+- *Trust region and sliding feet* were tried on the eight faces of four parts that miss a budget, and given up
+  (section 11). A free face keeps the parameters of its points.
+- *New patches that conform to a boundary.* A face that no net can lead through its edges stays as it is and is named.
+- *Curvature continuity* is not asked for. Tangency is a step with limited moves (4.4), not a constraint, so kinks remain.
+- *Updates of a factorization.* A factor is kept and used again, or made anew.
+- *Rank and ineffective directions* are reported. They decide only where a net is refined.
+- *Observations of a mesh in Mode 2* enter as node pairs, as before, not as distances to a surface.
+- *Retopology* has no continuity per side of a region and no ranked list of other surfaces for it.
+- *Mode 1 and Retopology* place corners and edges while they build. The stored geometry is not compared with a list of
+  what was asked for, as it is in Modes 2 and 3. The distance of its edges from their faces is proved all the same.
+
+**Not proven**
+
+- That a corrected face does not fold: looked at on a grid of points in every knot cell. The self-intersection check
+  judges the finished solid.
+- The edge tolerances that a morphed solid states come from samples (section 6). The proof after the round trip does not
+  use them.
+- Rounding is allowed for by a margin, not enclosed by interval arithmetic.
+- An edge between 1e-5 and 0.001 mm long leaves the self-intersection check undecided, unless the reference has it too.
+- Two faces that touch in the reference and cross at about 0.2 degrees in the result are only called undecided.
+- Offset surfaces have no exact pieces. A face on one stays undecided unless it is unchanged.
+
+**What the meshes do not tell (Mode 1)**
+
+- An octagonal bar looks like a coarse round pin. ReShape says that the mesh is too coarse to tell.
+- A fillet meshed with a single strip looks like a chamfer and is built as one. The report counts such strips. The true
+  error can be up to 0.88 mm.
+- A peg of six facets looks like a hexagon.
+- Noise of 0.015 mm on nodes 1.5 mm apart turns smooth edges by 5 to 8 degrees (Modes 2 and 3).
+
+**Rules that can surprise**
+
+- A solid with an edge gap between 0.10 and about 0.14 mm can end as *success with warnings*: the STEP reader states a
+  smaller tolerance than the gap that is proved.
+- Of 135 CAD files examined by themselves, three stay undecided (ABC 376 and 4021, and the file of SimJEB 417).
+
+**Found by the second review and left as future work.** None of these lets a wrong result pass.
+
+- *Noisy corners.* Where three fillets and a ball meet on a noisy mesh, the whole corner can stay one freeform face or
+  facets. A split at a band near the noise found the seven true faces on some parts, but made another noisy part faceted
+  that is complete without it. It was taken out again.
+- *Prism creases.* A shallow crease of a bar of 8 or 9 sides, meshed with one row, can be taken for a smooth edge. The bar
+  is then called too coarse to tell without need. The rule against it was taken out: it lowered the estimated error of an
+  uneven arc to 0.72 of the true one.
+- *The estimate of the chord error is an estimate.* On uneven arcs of five strips it is 0.78 to 1.4 of the true one.
+- *STEP round trip.* A face turned from a periodic profile that is split in two edges, and an offset of a Bezier surface,
+  end as unproven, so the result is `inconclusive`. Edges on offset faces are only compared at points. A trimming curve
+  that the reader moved sideways is reported, not judged.
+- *S5* refuses faces on Bezier surfaces and a whole lemon-shaped torus. A body that lies wholly inside another one of the
+  same compound passes S1 to S5.
+- *Coarse round parts.* A 90 degree groove of two strips is a V-groove, a sphere zone of one strip a cone. Bars of 16 to
+  20 flat sides become cylinders 0.04 to 0.06 mm off, which the report states. Bars with irregular sides often get the
+  warning that their strips may be round. A 16-strip hole with 0.01 mm of noise is split.
+- *Slow parts.* A turned nose with an ellipse of 0.1 and 0.4 mm does not finish in 160 s. In assemblies, SimJEB 192 ends
+  mixed (377 s) and 166 faceted (403 s) in Mode 1, and 148 gives no solid in 1500 s.
+- *Faces that still miss a budget* (0.0125 mm) by a few hundredths at most: SimJEB 121 F56, F68, F23, F73, F113; 220 F840;
+  268 F16 (0.0316 mm), F12; 280 F74, F66; 345 F234, F319; 459 F60, F91; 473 F28 (0.0237 mm), F17.
+- *Kinks at smooth edges.* 655 of 10 004 are above one degree, more than half of them in SimJEB 220. The largest are 12.8
+  degrees (SimJEB 459) and 11.7 degrees (SimJEB 220) (section 4.4).

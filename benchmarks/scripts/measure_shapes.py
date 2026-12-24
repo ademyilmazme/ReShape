@@ -137,7 +137,7 @@ def summary(rows: list[dict]) -> dict:
 
 def main() -> int:
     if sys.argv[1:2] == ["--one"]:
-        print("ROW:" + json.dumps(measure(sys.argv[2])))
+        print("ROW:" + json.dumps(measure(sys.argv[2]), default=lambda x: x.item()))
         return 0
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tag", required=True)

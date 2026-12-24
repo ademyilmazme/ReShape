@@ -172,15 +172,19 @@ Top level: `schema_version`, `created_utc`, `mode` (`"mode3"`), `status`, `envir
   face, `analytic_faces` kept / total, `analytic_revert_rounds`, `neighbour_rule`,
   `analytic_slip`, `converted_reference` (what the B-spline copy the morph starts from changed:
   trimming curves projected again, loose edges put where the faces meet), `transfer.network` (the
-  surface network: corrected faces, corners met, joint changes of analytic faces), the update
-  report with edge/vertex tolerances, `edge_fit_fallbacks` and the `readback` of the realized
+  surface network: corrected faces, corners met, joint changes of analytic faces; for a face that misses an
+  edge `gap_after_mm`, and `gap_at_reference_trims_mm` with the trimming curves of the reference), the update
+  report with edge/vertex tolerances, `trimming_curves_renewed` (pairs of edge and face numbers), `edge_fit_fallbacks` and the `readback` of the realized
   shape, reference checksum before/after), `network_consistency` (what was measured at every stage
   from the reference to the solid, also on the exact path; `first_unresolved` names the first stage
   with an open finding, its kind and its faces, `origin_of_open_criteria` the one at which the entities
   of a criterion that did not pass were first open), `strict_validation` (S1-S6 with details; S4 carries the
   independent check, the kernel analyzer result, margin and witnesses; S6 the absolute maxima
   and the increase over the reference), `roundtrip` (with `shared_boundary`: the distance of every
-  edge from its faces in the re-read file, bounded along the whole edge), `deviation` (nodal misfit
+  edge from its faces in the re-read file, bounded along the whole edge; `surfaces` and `edge_curves`: every
+  face and edge against the one that was written, with the largest distance, how many were compared exactly
+  and the `unproven` ones, which make the run `inconclusive`; `edge_curves.redrawn`: seams and lines that the
+  reader drew anew on the same faces), `deviation` (nodal misfit
   at training and held-out nodes, node-to-result distance, combined bracket with its basis, tier
   verdicts, mass change, edge-curve and G1 consistency).
 

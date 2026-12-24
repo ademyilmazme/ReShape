@@ -73,7 +73,10 @@ reshape-adapters nx --step job1f/outputs/result.step --out part.prt --features -
   never certified. A solid built from the facets is at distance zero from the mesh and still as
   far from the part as the mesh is. The output lists the quantities one by one: distance to the
   mesh, discretisation uncertainty of the mesh, estimated distance to the original CAD, certified
-  accuracy. See [report 38](architecture/38_accuracy_certification.md).
+  accuracy. See [report 38](architecture/38_accuracy_certification.md). Flat strips beside each other
+  that turn the same way may be chamfers, or a rounding on a coarse mesh. ReShape builds them flat and says so
+  (`VALIDATION.STRIPS_MAY_BE_ROUND`, with the place and how far a round face would be from them); the run is
+  then `success_with_warnings`. Look at the place, or use a finer mesh.
 - **Mode 1 options.** `--design-intent` adds relations, features and a replay check, and writes
   `outputs/feature_graph.json` when verified, and `outputs/feature_history.json` (see
   [Siemens NX](#siemens-nx)). The solid with the relations built in is delivered only when it is
@@ -289,9 +292,10 @@ sub-budgets: an edge or vertex tolerance within the target is a warning
 (`VALIDATION.ENTITY_TOLERANCE_ABOVE_SHARE`), not a failure. Each report names the deciding case in
 `verdicts.result_class` (`within_target`, `local_deviation`, `unverified`, `invalid_solid`,
 `self_intersection`, `entity_tolerance_above_target`, `step_roundtrip_failed`,
-`accuracy_above_target`, `shared_boundary_unproven`, `shared_boundary_gap`). Mode 3 measures accuracy as Gaun et al. (2014) Eq. (21): the distance
-of each displaced foot point to the result, at training and held-out nodes; the distance of the
-displaced FE nodes and the fixed-parameter residual are reported, not judged.
+`accuracy_above_target`, `shared_boundary_unproven`, `shared_boundary_gap`, `strips_may_be_round`).
+Mode 3 measures accuracy as Gaun et al. (2014) Eq. (21): the distance of each displaced foot point to the
+result, at training and held-out nodes; the distance of the displaced FE nodes and the fixed-parameter
+residual are reported, not judged.
 
 `reshape-adapters` exits 0 only when NX's part matches the STEP (one solid, equal face
 count, volume and area within 1e-4; with `--features`, see below). A CATIA part is never
@@ -318,6 +322,13 @@ the finished solid, and names the first stage at which something did not fit tog
 (topology, trimming, fitting or realization) and its faces. The summary of a run that is not a plain
 success repeats it ("first inconsistent stage"). Look there first when a run fails.
 [Report 39](architecture/39_surface_network.md) describes how edges and faces are made to agree.
+
+**The STEP file is the same solid.** Every face and every edge that is read back is compared with the one that
+was written. A difference above 1e-6 mm fails the run (`IO.STEP_ROUNDTRIP_MISMATCH`). If it cannot be shown for a
+face that it is the same, the run is `inconclusive` (`IO.STEP_ROUNDTRIP_UNPROVEN`).
+
+**Faces without nodes (Mode 3).** A face that has no node of its own follows from its edges only. Such faces are
+named in a warning (`NODAL.UNCOVERED_FACES`): nothing is known of the displacement inside them.
 
 **Smooth edges.** Where two faces go over smoothly in the reference, the result may have a small kink:
 the displacements can demand more than the faces can follow. A kink above 1 degree is reported
@@ -382,7 +393,12 @@ installation, or `UGII_BASE_DIR`). Every run has a hard timeout (300 s for the f
 - The CATIA adapter was not run (no CATIA installation); the NX adapter (import and feature
   tree) was verified with NX 2506.
 
-Measured results and open limitations: [release benchmark](architecture/35_release_benchmark.md),
+**Known defect in Mode 2.** A turned part (disk, flange) can end as `failed` with `KERNEL.TESSELLATION_FAILED`: the kernel cannot
+mesh a full-turn cone face of the result. The solid was not checked. It is in the job folder as
+`outputs/unverified_result.brep` ([report 39](architecture/39_surface_network.md), section 13.5).
+
+Measured results and open limitations: [final benchmark](architecture/39_surface_network.md), section 13,
+[release benchmark](architecture/35_release_benchmark.md),
 [Mode 1 segmentation](architecture/36_global_segmentation.md),
 [self-intersection check](architecture/37_certified_s4.md),
 [accuracy of Mode 1 results](architecture/38_accuracy_certification.md) and

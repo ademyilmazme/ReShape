@@ -18,24 +18,26 @@ desktop GUI (`ReShape.exe` on Windows, `run.bat` or `reshape-gui` from source):
   and a verified feature history that `reshape-adapters nx --features` builds as native,
   editable NX features.
 
-**Results.** The benchmark has 199 cases at the default target of 0.10 mm
-([report 37](docs/architecture/37_certified_s4.md), section 15):
+**Results.** The benchmark has 199 cases at the default target of 0.10 mm, run once with the released code
+([report 39](docs/architecture/39_surface_network.md), section 13):
 
 | Mode | Cases | Success | With warnings | Inconclusive | Mesh too coarse to tell | Failed |
 |---|---|---|---|---|---|---|
-| 1, mesh to CAD | 114 | 69 | 3 | 4 | 28 | 10 |
-| 2, CAD onto a deformed STL | 53 | 49 | 0 | 3 | 0 | 1 |
-| 3, CAD with FE displacements (SimJEB) | 32 | 15 | 0 | 12 | 0 | 5 |
+| 1, mesh to CAD | 114 | 65 | 10 | 0 | 33 | 6 |
+| 2, CAD onto a deformed STL | 53 | 49 | 1 | 0 | 0 | 3 |
+| 3, CAD with FE displacements (SimJEB) | 32 | 32 | 0 | 0 | 0 | 0 |
 
-- Mode 1 returns a valid solid for 106 of the 114 meshes. 87 of them are complete CAD solids, the others
+- ReShape was developed with these cases. Parts it has never seen may do worse.
+- Mode 1 returns a valid solid for 108 of the 114 meshes. 104 of them are complete CAD solids, the other four
   keep facets where no surface was found.
-- Three of the Mode 1 successes in this table were wrong: faceted solids 0.16 to 0.45 mm from the
-  true part. They are now reported as "mesh too coarse to tell"
-  ([report 38](docs/architecture/38_accuracy_certification.md)). The table is from before that fix.
-- Mode 1 never certifies accuracy against the original CAD, which it does not have. It reports an
-  estimate, separate from the distance to the mesh.
-- Mode 3 is inconclusive mostly where two faces meet within the tolerance of an edge beside them.
-  ReShape does not pass such a place, and does not call it an intersection.
+- "Mesh too coarse to tell" does not mean that the solid is wrong: 30 of the 33 are within 0.10 mm of the
+  true part. Mode 1 does not have the original CAD, so it never certifies accuracy against it. It
+  reports an estimate, separate from the distance to the mesh.
+- Neighbouring faces share one solved edge. Its distance from both faces is proved along the whole edge, in
+  the file that was written, and self-intersections are ruled out by proof, not by samples.
+- **Known defect in Mode 2:** three cases with turned parts (a flange, a disk) that worked before now end as `failed`,
+  because OpenCascade cannot mesh a full-turn cone face of the result. The solid is kept as
+  `unverified_result.brep`.
 
 1.4: Mode 3 follows Gaun et al. (2014) B-spline morphing (edge curves first, then faces with
 their shared boundaries as constraints; accuracy by Gaun's Eq. 21), the default target is
@@ -49,8 +51,8 @@ against the tolerance, undoable and checked again before export
 
 Mode 1 finds the exact analytic faces of a mesh before it groups the rest
 ([report 36](docs/architecture/36_global_segmentation.md)). The self-intersection check decides by
-bounds on the exact surfaces and says which decisions are estimates
-([report 37](docs/architecture/37_certified_s4.md)). A Mode 1 result is no longer called accurate because
+bounds on the exact surfaces only ([report 37](docs/architecture/37_certified_s4.md),
+[report 39](docs/architecture/39_surface_network.md)). A Mode 1 result is no longer called accurate because
 it matches a coarse mesh ([report 38](docs/architecture/38_accuracy_certification.md)).
 
 Results and limits: [1.1 report](docs/architecture/24_v1_1_report.md),

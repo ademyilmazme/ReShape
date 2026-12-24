@@ -32,30 +32,57 @@ def block(tmp_path_factory):
 
 
 # -- what the spawned process does instead ----------------------------------------------------
-def _ends_on_two(pipe, request, left_out):
-    for name in (A, B):
-        if name not in left_out:
-            pipe.send(("at", name))
-            os._exit(ACCESS_VIOLATION)
-    pipe.send(("at", "fillet C"))
-    pipe.send(("at", ""))
-    pipe.send(("history", left_out))
+def _calls(pipe, order, names, bad, end=lambda: os._exit(ACCESS_VIOLATION)):
+    """The calls that were made, and came back."""
+    made = []
+    for name in names:
+        if name in order.left_out or (order.known is not None and name not in order.known):
+            continue
+        pipe.send(("at", name))
+        if name in bad:
+            end()
+        pipe.send(("at", ""))
+        made.append(name)
+    return made
 
 
-def _stays_on_one(pipe, request, left_out):
-    if A not in left_out:
-        pipe.send(("at", A))
-        time.sleep(60.0)
-    pipe.send(("history", left_out))
+def _ends_on_two(pipe, request, order):
+    _calls(pipe, order, (A, B, "fillet C"), (A, B))
+    pipe.send(("history", order.left_out))
 
 
-def _ends_elsewhere(pipe, request, left_out):
+def _ends_often(pipe, request, order):
+    names = [f"{word} {n}" for n in range(9) for word in ("good", "bad")]
+    pipe.send(("history", _calls(pipe, order, names, names[1::2])))
+
+
+def _stays_on_three(pipe, request, order):
+    made = _calls(pipe, order, "ABCD", "ABC", lambda: time.sleep(60.0))
+    pipe.send(("history", made))
+
+
+def _slow_but_known(pipe, request, order):
+    """The first call takes long and comes back; the second does not."""
     pipe.send(("at", A))
+    time.sleep(0.7)
     pipe.send(("at", ""))
+    _calls(pipe, order, (B,), (B,))
+    pipe.send(("history", order.left_out))
+
+
+def _takes_too_long(pipe, request, order):
+    made = _calls(pipe, order, (A, B), ())
+    if order.known is None:
+        time.sleep(60.0)
+    pipe.send(("history", (made, order.budget_s)))
+
+
+def _ends_elsewhere(pipe, request, order):
+    _calls(pipe, order, (A,), ())
     os._exit(ACCESS_VIOLATION)
 
 
-def _never_answers(pipe, request, left_out):
+def _never_answers(pipe, request, order):
     time.sleep(60.0)
 
 
@@ -82,17 +109,42 @@ def test_a_call_that_ends_the_process_is_left_out(block, monkeypatch):
     assert H.recognise_apart(block, COARSE, None, None) == (A, B)
 
 
-def test_there_is_an_end_to_beginning_anew(block, monkeypatch):
-    monkeypatch.setattr(H, "_work", _ends_on_two)
-    monkeypatch.setattr(H, "ATTEMPTS", 1)
-    with pytest.raises(KernelError, match="ended the process"):
-        H.recognise_apart(block, COARSE, None, None)
+def test_after_many_lost_calls_what_was_found_is_kept(block, monkeypatch):
+    """Of 9 bad calls the last two are not met: the last process makes only calls that came back."""
+    monkeypatch.setattr(H, "_work", _ends_often)
+    monkeypatch.setattr(H, "LOST_CALLS", 3)
+    assert H.recognise_apart(block, COARSE, None, None) == ["good 0", "good 1", "good 2"]
 
 
-def test_a_call_that_does_not_come_back_is_left_out(block, monkeypatch):
-    monkeypatch.setattr(H, "_work", _stays_on_one)
-    monkeypatch.setattr(H, "CALL_S", 0.5)
-    assert H.recognise_apart(block, COARSE, None, None) == (A,)
+def test_calls_that_do_not_come_back_are_left_out_with_less_and_less_patience(block, monkeypatch):
+    monkeypatch.setattr(H, "_work", _stays_on_three)
+    monkeypatch.setattr(H, "CALL_S", 3.0)
+    waited, inner = [], H._attempt
+
+    def attempt(*args):
+        began = time.monotonic()
+        said = inner(*args)
+        waited.append(time.monotonic() - began)
+        return said
+
+    monkeypatch.setattr(H, "_attempt", attempt)
+    assert H.recognise_apart(block, COARSE, None, None) == ["D"]
+    start = waited.pop()  # a process that nothing holds up
+    for seen, patience in zip(waited, (3.0, 1.5, 1.0), strict=True):
+        assert seen - start == pytest.approx(patience, abs=0.9)
+
+
+def test_a_call_that_once_came_back_is_waited_for(block, monkeypatch):
+    monkeypatch.setattr(H, "_work", _slow_but_known)
+    monkeypatch.setattr(H, "CALL_S", 1.2)
+    assert H.recognise_apart(block, COARSE, None, None) == (B,)
+
+
+def test_when_time_gets_short_what_was_found_is_kept(block, monkeypatch):
+    monkeypatch.setattr(H, "_work", _takes_too_long)
+    made, budget = H.recognise_apart(block, COARSE, None, None, timeout_s=15.0)
+    assert made == [A, B]
+    assert 2.0 < budget <= 3.0  # half of the 6 s that were kept for it
 
 
 def test_an_end_that_no_call_explains_is_an_error(block, monkeypatch):

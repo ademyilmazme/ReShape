@@ -31,7 +31,8 @@ _OCC_RE = re.compile(r"OpenCASCADE Error\s*\[(?P<name>[^\]]*)\](?P<rest>.*)", re
 
 _FAULTS: dict[str, BaseException | str] = {}
 _WATCHERS: list[Callable[[str], bool]] = []
-LOST = "the kernel does not come back from it"  # why an announced call was not made
+# why an announced call was not made
+LOST = "the kernel does not come back from it, or there was no time to find out"
 
 
 def parse_occ_error(text: str) -> tuple[str, str] | None:

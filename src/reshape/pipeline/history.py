@@ -8,6 +8,11 @@ Neither may cost a run its result or an export its part. So the work is done in 
 that says which of these calls comes next (``kernel.guard.announced``). If the process ends on it,
 or stays on it for ``CALL_S``, another one begins anew and leaves that call out.
 
+On the part from which the kernel does not come back, every set of faces with two certain ones in it
+is such a call, and the search goes through one set after the other. So the patience with a new call
+becomes less with every lost one, and after a few of them, or when time gets short, the last process
+makes only calls that have come back before: what was found until then is the result.
+
 As with every job in a worker process, a script that asks for it needs the line
 ``if __name__ == "__main__":`` on Windows.
 """
@@ -17,6 +22,7 @@ from __future__ import annotations
 import multiprocessing
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -27,44 +33,58 @@ from ..ir import FeatureHistory
 from ..kernel import bounding_box, read_step
 from ..kernel.guard import watched
 from ..kernel.history_build import solids_of
-from ..recon.parametric import build_history, write_outputs
+from ..recon.parametric import BUDGET_S, build_history, write_outputs
 from ._jobobject import KillOnCloseJob
 
-TIMEOUT_S = 300.0  # for all attempts together; the recognition itself looks for 60 s at most
-CALL_S = 30.0  # a call that takes this long does not come back
-ATTEMPTS = 6
+TIMEOUT_S = 300.0  # for all attempts together
+CALL_S = 30.0  # what takes longer does not come back; for a new call after n lost ones / (n + 1)
+LOST_CALLS = 6  # after so many the last attempt follows
+LAST_SHARE = 0.4  # of the time, kept for the last attempt
 POLL_S = 0.1
 STAGE = "feature_history"
 
 
 def recognise(
-    step: Path, tolerance: ToleranceSpec, graph: dict[str, Any] | None, folder: Path | None
+    step: Path,
+    tolerance: ToleranceSpec,
+    graph: dict[str, Any] | None,
+    folder: Path | None,
+    budget_s: float = BUDGET_S,
 ) -> FeatureHistory:
     """The history of the one solid in ``step``, in this process; its files go to ``folder``."""
     solid, n = solids_of(read_step(step).handle)
     if solid is None:
         raise ValueError(f"the STEP file holds {n} solids; one is needed")
     limit = tolerance.value_mm(bounding_box(solid).diagonal)
-    found = build_history(solid, tolerance_mm=limit, graph=graph)
+    found = build_history(solid, tolerance_mm=limit, graph=graph, budget_s=budget_s)
     if folder is not None:
         write_outputs(found, folder)
     return found.history
 
 
 # -- in the process of its own ----------------------------------------------------------------
-def _work(pipe: Any, request: tuple[Any, ...], left_out: tuple[str, ...]) -> None:
+@dataclass(frozen=True, slots=True)
+class _Order:
+    """What a process leaves out, and when it looks for nothing new."""
+
+    left_out: tuple[str, ...]
+    known: frozenset[str] | None  # in the last one: the only calls that are made
+    budget_s: float
+
+
+def _work(pipe: Any, request: tuple[Any, ...], order: _Order) -> None:
     """Sends ``("at", call)`` before each announced call, ``("at", "")`` after it, at last the
     answer."""
 
     def tell(name: str) -> bool:
-        if name in left_out:
+        if name in order.left_out or (order.known is not None and name not in order.known):
             return False
         pipe.send(("at", name))
         return True
 
     try:
         with watched(tell):
-            answer = ("history", recognise(*request))
+            answer = ("history", recognise(*request, order.budget_s))
     except ValueError as exc:
         answer = ("unfit", str(exc))
     except Exception as exc:  # noqa: BLE001 - raised again on the other side
@@ -78,12 +98,17 @@ def _problem(code: str, kind: type, text: str) -> Exception:
 
 
 def _attempt(
-    request: tuple[Any, ...], left_out: tuple[str, ...], end: float, cancelled: Callable[[], bool]
+    request: tuple[Any, ...],
+    order: _Order,
+    end: float,
+    cancelled: Callable[[], bool],
+    back: set[str],
 ) -> tuple[str, Any]:
-    """What one process said last: its answer, or the call on which it ended or stayed."""
+    """What one process said last: its answer, or the call on which it ended or stayed; "late"
+    when ``end`` came first. The calls that came back are added to ``back``."""
     mp = multiprocessing.get_context("spawn")
     here, there = mp.Pipe(duplex=False)
-    process = mp.Process(target=_work, args=(there, request, left_out), name="reshape-history")
+    process = mp.Process(target=_work, args=(there, request, order), name="reshape-history")
     held = KillOnCloseJob()  # it ends with this process, however that ends
     said, since = ("at", ""), time.monotonic()
     try:
@@ -93,19 +118,22 @@ def _attempt(
         while said[0] == "at":
             if cancelled():
                 raise _problem("CANCELLED.REQUESTED", Cancelled, "cancellation requested")
-            now = time.monotonic()
+            now, patience = time.monotonic(), CALL_S
+            if said[1] not in back:
+                patience /= len(order.left_out) + 1
             if now > end:
-                raise _problem("RESOURCE.TIME_BUDGET", ResourceExceeded,
-                               "the features could not be recognised in time")  # fmt: skip
-            if said[1] and now - since > CALL_S:
+                said = ("late", "")
+            elif said[1] and now - since > patience:
                 break
-            try:
-                if here.poll(POLL_S):
-                    said, since = here.recv(), time.monotonic()
-            except EOFError, OSError:  # it has ended
-                break
+            else:
+                try:
+                    if here.poll(POLL_S):
+                        call, said, since = said[1], here.recv(), time.monotonic()
+                        back |= {call} - {""}
+                except EOFError, OSError:  # it has ended
+                    break
     finally:
-        if said[0] == "at" and process.is_alive():
+        if said[0] in ("at", "late") and process.is_alive():
             process.kill()
         process.join(5.0)
         here.close()
@@ -125,19 +153,27 @@ def recognise_apart(
     """``recognise`` in a process of its own. Raises what it raises, ``KernelError`` where the
     process ends and leaving out a call does not help, ``ResourceExceeded`` after ``timeout_s`` and
     ``Cancelled`` when ``cancelled`` says so; it is asked several times a second."""
-    left_out: list[str] = []
-    end = time.monotonic() + timeout_s
+    lost: list[str] = []
+    back: set[str] = set()
+    end, last = time.monotonic() + timeout_s, False
     while True:
-        kind, what = _attempt((step, tolerance, graph, folder), tuple(left_out), end, cancelled)
+        until = end if last else end - LAST_SHARE * timeout_s
+        budget = min(BUDGET_S, 0.5 * max(until - time.monotonic(), 0.0))
+        order = _Order(tuple(lost), frozenset(back) if last else None, budget)
+        kind, what = _attempt((step, tolerance, graph, folder), order, until, cancelled, back)
         if kind == "history":
             return what
         if kind == "unfit":
             raise ValueError(what)
-        if kind == "at" and what and len(left_out) < ATTEMPTS:
-            left_out.append(what)
-            continue
-        text = what if kind == "failed" else "the geometry kernel ended the process that did it"
-        raise _problem("KERNEL.CRASH", KernelError, text)
+        if kind == "late" and last:
+            raise _problem("RESOURCE.TIME_BUDGET", ResourceExceeded,
+                           "the features could not be recognised in time")  # fmt: skip
+        if last or not (kind == "late" or (kind == "at" and what)):
+            text = what if kind == "failed" else "the geometry kernel ended the process that did it"
+            raise _problem("KERNEL.CRASH", KernelError, text)
+        if kind == "at":
+            lost.append(what)
+        last = kind == "late" or len(lost) >= LOST_CALLS
 
 
 __all__ = ["recognise", "recognise_apart"]

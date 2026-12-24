@@ -21,7 +21,7 @@ from ..kernel import BRepDistance, bounding_box
 from ..kernel.bezier import sharp_edge_samples
 from ..kernel.sampling import area_samples
 from ..mesh import TriangleIndex
-from ..mesh.stl import extent_issue, read_stl
+from ..mesh.stl import read_stl, unit_issues
 from ..reference import correspond, register_rigid, regularised_field, slippage
 from ..reference.estimate import estimated_field, sample_spacing, shape_measure, support
 from .job import Job
@@ -47,8 +47,8 @@ def _front_mode2(
     with recorder.stage("read_mesh"):
         stl = read_stl(job.mesh_file, ctx.config.unit_factor or 1.0)
         state.inputs.append(FileRecord(stl.name, stl.sha256, stl.size_bytes))
-        if (small := extent_issue(stl)) is not None:
-            ctx.diagnostics.add(small)
+        for issue in unit_issues(stl, ctx.config.unit_factor or 1.0):
+            ctx.diagnostics.add(issue)
     # the mesh's own resolution: float32 rounding and faceting error (estimated)
     sigma = math.hypot(stl.quantisation_mm, stl.sagitta_mm)
     cfg = replace(ctx.config, input_uncertainty_mm=ctx.config.input_uncertainty_mm + sigma)

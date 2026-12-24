@@ -5,6 +5,7 @@ match the facets and therefore enters the floor."""
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +15,17 @@ import trimesh
 from .bodies import count_bodies
 
 SHARP_RAD = np.radians(15.0)  # dihedral angles above this are feature edges, not curvature
+
+#: Length units an STL header may state, and their factors to mm.
+UNIT_FACTORS = {"um": 1e-3, "mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "ft": 304.8}
+_UNIT_NAMES = {
+    "um": "um", "micron": "um", "microns": "um", "micrometer": "um", "micrometre": "um",
+    "mm": "mm", "millimeter": "mm", "millimeters": "mm", "millimetre": "mm", "millimetres": "mm",
+    "cm": "cm", "centimeter": "cm", "centimeters": "cm", "centimetre": "cm", "centimetres": "cm",
+    "m": "m", "meter": "m", "meters": "m", "metre": "m", "metres": "m",
+    "in": "in", "inch": "in", "inches": "in", "ft": "ft", "foot": "ft", "feet": "ft",
+}  # fmt: skip
+_UNIT_TEXT = re.compile(rb"\bunits?\s*[=:]\s*[\"']?\s*([A-Za-z]+)", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +46,7 @@ class StlMesh:
     facet_sag: np.ndarray | None = None  # (m,) per-facet chordal estimate (1.1)
     vertex_normals: np.ndarray | None = None  # (n, 3) area-weighted unit normals (1.1)
     feature_points: np.ndarray | None = None  # (k, 3) points along feature edges (1.1)
+    stated_unit: str | None = None  # the unit the file's header states (key of UNIT_FACTORS)
 
     @property
     def n_triangles(self) -> int:
@@ -44,7 +57,7 @@ class StlMesh:
                 "binary": self.binary, "n_vertices": int(len(self.vertices)),
                 "n_triangles": int(self.n_triangles), "quantisation_mm": self.quantisation_mm,
                 "watertight": self.watertight, "winding_consistent": self.winding_consistent,
-                "n_bodies": self.n_bodies,
+                "n_bodies": self.n_bodies, "stated_unit": self.stated_unit,
                 "flipped_to_outward": self.flipped,
                 "sagitta_estimate_mm": self.sagitta_mm,
                 "sagitta_method": "99.5th percentile over adjacent facets (0 < dihedral < 15 "
@@ -58,6 +71,15 @@ def _is_binary(data: bytes) -> bool:
         return False
     n = int.from_bytes(data[80:84], "little")
     return len(data) == 84 + 50 * n
+
+
+def stated_unit(data: bytes, binary: bool) -> str | None:
+    """The length unit an STL's header states (``Design1<stl unit=MM>``, as Ansys SpaceClaim and
+    Discovery write it), as a key of ``UNIT_FACTORS``; ``None`` when it states none, as most
+    files. Only an explicit ``unit = ...`` counts: a name or a size is no statement."""
+    head = data[:80] if binary else data[:200].split(b"\n", 1)[0]
+    found = _UNIT_TEXT.search(head)
+    return _UNIT_NAMES.get(found.group(1).decode("ascii").lower()) if found else None
 
 
 def _adjacent_sagitta(m: trimesh.Trimesh) -> tuple[np.ndarray, np.ndarray]:
@@ -171,34 +193,54 @@ def read_stl(path: str | Path, unit_factor: float = 1.0) -> StlMesh:
         facet_sag=facet_sagitta(m),
         vertex_normals=np.asarray(m.vertex_normals, float),
         feature_points=feature_points(m, max(float(np.median(m.edges_unique_length)) / 4, 1e-3)),
+        stated_unit=stated_unit(data, binary),
     )
 
 
 SMALL_EXTENT_MM = 1.0  # a mesh smaller than this across is suspected to be in other units
+LARGE_EXTENT_MM = 1e5  # so is one larger than 100 m
 
 
-def extent_issue(stl: StlMesh, stage: str = "read_mesh"):
-    """``UNITS.MESH_EXTENT_SMALL`` when the mesh's bounding-box diagonal is below
-    ``SMALL_EXTENT_MM`` (in mm, after the unit factor); else ``None``. Nothing is converted."""
+def unit_issues(stl: StlMesh, unit_factor: float = 1.0, stage: str = "read_mesh") -> list:
+    """Warnings about the mesh's length unit (``unit_factor``: the declared factor to mm, already
+    applied to ``stl``): ``UNITS.DECLARED_MISMATCH`` when the file's header states another unit,
+    else ``UNITS.MESH_EXTENT_SMALL`` or ``UNITS.MESH_EXTENT_LARGE`` when the mesh is less than
+    ``SMALL_EXTENT_MM`` or more than ``LARGE_EXTENT_MM`` across. Nothing is converted."""
     from ..core.issues import Issue, Severity
 
     v = stl.vertices
     diag = float(np.linalg.norm(v.max(0) - v.min(0))) if len(v) else 0.0
-    if diag >= SMALL_EXTENT_MM:
-        return None
-    return Issue(
-        "UNITS.MESH_EXTENT_SMALL", Severity.WARNING, stage,
-        f"the mesh is {diag:.3g} mm across: if the STL is in metres (Ansys Mechanical and other "
-        "SI tools), declare the unit factor 1000", measured=diag, limit=SMALL_EXTENT_MM, unit="mm",
-    )  # fmt: skip
+    stated = UNIT_FACTORS.get(stl.stated_unit or "")
+    if stated is not None and abs(stated - unit_factor) > 1e-9 * stated:
+        return [Issue(
+            "UNITS.DECLARED_MISMATCH", Severity.WARNING, stage,
+            f"the STL header states the unit {stl.stated_unit} (factor {stated:g} to mm), but the "
+            f"factor {unit_factor:g} was used: the mesh is {diag:.3g} mm across",
+            measured=float(unit_factor), limit=stated)]  # fmt: skip
+    if diag < SMALL_EXTENT_MM:
+        return [Issue(
+            "UNITS.MESH_EXTENT_SMALL", Severity.WARNING, stage,
+            f"the mesh is {diag:.3g} mm across: if the STL is in metres (Ansys Mechanical and "
+            "other SI tools), declare the unit factor 1000",
+            measured=diag, limit=SMALL_EXTENT_MM, unit="mm")]  # fmt: skip
+    if diag > LARGE_EXTENT_MM:
+        return [Issue(
+            "UNITS.MESH_EXTENT_LARGE", Severity.WARNING, stage,
+            f"the mesh is {diag / 1000:.4g} m across with the unit factor {unit_factor:g}: if the "
+            "STL is in mm, use the unit factor 1",
+            measured=diag, limit=LARGE_EXTENT_MM, unit="mm")]  # fmt: skip
+    return []
 
 
 __all__ = [
+    "LARGE_EXTENT_MM",
     "SMALL_EXTENT_MM",
+    "UNIT_FACTORS",
     "StlMesh",
-    "extent_issue",
     "facet_sagitta",
     "feature_points",
     "mesh_sagitta",
     "read_stl",
+    "stated_unit",
+    "unit_issues",
 ]

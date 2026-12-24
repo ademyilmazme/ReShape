@@ -19,8 +19,9 @@ FORMAT_NAME = "reshape-project"
 FORMAT_VERSION = 1
 
 TIER_NAMES = ("ultra", "high", "engineering", "standard", "coarse")
-#: Length unit of the STL file and its factor to mm: STL carries no unit, so it is declared.
-MESH_UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4}
+#: Length unit of the STL file and its factor to mm. Most STL files state none, so it is
+#: declared; a unit the file's header states (``stated_unit`` of the mesh summary) is taken.
+MESH_UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "ft": 304.8, "um": 1e-3}
 DIRECTIONS = ("unspecified", "hot_to_cold", "cold_to_hot")
 SEMANTICS = ("forward", "converged_inverse", "reversed_approximation", "unknown")
 MODE_NAMES = {

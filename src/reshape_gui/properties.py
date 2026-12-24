@@ -76,6 +76,7 @@ def _bounds_text(bounds: dict[str, Sequence[float]]) -> str:
 
 
 SMALL_MESH_MM = 1.0  # a mesh smaller than this across (in mm) probably has other units
+LARGE_MESH_MM = 1e5  # and so has one larger than 100 m
 
 
 def mesh_extent_mm(info: dict[str, Any] | None, unit: str) -> float | None:
@@ -85,6 +86,25 @@ def mesh_extent_mm(info: dict[str, Any] | None, unit: str) -> float | None:
     lo, hi = info["bounds"]["min"], info["bounds"]["max"]
     d = sum((h - lo_) ** 2 for lo_, h in zip(lo, hi, strict=True)) ** 0.5
     return d * MESH_UNITS.get(unit, 1.0)
+
+
+def mesh_unit_problem(info: dict[str, Any] | None, unit: str) -> str:
+    """Why the declared STL ``unit`` is doubtful ("" when it is not): the file states another
+    one, or the mesh is implausibly small or large in it. Never converts anything."""
+    extent = mesh_extent_mm(info, unit)
+    if extent is None:
+        return ""
+    stated = (info or {}).get("stated_unit")
+    if stated in MESH_UNITS and stated != unit:
+        return (f"The STL file states the unit {stated}, but Mesh units is {unit}: the mesh is "
+                f"{extent:.3g} mm across. Set Settings > Mesh units to {stated}")  # fmt: skip
+    if extent < SMALL_MESH_MM:
+        return (f"The mesh is only {extent:.3g} mm across in {unit}: if the STL is in metres "
+                "(Ansys Mechanical), set Settings > Mesh units to m")  # fmt: skip
+    if extent > LARGE_MESH_MM:
+        return (f"The mesh is {extent / 1000:.4g} m across in {unit}: if the STL is in mm, set "
+                "Settings > Mesh units to mm")  # fmt: skip
+    return ""
 
 
 def info_rows(key: str, info: dict[str, Any] | None, unit: str = "mm") -> list[Row]:
@@ -112,7 +132,8 @@ def info_rows(key: str, info: dict[str, Any] | None, unit: str = "mm") -> list[R
                 "Faceting error",
                 f"{info.get('sagitta_estimate_mm', 0.0) * MESH_UNITS.get(unit, 1.0):.3g} mm",
             ),
-            ("Units", f"{unit} (Settings: Mesh units)"),
+            ("Units", f"{unit} (stated in the file)" if info.get("stated_unit") == unit
+             else f"{unit} (Settings: Mesh units)"),
         ]
         if "bounds" in info:
             f = MESH_UNITS.get(unit, 1.0)
@@ -278,12 +299,10 @@ class PropertyPanel(QFrame):
                     {"Cannot read": STATUS_COLOURS["failed"]},
                 )
             self._section(lay, "Contents", info_rows(key, info, unit))
-            extent = mesh_extent_mm(info, unit) if key == "mesh" else None
-            if extent is not None and extent < SMALL_MESH_MM:
-                self._section(lay, "Check the units", [("Size", (
-                    f"only {extent:.3g} mm across in {unit}. An STL stores no unit; Ansys "
-                    "Mechanical and other SI tools write metres: set Settings > Mesh units to m."))],
-                    {"Size": STATUS_COLOURS["cancelled"]})  # fmt: skip
+            problem = mesh_unit_problem(info, unit) if key == "mesh" else ""
+            if problem:
+                self._section(lay, "Check the units", [("Size", problem + ".")],
+                              {"Size": STATUS_COLOURS["cancelled"]})  # fmt: skip
         if visible is not None:
             self._visible_box(lay, f"in:{key}", visible)
         self._section(lay, "Picked face", picked)
@@ -358,8 +377,9 @@ class PropertyPanel(QFrame):
             lay.addWidget(self._caption("Mesh"))
             self._combo(lay, "mesh_unit", "Mesh units", tuple(MESH_UNITS), project.mesh_unit)
             self.editors["mesh_unit"].setToolTip(
-                "The length unit of the STL file (an STL stores no unit). Ansys Mechanical and "
-                "other SI tools write metres: choose m. Converted to mm before the run."
+                "The length unit of this STL file. Few files state it (it is then set when the "
+                "file is opened); Ansys Mechanical and other SI tools write metres: choose m. "
+                "Converted to mm before the run; another file starts again from mm."
             )
         if project.mode == 2:
             lay.addWidget(self._caption("Registration"))

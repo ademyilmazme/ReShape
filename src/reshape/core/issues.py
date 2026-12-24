@@ -182,6 +182,12 @@ _register(
     "never guessed.",
 )
 _register(
+    "UNITS.MESH_EXTENT_LARGE",
+    "the mesh is more than 100 m across in the declared units",
+    "The unit factor is probably that of another file (1000 for metres). Declare the unit of this "
+    "mesh (GUI: Settings, Mesh units); CAD systems cannot hold parts beyond about 1 km.",
+)
+_register(
     "UNITS.FACTOR_APPLIED",
     "a user-declared unit factor was applied to the nodal data",
     "Informational: coordinates and displacements were multiplied by the factor.",

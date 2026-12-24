@@ -810,6 +810,42 @@ def test_mesh_units_are_declared_warned_and_used(window, tmp_path):
     assert Project.load(tmp_path / "ring.rsproj").mesh_unit == "m"
 
 
+def _box_stl(path: Path, size: tuple[float, float, float], header: bytes = b"box") -> Path:
+    import trimesh
+
+    data = trimesh.creation.box(extents=size).export(file_type="stl")
+    path.write_bytes(header.ljust(80, b"\0") + data[80:])
+    return path
+
+
+def test_mesh_unit_belongs_to_its_file(window, tmp_path):
+    # the user's case (24 Dec 2026): m set for a file in metres, then a file in mm opened: it
+    # was read as metres (2.2 km across) without a word, and NX could not hold the result
+    metres = _box_stl(tmp_path / "metres.stl", (0.26, 0.26, 0.005))
+    stated = _box_stl(tmp_path / "wing.stl", (1001.0, 128.0, 2000.0), b'"Wing<stl unit=MM>"')
+    silent = _box_stl(tmp_path / "silent.stl", (40.0, 30.0, 20.0))
+    _set_mode(window, 1)
+    window._on_setting("mesh_unit", "m")
+    assert window.open_input("mesh", str(metres))  # chosen before the first file: kept
+    assert window.project.mesh_unit == "m"
+    assert window.open_input("mesh", str(stated))
+    assert window.project.mesh_unit == "mm"
+    assert window.build_request().unit_factor == 1.0
+    assert "stated in the STL file" in window.bottom.log.toPlainText()
+    assert window.state_text() == "Mesh units of wing.stl: mm (stated in the STL file)"
+    window._on_setting("mesh_unit", "m")  # contradicts the file: said, not refused
+    assert "states the unit mm" in window.state_text()
+    assert window.open_input("mesh", str(stated))  # the same file keeps its declared unit
+    assert window.project.mesh_unit == "m"
+    assert window.open_input("mesh", str(silent))
+    assert window.project.mesh_unit == "mm"
+    window._on_setting("mesh_unit", "m")
+    window.open_input("mesh", str(_box_stl(tmp_path / "large.stl", (900.0, 90.0, 20.0))))
+    assert window.project.mesh_unit == "mm"
+    window._on_setting("mesh_unit", "m")
+    assert "m across in m" in window.state_text()
+
+
 def test_segmentation_is_inspected_per_region_and_dropped_when_stale(window):
     # the split ring (tests/geo_test/file.stl, metres): 4 planes and 2 cylinders. The worker
     # process is exercised through the real thread; its result is shown as one object per region

@@ -4,6 +4,8 @@
   written in is recorded. STEP is written in mm as **AP242** (``write.step.schema =
   AP242DIS``, the AP242 managed-model-based 3D engineering schema) and falls back to
   AP214 (``AP214IS``) if the writer rejects AP242; the schema actually used is returned.
+  What the kernel's writer would write wrongly is brought into a form it writes rightly first
+  (``stepfile.writable``: the same geometry).
 - Missing, empty, garbage and shape-less files raise ``InputError`` with an ``INPUT.*`` code;
   no function returns an empty shape silently.
 - Shapes cross process boundaries as BinTools bytes without triangulation.
@@ -44,6 +46,7 @@ from ..core.files import FileRecord, file_record, sha256_file
 from ..core.issues import Issue, Severity
 from .guard import check_done, check_status, occ_guard, quiet_occ
 from .shapes import ShapeHandle
+from .stepfile import writable
 
 __all__ = [
     "bodies",
@@ -229,7 +232,7 @@ def write_step(shape: ShapeHandle | TopoDS_Shape, path: str | Path) -> StepWrite
         # edges of closed B-spline faces (VS3 gap b); the file then covers every tolerance
         Interface_Static.SetIVal("write.precision.mode", 1)
         check_status(
-            writer.Transfer(raw, STEPControl_AsIs),
+            writer.Transfer(writable(raw), STEPControl_AsIs),
             (IFSelect_RetDone,),
             "step_write",
             names=_STATUS_NAMES,

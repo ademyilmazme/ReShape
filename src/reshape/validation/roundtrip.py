@@ -80,6 +80,7 @@ from ..kernel import (
 from ..kernel.certify import boundary_spans, span_summary
 from ..kernel.facegeom import face_pair_deviation, trim_change
 from ..kernel.stated import stated
+from ..kernel.stepfile import edge_faults, edge_faults_of
 from .counterparts import Counterparts
 from .exact import settle
 from .hullsep import CLEAR
@@ -370,6 +371,11 @@ def check_step_roundtrip(
     equal = _counts(back) == _counts(result)
     (dv, da), (lim_v, lim_a), eps = _mass_change(result, back)
     reasons = []
+    # the reader above repairs a face whose boundary the file gives the wrong way round; other
+    # systems read what the file says (report 40), so the file's own text has to be right
+    if (told := edge_faults(path)) > (own := edge_faults_of(result.shape)):
+        reasons.append(f"{told} edges of the file are not used once in each direction ({own} in "
+                       "the result): other systems read other faces")  # fmt: skip
     if strict.failed():
         reasons.append(f"strict predicate failed on the re-imported shape: {strict.failed()}")
     if not equal:

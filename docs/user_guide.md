@@ -66,6 +66,13 @@ reshape-adapters nx --step job1f/outputs/result.step --out part.prt --features -
   sharp feature edges anchor the estimated field; facets are weighted by their chordal error, so
   coarse STLs bias the result less. A target finer than the STL's faceting is
   `not_resolvable`.
+- **The unit of an STL.** STL has no field for it, so ReShape reads mm unless told otherwise:
+  `--unit-factor 1000` for metres (Ansys Mechanical writes metres), 25.4 for inches; in the GUI
+  Settings > Mesh units. A few programs write the unit into the header (`<stl unit=MM>`, SpaceClaim and
+  Discovery): the GUI takes it from there, and a run whose factor contradicts it says so
+  (`UNITS.DECLARED_MISMATCH`). A mesh less than 1 mm or more than 100 m across is reported too.
+  In the GUI the unit belongs to its file: the next file starts again from mm. Nothing is ever
+  converted without being asked.
 - **One body per file.** Mode 1 and the Retopology workspace build one solid. Cavities closed on all
   sides are part of it; a mesh with several bodies, one of them perhaps loose in a cavity of another,
   is refused with `MESH.SEVERAL_BODIES`: save each body as a file of its own.

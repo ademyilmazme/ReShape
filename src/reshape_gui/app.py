@@ -47,6 +47,7 @@ from .exports import NxExportThread, NxOutcome
 from .jobs import FieldThread, JobRequest, JobThread, SegmentationThread
 from .project import (
     INPUT_TITLES,
+    MESH_UNITS,
     MODE_INPUTS,
     MODE_NAMES,
     PROJECT_FILTER,
@@ -54,7 +55,7 @@ from .project import (
     Project,
     ProjectError,
 )
-from .properties import PropertyPanel, file_rows
+from .properties import PropertyPanel, file_rows, mesh_unit_problem
 from .repair import RepairSession
 from .retopo import RetopoSession
 from .runs import RUNNING, RunRecord
@@ -678,6 +679,8 @@ class MainWindow(QMainWindow):
             return False
         self._set_project(project)
         self.set_state_text(f"Opened {Path(path).name}")
+        if "mesh" in project.required():
+            self._check_mesh_units()
         return True
 
     def save_project(self, path: str | None = None) -> bool:
@@ -714,22 +717,41 @@ class MainWindow(QMainWindow):
             )
         if not path:
             return False
+        previous = self.project.input_path(key)
         setattr(self.project, key, str(Path(path)))
+        note = self._adopt_mesh_unit(previous) if key == "mesh" else ""
         self.refresh_all()
         self.tree.select(f"in:{key}")
+        if note:
+            self.bottom.append_log(note)
+            self.set_state_text(note)
         if key == "mesh":
             self._check_mesh_units()
         return True
 
-    def _check_mesh_units(self) -> None:
-        """Warn (never convert) when the mesh is implausibly small in its declared units."""
-        from .properties import SMALL_MESH_MM, mesh_extent_mm
-
+    def _adopt_mesh_unit(self, previous: str) -> str:
+        """The unit of a newly opened STL: the one its header states, else mm when it replaces
+        another file (whose unit says nothing about this one). The same file keeps its unit.
+        Returns what to tell the user ("" when the unit stays)."""
+        if previous and Path(previous) == Path(self.project.mesh):
+            return ""
         info, _error = self.input_info("mesh")
-        extent = mesh_extent_mm(info, self.project.mesh_unit)
-        if extent is not None and extent < SMALL_MESH_MM:
-            text = (f"The mesh is only {extent:.3g} mm across in {self.project.mesh_unit}: if the "
-                    "STL is in metres (Ansys Mechanical), set Settings > Mesh units to m")  # fmt: skip
+        stated = (info or {}).get("stated_unit")
+        old = self.project.mesh_unit
+        if stated in MESH_UNITS:
+            unit, why = stated, "stated in the STL file"
+        elif previous:
+            unit, why = "mm", f"{old} was set for {Path(previous).name}"
+        else:
+            return ""
+        self.project.mesh_unit = unit
+        return "" if unit == old else f"Mesh units of {Path(self.project.mesh).name}: {unit} ({why})"
+
+    def _check_mesh_units(self) -> None:
+        """Warn (never convert) when the mesh's declared unit is doubtful."""
+        info, _error = self.input_info("mesh")
+        text = mesh_unit_problem(info, self.project.mesh_unit)
+        if text:
             self.bottom.append_log(text)
             self.set_state_text(text, "cancelled")
 
@@ -1003,6 +1025,8 @@ class MainWindow(QMainWindow):
         if self.running or getattr(self.project, name, None) == value:
             return
         setattr(self.project, name, value)
+        if name == "mesh_unit":
+            self._check_mesh_units()
         if name in ("mode", "mesh_unit"):
             QTimer.singleShot(0, self.refresh_all)  # not inside the radio button's own signal
         else:

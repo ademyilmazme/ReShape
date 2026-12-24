@@ -37,7 +37,7 @@ from ..core.tolerance import (
 from ..kernel import write_brep
 from ..kernel.facets import faceted_solid
 from ..mesh import TriangleIndex
-from ..mesh.stl import extent_issue, read_stl
+from ..mesh.stl import read_stl, unit_issues
 from ..recon.reconstruct import chord_cap, design_intent, reconstruct, solid_checks
 from ..reference.estimate import ShapeDeviation, sample_spacing, shape_measure
 from ..surfnet.diagnose import Stage, assembly_stages, consistency
@@ -95,8 +95,8 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             stl = read_stl(job.mesh_file, ctx.config.unit_factor or 1.0)
             inputs.append(FileRecord(stl.name, stl.sha256, stl.size_bytes))
             sections["mesh"] = stl.summary()
-            if (small := extent_issue(stl)) is not None:
-                ctx.diagnostics.add(small)
+            for issue in unit_issues(stl, ctx.config.unit_factor or 1.0):
+                ctx.diagnostics.add(issue)
         if not (stl.watertight and stl.winding_consistent):
             ctx.diagnostics.add(Issue(
                 "MESH.NOT_CLOSED", Severity.ERROR, "read_mesh",

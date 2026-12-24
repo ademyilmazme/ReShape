@@ -342,9 +342,10 @@ def run_one(name: str, res: str, tag: str) -> dict:
 
 
 def nx_check(row: dict) -> dict:
-    """The result in Siemens NX: its native feature tree when the run has a feature graph,
-    else the solid imported into a native part; both verified against the STEP
-    (``inconclusive``: a part was made, but something about it could not be checked)."""
+    """The result in Siemens NX: its native feature tree when the run has a feature graph (the
+    solid without features where ``nx_native`` is false), else the solid imported into a native
+    part; both verified against the STEP (``inconclusive``: a part was made, but something about
+    it could not be checked)."""
     from reshape_adapters import build_nx_features, export_to_nx, find_run_journal
 
     if not row.get("step") or find_run_journal() is None:
@@ -355,16 +356,15 @@ def nx_check(row: dict) -> dict:
         graph = row.get("feature_graph")
         nx = build_nx_features(ROOT / row["step"], work / "nx" / "features.prt",
                                feature_graph=None if graph is None else ROOT / graph)  # fmt: skip
-        rec = nx.record or {}
-        how = {"nx_features": [(f.get("nx_type"), f.get("built"))
-                               for f in rec.get("features", [])]}  # fmt: skip
-        faces = rec.get("n_faces")
+        how = {"nx_native": nx.native,
+               "nx_features": [(f.get("nx_type"), f.get("built"))
+                               for f in nx.record.get("features", [])]}  # fmt: skip
     else:
         nx = export_to_nx(ROOT / row["step"], work / "nx" / "import.prt")
-        how, faces = {"nx_import": True}, nx.checks.get("faces_nx")
+        how = {"nx_import": True}
     state = {True: "verified", False: "not verified", None: "inconclusive"}[nx.verified]
     return {"nx": state, "nx_seconds": time.perf_counter() - t0, **how,
-            "nx_faces": faces, "nx_checks": nx.checks}  # fmt: skip
+            "nx_faces": nx.checks.get("faces_nx"), "nx_checks": nx.checks}  # fmt: skip
 
 
 def main() -> int:

@@ -6,9 +6,9 @@
 For every case of a ``run_mode1_p7.py --design-intent`` run whose constrained model was
 replay-verified (design intent level R3), the result STEP is rebuilt as a native NX feature
 tree (``reshape_adapters.build_nx_features``: sketches, extrusions, revolves, holes, blends,
-patterns in an NX Open journal run by NX in batch) and verified: the NX body is exported to STEP
-and compared with the history solid and the input (volume, area, face count, distance). One case
-at a time (one NX licence), hard timeout per case (the NX process tree is ended). Rows:
+patterns, built by NX in batch) and verified: measured inside NX, and points of the NX body against
+the STEP. ``native``: the part has the features; else it holds the verified solid without them. One
+case at a time (one NX licence), hard timeout per case (the NX process tree is ended). Rows:
 ``data/benchmarks/experiments/nx/<tag>_nx_features.jsonl``; summary printed.
 """
 
@@ -58,9 +58,10 @@ def main() -> int:
             res = build_nx_features(step, folder / "nx" / "features.prt",
                                     tolerance=a.tier, timeout_s=a.timeout_s)  # fmt: skip
             row.update(nx_available=res.available, built=res.prt is not None,
-                       verified=bool(res.verified),
+                       verified=bool(res.verified), native=res.native, message=res.message,
                        features=[f.get("nx_type") for f in (res.record.get("features") or [])],
-                       checks=res.checks, error=(res.record or {}).get("error"))  # fmt: skip
+                       edits=res.record.get("edits"), checks=res.checks,
+                       error=res.record.get("error"))  # fmt: skip
         except Exception as exc:  # noqa: BLE001 - a case failure is a row
             row.update(error=f"{type(exc).__name__}: {exc}")
         row["seconds"] = time.perf_counter() - t0
@@ -70,8 +71,8 @@ def main() -> int:
               "verified" if row.get("verified") else "not verified", f"{row['seconds']:.0f}s",
               row.get("error") or "", flush=True)  # fmt: skip
     rows = [json.loads(x) for x in dst.read_text(encoding="utf-8").splitlines() if x.strip()]
-    print(f"{sum(r.get('verified', False) for r in rows)} of {len(rows)} NX feature trees verified "
-          f"({len(todo)} replay-verified cases)")
+    trees = sum(r.get("verified", False) and r.get("native", True) for r in rows)
+    print(f"{trees} of {len(rows)} NX feature trees verified ({len(todo)} replay-verified cases)")
     return 0
 
 

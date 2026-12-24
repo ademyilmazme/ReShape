@@ -4,6 +4,7 @@ the application."""
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -91,7 +92,23 @@ def test_edit_view_selection_logic_without_a_viewer():
     assert ev.selection() == ("edge", [])
 
 
-def test_repair_workspace_preview_apply_undo_check_export(edited_window, tmp_path):
+def _nx_command(w, monkeypatch, out):
+    """What the feature export asks the NX adapter to do."""
+    asked = {}
+
+    def command(*args, **kwargs):
+        asked.update(kwargs, args=args)
+        return [sys.executable, "-c", "print('{}')"]
+
+    monkeypatch.setattr("reshape_gui.exports.nx_command", command)
+    w.nx_path = Path("run_journal.exe")
+    assert w.export_nx(out, features=True)
+    assert w._nx_thread.wait(30_000)
+    _spin_while(lambda: w._nx_thread is not None)
+    return asked
+
+
+def test_repair_workspace_preview_apply_undo_check_export(edited_window, tmp_path, monkeypatch):
     w, record = edited_window
     s = w.repair
     w.refresh_all()
@@ -134,7 +151,9 @@ def test_repair_workspace_preview_apply_undo_check_export(edited_window, tmp_pat
     out = tmp_path / "edited.step"
     assert w.export_result("step", str(out))
     assert api.step_properties(out)["faces"] == 9
-    assert not w.export_nx(str(tmp_path / "x.prt"), features=True)  # feature history outdated
+    asked = _nx_command(w, monkeypatch, str(tmp_path / "x.prt"))
+    assert asked["args"][0] == str(record.step)  # its features are recognised in this version
+    assert asked["feature_graph"] is None  # that of the run describes the run's own result
     s.close()
     assert not s.active and not w.viewer.edit.active and w.properties.isVisibleTo(w)
     assert w.tree.titles()["run:1:solid"] == "Result solid (edited, version 1)"

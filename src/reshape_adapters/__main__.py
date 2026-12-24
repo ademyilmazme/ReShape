@@ -4,7 +4,7 @@
 feature history as native NX features (sketch + extrude/revolve, edge blends, holes, circular
 patterns) instead of importing the body. The result is one JSON object on stdout; what is being
 done is told on stderr ("stage: ..."). Exit codes: 0 verified, 1 failed, 3 not available or
-inconclusive.
+inconclusive, or the part had to be made without the features that were asked for.
 """
 
 from __future__ import annotations
@@ -53,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.features and a.system != "nx":
         ap.error("--features is available for nx only")
     if a.system == "nx" and a.features:
-        res = build_nx_features(a.step, a.out, feature_graph=a.feature_graph, tolerance=a.tier)
+        res = build_nx_features(a.step, a.out, feature_graph=a.feature_graph, tolerance=a.tier,
+                                on_stage=told, cancelled=cancelled)  # fmt: skip
     elif a.system == "nx":
         res = export_to_nx(a.step, a.out, on_stage=told, cancelled=cancelled)
     else:
@@ -66,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3 if res.catpart is not None else 1
     if res.prt is None:
         return 1
-    return {True: 0, False: 1, None: 3}[res.verified]
+    return 0 if res.verified and (res.native or not a.features) else 3
 
 
 if __name__ == "__main__":

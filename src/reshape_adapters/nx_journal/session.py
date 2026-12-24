@@ -45,9 +45,10 @@ class Job:
         """Seconds since then."""
         return time.time() - self.t1
 
-    def stage(self, name):
-        self.r["stage"] = name
-        self.r["times"][name] = round(self.seconds(), 2)
+    def stage(self, name, detail=""):
+        """What is being done, with how far it is (``detail``); ``times``: when it first began."""
+        self.r.update(stage=name, detail=detail)
+        self.r["times"].setdefault(name, round(self.seconds(), 2))
         self.put()
 
     def put(self):
@@ -79,7 +80,9 @@ def fail_text(code):
 
 
 def reason(exc):
-    return f"{type(exc).__name__}: {exc}"
+    """An error in words; the kind of the error where the words are not ours or NX's."""
+    ours = isinstance(exc, Fail | NXOpen.NXException)
+    return str(exc) if ours and str(exc) else f"{type(exc).__name__}: {exc}"
 
 
 # ---- parts ---------------------------------------------------------------------------------

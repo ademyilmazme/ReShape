@@ -64,10 +64,11 @@ def import_solid(job):
     return best, row
 
 
-def deliver(job, part, name, account):
+def deliver(job, part, name, account, reference):
     """Save ``part`` (its file is ``name``), open it again and measure what is on the disk: the
-    same body as before it was saved (``account``). NX's own points on its faces go to
-    ``nx_points.txt``, for the way back to ReShape's solid. The part is closed at the end."""
+    same body as before it was saved (``account``, measured against ``reference``). NX's own points
+    on its faces go to ``nx_points.txt``, for the way back to ReShape's solid. The part as opened
+    again is returned."""
     q, r = job.q, job.r
     job.stage("save")
     solids = solid_bodies(part)
@@ -76,7 +77,7 @@ def deliver(job, part, name, account):
     close(part)
     job.stage("reopen")
     part = open_part(name)
-    ref = dict(q["reference"], edge_length=0.0)
+    ref = dict(reference, edge_length=0.0)
     ref.update({key: account["mass"][key] for key in ("volume", "area", "accuracy")})
     limits = dict(q.get("limits") or {}, volume_rel=SAME_REL, area_rel=SAME_REL)
     again = r["reopened"] = measure(part, ref, read_points(ref["points"])[:300], [], limits)
@@ -97,4 +98,4 @@ def solid_job(job):
     job.r.update(form=row["form"], measure=m, verdict=m["verdict"])
     if m["verdict"] == "wrong":
         raise Fail("; ".join(m["reasons"]), "geometry_differs")
-    close(deliver(job, part, row["part"], m))
+    close(deliver(job, part, row["part"], m, job.q["reference"]))

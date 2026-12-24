@@ -1,11 +1,12 @@
-"""NX native feature tree: the generated journal, the verification rule, the CLI and, where NX
-is installed, the end-to-end build of an extruded plate and a revolved shaft."""
+"""NX native feature tree (report 40): the steps made of a history, what is published and said with
+a simulated NX, the command line, and, where NX is installed, an extruded plate and a revolved
+shaft built from end to end."""
 
 from __future__ import annotations
 
-import ast
 import json
 import math
+import os
 from pathlib import Path
 
 import pytest
@@ -24,12 +25,14 @@ from OCC.Core.TopAbs import TopAbs_EDGE
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import topods
 
-from reshape.api import parametric_history
+import reshape.api
 from reshape.kernel import ShapeHandle, write_step
-from reshape_adapters import build_nx_features, find_run_journal
-from reshape_adapters.nx_features import VOLUME_REL_LIMIT, journal_text, verify_features
+from reshape_adapters import NxExport, build_nx_features, find_run_journal
+from reshape_adapters.nx_features import plan
 
 HAS_NX = find_run_journal() is not None
+WINDOWS = pytest.mark.skipif(os.name != "nt", reason="NX runs on Windows")
+OLD = b"AN EARLIER GOOD PART"
 
 
 def _edges(shape, pred):
@@ -108,77 +111,145 @@ def shaft_step(tmp_path):
     return p
 
 
-def test_journal_embeds_the_history_and_is_valid_python(plate_step):
-    h = parametric_history(plate_step).to_dict()
-    text = journal_text(h, 0.1)
-    ast.parse(text)  # NX runs it with its own Python 3
-    assert "__HISTORY__" not in text
-    assert "CreateExtrudeBuilder" in text
-    assert "CreatePatternFeatureBuilder" in text
-    assert "CreateEdgeBlendBuilder" in text
-    assert "CreateRevolveBuilder" in text
-    start = text.index("HISTORY = json.loads(") + len("HISTORY = json.loads(")
-    embedded = json.loads(ast.literal_eval(text[start : text.index("\n", start)][:-1]))
-    assert embedded["features"] == json.loads(json.dumps(h["features"]))
-    assert embedded["edge_tolerance_mm"] == 0.1
+# -- the steps ---------------------------------------------------------------------------------
+UP = {"origin": [0.0, 0.0, 10.0], "normal": [0.0, 0.0, 1.0], "x_dir": [1.0, 0.0, 0.0]}
+SQUARE = {"plane": UP, "loops": [[{"kind": "circle", "center": [5.0, 5.0], "radius": 2.0}]]}
 
 
-def _compare(a_mm, b_mm, vol=0.0, n=1):
-    def fn(step, ref):
-        return {
-            "distance_mm": a_mm if "hist" in str(ref) else b_mm,
-            "volume_rel_diff": vol,
-            "n_solids": n,
-        }
-
-    return fn
+def _hole(own, x, *, diameter=6.0, z=10.0):
+    return {"id": own, "kind": "hole", "params": {
+        "entry": [x, 0.0, z], "direction": [0.0, 0.0, -1.0], "diameter": diameter, "depth": 10.0,
+        "through": True, "margin": 0.5}}  # fmt: skip
 
 
-def test_verification_needs_every_feature_one_solid_distance_and_volume(tmp_path):
-    nx_step = tmp_path / "nx.step"
-    nx_step.write_text("x")
-    hist = {"features": [{"id": "F1"}, {"id": "F2"}]}
-    rec = {"features": [{"built": True}, {"built": True}], "n_solid_bodies": 1, "errors": []}
-    args = (nx_step, tmp_path / "in.step", tmp_path / "hist.step", 0.05)
-    assert verify_features(rec, hist, *args, _compare(1e-9, 0.01))[0] is True
-    assert verify_features(rec, hist, *args, _compare(0.06, 0.01))[0] is False
-    assert verify_features(rec, hist, *args, _compare(1e-9, 0.06))[0] is False
-    assert verify_features(rec, hist, *args, _compare(0, 0, vol=2 * VOLUME_REL_LIMIT))[0] is False
-    assert verify_features(rec, hist, *args, _compare(0, 0, n=2))[0] is False
-    partial = {**rec, "features": [{"built": True}, {"built": False}], "errors": ["F2: x"]}
-    assert verify_features(partial, hist, *args, _compare(0, 0))[0] is False
-    assert verify_features({"features": []}, hist, *args, _compare(0, 0))[0] is None
+def _history(*features):
+    volumes = {f["id"]: 1000.0 - k for k, f in enumerate(features)}
+    return {"features": list(features), "verification": {"volumes_mm3": volumes}}
+
+
+BASE = {"id": "F1", "kind": "extrude", "params": {"direction": [0, 0, 1], "distance": 10.0},
+        "sketch": SQUARE}  # fmt: skip
+
+
+def test_equal_holes_on_one_plane_are_one_step():
+    steps = plan(_history(BASE, _hole("F2", 1.0), _hole("F3", 20.0), _hole("F4", 40.0, z=4.0),
+                          _hole("F5", 60.0, z=4.0, diameter=6.01)))  # fmt: skip
+    assert [s["name"] for s in steps] == ["Base", "Hole_1", "Hole_2", "Hole_3"]
+    assert steps[1]["ids"] == ["F2", "F3"]
+    assert steps[1]["entries"] == [[1.0, 0.0, 10.0], [20.0, 0.0, 10.0]]
+    assert steps[1]["volume_mm3"] == 998.0  # after the last of them
+    assert (steps[0]["operation"], steps[0]["through_all"]) == ("new", False)
+
+
+def test_the_hole_that_is_repeated_stays_a_step_of_its_own():
+    pattern = {"id": "F4", "kind": "pattern_circular", "params": {
+        "seed": "F3", "count": 6, "angle_step_deg": 60.0, "axis_point": [0, 0, 0],
+        "axis_direction": [0, 0, 1]}}  # fmt: skip
+    steps = plan(_history(BASE, _hole("F2", 1.0), _hole("F3", 20.0), pattern, _hole("F5", 40.0),
+                          _hole("F6", 50.0)))  # fmt: skip
+    assert [s["ids"] for s in steps] == [["F1"], ["F2"], ["F3"], ["F4"], ["F5", "F6"]]
+    assert steps[3]["seed"] == steps[2]["name"] == "Hole_2"
+
+
+def test_a_pocket_is_cut_from_its_open_side():
+    pocket = {"id": "F2", "kind": "pocket", "params": {"depth": 4.0, "margin": 0.5},
+              "sketch": SQUARE}  # fmt: skip
+    step = plan(_history(BASE, pocket))[1]
+    assert (step["name"], step["kind"], step["operation"]) == ("Pocket_1", "extrude", "cut")
+    assert step["plane"]["origin"] == [0.0, 0.0, 14.0]
+    assert step["direction"] == [0.0, 0.0, -1.0]
+    assert (step["distance"], step["margin"], step["through"]) == (4.0, 0.5, False)
+
+
+def test_an_imported_body_brings_its_files():
+    body = {"id": "F1", "kind": "imported_body", "params": {"file": "x.step"}}
+    forms = [{"form": "solid", "file": "body/solid.step"}]
+    assert plan(_history(body), forms) == [
+        {"kind": "imported_body", "forms": forms, "name": "Body", "ids": ["F1"],
+         "volume_mm3": 1000.0}]  # fmt: skip
+
+
+# -- with a simulated NX -----------------------------------------------------------------------
+@WINDOWS
+def test_the_tree_is_published_with_its_history_beside_it(simulated, plate_step):
+    out, target, stages = simulated(build_nx_features, plate_step)
+    assert (out.verified, out.native, out.prt) == (True, True, target)
+    assert target.read_bytes() == b"NEW PART plate.step"
+    asked = simulated.request()
+    assert asked["job"] == "features"
+    assert [s["name"] for s in asked["steps"]] == [f["name"] for f in out.record["features"]]
+    assert asked["history"]["volume"] == pytest.approx(asked["steps"][-1]["volume_mm3"], rel=1e-6)
+    assert out.message.startswith("5 features: Base, Blend_1, Hole_1, Pattern_1, Hole_2; 1 solid")
+    beside = {p.name for p in target.with_name("rod_nx").iterdir()}
+    assert beside == {"feature_history.json", "feature_history_solid.step", "nx_record.json"}
+    assert "recognising the features" in stages
+
+
+@WINDOWS
+def test_a_feature_that_nx_cannot_build_leaves_the_solid_and_says_so(simulated, plate_step):
+    why = "NX could not build Blend_1 (Edge Blend: the radius is too large)"
+    out, target, _ = simulated(build_nx_features, plate_step,
+                               result={"native": False, "fallback": why})  # fmt: skip
+    assert (out.verified, out.native, out.prt) == (True, False, target)
+    assert out.checks["without_features"] == why
+    assert out.message.startswith(f"the part holds the solid without features, because {why}")
+
+
+@WINDOWS
+@pytest.mark.parametrize("wrong", [ValueError("it holds 2 solids"), RuntimeError("a kernel error")])
+def test_what_is_not_recognised_is_exported_as_a_solid(simulated, plate_step, monkeypatch, wrong):
+    def recognise(*args, **kwargs):
+        raise wrong
+
+    monkeypatch.setattr(reshape.api, "parametric_history", recognise)
+    out, _, _ = simulated(build_nx_features, plate_step)
+    assert (out.verified, out.native) == (True, False)
+    assert simulated.request()["job"] == "solid"
+    assert str(wrong) in out.message
+
+
+@WINDOWS
+def test_a_part_that_was_ready_survives_the_end_of_nx_while_it_was_tried_out(simulated, plate_step):
+    ended = {"ok": False, "ready": True, "stage": "edit", "error": "memory access violation"}
+    out, target, _ = simulated(build_nx_features, plate_step, result=ended)
+    assert (out.verified, out.native, out.prt) == (True, True, target)
+    assert "the test of editing them did not finish" in out.message
+    assert "memory access violation" in out.checks["edits"]["error"]
+    out, _, _ = simulated(build_nx_features, plate_step, result={**ended, "ready": False})
+    assert (out.verified, out.prt) == (False, None)
+
+
+@WINDOWS
+def test_a_cancelled_export_never_starts_nx(simulated, plate_step):
+    out, target, _ = simulated(build_nx_features, plate_step, cancel=True)
+    assert (out.code, out.prt) == ("cancelled", None)
+    assert target.read_bytes() == OLD
+    assert not target.with_name("rod_nx").exists()
 
 
 @pytest.mark.parametrize(
-    ("verified", "available", "code"),
-    [(True, True, 0), (False, True, 1), (None, True, 1), (None, False, 3)],
-)
-def test_features_cli_exit_codes(monkeypatch, tmp_path, verified, available, code):
+    ("verified", "native", "available", "code"),
+    [(True, True, True, 0), (True, False, True, 3), (None, True, True, 3), (False, False, True, 1),
+     (None, False, False, 3)],
+)  # fmt: skip
+def test_features_cli_exit_codes(monkeypatch, tmp_path, verified, native, available, code):
     import reshape_adapters.__main__ as cli
-    from reshape_adapters import NxFeatureExport
 
     seen = {}
 
-    def fake(step, out, *, feature_graph=None, tolerance="standard"):
-        seen.update(step=step, graph=feature_graph, tier=tolerance)
-        return NxFeatureExport(available, Path(out) if verified else None, verified=verified)
+    def fake(step, out, *, feature_graph, tolerance, on_stage, cancelled):
+        seen.update(step=step, graph=feature_graph, tier=tolerance, stop=cancelled())
+        on_stage("building the features (2 of 5)")
+        part = Path(out) if available and verified is not False else None
+        return NxExport(available, part, verified=verified, native=native)
 
     monkeypatch.setattr(cli, "build_nx_features", fake)
-    argv = [
-        "nx",
-        "--step",
-        "r.step",
-        "--out",
-        str(tmp_path / "p.prt"),
-        "--features",
-        "--feature-graph",
-        "fg.json",
-        "--tier",
-        "coarse",
-    ]
+    (tmp_path / "stop").touch()
+    argv = ["nx", "--step", "r.step", "--out", str(tmp_path / "p.prt"), "--features",
+            "--feature-graph", "fg.json", "--tier", "coarse",
+            "--cancel-file", str(tmp_path / "stop")]  # fmt: skip
     assert cli.main(argv) == code
-    assert seen == {"step": "r.step", "graph": "fg.json", "tier": "coarse"}
+    assert seen == {"step": "r.step", "graph": "fg.json", "tier": "coarse", "stop": True}
 
 
 def test_features_flag_is_nx_only(tmp_path):
@@ -188,44 +259,35 @@ def test_features_flag_is_nx_only(tmp_path):
         cli.main(["catia", "--step", "r.step", "--out", str(tmp_path / "p.CATPart"), "--features"])
 
 
-def _nx_types(r):
-    return [f["nx_type"] for f in r.record["features"] if f.get("built")]
-
-
-def _nx_names(r):
-    return [f["nx_name"].split("(")[0].strip() for f in r.record["features"] if f.get("built")]
+# -- with NX -----------------------------------------------------------------------------------
+def _built(r):
+    return [(f["name"], f["way"]) for f in r.record["features"] if f["built"]]
 
 
 @pytest.mark.slow
 @pytest.mark.skipif(not HAS_NX, reason="Siemens NX not installed")
 def test_nx_builds_the_plate_as_native_features(plate_step, tmp_path):
-    r = build_nx_features(plate_step, tmp_path / "nx" / "plate.prt", timeout_s=300)
-    assert r.available, r.record
-    assert r.prt is not None, r.record
+    r = build_nx_features(plate_step, tmp_path / "nx" / "plate.prt")
+    assert (r.verified, r.native) == (True, True), r.message
     assert r.prt.is_file()
-    assert _nx_types(r) == ["EXTRUDE", "BLEND", "EXTRUDE", "Pattern Feature", "EXTRUDE"]
-    assert _nx_names(r) == [
-        "Extrude",
-        "Edge Blend",
-        "Extrude",
-        "Pattern Feature [Circular]",
-        "Extrude",
-    ]
-    assert r.verified, r.checks
-    assert r.checks["vs_history"]["distance_mm"] <= 0.05
-    assert r.checks["vs_input"]["distance_mm"] <= 0.05
-    assert r.checks["vs_history"]["volume_rel_diff"] <= 1e-4
-    assert r.journal.is_file()
+    assert _built(r) == [("Base", "Extrude"), ("Blend_1", "Edge Blend"), ("Hole_1", "Hole"),
+                         ("Pattern_1", "Pattern Feature"), ("Hole_2", "Hole")]  # fmt: skip
+    assert r.checks["n_solid_bodies"] == 1
+    assert r.checks["faces_nx"] == r.checks["faces_step"]
+    assert r.checks["distance_mm"] <= 1e-3
+    assert r.checks["volume_rel_diff"] <= 1e-6
+    edits = r.record["edits"]
+    assert edits["tried"] == edits["numbers"] >= 12
+    assert (edits["refused"], edits["restored"]) == ({}, True)
 
 
 @pytest.mark.slow
 @pytest.mark.skipif(not HAS_NX, reason="Siemens NX not installed")
 def test_nx_builds_the_revolved_shaft_as_native_features(shaft_step, tmp_path):
-    r = build_nx_features(shaft_step, tmp_path / "nx" / "shaft.prt", timeout_s=300)
-    assert r.available, r.record
-    assert r.prt is not None, r.record
+    r = build_nx_features(shaft_step, tmp_path / "nx" / "shaft.prt")
+    assert (r.verified, r.native) == (True, True), r.message
     assert r.history["base"] == "revolve"
-    assert _nx_names(r) == ["Revolve", "Edge Blend", "Extrude", "Pattern Feature [Circular]"]
-    assert r.verified, r.checks
-    assert r.checks["vs_history"]["distance_mm"] <= 0.05
-    assert r.checks["vs_history"]["volume_rel_diff"] <= 1e-4
+    assert _built(r) == [("Base", "Revolve"), ("Blend_1", "Edge Blend"), ("Hole_1", "Hole"),
+                         ("Pattern_1", "Pattern Feature")]  # fmt: skip
+    assert r.checks["distance_mm"] <= 1e-3
+    assert json.loads((r.prt.with_name("shaft_nx") / "nx_record.json").read_text())["native"]

@@ -147,8 +147,8 @@ def test_nx_builds_the_ring_as_sketch_and_extrude(ring_run, tmp_path):
     result, _out = ring_run
     graph = result.outputs.get("feature_graph")
     nx = build_nx_features(result.outputs["step"], tmp_path / "ring.prt", feature_graph=graph)
-    assert nx.verified, (nx.record, nx.checks)
+    assert (nx.verified, nx.native) == (True, True), (nx.record, nx.checks)
     assert [(f["nx_type"], f["built"]) for f in nx.record["features"]] == [("EXTRUDE", True)]
-    assert nx.record["n_solid_bodies"] == 1
-    assert nx.record["n_faces"] == 6
-    assert nx.checks["vs_input"]["distance_mm"] < 1e-4
+    assert (nx.checks["n_solid_bodies"], nx.checks["faces_nx"]) == (1, 6)
+    assert nx.checks["distance_mm"] < 1e-4
+    assert nx.record["edits"]["refused"] == {}

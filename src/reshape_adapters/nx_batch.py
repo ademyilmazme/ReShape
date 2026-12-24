@@ -212,7 +212,8 @@ class NxJob:
             cancelled: Callable[[], bool] = lambda: False) -> NxResult:  # fmt: skip
         """Run ``journal`` with ``request`` (a JSON object) in the folder, where copies of
         ``files`` lie under the given names. ``on_stage(stage, seconds)`` follows the journal's
-        own account of what it is doing, called by the names for people in ``stages``."""
+        own account of what it is doing and how far it is, called by the names for people in
+        ``stages``."""
         self._stages = stages or {}
         for name, path in (files or {}).items():
             shutil.copyfile(path, self.folder / name)
@@ -238,7 +239,7 @@ class NxJob:
     def _wait(self, cmd: list[str], timeout_s: float, on_stage, cancelled):
         """(exit code, "") or (None, "timeout" | "cancelled"). Messages go to files: nothing
         to decode on the way, nothing a descendant could hold open."""
-        start, seen = time.monotonic(), ""
+        start, seen = time.monotonic(), ("", "")
         with (open(self.folder / "stdout.txt", "wb") as out,
               open(self.folder / "stderr.txt", "wb") as err):  # fmt: skip
             p = subprocess.Popen(  # noqa: S603 - a fixed argument list, no shell
@@ -251,10 +252,12 @@ class NxJob:
                 except subprocess.TimeoutExpired:
                     spent = time.monotonic() - start
                 if on_stage is not None:
-                    stage = str(self.record().get("stage") or "")
-                    if stage and stage != seen:
-                        seen = stage
-                        on_stage(self._stages.get(stage, stage), spent)
+                    record = self.record()
+                    stage, detail = (str(record.get(k) or "") for k in ("stage", "detail"))
+                    if stage and (stage, detail) != seen:
+                        seen = stage, detail
+                        said = self._stages.get(stage, stage)
+                        on_stage(f"{said} ({detail})" if detail else said, spent)
                 why = "cancelled" if cancelled() else "timeout" if spent > timeout_s else ""
                 if why:
                     self._stop(p)

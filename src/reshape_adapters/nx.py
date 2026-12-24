@@ -6,7 +6,8 @@ once more; points it draws on NX's faces are measured against ReShape's solid he
 the STEP file wrongly, other forms of the same solid are tried in the same session. The part takes
 its place at the target last, in one step: a failed or cancelled export leaves an earlier part as it
 was. The part holds the B-Rep with its faces, not a parametric model; ``nx_features`` builds the
-feature history as native NX features instead.
+feature history as native NX features instead, with the same steps around it (``prepare``,
+``run_nx``, ``check_back``, ``failed``).
 
 ``NxExport.verified``: ``True``, the part is the solid; ``None``, nothing speaks against it but
 not everything could be decided (the part is written, ``message`` says what is open); ``False``,
@@ -22,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .nx_batch import HINTS, NxJob, NxJobError, check_step, check_target
+from .nx_batch import HINTS, NxJob, NxJobError, NxResult, check_step, check_target
 from .nx_script import script
 
 NX_BOX_MM = 500_000.0  # a part must lie within this of the origin along every axis
@@ -60,6 +61,8 @@ class NxExport:
     hint: str = ""  # what can be done about it
     log_folder: Path | None = None
     earlier_part: Path | None = None  # what was at the target and was left as it was
+    history: dict[str, Any] = field(default_factory=dict)  # the feature history, if asked for
+    native: bool = False  # the part is made of features, not of an imported solid
 
 
 def find_run_journal() -> Path | None:
@@ -149,22 +152,78 @@ def attributes(step: Path) -> dict[str, str]:
     return {"RESHAPE_VERSION": __version__, "RESHAPE_SOURCE": step.name}
 
 
+# -- the steps of an export --------------------------------------------------------------------
+Tell = Callable[[str], None]
+Ask = Callable[[], bool]
+
+
+def prepare(job: NxJob, source: Path, on_stage: Tell, cancelled: Ask):
+    """The solid handed over in the job's folder, and the request that imports it."""
+    from reshape.api import hand_over
+
+    on_stage(STAGES["prepare"])
+    try:
+        hand = hand_over(source, job.folder, max_radius_mm=NX_RADIUS_MM)
+    except ValueError as exc:
+        raise NxJobError("step_unusable", str(exc)) from exc
+    if why := size_problem(hand.reference):
+        raise NxJobError("too_large", why, WRONG_UNIT)
+    if cancelled():
+        raise NxJobError("cancelled", "the export was cancelled before NX was started")
+    return hand, {
+        "job": "solid", "forms": forms_of(hand.files), "reference": hand.reference,
+        "limits": {"point_mm": POINT_MM, "accept_mm": ACCEPT_MM},
+        "attributes": attributes(source), "body_name": "RESHAPE_SOLID",
+    }  # fmt: skip
+
+
+def run_nx(job: NxJob, exe: Path, request: Mapping[str, Any], timeout_s: float, on_stage: Tell,
+           cancelled: Ask) -> NxResult:  # fmt: skip
+    on_stage(f"{STAGES['start']} ({START_TAKES})")
+    return job.run(exe, script(), request, timeout_s=timeout_s, cancelled=cancelled,
+                   stages=STAGES, on_stage=lambda stage, _: on_stage(stage))  # fmt: skip
+
+
+def check_back(job: NxJob, hand, result: NxResult, on_stage: Tell):
+    """(verified, message, the numbers) of the part NX saved, with NX's own points measured
+    against the solid that was handed over."""
+    on_stage(STAGES["back"])
+    record = result.record
+    back = hand.off(read_rows(job.folder / record["nx_points"]), POINT_MM)
+    back["bare"] = record.get("nx_faces_bare", 0)
+    verified, message, checks = judge(record["measure"], back, hand.reference)
+    if verified is False:
+        job.keep()
+        raise NxJobError("geometry_differs", message)
+    size = max(b - a for a, b in zip(hand.reference["low"], hand.reference["high"], strict=True))
+    if size < SMALL_MM:
+        checks["remarks"].append(f"the part is only {size:.3g} mm large. {WRONG_UNIT}")
+    return verified, message, {**checks, "seconds": result.seconds, "back": back}
+
+
+def failed(exc: NxJobError, record: Mapping[str, Any], job: NxJob | None, target: Path | None,
+           **more: Any) -> NxExport:  # fmt: skip
+    """There is no part."""
+    return NxExport(
+        True, None, dict(record), False, {"reason": str(exc)}, exc.code, str(exc), exc.hint,
+        job.log_folder if job else None, target if target and target.is_file() else None, **more,
+    )  # fmt: skip
+
+
 def export_to_nx(
     step: str | os.PathLike[str],
     prt: str | os.PathLike[str],
     *,
     run_journal: Path | None = None,
     timeout_s: float = TIMEOUT_S,
-    on_stage: Callable[[str], None] = lambda text: None,
-    cancelled: Callable[[], bool] = lambda: False,
+    on_stage: Tell = lambda text: None,
+    cancelled: Ask = lambda: False,
 ) -> NxExport:
     """The solid of ``step`` as the NX part ``prt`` (see the module text). ``on_stage`` is told
     what is being done; ``cancelled`` is asked several times a second."""
     exe = run_journal or find_run_journal()
     if exe is None:
         return NOT_FOUND
-    from reshape.api import hand_over
-
     record: dict[str, Any] = {}
     job: NxJob | None = None
     target: Path | None = None
@@ -172,43 +231,16 @@ def export_to_nx(
         source, target = Path(os.path.abspath(step)), check_target(prt)
         check_step(source)
         with NxJob(target.stem) as job:
-            on_stage(STAGES["prepare"])
-            try:
-                hand = hand_over(source, job.folder, max_radius_mm=NX_RADIUS_MM)
-            except ValueError as exc:
-                raise NxJobError("step_unusable", str(exc)) from exc
-            if why := size_problem(hand.reference):
-                raise NxJobError("too_large", why, WRONG_UNIT)
-            if cancelled():
-                raise NxJobError("cancelled", "the export was cancelled before NX was started")
-            request = {
-                "job": "solid", "forms": forms_of(hand.files), "reference": hand.reference,
-                "limits": {"point_mm": POINT_MM, "accept_mm": ACCEPT_MM},
-                "attributes": attributes(source), "body_name": "RESHAPE_SOLID",
-            }  # fmt: skip
-            on_stage(f"{STAGES['start']} ({START_TAKES})")
-            result = job.run(exe, script(), request, timeout_s=timeout_s, cancelled=cancelled,
-                             stages=STAGES, on_stage=lambda stage, _: on_stage(stage))  # fmt: skip
+            hand, request = prepare(job, source, on_stage, cancelled)
+            result = run_nx(job, exe, request, timeout_s, on_stage, cancelled)
             record = result.record
             if not result.ok:
                 raise NxJobError(result.code, result.message)
-            on_stage(STAGES["back"])
-            back = hand.off(read_rows(job.folder / record["nx_points"]), POINT_MM)
-            back["bare"] = record.get("nx_faces_bare", 0)
-            verified, message, checks = judge(record["measure"], back, hand.reference)
-            checks |= {"form": record["form"], "seconds": result.seconds, "back": back}
-            if verified is False:
-                job.keep()
-                raise NxJobError("geometry_differs", message)
+            verified, message, checks = check_back(job, hand, result, on_stage)
             job.publish(record["part"], target)
     except NxJobError as exc:
-        return NxExport(
-            True, None, record, False, {"reason": str(exc)}, exc.code, str(exc), exc.hint,
-            job.log_folder if job else None, target if target and target.is_file() else None,
-        )  # fmt: skip
-    size = max(b - a for a, b in zip(hand.reference["low"], hand.reference["high"], strict=True))
-    if size < SMALL_MM:
-        checks["remarks"].append(f"the part is only {size:.3g} mm large. {WRONG_UNIT}")
+        return failed(exc, record, job, target)
+    checks["form"] = record["form"]
     return NxExport(True, target, record, verified, checks, message=message)
 
 

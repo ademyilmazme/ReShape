@@ -4,32 +4,15 @@
 from __future__ import annotations
 
 import struct
-import sys
 import types
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
-from reshape_adapters.nx_script import script
-
 CUBE = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], float)
 SIDES = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
 FACETS = [t for a, b, c, d in SIDES for t in ((a, b, c), (a, c, d))]
-
-
-@pytest.fixture
-def journal(monkeypatch, tmp_path):
-    """The names of the journal, run beside an ``NXOpen`` that is a stand-in."""
-    nx = MagicMock()
-    nx.NXException = type("NXException", (Exception,), {})
-    parts = ("", ".UF", ".GeometricAnalysis", ".Features", ".GeometricUtilities")
-    for name in parts:
-        monkeypatch.setitem(sys.modules, "NXOpen" + name, nx)
-    monkeypatch.chdir(tmp_path)
-    names = {"__name__": "journal"}
-    exec(compile(script(), "job.py", "exec"), names)
-    return names
 
 
 def _writes(facets, size=10.0, at=(500.0, 0.0, 0.0)):

@@ -1375,14 +1375,10 @@ class MainWindow(QMainWindow):
         self, out: str | None = None, *, features: bool = False, nodes: list[str] | None = None
     ) -> bool:
         """A Siemens NX part of the result (or the selected bodies): the imported solid, or with
-        ``features`` the feature history as native NX features. Runs in the background; the
-        Cancel action stops it."""
+        ``features`` its features as native NX features, recognised again in the current version.
+        Runs in the background; the Cancel action stops it."""
         record, numbers = self._export_target(nodes)
         if record is None or self.nx_path is None or self.nx_busy:
-            return False
-        if features and record.edited:
-            self.set_state_text("The feature history describes the original result; it is "
-                                "outdated by the edits. Export the imported solid.", "cancelled")
             return False
         if out is None:
             tail = "" if numbers is None else "_body" + "_".join(map(str, numbers))
@@ -1399,9 +1395,8 @@ class MainWindow(QMainWindow):
             except Exception as exc:  # noqa: BLE001
                 self.set_state_text(f"NX export failed: {exc}", "failed")
                 return False
-        graph = (
-            record.result.outputs.get("feature_graph") if (features and numbers is None) else None
-        )
+        own = features and numbers is None and not record.edited  # the graph is of the run's result
+        graph = record.result.outputs.get("feature_graph") if own else None
         thread = NxExportThread(step, out, features=features, feature_graph=str(graph) if graph else None,
                                 tier=record.request.tier, parent=self)  # fmt: skip
         thread.finished_export.connect(self._on_nx_done)

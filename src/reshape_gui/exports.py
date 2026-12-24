@@ -9,10 +9,11 @@ Two NX exports, never confused in what the GUI reports:
 - **imported solid**: the B-Rep imported into a new part (``adapters nx``), measured inside NX
   against ReShape's solid and back. Not a parametric model.
 - **feature tree**: the ReShape feature history built as native NX features (``adapters nx
-  --features``): a sketch with Extrude or Revolve as base, then edge blends, holes and circular
-  patterns, or an imported body as base when no sketch base was recovered. Verified by comparing
-  NX's body with the ReShape solid. Called a native, editable feature tree only when it is verified
-  and its base is a sketch feature.
+  --features``): sketches with dimensions and Extrude or Revolve, holes, blends and patterns, or
+  an imported body as base when no sketch base was recovered; measured like the imported solid.
+  Called a native, editable feature tree only when its base is a sketch feature. If nothing was
+  recognised or NX could not build a feature, the part holds the solid without features, and the
+  outcome says so.
 """
 
 from __future__ import annotations
@@ -33,12 +34,7 @@ CANCEL_GRACE_S = 40.0  # for the adapter to end NX and to remove its files
 STAGE = "stage: "  # what begins a line in which the adapter says what it is doing
 DIRECT_EDITS = ("In NX its faces can be changed with Move Face, Offset Region, Resize Face, Resize "
                 "Blend and Delete Face; it has no feature history.")  # fmt: skip
-BASE_NAMES = {"extrude": "Extrude", "revolve": "Revolve", "imported_body": "imported body"}
-FEATURE_NAMES = {
-    "fillet": "Edge Blend",
-    "hole": "Hole (extruded cut)",
-    "pattern_circular": "Circular Pattern",
-}
+EXPRESSIONS = "Each number can be changed in NX: Tools > Expressions, or a double click on its feature."
 
 
 def nx_command(step: str, out: str, *, features: bool = False, feature_graph: str | None = None,
@@ -54,11 +50,12 @@ def nx_command(step: str, out: str, *, features: bool = False, feature_graph: st
 
 @dataclass(frozen=True, slots=True)
 class NxOutcome:
-    """What an NX export produced. ``ok``: a verified part was written. ``kind``: ``imported
-    solid``, ``native feature tree``, ``imported body with features``, ``imported solid only``
-    or ``""``. ``summary``: one line; ``detail``: the lines for the message log. ``state``: the
-    key of its colour: ``success``, ``inconclusive`` (a part was written, not everything about
-    it could be checked), ``cancelled`` or ``failed``."""
+    """What an NX export produced. ``ok``: a part was written. ``kind``: ``imported solid``,
+    ``native feature tree``, ``imported body with features``, ``imported solid only`` (features were
+    asked for, the part has none) or ``""``. ``summary``: one line; ``detail``: the lines for the
+    message log. ``state``: the key of its colour: ``success``, ``inconclusive`` (a part was written,
+    but not everything about it could be checked, or it has no features), ``cancelled`` or
+    ``failed``."""
 
     ok: bool
     kind: str
@@ -79,17 +76,6 @@ def _payload(text: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _feature_lines(
-    history: dict[str, Any], record: dict[str, Any]
-) -> tuple[str, list[str], list[str]]:
-    feats = history.get("features") or []
-    base = BASE_NAMES.get(feats[0]["kind"], feats[0]["kind"]) if feats else "none"
-    rest = [FEATURE_NAMES.get(f["kind"], f["kind"]) for f in feats[1:]]
-    built = [f"{f.get('nx_type') or '?'} {f.get('nx_name') or ''}".strip()
-             for f in record.get("features", []) if f.get("built")]  # fmt: skip
-    return base, rest, built
-
-
 def _failure(data: dict[str, Any]) -> NxOutcome:
     """No part was written: why, what can be done about it, and what the export left as it was."""
     message, state = data.get("message") or "no reason was given", "failed"
@@ -104,15 +90,50 @@ def _failure(data: dict[str, Any]) -> NxOutcome:
     return NxOutcome(False, "", summary, "\n".join(s for s in lines if s), state=state)
 
 
+def _checked(data: dict[str, Any]) -> tuple[str, str, list[str]]:
+    """How far the part was checked: for the summary, as the state, and in lines."""
+    verified = data.get("verified")
+    lines = [f"{'Verified' if verified else 'Not fully checked'}: {data.get('message')}",
+             *(f"Note: {r}" for r in (data.get("checks") or {}).get("remarks", []))]  # fmt: skip
+    return (("verified", "success", lines) if verified
+            else ("not fully checked", "inconclusive", lines))  # fmt: skip
+
+
 def _imported_solid(data: dict[str, Any]) -> NxOutcome:
-    prt, verified = data["prt"], data.get("verified")
-    head = "verified" if verified else "not fully checked"
+    prt, (head, state, checked) = data["prt"], _checked(data)
     lines = [f"NX part {prt}: the imported solid (B-Rep), not a parametric model.",
-             f"{'Verified' if verified else 'Not fully checked'}: {data.get('message')}",
-             *(f"Note: {r}" for r in (data.get("checks") or {}).get("remarks", [])),
-             DIRECT_EDITS]  # fmt: skip
+             *checked, DIRECT_EDITS]  # fmt: skip
     return NxOutcome(True, "imported solid", f"NX part written: imported solid (not parametric), {head}",
-                     "\n".join(lines), prt, "success" if verified else "inconclusive")  # fmt: skip
+                     "\n".join(lines), prt, state)  # fmt: skip
+
+
+def _feature_tree(data: dict[str, Any]) -> NxOutcome:
+    """The part with features, or the solid that had to do without them."""
+    prt, (head, state, checked) = data["prt"], _checked(data)
+    if not data.get("native"):
+        why = (data.get("checks") or {}).get("without_features") or "none were built"
+        lines = [f"NX part {prt}: the imported solid (B-Rep), not a parametric model.", *checked,
+                 DIRECT_EDITS]  # fmt: skip
+        return NxOutcome(True, "imported solid only", f"NX part written without features ({why}), {head}",
+                         "\n".join(lines), prt, "inconclusive")  # fmt: skip
+    rows = data["record"]["features"]
+    base, more = rows[0], len(rows) - 1
+    others = f"{more} feature{'s' * (more != 1)}"
+    if base["kind"] == "imported_body":
+        kind = "imported body with features"
+        summary = f"imported body + {others} (the base is not parametric)"
+    else:
+        kind = "native feature tree"
+        summary = f"native, editable feature tree ({base['way']} base{f' + {others}' if more else ''})"
+    lines = [f"NX part {prt}", *checked, "Features in NX:"]
+    for row in rows:
+        numbers = {**row.get("numbers", {}), **(row.get("sketch") or {}).get("dimensions", {})}
+        lines.append(f"  {row['name']}: {row['way']}" + "".join(
+            f", {name[len(row['name']) + 1:]} {value:.6g}" for name, value in numbers.items()))  # fmt: skip
+    refused = (data["record"].get("edits") or {}).get("refused") or {}
+    lines += [f"NX does not accept {change} ({why})" for change, why in refused.items()]
+    lines.append(EXPRESSIONS)
+    return NxOutcome(True, kind, f"NX part written: {summary}, {head}", "\n".join(lines), prt, state)
 
 
 def nx_outcome(code: int | None, text: str, *, features: bool) -> NxOutcome:
@@ -124,51 +145,9 @@ def nx_outcome(code: int | None, text: str, *, features: bool) -> NxOutcome:
     data = _payload(text)
     if data is None:
         return NxOutcome(False, "", "NX export failed: the adapter wrote no result", text[-2000:])
-    record, checks = data.get("record") or {}, data.get("checks") or {}
-    prt = data.get("prt")
-    if data.get("code"):
+    if data.get("code") or not data.get("prt"):
         return _failure(data)
-    if not data.get("available"):
-        return NxOutcome(
-            False,
-            "",
-            "NX export not possible: Siemens NX (run_journal.exe) was not found",
-            text[-2000:],
-        )
-    if "error" in record:
-        return NxOutcome(
-            False, "", f"NX export failed: {record['error']}", json.dumps(record, indent=1)[-2000:]
-        )
-    if not features:
-        return _imported_solid(data) if prt else _failure(data)
-    history = data.get("history") or {}
-    base, rest, built = _feature_lines(history, record)
-    tree = f"base: {base}" + (f"; features: {', '.join(rest)}" if rest else "; no further features")
-    nx_lines = "NX features: " + (", ".join(built) if built else "none")
-    if not data.get("verified"):
-        why = checks.get("reason") or "not verified"
-        errors = checks.get("errors") or []
-        detail = (f"Feature tree not verified ({why}); it is not reported as a parametric export.\n{tree}\n{nx_lines}"
-                  + (f"\nNX errors: {errors}" if errors else ""))  # fmt: skip
-        return NxOutcome(False, "", f"NX feature tree not verified: {why}", detail, prt)
-    dist = (checks.get("vs_input") or {}).get("distance_mm")
-    verified = (
-        f"Verified: one NX solid within {checks.get('tolerance_mm', 0):.3g} mm of the ReShape solid"
-        + (f" (largest distance {dist:.2e} mm)." if dist is not None else ".")
-    )
-    if base in ("Extrude", "Revolve"):
-        kind = "native feature tree"
-        extra = f" + {len(rest)} feature{'s' * (len(rest) != 1)}" if rest else ""
-        summary = f"NX part written: native, editable feature tree ({base} base{extra}), verified"
-    elif rest:
-        kind = "imported body with features"
-        summary = f"NX part written: imported body + {len(rest)} native feature{'s' * (len(rest) != 1)} (the base is not parametric), verified"
-    else:
-        kind = "imported solid only"
-        summary = "NX part written: imported solid only, no parametric features were recovered"
-    return NxOutcome(
-        True, kind, summary, f"NX part {prt}\n{tree}\n{nx_lines}\n{verified}", prt, "success"
-    )
+    return _feature_tree(data) if features else _imported_solid(data)
 
 
 class NxExportThread(QThread):

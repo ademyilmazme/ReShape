@@ -5,8 +5,9 @@ import traceback
 
 from .session import Fail, Job, reason, the_session
 from .solid import solid_job
+from .tree import features_job
 
-JOBS = {"solid": solid_job}
+JOBS = {"solid": solid_job, "features": features_job}
 
 
 def main(path):

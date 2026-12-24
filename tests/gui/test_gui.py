@@ -562,19 +562,33 @@ def test_cancel_lets_the_adapter_end_nx_and_clean_up(qapp, tmp_path, monkeypatch
 
 
 def test_nx_outcome_names_what_was_built():
-    native = {"available": True, "prt": "a.prt", "verified": True,
-              "history": {"features": [{"kind": "extrude"}, {"kind": "fillet"}, {"kind": "hole"}]},
-              "record": {"features": [{"built": True, "nx_type": "EXTRUDE", "nx_name": "E(1)"}]},
-              "checks": {"tolerance_mm": 0.05, "vs_input": {"distance_mm": 2e-7}}}  # fmt: skip
+    base = {"name": "Base", "kind": "extrude", "way": "Extrude", "numbers": {"Base_Height": 12.5},
+            "sketch": {"dimensions": {"Base_Width": 40.0}}}  # fmt: skip
+    hole = {"name": "Hole_1", "kind": "hole", "way": "Hole", "numbers": {"Hole_1_Diameter": 6.0}}
+    native = {"available": True, "prt": "a.prt", "verified": True, "native": True,
+              "record": {"features": [base, hole, {**hole, "name": "Hole_2"}],
+                         "edits": {"refused": {"Hole_1_Diameter +0.06": "it breaks out"}}},
+              "message": "3 features", "checks": {"remarks": []}}  # fmt: skip
     out = nx_outcome(0, json.dumps(native), features=True)
-    assert out.ok and out.kind == "native feature tree" and "editable" in out.summary
-    assert "Extrude base + 2 features" in out.summary
-    base_only = {**native, "history": {"features": [{"kind": "imported_body"}]}}
-    out = nx_outcome(0, json.dumps(base_only), features=True)
-    assert out.ok and out.kind == "imported solid only" and "editable" not in out.summary
-    failed = {**native, "verified": False, "checks": {"reason": "the NX body does not match"}}
-    out = nx_outcome(1, json.dumps(failed), features=True)
-    assert not out.ok and "not verified" in out.summary
+    assert out.ok and out.kind == "native feature tree" and out.state == "success"
+    assert "native, editable feature tree (Extrude base + 2 features), verified" in out.summary
+    assert "  Base: Extrude, Height 12.5, Width 40" in out.detail
+    assert "NX does not accept Hole_1_Diameter +0.06 (it breaks out)" in out.detail
+    body = {"name": "Body", "kind": "imported_body", "way": "imported body (solid)", "numbers": {}}
+    hybrid = {**native, "record": {"features": [body, hole]}}
+    out = nx_outcome(0, json.dumps(hybrid), features=True)
+    assert out.ok and out.kind == "imported body with features"
+    assert "the base is not parametric" in out.summary and "editable" not in out.summary
+
+
+def test_nx_outcome_without_the_features_that_were_asked_for_is_no_success():
+    plain = {"available": True, "prt": "a.prt", "verified": True, "native": False, "record": {},
+             "message": "the part holds the solid", "checks": {
+                 "without_features": "NX could not build Blend_1", "remarks": []}}  # fmt: skip
+    out = nx_outcome(3, json.dumps(plain), features=True)
+    assert (out.ok, out.kind, out.state) == (True, "imported solid only", "inconclusive")
+    assert "without features (NX could not build Blend_1), verified" in out.summary
+    assert "editable" not in out.summary
     assert not nx_outcome(3, json.dumps({"available": False}), features=False).ok
     assert "cancelled" in nx_outcome(None, "cancelled: ", features=True).summary
 

@@ -11,7 +11,7 @@ import ast
 from functools import cache
 from importlib.resources import files
 
-ORDER = ("session", "measure", "solid", "job")
+ORDER = ("session", "measure", "solid", "sketch", "define", "features", "tree", "job")
 HEAD = '''"""Written by ReShape. It runs in Siemens NX, in the folder with its request:
 
     run_journal.exe job.py -args request.json

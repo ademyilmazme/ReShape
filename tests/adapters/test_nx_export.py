@@ -1,12 +1,10 @@
 """The solid as an NX part against a simulated NX: what is published, what is not, and what the
-caller is told (report 40). The simulated session says of its body what the test tells it to, and
-"draws its points" on the solid itself, or beside it."""
+caller is told (report 40)."""
 
 from __future__ import annotations
 
 import json
 import os
-import sys
 
 import pytest
 from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
@@ -14,31 +12,12 @@ from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
 
 import reshape_adapters.__main__ as cli
 from reshape.kernel import write_step
-from reshape_adapters import export_to_nx, nx_batch
+from reshape_adapters import export_to_nx
 from reshape_adapters.nx import ACCEPT_MM, LEAST_BACK, forms_of, judge, size_problem
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="NX runs on Windows")
 
 OLD = b"AN EARLIER GOOD PART"
-FAKE = r"""
-import json, os, sys
-
-say = json.load(open(os.environ["FAKE_NX"]))
-request = json.load(open(sys.argv[3]))
-ref = request["reference"]
-measure = dict(verdict="same", reasons=[], undecided=[], near=[], remarks=[], solids=ref["solids"],
-               faces=ref["faces"], mass=dict(volume_rel_diff=1e-9, area_rel_diff=1e-9),
-               points=dict(n=9, measured=9, max_mm=1e-9))
-measure.update(say.get("measure", {}))
-result = dict(ok=True, stage="done", form=request["forms"][0]["form"], measure=measure,
-              verdict=measure["verdict"], part="form0.prt", nx_points="nx_points.txt")
-result.update(say.get("result", {}))
-rows = [[float(c) for c in line.split()] for line in open(ref["points"])][:say.get("n", 400)]
-dx = say.get("off", 0.0)
-open("nx_points.txt", "w").writelines("0 %.9f %.9f %.9f\n" % (x + dx, y, z) for x, y, z in rows)
-open("form0.prt", "wb").write(b"NEW PART " + request["attributes"]["RESHAPE_SOURCE"].encode())
-json.dump(result, open("result.json", "w"))
-"""
 
 
 @pytest.fixture
@@ -49,29 +28,9 @@ def step(tmp_path):
 
 
 @pytest.fixture
-def nx(tmp_path, monkeypatch, step):
+def nx(simulated, step):
     """Export ``step`` with a simulated NX that says ``say``, over an earlier part."""
-    script = tmp_path / "fake_nx.py"
-    script.write_text(FAKE, encoding="utf-8")
-    exe = tmp_path / "run_journal.cmd"
-    exe.write_text(f'@"{sys.executable}" -I "{script}" %*\n', encoding="mbcs")
-    (tmp_path / "jobs").mkdir()
-    monkeypatch.setattr(nx_batch.tempfile, "tempdir", str(tmp_path / "jobs"))
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    monkeypatch.setenv("FAKE_NX", str(tmp_path / "say.json"))
-    target = tmp_path / "Parça ğş" / "rod.prt"
-    target.parent.mkdir()
-    target.write_bytes(OLD)
-
-    def run(source=step, **say):
-        (tmp_path / "say.json").write_text(json.dumps(say), encoding="utf-8")
-        stages: list[str] = []
-        out = export_to_nx(source, target, run_journal=exe, on_stage=stages.append,
-                           cancelled=lambda: bool(say.get("cancel")))  # fmt: skip
-        assert list((tmp_path / "jobs").iterdir()) == []  # nothing is left lying about
-        return out, target, stages
-
-    return run
+    return lambda source=step, **say: simulated(export_to_nx, source, **say)
 
 
 def test_a_part_that_is_the_solid_is_published_and_verified(nx):

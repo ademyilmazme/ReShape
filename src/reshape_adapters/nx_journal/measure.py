@@ -115,7 +115,7 @@ def write_points(path, rows):
 
 def along_edges(face, parts=(0.25, 0.5, 0.75)):
     """Points on the edges of a face."""
-    ask, out = uf().Modeling, []
+    ask, out = uf().ModlGeneral, []
     for e in face.GetEdges():
         for t in parts:
             try:

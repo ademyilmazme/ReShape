@@ -106,7 +106,7 @@ def test_a_face_without_a_point_inside_is_checked_along_its_edges(journal):
     ask.Modeling.AskFaceUvMinmax.return_value = (0.0, 1.0, 0.0, 1.0)
     ask.Modeling.AskFaceProps.side_effect = lambda tag, uv: [(uv[0], uv[1], 0.0)]
     ask.Modeling.AskPointContainment.side_effect = lambda q, tag: 1 if tag == 1 else 3
-    ask.Modeling.AskCurveProps.side_effect = lambda tag, t: [(t, 5.0, 0.0)]
+    ask.ModlGeneral.AskCurveProps.side_effect = lambda tag, t: [(t, 5.0, 0.0)]
     edge = types.SimpleNamespace(Tag=9)
     faces = [types.SimpleNamespace(Tag=k, GetEdges=lambda: [edge]) for k in (1, 2)]
     journal |= {"uf": lambda: ask, "face_areas": lambda faces: [(1.0, 4.0)] * 2}

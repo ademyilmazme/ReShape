@@ -53,7 +53,8 @@ def recognise(
 
 # -- in the process of its own ----------------------------------------------------------------
 def _work(pipe: Any, request: tuple[Any, ...], left_out: tuple[str, ...]) -> None:
-    """Sends ``("at", call)`` before each announced call, ``("at", "")`` after it, then the answer."""
+    """Sends ``("at", call)`` before each announced call, ``("at", "")`` after it, at last the
+    answer."""
 
     def tell(name: str) -> bool:
         if name in left_out:

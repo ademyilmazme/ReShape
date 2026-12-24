@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -299,3 +300,9 @@ def test_dataclasses_are_frozen_with_slots(modules):
                     assert kwargs.get("slots") is True, f"{name}.{node.name} needs slots=True"
                     if node.name not in mutable_by_design:
                         assert kwargs.get("frozen") is True, f"{name}.{node.name} must be frozen"
+
+
+def test_test_files_have_names_of_their_own():
+    """The test folders are no packages: two files of one name end a run of the whole suite."""
+    names = Counter(p.name for p in Path(__file__).resolve().parents[1].rglob("test_*.py"))
+    assert [name for name, n in names.items() if n > 1] == []

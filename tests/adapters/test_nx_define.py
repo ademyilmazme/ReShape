@@ -37,6 +37,13 @@ def _rounded(x, y, w, h, r):
     return [s for pair in pairs for s in pair]
 
 
+def _pillow(x, y):
+    """Four arcs that almost touch where they meet: a window of 10 x 5 with bulging sides."""
+    a, b, c, d = (x, y), (x + 10.0, y), (x + 10.0, y + 5.0), (x, y + 5.0)
+    return [_arc(a, b, (x + 5.0, y - 1.5)), _arc(b, c, (x + 12.5, y + 2.5)),
+            _arc(c, d, (x + 5.0, y + 7.5)), _arc(d, a, (x - 2.4, y + 2.5))]  # fmt: skip
+
+
 def _slanted_slot():
     d = (math.cos(0.5), math.sin(0.5))
     a, b, c, e = ([3 + s * d[0] - r * d[1], 1 + s * d[1] + r * d[0]]
@@ -185,9 +192,27 @@ def test_without_time_nothing_counts_as_tested(journal):
     assert "no time" in bad["B_Width"]
 
 
-def _defining(journal, *answers, states=(3,)):
+def test_loops_are_told_apart_before_their_dimensions(journal):
+    """Four dimensions in three loops; those of the last do not follow."""
+    asked, loop_of = [], {"R1": 0, "X0": 1, "Y0": 1, "R2": 2}
+    journal |= {
+        "shapes_of": lambda *a: [[_line((0, 0), (1, 0))]],
+        "probe": lambda *a: asked.append(a[5]) or ("it tears" if "R2" in a[5] else ""),
+    }
+    made = dict.fromkeys(["R1", "R2", "X0", "Y0"], (1.0, None))
+    assert journal["follows"](None, None, FRAME, [], made, 10.0, loop_of) == {"R2": "it tears"}
+    assert asked[0] == ["R1", "X0", "Y0", "R2"]
+    assert ["X0"] not in asked and ["Y0"] not in asked  # noqa: PT018
+    asked.clear()
+    loop_of["X0"] = 2
+    bad = journal["follows"](None, None, FRAME, [], made, 10.0, loop_of, {2})
+    assert set(bad) == {"R2", "X0"}  # they are at fault together: there is another way
+    assert len(asked) == 3
+
+
+def _defining(journal, *answers, states=(3,), loops=()):
     """``define`` of a rectangle when ``follows`` answers ``answers`` one after the other."""
-    loops = [_polygon((1, 1), (5, 1), (5, 3), (1, 3))]
+    loops = [_polygon((1, 1), (5, 1), (5, 3), (1, 3)), *loops]
     sketch, curves, _ = _sketch(journal, loops)
     sketch.Name = "BASE_SKETCH"
     part, states, answers = _part(), iter(states), iter(answers)
@@ -205,6 +230,29 @@ def test_a_dimension_at_fault_is_left_out_and_the_others_stay(journal):
     assert list(out["dimensions"]) == ["B_Width", "B_Y0", "B_Length", "B_P1_X"]
     assert out["left_out"] == {"B_X0": "B_X0 is then off by 3"}
     assert (out["passes"], out["free"]) == (2, 0)
+
+
+def test_a_loop_of_arcs_that_does_not_follow_is_given_by_its_corners(journal):
+    plate = ["B_X0", "B_Width", "B_Y0", "B_Length"]
+    centres = [f"B_C{n}_{a}" for n in range(1, 5) for a in "XY"]
+    first = _defining(journal, {}, loops=[_pillow(20.0, 10.0)])
+    names = [n for n in first["dimensions"] if n not in plate]
+    assert names == ["B_R1", "B_R2", "B_R3", "B_R4", *centres]
+    out = _defining(journal, {"B_R2": "it tears", "B_C1_X": "it tears"}, {},
+                    loops=[_pillow(20.0, 10.0)])  # fmt: skip
+    names = [n for n in out["dimensions"] if n not in plate]
+    assert sorted(names[:8]) == [f"B_P{n}_{a}" for n in range(5, 9) for a in "XY"]
+    assert names[8:] == ["B_C1_Y", "B_C2_X", "B_C3_Y", "B_C4_X"]  # the way that the ends leave
+    assert set(plate) <= set(out["dimensions"])
+    assert (out["left_out"], out["passes"], out["free"]) == ({}, 2, 0)
+
+
+def test_what_does_not_follow_even_so_is_left_out(journal):
+    again = {"B_P5_X": "it tears"}
+    out = _defining(journal, {"B_R2": "it tears"}, again, {}, loops=[_pillow(20.0, 10.0)])
+    assert out["left_out"] == again
+    assert "B_P5_X" not in out["dimensions"]
+    assert (out["passes"], out["free"]) == (3, 0)
 
 
 def test_a_sketch_that_nx_calls_defined_twice_stays_without(journal):

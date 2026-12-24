@@ -9,7 +9,9 @@ histories ended like that). So:
   already say is not made (``Freedom``). NX knows that too, but takes 0.2 s for each question;
 - the dimensions are changed, all at once and both ways, and read back from the curves
   (``follows``): each must have its new value, and nothing may have jumped. Of a group that fails
-  the halves are tried, down to the dimension at fault, which is left out.
+  the halves are tried, first whole loops, down to the dimension at fault, which is left out;
+- radii and centres are what people expect, but arcs that almost touch where they meet lose their
+  corner when one of them changes a little. A loop with arcs that fails is given by its corners.
 
 A sketch in which none holds stays without: right, and changed by hand. So does a profile with a
 spline: its poles can be moved in NX, but a dimension would bend only its end."""
@@ -233,7 +235,7 @@ class Dimensions:
         self.part, self.sketch, self.frame, self.freedom = part, sketch, frame, freedom
         self.loops, self.curves = loops, curves
         self.prefix, self.strict, self.skip = prefix, strict, skip
-        self.made, self.refused = {}, []
+        self.made, self.refused, self.loop_of = {}, [], {}
         self.shapes = shapes_of(sketch, frame, loops)
         every = [s[p] for row in self.shapes for s in row for p in ("start", "middle", "end")
                  if p in s]
@@ -247,7 +249,7 @@ class Dimensions:
         g.AssocValue = 0
         return g
 
-    def add(self, name, equation, make, read):
+    def add(self, name, loop, equation, make, read):
         name = f"{self.prefix}_{name}"
         if name in self.skip or len(self.made) >= MOST or not self.freedom.takes(equation):
             return
@@ -257,7 +259,8 @@ class Dimensions:
                 self.sketch.DeleteObjects([d.AssociatedDimension])
                 return
             e = d.AssociatedExpression
-            self.made[rename(self.part, e, name)] = (e.Value, read)
+            name = rename(self.part, e, name)
+            self.made[name], self.loop_of[name] = (e.Value, read), loop
         except NXOpen.NXException as exc:
             self.refused.append(f"{name}: {exc}")
 
@@ -286,7 +289,7 @@ class Dimensions:
                 self.refused.append(f"{name} on the axis: {exc}")
             return
         text = [q[0] + self.aside, q[1] + self.aside]
-        self.add(name, equation, lambda: self.sketch.CreateDimension(
+        self.add(name, k, equation, lambda: self.sketch.CreateDimension(
             NXOpen.Sketch.ConstraintType.PerpendicularDim, self.of(line if base is None else base),
             self.of(where, ENDS[point]), point3d(in_space(self.frame, text)),
             NXOpen.Expression.Null),
@@ -310,7 +313,7 @@ class Dimensions:
             text = point3d(in_space(self.frame, [s["center"][0] + off, s["center"][1] + off]))
             make = (self.sketch.CreateDiameterDimension if full else
                     self.sketch.CreateRadialDimension)
-            self.add(f"{letter}{numbers[letter]}", {(k, i, "radius", 0): 1.0},
+            self.add(f"{letter}{numbers[letter]}", k, {(k, i, "radius", 0): 1.0},
                      lambda make=make, k=k, i=i, text=text: make(self.of((k, i)), text,
                                                                  NXOpen.Expression.Null),
                      lambda now, k=k, i=i, n=2.0 if full else 1.0: n * now[k][i]["radius"])
@@ -343,9 +346,9 @@ class Dimensions:
                     name = label if n == len(places) - 1 else "XY"[axis] + str(n)
                     self.across(name, axis, where, "start", places[0][1])
 
-    def centres(self, centres):
+    def centres(self, centres, only=None):
         for n, where in enumerate(centres, 1):
-            for axis in (0, 1):
+            for axis in (0, 1) if only is None or where[0] in only else ():
                 self.across(f"C{n}_{'XY'[axis]}", axis, where, "center")
 
     def points(self):
@@ -357,15 +360,17 @@ class Dimensions:
                 name = "XY"[axis] if len(places) == 1 else f"{n}_{'XY'[axis]}"
                 self.across(name, axis, where, "start")
 
-    def corners(self):
+    def corners(self, only=None):
         """What the corners leave open: those of slanted lines, of arcs that meet a line at an
-        angle. First along the axis on which the corner can slide."""
+        angle. First along the axis on which the corner can slide. ``only``: of these loops."""
         n = 0
         for k, loop in plain(self.loops):
             for i, j, corner, _ in joints(loop):
                 if self.freedom.left == 0:
                     return
                 n, now = n + 1, self.shapes[k][i]
+                if only is not None and k not in only:
+                    continue
                 point = min(("start", "end"), key=lambda p, now=now: math.dist(now[p], corner))
                 round_ = next((s for s in (loop[i], loop[j]) if s["kind"] == "arc"), None)
                 along = [1.0, 0.0] if round_ is None else heading(round_, corner)
@@ -405,23 +410,33 @@ def probe(part, sketch, frame, loops, made, names, before, short):
     return ""
 
 
-def follows(part, sketch, frame, loops, made, budget_s):
-    """The dimensions that do not drive the sketch as they should, and why."""
+def parts_of(names, loop_of):
+    """Two parts of a group of dimensions, between two loops where it has several."""
+    ways = [n for n in range(1, len(names)) if loop_of.get(names[n]) != loop_of.get(names[n - 1])]
+    at = min(ways, key=lambda n: abs(2 * n - len(names)), default=len(names) // 2)
+    return [names[:at], names[at:]]
+
+
+def follows(part, sketch, frame, loops, made, budget_s, loop_of=None, whole=()):
+    """The dimensions that do not drive the sketch as they should, and why. ``loop_of``: the number
+    of the loop of each; of the loops ``whole``, which can have others, all are at fault or none."""
     t0, before, bad = time.time(), shapes_of(sketch, frame, loops), {}
+    loop_of = loop_of or {}
     lengths = [math.dist(q["start"], q["end"]) for row in before for q in row if "end" in q]
     lengths += [q["radius"] for row in before for q in row if "radius" in q]
     short = min((x for x in lengths if x > RELATED), default=1e3)
-    groups = [list(made)] if made else []
+    groups = [sorted(made, key=lambda name: loop_of.get(name, 0))] if made else []
     while groups:
         names = groups.pop()
         if time.time() - t0 > budget_s:
             bad.update(dict.fromkeys(names, "there was no time to find out whether it is at fault"))
             continue
         why = probe(part, sketch, frame, loops, made, names, before, short)
-        if why and len(names) == 1:
-            bad[names[0]] = why
+        its = {loop_of.get(name) for name in names}
+        if why and (len(names) == 1 or (len(its) == 1 and its <= set(whole))):
+            bad.update(dict.fromkeys(names, why))
         elif why:
-            groups += [names[: len(names) // 2], names[len(names) // 2 :]]
+            groups += parts_of(names, loop_of)
     return bad
 
 
@@ -432,7 +447,9 @@ def define(part, sketch, loops, prefix, budget_s=20.0):
     out = {"dimensions": {}, "relations": 0, "left_out": {}, "refused": [], "passes": 0}
     frame = frame_of(sketch)
     before, strict = shapes_of(sketch, frame, loops), False
-    for _ in range(4):
+    arcs = {k for k, loop in plain(loops) if any(s["kind"] == "arc" for s in loop)}
+    by_corners = set()  # the loops whose dimensions begin with their corners
+    for _ in range(5):
         out["passes"] += 1
         mark, why = s.SetUndoMark(NXOpen.Session.MarkVisibility.Invisible, "ReShape sketch"), ""
         try:
@@ -441,6 +458,8 @@ def define(part, sketch, loops, prefix, budget_s=20.0):
             relations = Relations(sketch, frame, loops, curves, freedom)
             sizes = Dimensions(part, sketch, frame, loops, curves, freedom, prefix, strict,
                                out["left_out"])
+            sizes.corners(by_corners)
+            sizes.centres(relations.centres, by_corners)
             sizes.radii(relations.rounds)
             sizes.lines()
             sizes.centres(relations.centres)
@@ -456,14 +475,18 @@ def define(part, sketch, loops, prefix, budget_s=20.0):
                 why = f"the relations move the sketch by {far:.3g} mm"
             else:
                 bad = follows(part, sketch, frame, loops, sizes.made,
-                              max(budget_s - (time.time() - t0), 0.25 * budget_s))
+                              max(budget_s - (time.time() - t0), 0.25 * budget_s),
+                              sizes.loop_of, arcs - by_corners)
                 if not bad:
                     s.DeleteUndoMark(mark, "ReShape sketch")
                     out.update(dimensions={k: v for k, (v, _) in sizes.made.items()},
                                relations=relations.made, free=freedom.left, free_curves=free,
                                refused=relations.refused + sizes.refused)
                     break
-                out["left_out"].update(bad)
+                other = {sizes.loop_of.get(name) for name in bad} & (arcs - by_corners)
+                by_corners |= other
+                out["left_out"].update(
+                    {n: why for n, why in bad.items() if sizes.loop_of.get(n) not in other})
         except Exception as exc:
             why = reason(exc)
         s.UndoToMark(mark, "ReShape sketch")

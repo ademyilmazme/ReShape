@@ -11,7 +11,8 @@ history with the fewest features is the result. One base more is the solid as it
 largest section by a half plane through the axis that most of its surface is about, once around.
 
 Not every solid is made of these: ``no_prism`` names the faces that belong to none, a blend or a
-freeform wall that runs along no planar face's normal, before any time is spent on it.
+freeform wall that runs along no planar face's normal, or a turned cone that a flat goes through,
+before any time is spent on it.
 """
 
 from __future__ import annotations
@@ -56,6 +57,7 @@ GUESSES = 14  # bases whose differences from the solid are computed
 FOLLOWED = 5  # ... and of these, how many are followed up
 TURNED_SHARE = 0.3  # of the surface about one axis: the solid may have been turned
 HALVES = np.radians(np.arange(7.0, 367.0, 30.0))  # where a flat or a slot may be in the way
+SMOOTH_DEG = 0.1  # between two faces that go on in each other
 
 Features = tuple[HistoryFeature, ...]
 
@@ -92,6 +94,19 @@ def _goes_around(f, E: list) -> bool:
     )
 
 
+def _cut_through(f, E: list, a: np.ndarray, tol: float) -> bool:
+    """Is a cone, a ball or a ring about the axis ``a`` cut by something that was not turned? What
+    is missing there has the same round face, so that it is neither a prism nor turned itself: in
+    a part with 31 faces the search for it took 27 s."""
+    if f.kind not in ("cone", "sphere", "torus"):
+        return False
+    for e in (E[k] for k in f.edges):
+        whole = e.seam or e.degenerate or np.linalg.norm(e.points[0] - e.points[-1]) < 1e-6
+        if not whole and not e.normal_angle_deg < SMOOTH_DEG and np.ptp(e.points @ a) > tol:
+            return True
+    return False
+
+
 def _runs(f, d: np.ndarray) -> bool:
     """Does a plane or a cylinder run along ``d``?"""
     along = abs(unit(f.frame["z"]) @ d)
@@ -120,7 +135,7 @@ def no_prism(S: ShapeHandle, F: list, E: list, tol: float) -> list:
     out = []
     for f in F:
         if axis is not None and PP.turns_about(f, *axis, tol):
-            fine = True
+            fine = not _cut_through(f, E, axis[1], tol)
         elif f.kind == "other":
             fine = any(leaning(S, f.index, d) < ACROSS for d in ways)
         else:

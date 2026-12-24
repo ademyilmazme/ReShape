@@ -103,6 +103,26 @@ def test_faces_that_no_prism_has():
 
 
 # -- the parts it is made of -------------------------------------------------------------------
+def test_a_turned_cone_that_a_flat_goes_through_is_refused_before_any_search():
+    """The piece cut off has the face of the cone; what is made of prisms has not."""
+    shaft = solid(cylinder(0, 0, 0, 10, 40), cone(40, 10, 8, 2)).shape
+    flat = solid(shaft, box(6, -20, 30, 20, 40, 20), kind=BRepAlgoAPI_Cut)
+    F, E = describe_solid(flat)
+    assert [f.kind for f in no_prism(flat, F, E, TOL)] == ["cone"]
+
+
+def test_a_cone_in_two_halves_is_not_cut_through():
+    halves = [
+        BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(x, 0, 0)),
+                             10.0, 6.0, 8.0, math.pi).Shape()
+        for x in (1.0, -1.0)
+    ]  # fmt: skip
+    both = ShapeHandle.from_shape(boolean(BRepAlgoAPI_Fuse, *halves), "test")
+    F, E = describe_solid(both)
+    assert [f.kind for f in F].count("cone") == 2
+    assert no_prism(both, F, E, TOL) == []
+
+
 def test_a_prism_drawn_on_its_other_end_is_the_same():
     quarter = solid(box(0, 0, 0, 8, 5, 6), cylinder(0, 0, 0, 8, 5, (0, 1, 0)))
     (plan,), _ = layered(quarter, describe_solid(quarter)[0], TOL, lambda: False)

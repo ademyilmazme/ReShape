@@ -10,8 +10,8 @@ one value.
 What is noise is told by the lines that claim to follow an axis (within ``NEAR_DEG`` of it). In an
 exact part half of them do so exactly, and what then is off was meant to be. Else nearly all of
 them have to be off by less than ``MOVE_SHARE`` of the tolerance at their ends, or nothing is
-changed. No vertex moves farther than that either. Whether the history still gives the part is for
-the caller to check.
+changed. No vertex moves farther than that either, and none moves whose curves stay where they are.
+Whether the history still gives the part is for the caller to check.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ EXACT_PART = 0.5  # the share of the lines near an axis that follow it exactly, 
 NOISY_PART = 0.9  # ... and within the noise, in a noisy one
 TIMES = 10.0  # two positions or radii closer than so many times the typical error are one
 SAME_NORMAL = 1.0 - 1e-12
+ROUND_OFF = 1e-12  # mm
 
 Loop = tuple[Segment, ...]
 
@@ -196,8 +197,8 @@ def _middle(s: Segment, k: int) -> float:
 def _tangent_circle(
     c: np.ndarray, r: float, beside: list[tuple[Trace, Trace]], new_r: float, limit: float
 ) -> tuple[np.ndarray, float]:
-    """The circle of an arc of radius ``new_r`` that touches the lines beside it as it did before:
-    each of them is given as it was and as it is now."""
+    """The circle of an arc of radius ``new_r`` that touches the lines beside it as it did before,
+    within ``limit``: each of them is given as it was and as it is now."""
     rows, sides = [], []
     for was, now in beside:
         n = np.array([-was[2][1], was[2][0]])
@@ -237,6 +238,15 @@ def _through(
     return m + off * n, math.hypot(half, off)
 
 
+def _stays(s: Segment, now: Trace) -> bool:
+    """Is a line or an arc still where it was? Another radius alone does not count: the arc goes
+    through the same corners then, about a centre a little beside."""
+    if s.kind == "line":
+        n = np.array([-now[2][1], now[2][0]])
+        return max(abs((np.array(p) - now[1]) @ n) for p in (s.start, s.end)) <= ROUND_OFF
+    return s.kind == "spline" or math.dist(now[1], s.center) <= ROUND_OFF
+
+
 def _straight_loop(loop: Loop, places: _Places, move: float, tol: float) -> Loop:
     """The loop with its lines in their places; those at a vertex that would move too far stay as
     they are, and so does the whole loop where nothing else helps."""
@@ -265,11 +275,13 @@ def _straight_loop(loop: Loop, places: _Places, move: float, tol: float) -> Loop
             if s.kind == "arc":
                 sides = [(was[i], now[i]) for i in (j - 1, (j + 1) % n) if was[i][0] == "line"]
                 now[j] = ("circle", *_tangent_circle(
-                    was[j][1], s.radius, sides, places.radii[s.radius], move))  # fmt: skip
+                    was[j][1], s.radius, sides, places.radii[s.radius],
+                    places.noise.limit))  # fmt: skip
+        stays = [_stays(s, trace) for s, trace in zip(loop, now, strict=True)]
         corners = []
         for j in range(n):
             p = old[j].copy()
-            if "spline" not in (now[j - 1][0], now[j][0]):
+            if "spline" not in (now[j - 1][0], now[j][0]) and not (stays[j - 1] and stays[j]):
                 p = np.array(meeting(now[j - 1], now[j], old[j], tol))
             for i in (j - 1, j):
                 if axes[i] is not None:
@@ -358,7 +370,7 @@ def straightened(
 def _differ(features: Iterable[HistoryFeature], others: Iterable[HistoryFeature]) -> bool:
     """Is there more than round-off between them?"""
     for f, g in zip(features, others, strict=True):
-        if f.kind == "hole" and abs(f.params["diameter"] - g.params["diameter"]) > 1e-12:
+        if f.kind == "hole" and abs(f.params["diameter"] - g.params["diameter"]) > ROUND_OFF:
             return True
         if f.sketch is None:
             continue
@@ -366,9 +378,9 @@ def _differ(features: Iterable[HistoryFeature], others: Iterable[HistoryFeature]
             return True
         for a, b in zip(f.sketch.loops, g.sketch.loops, strict=True):
             for s, t in zip(a, b, strict=True):
-                if abs((s.radius or 0.0) - (t.radius or 0.0)) > 1e-12:
+                if abs((s.radius or 0.0) - (t.radius or 0.0)) > ROUND_OFF:
                     return True
-                if s.start is not None and math.dist(s.start, t.start) > 1e-12:
+                if s.start is not None and math.dist(s.start, t.start) > ROUND_OFF:
                     return True
     return False
 

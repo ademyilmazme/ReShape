@@ -4,6 +4,7 @@ meant to be oblique stays so, and a history that no longer gives the part is not
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -102,6 +103,43 @@ def test_an_arc_goes_on_touching_its_lines_and_equal_radii_become_one():
     assert a.center[1] - a.radius == pytest.approx(a.start[1], abs=1e-9)  # tangent below
     assert a.center[0] + a.radius == pytest.approx(a.end[0], abs=1e-9)  # ... and beside
     assert math.dist(a.mid, a.center) == pytest.approx(a.radius, abs=1e-9)
+
+
+def _almost_round(noise=0.0):
+    """A plate whose corner arc ends 0.009 mm before it would touch the side: at 4.3 degrees."""
+    c, r = np.array([6.4227, 17.0353]), 3.2385
+    x = 9.652
+    top = (x, c[1] + math.sqrt(r * r - (x - c[0]) ** 2))
+    end = (c[0], c[1] + r)
+    at = 0.5 * (math.atan2(top[1] - c[1], top[0] - c[0]) + 0.5 * math.pi)
+    arc = Segment("arc", top, end, (c[0] + r * math.cos(at), c[1] + r * math.sin(at)), tuple(c), r)
+    left, right = noisy([(-5.0, 0.0), (x, 0.0)], noise)
+    lines = [(end, (-5.0, end[1])), ((-5.0, end[1]), tuple(left)), (tuple(left), tuple(right)),
+             (tuple(right), top)]  # fmt: skip
+    return (arc, *(Segment("line", a, b) for a, b in lines))
+
+
+def test_an_arc_of_an_exact_part_that_almost_touches_its_line_stays():
+    """Made to touch it, its radius became 3.2431 and its end moved by 0.009 mm."""
+    loop = _almost_round()
+    assert straightened((extrude(loop),), TOL) is None
+    beside = polygon(turned([(20.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0, 20.0)], 0.0) + 1e-9)
+    leaning = (replace(beside[0], end=(40.0, 2e-6)), replace(beside[1], start=(40.0, 2e-6)),
+               *beside[2:])  # fmt: skip
+    (f, g), done = straightened((extrude(loop), extrude(leaning, name="F2")), TOL)
+    assert oblique(g.sketch.loops[0]) == 0
+    assert f.sketch.loops[0] == loop
+    assert done["lines"] > 0
+
+
+def test_in_a_noisy_part_it_stays_too():
+    """To touch the line, it would have to end 0.24 mm lower."""
+    loop = _almost_round(0.003)
+    (f,), _ = straightened((extrude(loop),), TOL)
+    new, old = f.sketch.loops[0][0], loop[0]
+    assert (new.start[1], new.radius) == pytest.approx((old.start[1], old.radius), abs=0.002)
+    assert [math.dist(p, new.center) for p in (new.start, new.end)] == pytest.approx(
+        [new.radius] * 2, abs=1e-9)  # fmt: skip
 
 
 def test_a_half_circle_on_a_spline_keeps_its_centre_beside_a_hole_of_nearly_its_radius():

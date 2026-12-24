@@ -373,8 +373,9 @@ the solid, checks that rebuilding them gives the solid within the tolerance (`--
 
 | in the solid | in NX | what you can change |
 |---|---|---|
-| extruded or turned base | `Base`: Sketch + Extrude or Revolve | height, angle, the dimensions of the sketch |
-| a base that is neither | `Body`: the imported solid without the features below | with Move Face and the like |
+| extruded or turned base; walls that follow a curve are splines of its sketch | `Base`: Sketch + Extrude or Revolve | height, angle, the dimensions of the sketch |
+| what stands on the base, and steps, slots and other cuts in it | `Boss_1`, `Cut_1`: Sketch + Extrude | height or depth, the dimensions of the sketch |
+| a base that is none of these | `Body`: the imported solid without the features below | with Move Face and the like |
 | pocket | `Pocket_1`: Sketch on the face + Extrude | depth, the dimensions of the sketch |
 | hole | `Hole_1`: Hole (equal holes on one plane are one feature) | diameter, depth, places |
 | holes around an axis | `Pattern_1`: Pattern Feature | number, angle |
@@ -389,7 +390,8 @@ the solid, checks that rebuilding them gives the solid within the tolerance (`--
   dimensions are changed and read back when it is made; one that does not drive its curve is left out.
 - **If it does not work out.** When no features are recognised, or NX cannot build one, the part holds the
   solid without features, checked in the same way. The GUI shows that in amber with the reason; the command
-  line ends with exit code 3.
+  line ends with exit code 3. The features are recognised in a process of its own, which may take one to two
+  minutes on a part with hundreds of faces; whatever happens to it, the solid is still exported.
 - **Beside the part**, in `<name>_nx`: `feature_history.json` with its STEP files, a description of the
   features without anything of NX in it, and `nx_record.json`, what NX built and measured.
 - **Limits.** Holes have a flat bottom and no countersink or thread; patterns are circular; blends have a

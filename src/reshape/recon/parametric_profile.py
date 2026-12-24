@@ -75,7 +75,7 @@ def _intersect(t1: Trace, t2: Trace, guess: np.ndarray, tol: float) -> np.ndarra
     return min(cands, key=lambda x: float(np.linalg.norm(x - guess)))
 
 
-def _segment(tr: Trace, a: np.ndarray, b: np.ndarray, mid: np.ndarray | None) -> Segment:
+def profile_segment(tr: Trace, a: np.ndarray, b: np.ndarray, mid: np.ndarray | None) -> Segment:
     if tr[0] == "line":
         return Segment("line", plain(a), plain(b))
     c, r = tr[1], tr[2]
@@ -107,7 +107,7 @@ def _loop(traces: list[Trace], guesses: list[np.ndarray], mids: list, tol: float
         a, b = corners[j], corners[(j + 1) % n]
         if np.linalg.norm(a - b) <= 1e-9:
             return None
-        segs.append(_segment(traces[j], a, b, mids[j]))
+        segs.append(profile_segment(traces[j], a, b, mids[j]))
     return tuple(segs)
 
 
@@ -420,4 +420,4 @@ def _axis_end(tr: Trace, corner: np.ndarray, mid: np.ndarray) -> np.ndarray | No
     return np.array([0.0, c[1] + (h if up else -h)])
 
 
-__all__ = ["extrusion", "face_profile", "is_turned", "revolution"]
+__all__ = ["extrusion", "face_profile", "is_turned", "meeting", "profile_segment", "revolution"]

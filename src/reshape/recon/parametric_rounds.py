@@ -146,6 +146,7 @@ def hole_params(h: Hole, eps: float) -> dict[str, Any]:
         "entry": clean_point(h.entry).tolist(),
         "direction": clean_direction(_snap(h.direction, eps)).tolist(),
         "margin": max(0.2, 0.05 * h.diameter),
+        "through_all": False,  # measured once the history is complete
     }
 
 

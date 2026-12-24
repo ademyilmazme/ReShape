@@ -306,11 +306,12 @@ def replay(
     *,
     edge_tol_mm: float = 1e-3,
     volumes: dict[str, float] | None = None,
+    steps: dict[str, ShapeHandle] | None = None,
 ) -> ShapeHandle:
     """The solid of ``history``; ``bodies`` maps the ids of ``imported_body`` features to solids
-    and those of ``replace_face`` features to the surface, one face. ``volumes`` receives the
-    volume of the body after each feature, by its id. Raises ``ReplayError`` naming the feature
-    that failed."""
+    and those of ``replace_face`` features to the surface, one face. ``steps`` receives the body
+    after each feature, by its id, ``volumes`` its volume. Raises ``ReplayError`` naming the
+    feature that failed."""
     body = None
     tools: dict[str, Any] = {}
     for f in history.features:
@@ -352,8 +353,11 @@ def replay(
                     body = _replaced(body, f, bodies[f.id].shape, edge_tol_mm)
                 else:
                     raise ReplayError(f.id, f"unknown feature kind {f.kind!r}")
+                present = ShapeHandle.from_shape(body, f.id)
                 if volumes is not None:
-                    volumes[f.id] = volume(ShapeHandle.from_shape(body, f.id))
+                    volumes[f.id] = volume(present)
+                if steps is not None:
+                    steps[f.id] = present
         except ReplayError:
             raise
         except Exception as exc:  # noqa: BLE001 - any kernel failure names the feature

@@ -10,13 +10,14 @@ from OCC.Core.Exception import ClassNotWrappedError
 from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
 
 import reshape.recon.parametric as P
+import reshape.recon.parametric_base as base
 import reshape.recon.parametric_check as check
 import reshape.recon.parametric_rounds as rounds
 from reshape.core.errors import Cancelled
 from reshape.core.issues import Issue, Severity
 from reshape.kernel import ShapeHandle, inject_fault
 from reshape.kernel.feature_geom import describe_solid
-from reshape.kernel.guard import tried
+from reshape.kernel.guard import LOST, tried, watched
 from reshape.kernel.queries import volume
 from reshape.recon.workclock import Deadline
 
@@ -33,6 +34,12 @@ def drilled():
     return ShapeHandle.from_shape(s, "drilled")
 
 
+@pytest.fixture
+def no_prisms(monkeypatch):
+    """Without the plans of several prisms, which find the holes in the sections of the body."""
+    monkeypatch.setattr(base.PS, "layered", lambda *args: ([], "switched off"))
+
+
 def kinds(history):
     return [f.kind for f in history.features]
 
@@ -43,10 +50,27 @@ def test_with_nothing_wrong_it_is_an_extrusion_with_two_holes(drilled):
     assert "out_of_time" not in h.verification
 
 
+def test_faces_that_the_kernel_does_not_come_back_from_stay(drilled):
+    """ABC 8122: seven minutes in one call. A process begun anew leaves it out."""
+    heard = []
+
+    def tell(name):
+        heard.append(name)
+        return not name.startswith("without")
+
+    with watched(tell):
+        h = P.build_history(drilled, tolerance_mm=TOL).history
+    assert h.verified
+    assert any(name.startswith("without") for name in heard)
+    assert any(LOST in r["reason"] for r in h.rejected)
+
+
 @pytest.mark.parametrize("error", [TypeError("in method 'x'"), RuntimeError("Standard_Failure"),
                                    ClassNotWrappedError("Geom_Something")])  # fmt: skip
 @pytest.mark.parametrize("call", ["defeature", "replay", "compare_solids"])
-def test_an_error_in_a_kernel_call_costs_its_candidate_only(drilled, monkeypatch, call, error):
+def test_an_error_in_a_kernel_call_costs_its_candidate_only(
+    drilled, no_prisms, monkeypatch, call, error
+):
     def fails(*args, **named):
         raise error
 
@@ -65,8 +89,9 @@ def test_a_base_recogniser_that_raises_leaves_the_features(drilled, monkeypatch)
     def fails(*args):
         raise StopIteration
 
-    monkeypatch.setattr(P.PP, "extrusion", fails)
-    monkeypatch.setattr(P.PP, "revolution", fails)
+    monkeypatch.setattr(base.PP, "extrusion", fails)
+    monkeypatch.setattr(base.PP, "revolution", fails)
+    monkeypatch.setattr(base.PS, "layered", fails)
     h = P.build_history(drilled, tolerance_mm=TOL).history
     assert kinds(h) == ["imported_body", "hole", "hole"]
     assert h.verified
@@ -108,8 +133,12 @@ def test_when_time_runs_out_what_was_found_is_verified_and_kept(drilled, monkeyp
     assert h.verification["out_of_time"] == ["the features", "the base"]
 
 
-def test_a_feature_that_cannot_be_removed_costs_no_other(drilled, monkeypatch):
-    """The blind hole cannot be removed here: it stays in the body, the other one is a feature."""
+@pytest.mark.parametrize("switched_off", [True, False])
+def test_a_feature_that_cannot_be_removed_costs_no_other(drilled, monkeypatch, switched_off):
+    """The blind hole cannot be removed here: it stays in the body, the other one is a feature.
+    The sections of the body show it all the same, unless that way is switched off."""
+    if switched_off:
+        monkeypatch.setattr(base.PS, "layered", lambda *args: ([], "switched off"))
     real = rounds.defeature
 
     def defeature(body, faces, sign=0):
@@ -121,8 +150,8 @@ def test_a_feature_that_cannot_be_removed_costs_no_other(drilled, monkeypatch):
     monkeypatch.setattr(rounds, "defeature", defeature)
     h = P.build_history(drilled, tolerance_mm=TOL).history
     assert h.verified
-    assert kinds(h) == ["imported_body", "hole"]
-    assert h.features[1].params["diameter"] == pytest.approx(6.0)
+    assert kinds(h) == (["imported_body", "hole"] if switched_off else ["extrude", "hole", "hole"])
+    assert h.features[-1].params["diameter"] == pytest.approx(6.0)
     (left,) = h.rejected
     assert left["kind"] == "hole"
     assert "this one stays" in left["reason"]

@@ -11,11 +11,12 @@ Recognition (on the B-Rep, ``kernel.feature_geom``):
   fillet replaces is the edge of the defeatured solid between the two neighbouring surfaces.
 - These and **pockets** are taken off the solid (``BRepAlgoAPI_Defeaturing``) in rounds, until
   nothing more is found (``parametric_rounds``).
-- **base**: what is left is an **extrusion** (two parallel planar caps, every other face a plane
-  or cylinder parallel to the direction: the profile is the start cap's wires, each edge replaced
-  by the exact trace of its side surface, corners where neighbouring traces meet) or a
-  **revolution** (every face a surface of revolution about one axis: the profile is the meridian
-  chain of the faces, closed along the axis), else the imported (defeatured) body.
+- **base** (``parametric_base``): what is left is an **extrusion** (two parallel planar caps, every
+  other face a plane or cylinder parallel to the direction: the profile is the start cap's wires,
+  each edge replaced by the exact trace of its side surface, corners where neighbouring traces
+  meet), a **revolution** (every face a surface of revolution about one axis: the profile is the
+  meridian chain of the faces, closed along the axis) or several extrusions along one direction
+  that add or cut (``parametric_slabs``), else the imported (defeatured) body.
 
 Verification: the history is replayed with OpenCascade (``kernel.history_build``) and compared
 with the input solid: two-sided sampled distance within the tolerance and volume within
@@ -43,7 +44,9 @@ from ..kernel.feature_geom import describe_solid
 from ..kernel.guard import tried
 from ..kernel.history_build import ReplayError, replay
 from . import parametric_profile as PP
-from .parametric_check import deviation, edge_tolerance, judge, rebuilt
+from .parametric_base import find_base
+from .parametric_check import edge_tolerance, judge
+from .parametric_cuts import with_through_all
 from .parametric_features import find_holes, find_patterns, same_surface
 from .parametric_fillets import find_fillets
 from .parametric_freeform import closed_by_surface
@@ -51,9 +54,9 @@ from .parametric_rounds import Round, take_rounds
 from .workclock import Deadline
 
 MAX_FACES = 2000  # above this (a faceted solid) the body is imported as it is
-SAME_SHARE = 0.2  # of the tolerance: two side faces are one where the tolerance itself is too much
 SIZE_SHARE = 0.01  # of the part's size: a larger tolerance would make one of what is two
 BUDGET_S = 60.0  # seconds after which nothing new is looked for
+THIN_SHARE = 0.5  # of the tolerance: what is thinner beyond a cut does not stop it
 TURNED_FEATURES = 3  # so many on a cylinder, all about its axis: a turned part, not a disc
 
 
@@ -63,38 +66,6 @@ class ParametricResult:
     history: FeatureHistory
     solid: ShapeHandle  # the replayed history (the input itself when only imported)
     bodies: dict[str, ShapeHandle]  # imported bodies by feature id
-
-
-def _base_of(
-    D: ShapeHandle, tol: float, turned: bool
-) -> tuple[tuple[HistoryFeature, ...], list[str]]:
-    """The base features of ``D`` (none: no native base) and why others are none. Neighbouring
-    side faces on one surface within the tolerance are one profile element; where that profile
-    deviates, they are so within ``SAME_SHARE`` of it. A plain cylinder is an extrusion, that of
-    a ``turned`` part a revolution."""
-
-    def strictly(f, g, within: float) -> bool:
-        return same_surface(f, g, SAME_SHARE * within)
-
-    F, E = describe_solid(D)
-    notes: list[str] = []
-    ways = [(PP.extrusion, same_surface), (PP.extrusion, strictly), (PP.revolution, same_surface)]
-    for recognise, same in ways[::-1] if turned else ways:
-        name = recognise.__name__
-        if same is strictly and not (notes and "deviates" in notes[-1]):
-            continue
-        got, why = tried("history_base", recognise, F, E, tol, same)
-        if got is not None:
-            base, why = got
-            if base is not None:
-                body, why = tried("history_base", rebuilt, (base,), None, tol)
-                if body is not None:
-                    why, failure = tried("history_base", deviation, body, D, tol)
-                    if why == "":
-                        return (base,), notes
-                    why = why or failure
-        notes.append(f"{name}: {why}")
-    return (), notes
 
 
 def _imported(D: ShapeHandle, defeatured: bool) -> HistoryFeature:
@@ -152,11 +123,15 @@ def _attempt(
     features = _assembled(base or (_imported(left, True),), rounds)
     hist = FeatureHistory(features, kind, {})
     volumes: dict[str, float] = {}
+    steps: dict[str, ShapeHandle] = {}
     try:
-        R = replay(hist, bodies, edge_tol_mm=edge_tolerance(tol), volumes=volumes)
+        R = replay(hist, bodies, edge_tol_mm=edge_tolerance(tol), volumes=volumes, steps=steps)
     except ReplayError as exc:
         return {**out, "ok": False, "reason": f"replay failed at {exc}"}
     ok, c = judge(R, S, tol)
+    if ok:
+        marked, _ = tried("history_through", with_through_all, features, steps, THIN_SHARE * tol)
+        hist = hist if marked is None else replace(hist, features=marked)
     out.update(ok=ok, hist=hist, solid=R, bodies=bodies, check=c, volumes=volumes)
     if not ok:
         out["reason"] = (
@@ -222,19 +197,7 @@ def _recognised(
     rounds, rejected = take_rounds(S, near, 0.1 * near / max(diag, 1e-9), late)
     bodies = [S, *(r.after for r in rounds)]
     turned = sum(len(r.features) for r in rounds) >= TURNED_FEATURES and PP.is_turned(F, near)
-    # the base: of the body with everything taken off, or of one with less
-    base: tuple[HistoryFeature, ...] = ()
-    notes: list[str] = []
-    used = len(rounds)
-    for k in range(len(rounds), -1, -1):
-        if late("the base"):
-            break
-        got, why = tried("history_base", _base_of, bodies[k], near, turned)
-        base, found = got if got is not None else ((), [why])
-        notes = notes or found
-        if base:
-            used = k
-            break
+    base, used, notes = find_base(bodies, near, turned, late)
     attempts: list[dict[str, Any]] = []
 
     def verified(base: tuple[HistoryFeature, ...], k: int) -> bool:

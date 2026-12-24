@@ -2,7 +2,8 @@
 
 Parts: an extruded plate (corner fillets, a circular pattern of through holes, a blind hole),
 a revolved stepped shaft with a shoulder fillet, a revolved flange with a bore and a bolt
-circle, and a block with a boss and crossing holes that is neither (imported base).
+circle, and a block with a boss and crossing holes: two extrusions, or neither where the boss is a
+cone (imported base).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_Make
 from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCC.Core.BRepPrimAPI import (
     BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCone,
     BRepPrimAPI_MakeCylinder,
     BRepPrimAPI_MakeRevol,
 )
@@ -115,11 +117,15 @@ def flange() -> ShapeHandle:
     return _solid(s, "flange")
 
 
-def boss_block() -> ShapeHandle:
-    """Block with a cylindrical boss (neither an extrusion nor a revolution), a vertical hole
-    through boss and block and a horizontal cross hole."""
+def boss_block(cone: bool = False) -> ShapeHandle:
+    """Block with a cylindrical boss, a vertical hole through boss and block and a horizontal cross
+    hole. With a conical boss it is neither made of extrusions nor a revolution."""
     s = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 40.0, 30.0, 20.0).Shape()
-    s = BRepAlgoAPI_Fuse(s, _cyl(20, 15, 20, 8.0, 10)).Shape()
+    boss = _cyl(20, 15, 20, 8.0, 10)
+    if cone:
+        boss = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(20, 15, 20), gp_Dir(0, 0, 1)), 8.0, 6.0, 10.0)
+        boss = boss.Shape()
+    s = BRepAlgoAPI_Fuse(s, boss).Shape()
     s = BRepAlgoAPI_Cut(s, _cyl(20, 15, -1, 4.0, 40)).Shape()
     s = BRepAlgoAPI_Cut(s, _cyl(-1, 6, 8, 2.5, 50, d=(1, 0, 0))).Shape()
     return _solid(s, "boss_block")
@@ -221,8 +227,18 @@ def test_flange_is_a_revolution_with_a_bore_and_a_bolt_circle():
     assert bore[0].params["depth"] == pytest.approx(25.0)
 
 
+def test_a_block_with_a_boss_is_two_extrusions_with_their_holes():
+    h = build_history(boss_block(), tolerance_mm=TOL).history
+    assert h.verified
+    assert h.base == "extrude"
+    assert _kinds(h) == ["extrude", "extrude", "hole", "hole"]
+    assert [f.params["distance"] for f in h.features[:2]] == pytest.approx([20.0, 10.0])
+    assert h.features[1].params["operation"] == "add"
+    assert h.features[1].sketch.loops[0][0].radius == pytest.approx(8.0)
+
+
 def test_a_part_that_is_neither_gets_an_imported_base_with_hole_features():
-    S = boss_block()
+    S = boss_block(cone=True)
     res = build_history(S, tolerance_mm=TOL)
     h = res.history
     assert h.verified

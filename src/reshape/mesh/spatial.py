@@ -211,6 +211,27 @@ class TriangleIndex:
             foot[s0 + owner[first]] = q[first]
         return NearestResult(distance, triangle, foot)
 
+    def touching(self, points: np.ndarray, radius: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Every pair of a point and a triangle that are no farther apart than ``radius`` (one
+        value per point): the indices of both."""
+        pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        found = [(np.zeros(0, np.int64), np.zeros(0, np.int64))]
+        for s0 in range(0, len(pts), BATCH):
+            P, r = pts[s0 : s0 + BATCH], radius[s0 : s0 + BATCH]
+            if self._rtree is not None:
+                cand, counts = self._rtree.intersection_v(P - r[:, None], P + r[:, None])
+            else:
+                lists = self._tree.query_ball_point(P, r + self._r_max * (1.0 + 1e-9))
+                cand, counts = [i for c in lists for i in c], [len(c) for c in lists]
+            cand = np.asarray(cand, dtype=np.int64)
+            owner = np.repeat(np.arange(len(P)), np.asarray(counts, dtype=np.int64))
+            t = self._tri[cand]
+            q = closest_points_on_triangles(P[owner], t[:, 0], t[:, 1], t[:, 2])
+            ok = np.linalg.norm(q - P[owner], axis=1) <= r[owner]
+            found.append((s0 + owner[ok], cand[ok]))
+        node, tri = (np.concatenate(x) for x in zip(*found, strict=True))
+        return node, tri
+
     def _nearest_each(self, pts: np.ndarray, k: int, cancel_check) -> NearestResult:
         """The ``kdtree`` method, one point at a time (centroid radius candidates)."""
         n = len(pts)

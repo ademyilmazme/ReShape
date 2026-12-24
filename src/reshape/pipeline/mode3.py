@@ -38,8 +38,8 @@ from ..morph.nodal_report import NodalValidationReport
 from ..morph.validate import validate_nodal
 from ..validation.nodefloor import NodeFloor, apply, loose_entities, node_floor
 from ..validation.summary import ValidationSummary
-from .affine_path import AffineOutcome, run_affine_path
-from .job import Job
+from .affine_path import AffineOutcome, PathOutcome, run_affine_path
+from .job import PROVISIONAL, Job
 from .morph_path import run_morph_path
 from .report import RunReport, environment_record
 from .resources import StageRecorder
@@ -74,7 +74,9 @@ def _stage_import(job: Job, ctx: RunContext, state: _State) -> None:
     imported = read_step(job.reference)
     state.inputs.append(imported.source)
     ctx.diagnostics.extend(imported.issues)
-    state.reference, joined = join_open_edges(imported.handle)
+    state.reference, joined = join_open_edges(
+        imported.handle, lambda: read_step(job.reference, repair_solids=False).handle
+    )
     if joined["joined"]:
         ctx.diagnostics.add(Issue("REFERENCE.EDGES_JOINED", Severity.INFO, "import",
                                   f"{len(joined['joined'])} shared edge(s) stored twice in the "
@@ -281,7 +283,6 @@ def _build_report(
     )
 
 
-PROVISIONAL = "provisional_report.json"  # read by the worker supervisor after a validation stop
 RECONSTRUCTION_STAGES = ("import", "characterise", "read_nodes", "validate_nodes", "node_floor",
                          "affine_test", "convert", "associate", "plan", "morph", "update")
 VALIDATION_STAGES = ("deviation", "strict_validation", "export")
@@ -347,6 +348,7 @@ def run_pipeline(job: Job, ctx: RunContext, front: Any, mode: str) -> RunResult:
     status = Status.FAILED
     log = ctx.logger(f"pipeline.{mode}")
     try:
+        job.begin()
         ctx, passed = front(job, ctx, state, recorder)
         if passed and state.loose is not None:
             ctx.cancel.check("node_floor")
@@ -356,12 +358,13 @@ def run_pipeline(job: Job, ctx: RunContext, front: Any, mode: str) -> RunResult:
             assert state.reference is not None
             assert state.field is not None
             assert state.tolerance is not None
+            state.affine = PathOutcome()
+            state.affine.checkpoint = lambda: _provisional(job, ctx, state, recorder, mode)
             state.affine = run_affine_path(
                 state.reference, state.field, state.tolerance, ctx, recorder, job.layout(),
-                measure=state.measure,
+                state.affine, measure=state.measure,
             )  # fmt: skip
             if state.affine.non_affine:
-                state.affine.checkpoint = lambda: _provisional(job, ctx, state, recorder, mode)
                 state.affine = run_morph_path(
                     state.reference, state.field, state.tolerance, ctx, recorder, job.layout(),
                     state.affine, measure_override=state.measure,

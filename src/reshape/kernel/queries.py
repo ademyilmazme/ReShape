@@ -39,7 +39,14 @@ from OCC.Core.Extrema import Extrema_ExtPC
 from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
 from OCC.Core.gp import gp_Pnt, gp_Pnt2d
 from OCC.Core.GProp import GProp_GProps
-from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD, TopAbs_IN, TopAbs_ON
+from OCC.Core.TopAbs import (
+    TopAbs_EDGE,
+    TopAbs_FACE,
+    TopAbs_FORWARD,
+    TopAbs_IN,
+    TopAbs_ON,
+    TopAbs_VERTEX,
+)
 from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Shape, topods
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
@@ -125,16 +132,11 @@ def max_entity_tolerance(shape: ShapeHandle | TopoDS_Shape) -> float:
     shp = _shape(shape)
     best = 0.0
     with occ_guard("max_entity_tolerance"):
-        for kind in (TopAbs_FACE, TopAbs_EDGE):
+        for kind, cast in ((TopAbs_FACE, topods.Face), (TopAbs_EDGE, topods.Edge),
+                           (TopAbs_VERTEX, topods.Vertex)):  # fmt: skip
             ex = TopExp_Explorer(shp, kind)
             while ex.More():
-                cur = ex.Current()
-                tol = (
-                    BRep_Tool.Tolerance(topods.Face(cur))
-                    if kind == TopAbs_FACE
-                    else BRep_Tool.Tolerance(topods.Edge(cur))
-                )
-                best = max(best, float(tol))
+                best = max(best, float(BRep_Tool.Tolerance(cast(ex.Current()))))
                 ex.Next()
     return best
 

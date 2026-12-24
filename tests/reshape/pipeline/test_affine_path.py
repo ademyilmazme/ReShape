@@ -192,3 +192,18 @@ def test_target_below_the_floor_is_not_resolvable_and_s6_judges_only_the_increas
     assert s6["excess_max_mm"] <= s6["limit_mm"] == pytest.approx(1e-9)
     assert "TOLERANCE.BELOW_FLOOR" in [i.code for i in r.issues]
     assert (tmp_path / "job" / "outputs" / "result.step").is_file()
+
+
+@pytest.mark.parametrize("motion", ["rigid", "expansion"])
+def test_every_node_is_measured_however_many_there_are(motion, affine_case, tmp_path):
+    """Of the largest distance a subset gives no upper bound: with more nodes than the validation of
+    the nodes looks at, an exact motion was not resolvable."""
+    case = affine_case("box", motion)
+    r = api.morph_cad(case["step"], case["csv"], tolerance=ToleranceSpec(0.1), semantics="forward",
+                      options={"thresholds": {"max_check_nodes": 200}},
+                      output_dir=tmp_path / "job")  # fmt: skip
+    assert "NODAL.SUBSET_CHECKED" in {i.code for i in r.issues}
+    assert r.status is Status.SUCCESS, [(i.code, i.message) for i in r.issues]
+    dev = r.report.sections["deviation"]
+    assert dev["n_distance_nodes"] == dev["n_nodes"] == 300
+    assert dev["combined_max_error"]["upper_mm"] <= 1e-9

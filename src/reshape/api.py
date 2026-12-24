@@ -16,6 +16,7 @@ from typing import Any
 
 from .core.config import FieldSemantics, Mode3Options, parse_direction
 from .core.context import CancelToken, ProgressSink, RunContext
+from .core.errors import ReShapeError
 from .core.issues import DiagnosticsSink
 from .core.tolerance import DEFAULT_TIER, ToleranceSpec, Verdict
 from .pipeline import (
@@ -220,6 +221,10 @@ def reconstruct_mesh(
         seed=opts.seed,
         **({} if progress is None else {"progress": progress}),
     )
+    try:
+        job.begin()  # Modes 2 and 3 do it in ``run_pipeline``
+    except ReShapeError as exc:
+        return RunResult.not_started(exc.issue, job.mode)
     return run_mode1(job, ctx)
 
 
@@ -503,6 +508,10 @@ _WARNINGS = {  # by the result class: the reason of a valid result with warnings
         "not proven for every shared edge that it lies on its faces",
         "no gap was found: report.json (roundtrip, shared_boundary) counts the edges that were "
         "only sampled or not examined",
+    ),
+    "strips_may_be_round": (
+        "flat strips that may stand for a round face",
+        "compare the faces named in the issues with the part, or use a finer mesh",
     ),
 }
 

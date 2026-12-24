@@ -41,6 +41,7 @@ from .segment import (
     _freeform,
     group_regions,
     join_groups,
+    straightened,
 )
 from .sortout import ALIKE
 
@@ -101,18 +102,21 @@ def _accepted(seg_fits: dict, types: dict, table: EdgeTable, labels: np.ndarray,
         if not ctx.holds(f, tris, tol):
             _, P, FN, TC, VN = ctx.region_data(tris)
             W = ctx.weights(tris)
+
+            def accepted(g, tris=tris) -> bool:
+                return g.max_resid <= tol and ctx.facet_ok(g.kind, g.params, tris, tol).all()
+
             f, ok = F.choose(
                 F.TYPE_ORDER,
                 lambda k, P=P, FN=FN, TC=TC, VN=VN, W=W: F.fit_type(k, P, FN, TC, VN, W),
-                lambda g, tris=tris: (
-                    g.max_resid <= tol and ctx.facet_ok(g.kind, g.params, tris, tol).all()
-                ),
+                accepted,
                 tol,
                 ctx.facets_exact(tris, tol),
             )
             if not ok or f is None:
                 free.append(r)
                 continue
+            f = straightened(ctx, tris, f, accepted, tol)
         f = _shown(ctx, f, tris, tol)
         fits[r] = (f.kind, f.params)
         errors[r] = (float(f.max_resid), float(f.rms))

@@ -9,7 +9,7 @@ from pathlib import Path
 from ..core.issues import Issue
 from ..morph.nodal_report import NodalValidationReport
 from ..validation.summary import ValidationSummary
-from .report import RunReport
+from .report import RunReport, environment_record
 
 
 class Status(Enum):
@@ -35,6 +35,16 @@ class RunResult:
     issues: tuple[Issue, ...]
     report: RunReport
     nodal: NodalValidationReport | None = None  # nodal validation (extension of 03 section 9)
+
+    @classmethod
+    def not_started(cls, issue: Issue, mode: str) -> RunResult:
+        """The result of a job that could not begin."""
+        report = RunReport(
+            status=Status.FAILED.value, mode=mode, environment=environment_record(), inputs=(),
+            configuration={}, tolerance={}, stages=(), peak_working_set_bytes=0, issues=(issue,),
+            sections={},
+        )  # fmt: skip
+        return cls(Status.FAILED, {}, ValidationSummary(), (issue,), report)
 
     def issues_with(self, code: str) -> tuple[Issue, ...]:
         return tuple(i for i in self.issues if i.code == code)

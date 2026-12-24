@@ -9,7 +9,9 @@ as many faces are asked.
 Here a coordinate of a face is extreme on its border, or where the surface is level in it. A
 spline is level only in a cell where the differences of the poles change their sign: the poles of
 those cells and the boxes of the edges make the box. An offset surface is level where its basis is
-and also where it folds, past the radius of curvature of the basis: there all poles count."""
+and also where it folds, past the radius of curvature of the basis: there all poles count. An
+extrusion is level along whole lines, which end on its border: its edges make the box. A surface
+of revolution and a torus that goes through itself lie in the hull of their exact patches."""
 
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ from OCC.Core.Geom import (
     Geom_BSplineSurface,
     Geom_OffsetSurface,
     Geom_Parabola,
+    Geom_ToroidalSurface,
     Geom_TrimmedCurve,
 )
 from OCC.Core.GeomAbs import GeomAbs_OffsetCurve, GeomAbs_Parabola
@@ -33,11 +36,16 @@ from OCC.Core.TopAbs import TopAbs_EDGE
 from OCC.Core.TopExp import topexp
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
+from ..core.errors import KernelError
+from ..geometry.bernstein import restricted
 from ..geometry.unroll import window
 from . import splines
+from .bezier import face_patches
+from .shapes import ShapeHandle
 
 CELLS = 16  # a surface is cut into at least so many pieces each way: with 8, a tenth more faces of
 # ABC 1964 are asked
+PIECES = 8  # ... and a patch into so many: their poles are 64 times nearer to it than its own
 
 
 def boxes(faces: list, edges: list, gap_mm: float) -> tuple[np.ndarray, np.ndarray]:
@@ -101,23 +109,55 @@ def _of_edge(edge, gap_mm: float) -> np.ndarray:
     return _tight(parabola(edge) or edge, gap_mm)
 
 
+def _hull(face, gap_mm: float) -> np.ndarray | None:
+    """The box of the poles of the face's exact patches; ``None`` where they do not hold it."""
+    try:
+        C = face_patches(ShapeHandle.from_shape(face, "extent"), 0).ctrl
+    except KernelError:
+        return None
+    if not (C[..., 3] > 0.0).all():
+        return None
+    cut = np.linspace(0.0, 1.0, PIECES + 1)
+    for axis in (1, 2):
+        a, b = (np.tile(x, len(C)) for x in (cut[:-1], cut[1:]))
+        C = restricted(np.repeat(C, PIECES, axis=0), axis, a, b)
+    X = (C[..., :3] / C[..., 3:]).reshape(-1, 3)
+    return np.array([X.min(0) - gap_mm, X.max(0) + gap_mm])
+
+
 def _kernels(face, gap_mm: float) -> np.ndarray:
     """The kernel's own box of a face that is not on a spline: the tight one for the elementary
-    surfaces, with the tolerances of the edges it takes it from, and the safe one for the others."""
+    surfaces, with the tolerances of the edges it takes it from, and the safe one for the others.
+    Neither holds every surface of revolution or every torus with a tube larger than its ring (up
+    to 0.46 and 2.3 mm outside on parts of 20 mm): of those the hull is taken."""
     surface = splines.untrimmed(BRep_Tool.Surface(face))
+    if surface.IsKind("Geom_SurfaceOfRevolution") or _through_itself(surface):
+        hull = _hull(face, gap_mm)
+        if hull is not None:
+            return hull
     if surface.IsKind("Geom_ElementarySurface") or surface.IsKind("Geom_BSplineSurface"):
         return _tight(face, gap_mm, True)
     return _safe(face, gap_mm)
 
 
+def _through_itself(surface) -> bool:
+    if not surface.IsKind("Geom_ToroidalSurface"):
+        return False
+    torus = Geom_ToroidalSurface.DownCast(surface)
+    return torus.MinorRadius() > torus.MajorRadius()
+
+
 def _inner(face, gap_mm: float) -> np.ndarray | None:
     """The box of the poles of all cells in which a spline or a Bezier surface, or an offset of one,
-    can be level (reversed and infinite where there is none), or ``None`` for another surface."""
+    can be level (reversed and infinite where there is none, as for an extrusion or an offset of
+    one), or ``None`` for another surface."""
     surface, away = splines.untrimmed(BRep_Tool.Surface(face)), gap_mm
     folds = surface.IsKind("Geom_OffsetSurface")
     if folds:
         offset = Geom_OffsetSurface.DownCast(surface)
         surface, away = splines.untrimmed(offset.BasisSurface()), away + abs(offset.Offset())
+    if surface.IsKind("Geom_SurfaceOfLinearExtrusion"):
+        return np.array([[np.inf] * 3, [-np.inf] * 3])
     if surface.IsKind("Geom_BezierSurface"):  # of a trimmed one the kernel boxes a few points only
         surface = geomconvert.SurfaceToBSplineSurface(surface)
     if not surface.IsKind("Geom_BSplineSurface"):

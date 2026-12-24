@@ -122,6 +122,23 @@ def test_both_curves_along_a_seam_are_compared():
     assert aside[side] == pytest.approx(5e-3, rel=1e-6)
 
 
+@pytest.mark.parametrize("turns", [1, -2])
+def test_a_curve_whole_periods_away_is_not_sideways(turns):
+    """A STEP reader puts the rims of some cylinders into another period. The points are the same:
+    a move of 110 mm was reported there."""
+    a, b = _pair(BRepPrimAPI_MakeCylinder(5.0, 10.0).Shape())
+    ix = b.index
+    side = ix.surface_types.index("cylinder")
+    face = ix.face(ix.faces[side])
+    edge = next(ix.edge(e) for e in ix.edges if not BRep_Tool.IsClosed(ix.edge(e), face))
+    curve = BRep_Tool.CurveOnSurface(edge, face)[0]
+    curve.Translate(gp_Vec2d(turns * 2.0 * np.pi, 2e-3))
+    _put(edge, face, curve)
+    aside, ends = trim_change(a, b)
+    assert aside[side] == pytest.approx(2e-3, rel=1e-6)
+    assert ends[side] == pytest.approx(abs(turns) * 10.0 * np.pi, rel=1e-6)
+
+
 def test_edges_are_compared_through_the_edge_map():
     a, _ = _box()
     n = len(a.index.edges)

@@ -17,7 +17,8 @@ curve, as closely as they are on any face of the part. Then only the profile is 
    from the triangle's own normal; the sums over the mesh are fitted by least squares, and are a
    multiple of the perimeter round a closed one. Feet on the fitted curve take their place.
 3. **Profile**: a smoothing cubic spline (as few knots as hold the vertices, ``profiles``),
-   continued straight beyond its ends, closed at a corner or smoothly.
+   continued straight beyond its ends (not beyond one on the axis: the pole of a nose or a
+   dome), closed at a corner or smoothly.
 4. **Surface**: profile times line, or profile times a circle that a cubic spline follows to
    1e-6 of its radius: a bicubic B-spline as any other here, exact along its rulings.
 
@@ -54,6 +55,7 @@ MERGED = 1e-6  # of the size: vertices this close on the profile are one point o
 UNITS = 5.0  # of work (``workclock``)
 ARCS = 64  # spans of a full circle (off by 2.4e-7 of its radius)
 MOST_TURN = 0.98  # of a full turn: more is a closed face, and then all of it
+POLE_VIEW, POLE_SLOPE = 200, 0.05  # places seen of a profile that ends on the axis; its slope there
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,9 +289,9 @@ def _fitted(sweep: Sweep, P, tri, band: float, steady: bool):
 
 def _continued(curve: BSpline, long: float, m0: float, m1: float) -> tuple[np.ndarray, np.ndarray]:
     """``(poles, knots)`` of the open curve on ``[0, long]`` going on straight for ``m0`` and
-    ``m1`` beyond its ends."""
+    ``m1`` beyond its ends (0: it ends there)."""
     inner = curve.t[DEGREE + 1 : -DEGREE - 1]
-    k = np.r_[[-m0] * 4, 0.0, 0.0, inner, long, long, [long + m1] * 4]
+    k = np.r_[[-m0] * 4, [0.0] * 2 * (m0 > 0.0), inner, [long] * 2 * (m1 > 0.0), [long + m1] * 4]
     x = np.array([k[i + 1 : i + 1 + DEGREE].mean() for i in range(len(k) - DEGREE - 1)])
     x[0], x[-1] = k[0], k[-1]
     at = np.clip(x, 0.0, long)
@@ -327,19 +329,36 @@ def _turns(theta: np.ndarray, tri: np.ndarray) -> tuple[float, float]:
     return (0.0, 1.0) if crossed.any() or b - a > MOST_TURN else (a, b)
 
 
-def _surface(sweep: Sweep, P, tri, curve, long, t, closure) -> FreeformSurface | None:
-    """The swept surface with the vertices' parameters on it."""
+def _poles(curve: BSpline, long: float, band: float) -> np.ndarray | None:
+    """Per end of an open profile: does it end on the axis (within ``band``), in a pole of the
+    turned face? ``None`` when it reaches the axis elsewhere, or runs into it along it."""
+    rho = curve(np.linspace(0.0, long, POLE_VIEW + 1))[:, 0]
+    at = rho[[0, -1]] <= band
+    slope = curve.derivative(1)([0.0, long])[:, 0] * [1.0, -1.0]
+    if rho[1:-1].min() <= 0.0 or at.all() or (at & (slope < POLE_SLOPE)).any():
+        return None
+    return at
+
+
+def _surface(sweep: Sweep, P, tri, curve, long, t, closure, band) -> FreeformSurface | None:
+    """The swept surface with the vertices' parameters on it. A turned profile that ends on the
+    axis (within ``band``) gives a dome, with a pole there."""
     e1, e2 = sweep.frame()
     y, along, _out = sweep.split(P)
     m0 = m1 = MARGIN * long
+    pole = np.zeros(2, bool)
     if not closure:
         apart = 0.45 * float(np.linalg.norm(curve(0.0) - curve(long)))
         m0, m1 = min(m0, apart), min(m1, apart)
         if sweep.turned:  # not as far as the axis
+            pole = _poles(curve, long, band)
+            if pole is None:
+                return None
             slope = curve.derivative(1)([0.0, long])[:, 0] * [-1.0, 1.0]
             room = 0.5 * curve([0.0, long])[:, 0] / np.maximum(-slope, 1e-9)
-            m0, m1 = min(m0, float(room[0])), min(m1, float(room[1]))
+            m0, m1 = np.where(pole, 0.0, np.minimum([m0, m1], room)).tolist()
         c, k = _continued(curve, long, m0, m1)
+        c[[0, -1], 0] = np.where(pole, 0.0, c[[0, -1], 0])
         k = (k + m0) / (long + m0 + m1)
         at = (t + m0) / (long + m0 + m1)
     else:
@@ -356,9 +375,12 @@ def _surface(sweep: Sweep, P, tri, curve, long, t, closure) -> FreeformSurface |
         uv = np.c_[at, (along - v[0]) / (v[-1] - v[0])]
         return FreeformSurface(poles, k, np.r_[[0.0] * 4, [1.0] * 4], P, uv, EXTRUDED,
                                closure=closure)  # fmt: skip
-    if closure or y[:, 0].min() <= 0.0:  # (a profile closed on itself: a ring, no face's tube)
+    on = y[:, 0] <= (band if pole.any() else 0.0)  # (these have no angle)
+    if closure or (on.any() and not pole.any()):  # (closed on itself: a ring, no face's tube)
         return None
-    a, b = _turns(along, tri)
+    a, b = _turns(along[~on], (np.cumsum(~on) - 1)[tri[~on[tri].any(axis=1)]])
+    if pole.any() and b - a < 1.0:  # a sector: its pole is a corner of it
+        return None
     if b - a < 1.0:
         more = min(MARGIN * (b - a), 0.25 * (1.0 - (b - a)))
         u = (np.mod(along - a + 0.5 * (1.0 - (b - a)), 1.0) - 0.5 * (1.0 - (b - a)) + more) \
@@ -391,7 +413,7 @@ def fit_swept(P: np.ndarray, tri: np.ndarray, tol: float, *,
         need = len(curve.t) - DEGREE - 1 + (4 if sweep.turned else 2)
         if len(P) - need < SPARE:
             continue
-        fs = _surface(sweep, P, tri, curve, long, t, closure)
+        fs = _surface(sweep, P, tri, curve, long, t, closure, band)
         if fs is None:
             continue
         uv, d = fs.newton(P, fs.seed_uv)

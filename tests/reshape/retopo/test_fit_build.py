@@ -478,3 +478,23 @@ def test_an_untouched_segmentation_reproduces_mode1(tmp_path):
     d1 = deviation(net, mode1)
     assert d.max() <= TOL + bound
     assert np.abs(d - d1).max() <= 1e-9  # the same solid
+
+
+def test_a_plane_with_noise_is_no_torus_of_many_metres():
+    """Such a torus holds each face of a cube a little closer than a plane does; the solid of six
+    of them did not end."""
+    g, V, T = np.linspace(0.0, 20.0, 7), [], []
+    x, y = (a.ravel() for a in np.meshgrid(g, g, indexing="ij"))
+    i = (np.arange(6)[:, None] * 7 + np.arange(6)).ravel()
+    quads = np.vstack([np.c_[i, i + 7, i + 8], np.c_[i, i + 8, i + 1]])
+    for k in range(6):
+        at = np.roll(np.c_[np.full(49, 20.0 * (k % 2)), x, y], k // 2, axis=1)
+        T.append(49 * k + (quads if k % 2 else quads[:, ::-1]))
+        V.append(at)
+    V, same = np.unique(np.vstack(V), axis=0, return_inverse=True)
+    V = V + np.random.default_rng(1).normal(0.0, 0.01, V.shape)
+    net = Network(V, same.ravel()[np.vstack(T)], np.repeat(np.arange(6), 72), tol_mm=TOL,
+                  specs={r: PatchSpec("torus") for r in range(6)})  # fmt: skip
+    fits = fit_regions(net)
+    assert not any(f.ok for f in fits.values())
+    assert all("shows no torus" in f.reason for f in fits.values())

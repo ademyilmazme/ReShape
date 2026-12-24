@@ -244,3 +244,28 @@ def test_scattered_vertices_show_a_closed_profile_with_a_corner(seed):
     assert res.surface.closure == "c0"
     t = np.linspace(0, 2.0 * np.pi, 1201)
     assert _off(res, _extruded(_drop(t), np.array([6.0]))) < 5e-3
+
+
+@pytest.mark.parametrize("m", [16, 40])
+@pytest.mark.parametrize("end", ["round", "pointed"])
+def test_a_turned_face_may_end_on_the_axis(end, m):
+    """A nose or a tip: the profile ends there, in the pole of the surface."""
+    t = np.linspace(0.0, 1.0, 14)
+
+    def nose(t):
+        a = 0.5 * np.pi * t
+        rho = 5.0 * np.cos(a) if end == "round" else 5.0 * (1.0 - t * t)
+        return np.c_[rho, 9.0 * (np.sin(a) if end == "round" else t)]
+
+    P = np.vstack([_turned(nose(t[:-1]), 2.0 * np.pi * np.arange(m) / m), [[0.0, 0.0, 9.0]]])
+    i, j = (x.ravel() for x in np.meshgrid(np.arange(12), np.arange(m), indexing="ij"))
+    a, b = i * m + j, i * m + (j + 1) % m
+    last = 12 * m + np.arange(m)
+    tri = np.vstack([np.c_[a, b, b + m], np.c_[a, b + m, a + m],
+                     np.c_[last, np.roll(last, -1), np.full(m, len(P) - 1)]])  # fmt: skip
+    res = fit_swept(_placed(P), tri, TOL)
+    assert res.surface.method == "turned"
+    assert res.max_resid < 2e-3
+    assert _off(res, _turned(nose(np.linspace(0.0, 0.999, 300)), np.array([0.3, 2.9]))) < 5e-3
+    ends = [np.ptp(res.surface.poles[:, k], axis=0).max() for k in (0, -1)]
+    assert min(ends) < 1e-9 < max(ends)  # all poles of one end in one point

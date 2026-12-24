@@ -6,7 +6,9 @@ the mesh alone. What can be computed is the surface that the mesh itself suggest
 
 - a region whose vertices lie on one analytic surface, more of them than it has parameters
   (``evident``), is taken for that surface: its distance from the facets is the chord error. Not
-  so the strips of a round face, whose vertices lie on two lines or circles (``strips``);
+  so the strips of a round face, whose vertices lie on two lines or circles (``strips``). A
+  cylinder over such strips that turn by 15 degrees and more is as well a bar of as many sides:
+  the chord error is the cylinder's, but nothing vouches for it (``meshctx.strip_rows``);
 - elsewhere the surface is the least curved one that explains the angles between the facets
   (``_bulges``): across every edge that is no crease it has one tangent plane.
 
@@ -30,8 +32,9 @@ from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
 from .edges import SHARP
+from .meshctx import ROW_CREASE, strip_rows
 from .meshgraph import EdgeTable
-from .strips import CORNER_DEG, find_strips
+from .strips import CORNER_DEG, TURNED, find_strips
 
 #: Parameters of each analytic surface: a region's vertices beyond them test it.
 PARAMS = {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}
@@ -48,22 +51,30 @@ MIN_SLOPE = 0.2  # a surface closer than this to standing on the facet has no he
 @dataclass(frozen=True, slots=True)
 class MeshLimit:
     """The estimated chord error of a mesh, per facet (its largest over the facet's centroid and
-    the middles of its edges, mm), and the facets it was taken from an analytic surface for."""
+    the middles of its edges, mm), and the facets whose vertices vouch for the surface that it was
+    taken from."""
 
     facet_mm: np.ndarray  # (m,)
     evident: np.ndarray  # (m,) bool
     area: np.ndarray  # (m,)
     chamfers: int = 0  # narrow strips that were taken for faces of their own (``strips``)
+    #: rows of such strips: their regions, how far a round face with the same mesh would be from
+    #: them (mm), and where they are
+    rounds: tuple[tuple[tuple[int, ...], float, tuple[float, float, float]], ...] = ()
 
     def summary(self, target_mm: float, tiers: dict[str, float],
                 select: np.ndarray | None = None) -> dict[str, Any]:  # fmt: skip
         """Largest value and the shares of the area above ``target_mm``, over all facets or the
-        selected ones (shares of the whole area)."""
+        selected ones (shares of the whole area); over all of them also the rows that a round
+        face may have been (``rounds``)."""
         e = self.facet_mm if select is None else self.facet_mm[select]
         a = self.area if select is None else self.area[select]
         total = float(self.area.sum())
         big = float(e.max()) if len(e) else 0.0
-        return {
+        rows = {"strips_that_may_be_round": [
+            {"regions": list(r), "max_mm": mm, "at": list(at)} for r, mm, at in self.rounds
+        ]} if select is None else {}  # fmt: skip
+        return rows | {
             "facets": int(len(e)),
             "area_share": float(a.sum()) / total,
             "max_mm": big,
@@ -130,13 +141,15 @@ def mesh_limit(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray,
     if closed:
         vouched |= _closed_faces(table, edge_label, labels, vouched, fits, tol_mm)
     vouched -= strips.doubtful
-    known = np.zeros(m, bool)
+    known, unsure = np.zeros(m, bool), np.zeros(m, bool)
+    coarse = table.tri_area * (strip_rows(table)[0] > ROW_CREASE)
     height = np.zeros((m, 3))  # of the evident surface over the edge opposite each vertex
     centre = np.zeros(m)
     for r in sorted(vouched):
         kind, g = fits[r]
         t = np.flatnonzero(labels == r)
         known[t] = True
+        unsure[t] = kind in TURNED and coarse[t].sum() > 0.5 * table.tri_area[t].sum()
         X = V[T[t]]
         for k in range(3):
             height[t, k] = _height(kind, g, 0.5 * (X[:, k - 2] + X[:, k - 1]),
@@ -153,7 +166,12 @@ def mesh_limit(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray,
     out = centre.copy()
     for s in (0, 1):
         np.maximum.at(out, table.tri[:, s], edge)
-    return MeshLimit(out, known, table.tri_area, strips.chamfers)
+    rounds = []
+    for row, mm in strips.rounds:
+        t = np.isin(labels, sorted(row))
+        at = table.tri_area[t] @ V[T[t]].mean(axis=1) / table.tri_area[t].sum()
+        rounds.append((tuple(sorted(row)), mm, tuple(at.tolist())))
+    return MeshLimit(out, known & ~unsure, table.tri_area, strips.chamfers, tuple(rounds))
 
 
 def _height(kind: str, g: dict, P: np.ndarray, N: np.ndarray) -> np.ndarray:

@@ -34,9 +34,12 @@ def _spin_while(cond, timeout_ms: int = 300_000) -> None:
 
     timer.timeout.connect(tick)
     timer.start()
-    loop.exec()
+    while True:  # the next job may start with the events that are left
+        loop.exec()
+        QApplication.processEvents()
+        if not cond() or waited["ms"] > timeout_ms:
+            break
     timer.stop()
-    QApplication.processEvents()
     assert not cond(), "timed out"
 
 

@@ -26,6 +26,7 @@ from ..kernel.consistency import reference_stages, shape_stage
 from ..kernel.convert import nurbs_convert
 from ..kernel.update import invalid_faces, update_geometry
 from ..morph.associate import analytic_slip, associate, node_targets
+from ..morph.coverage import bare_warnings
 from ..morph.nodal_io import NodalField
 from ..morph.plan import EDGE_SHARE, kept, plan_faces, revert
 from ..morph.transfer import run_transfer
@@ -116,6 +117,10 @@ def _update_round(model, tr, plans, tc, rounds):
         entry["failure"] = str(exc)
         rounds.append(entry)
         return None, {exc.face}, {exc.face: f"pcurve derivation failed: {exc}"}
+    renewed = {k for _, k in up.report["trimming_curves_renewed"]}
+    for k, face in tr.info["network"]["faces"].items():
+        if k not in renewed and "gap_at_reference_trims_mm" in face:  # its new ones were refused
+            face["gap_after_mm"] = face["gap_at_reference_trims_mm"]
     bad, why = _violators(model, up, plans, tc.target_mm)
     for k in invalid_faces(up.handle, set(analytic) - bad):
         bad.add(k)
@@ -198,8 +203,9 @@ def run_morph_path(
                                   f"{summary['n_unassociated']} node(s) farther than {far:.3g} mm "
                                   "from every face take no part in the morph",
                                   measured=float(summary["n_unassociated"])))  # fmt: skip
-    if summary["faces_without_training_nodes"]:
-        ctx.diagnostics.add(Issue("MORPH.FACES_WITHOUT_NODES", Severity.WARNING, "associate",
+    ctx.diagnostics.extend(bare_warnings(field_.validation, "associate"))
+    if summary["faces_without_training_nodes"]:  # the large ones of them have a warning
+        ctx.diagnostics.add(Issue("MORPH.FACES_WITHOUT_NODES", Severity.INFO, "associate",
                                   f"{len(summary['faces_without_training_nodes'])} face(s) without "
                                   "training nodes follow from their boundaries and interpolated "
                                   "samples only",

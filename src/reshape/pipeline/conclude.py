@@ -11,13 +11,14 @@ validation removes the unverified file.
 Used by the affine exact path (VS1) and the non-affine morph (VS2). Statuses:
 
 - ``FAILED``: a strict criterion fails (S1-S6, outputs renamed ``partial_*``), the STEP round
-  trip fails, or the accuracy is above the target at more than a local share of the points
-  (``pipeline.acceptance``);
+  trip fails, S6 fails on the solid read back (``validation.readback``), or the accuracy is above
+  the target at more than a local share of the points (``pipeline.acceptance``);
 - ``SUCCESS_WITH_WARNINGS``: valid and verified, above the target only locally: delivered with
   ``VALIDATION.LOCAL_DEVIATION``;
-- ``INCONCLUSIVE``: nothing fails but S4 (in memory or after the round trip) is inconclusive.
-  The independent check could neither verify an intersection nor state a margin; the result is
-  kept and the verdict is never upgraded (VS2 deviation from 03 section 9);
+- ``INCONCLUSIVE``: nothing fails but S4 (in memory or after the round trip) is inconclusive:
+  the independent check could neither verify an intersection nor state a margin. Or a surface of
+  the file is only compared at points. The result is kept and the verdict is never upgraded (VS2
+  deviation from 03 section 9);
 - ``SUCCESS``: S1-S6 pass, the round trip passes and the accuracy verdict is ``PASS``;
 - ``NOT_RESOLVABLE``: otherwise (accuracy ``INCONCLUSIVE`` or ``NOT_RESOLVABLE``).
 
@@ -40,6 +41,7 @@ from ..kernel.consistency import entity_faces
 from ..surfnet.diagnose import Stage, origin
 from ..validation import check_step_roundtrip, evaluate_strict
 from ..validation.deviation import DeviationReport
+from ..validation.readback import read_tolerances
 from ..validation.selfint_rel import RelativeS4
 from ..validation.summary import ValidationSummary
 from .acceptance import accuracy_outcome, boundary_issue, local_issue, result_class
@@ -205,9 +207,12 @@ def conclude(
                 if scratch is not None:
                     scratch.cleanup()
     _drop(out, unverified)
-    out.sections["roundtrip"] = rt.to_dict()
-    ctx.diagnostics.extend(rt.issues)
-    if rt.inconclusive:
+    read = read_tolerances(rt, reference, tc)
+    report = {**rt.to_dict(), "entity_tolerances": read.to_dict()}
+    out.sections["roundtrip"] = report
+    ctx.diagnostics.extend((*rt.issues, *read.issues))
+    out.verdicts["S6"] = read.status  # it has passed in memory
+    if "S4" in rt.inconclusive:
         ctx.diagnostics.add(
             Issue(
                 "VALIDATION.SELF_INTERFERENCE_INCONCLUSIVE",
@@ -224,7 +229,7 @@ def conclude(
         out.outputs.update({"step": step_path, "brep": brep_path})
 
     verdict = dev.verdict
-    if not rt.passed or acc == "fail":
+    if not rt.passed or not read.passed or acc == "fail":
         out.status = Status.FAILED
     elif strict.inconclusive() or rt.inconclusive:
         out.status = Status.INCONCLUSIVE  # unverified: never a success
@@ -244,7 +249,7 @@ def conclude(
     out.validation = ValidationSummary(
         dict(out.verdicts),
         {"strict": strict.to_dict(), "deviation": out.sections["deviation"],
-         "roundtrip": rt.to_dict()},
+         "roundtrip": report},
     )  # fmt: skip
     return out
 

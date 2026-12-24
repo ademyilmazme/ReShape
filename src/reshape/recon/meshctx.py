@@ -28,6 +28,18 @@ INNER = 2  # vertices inside a region that show both curvatures: a strip between
 COPLANAR_RAD = np.radians(0.05)  # triangles of one planar facet (STL rounding)
 MIN_FACETS = 3  # planar facets of a curved face: more than any three lines hold
 FLAT_VERTICES = 5  # of a planar facet that is a plane of the part (``find_flats``)
+# the strips of a round face in 12 to 24 steps (``strip_rows``)
+ROW_FOLD = (np.radians(14.5), np.radians(30.5))
+ROW_CREASE = np.radians(15.02)  # from here ``mesh.stl``'s estimate takes their folds for creases
+ROW_STRIPS = 4
+ROW_ALIKE = 1.3  # by what factor neighbours may differ in width and in turn, and
+ROW_FLAT = np.radians(3.0)  # the triangles of one strip in direction: 0.01 mm of noise at 1 mm
+WIDE = 5.0  # times as wide as the facets beside it, and this share of its border at corners:
+WALL_CORNERS = 0.6  # a wall (``wall_sag``)
+_STEPS = 9
+# points spread over a facet (barycentric)
+SPREAD = np.array([(i, j, _STEPS - i - j) for i in range(_STEPS + 1)
+                   for j in range(_STEPS + 1 - i)]) / _STEPS  # fmt: skip
 
 
 def on_two_lines(P: np.ndarray, tau: float) -> bool:
@@ -59,9 +71,59 @@ def middles(C: np.ndarray) -> np.ndarray:
     return np.einsum("ni,nij->nj", w / w.sum(axis=1, keepdims=True), C)
 
 
+def strip_rows(table: EdgeTable) -> tuple[np.ndarray, np.ndarray]:
+    """Per triangle the angle ``t`` at which flat strips of one width ``w`` meet in a row of
+    ``ROW_STRIPS`` or more, each turned as its neighbours are, and their chord error ``w t / 8``
+    as strips of a round face; zeros for a triangle of none. A strip that meets more than two of
+    its like is none of a row: a coarse sphere has four round each facet."""
+    m = len(table.triangles)
+    fold = (table.alpha >= ROW_FOLD[0]) & (table.alpha <= ROW_FOLD[1])
+    if int(fold.sum()) < ROW_STRIPS - 1:
+        return np.zeros(m), np.zeros(m)
+
+    def joined(pairs: np.ndarray, n: int) -> np.ndarray:
+        g = sp.coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n))
+        return connected_components(g, directed=False)[1]
+
+    strip = joined(table.tri[table.alpha <= ROW_FLAT], m)
+    n = int(strip.max()) + 1
+    area = np.bincount(strip, table.tri_area, n)
+    N = np.stack([np.bincount(strip, table.tri_area * x, n) for x in table.tri_normal.T], axis=1)
+    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
+    off = np.einsum("ij,ij->i", table.tri_normal, N[strip]) < np.cos(ROW_FLAT)
+    flat = np.bincount(strip, off, n) == 0
+    pair = np.sort(strip[table.tri], axis=1)
+    e = np.flatnonzero(fold & (pair[:, 0] != pair[:, 1]) & flat[pair].all(axis=1))
+    both, of = np.unique(pair[e], axis=0, return_inverse=True)
+    long = np.bincount(of.reshape(-1), table.length[e], len(both))
+    turn = np.bincount(of.reshape(-1), table.length[e] * table.alpha[e] * table.sign[e], len(both))
+    turn = turn / long  # (integers where there is no pair)
+    wide = area[both] / long[:, None]
+    like = wide.max(axis=1, initial=0.0) <= ROW_ALIKE * wide.min(axis=1, initial=np.inf)
+    both, turn, wide = both[like], turn[like], wide[like].mean(axis=1)
+    most, least = np.full(n, -np.inf), np.full(n, np.inf)
+    for s in (0, 1):
+        np.maximum.at(most, both[:, s], turn)
+        np.minimum.at(least, both[:, s], turn)
+    beside = np.bincount(both.ravel(), minlength=n)
+    even = (beside > 0) & (beside <= 2)
+    even[even] = (most[even] * least[even] > 0.0) & (
+        np.maximum(np.abs(most[even]), np.abs(least[even]))
+        <= ROW_ALIKE * np.minimum(np.abs(most[even]), np.abs(least[even])))  # fmt: skip
+    use = even[both].all(axis=1)
+    row = joined(both[use], n)
+    in_row = np.bincount(row, minlength=n)[row] >= ROW_STRIPS
+    at, sag = np.zeros(n), np.zeros(n)
+    for s in (0, 1):
+        np.maximum.at(at, both[use, s], np.abs(turn[use]))
+        np.maximum.at(sag, both[use, s], wide[use] * np.abs(turn[use]) / 8.0)
+    return np.where(in_row, at, 0.0)[strip], np.where(in_row, sag, 0.0)[strip]
+
+
 class MeshCtx:
     def __init__(self, table: EdgeTable, facet_cap: float | None = None):
         self.V, self.T = table.vertices, table.triangles
+        self.table, self._row_sag, self._wall_sag = table, None, None
         self.facet_cap = facet_cap
         self.m = len(self.T)
         self.fn = table.tri_normal
@@ -105,6 +167,16 @@ class MeshCtx:
             return None
         return np.maximum(self.facet_cap, LOCAL_SAG_FACTOR * self.local_sag[tris])
 
+    def type_cap(self, kind: str, tris: np.ndarray) -> np.ndarray | float | None:
+        """The mesh's own bound of the sag term for an analytic type: its global one, and for a
+        cylinder or cone over a row of like strips theirs (``strip_rows``), which the global
+        estimate leaves out: it takes their folds for creases. A hole of 16 strips was 16 planes."""
+        if self.facet_cap is None or kind not in ("cylinder", "cone"):
+            return self.facet_cap
+        if self._row_sag is None:
+            self._row_sag = strip_rows(self.table)[1]
+        return np.maximum(self.facet_cap, LOCAL_SAG_FACTOR * self._row_sag[tris])
+
     def facet_ok(self, kind: str, g: dict, tris: np.ndarray, tau: float) -> np.ndarray:
         """``fits.facet_ok`` of the triangles ``tris``. A B-spline's sag allowance is each
         facet's own chordal bound (``cap``): its own curvature, where the fit is too smooth,
@@ -121,11 +193,14 @@ class MeshCtx:
                 lim = np.full(len(tris), max(self.facet_cap, own) + tau)
             else:
                 lim = self.cap(tris) + tau
-            return F.facet_distance(kind, g, self.V, self.T[tris], accept_mm=lim) <= lim
-        # analytic types keep the mesh's global cap: a larger one per facet lets a sphere
-        # through a cone band's two circles pass for the cone (disk_000, 45 degree bands);
+            ok = F.facet_distance(kind, g, self.V, self.T[tris], accept_mm=lim) <= lim
+            if ok.all() and not g["surface"].swept:
+                ok &= self.walls_ok(g["surface"], tris, tau)
+            return ok
+        # analytic types keep the mesh's global cap (``type_cap``): a larger one per facet lets a
+        # sphere through a cone band's two circles pass for the cone (disk_000, 45 degree bands);
         # ``local_cap``: a caller that asks for more than two circles (``exactsplit``)
-        cap = self.cap(tris) if self.local_cap else self.facet_cap
+        cap = self.cap(tris) if self.local_cap else self.type_cap(kind, tris)
         if self.local_cap and cap is not None and kind in DOUBLY_CURVED:
             cap = np.maximum(cap, ROUND_SAG * self.local_sag[tris])
         ok = F.facet_ok(kind, g, self.V, self.T[tris], tau, cap=cap, exact=self.local_cap)
@@ -135,6 +210,46 @@ class MeshCtx:
             d = np.abs(F.residuals(kind, g, self.V[self.T[t]].reshape(-1, 3)))
             ok[held] &= d.reshape(-1, 3).max(axis=1) <= self.exact_mm[t]
         return ok & ~self.flat[tris] if kind in CURVED else ok
+
+    def walls_ok(self, surface, tris: np.ndarray, tau: float) -> np.ndarray:
+        """Per triangle of ``tris``: no point of it is farther from the B-spline ``surface`` than
+        its ``wall_sag`` and ``tau``. A wall's few vertices do not hold a free surface between
+        them: together with the strips of a round at one edge it bulged 0.33 mm out of a flat
+        side, 0.02 mm off the centroids and the middles of the edges."""
+        ok = np.ones(len(tris), bool)
+        lim = self.wall_sag()[tris] + tau
+        at = np.flatnonzero(np.isfinite(lim))
+        if len(at):
+            X = np.einsum("pk,tkj->tpj", SPREAD, self.V[self.T[tris[at]]])
+            near = np.repeat(lim[at], len(SPREAD))
+            d = np.abs(surface.distance(X.reshape(-1, 3), accept=near)).reshape(len(at), -1)
+            ok[at] = d.max(axis=1) <= lim[at]
+        return ok
+
+    def wall_sag(self) -> np.ndarray:
+        """Per triangle of a wall the bound of its chord error by its own folds (``thin_sag``), and
+        infinite for every other one. A wall: a planar facet that ends at corners on most of its
+        border and is ``WIDE`` times as wide as every facet beside it across a smooth fold: it is
+        no chord of their curve, whatever the chord error elsewhere on the mesh."""
+        if self._wall_sag is not None:
+            return self._wall_sag
+        table, ids = self.table, self.facet_ids(np.arange(self.m))
+        n = int(ids.max(initial=-1)) + 1
+        pair = np.sort(ids[table.tri], axis=1)
+        rim = pair[:, 0] != pair[:, 1]
+        corner = np.where(table.alpha > np.radians(LOCAL_SAG_DEG), table.length, 0.0)
+        border, corners, own = np.zeros(n), np.zeros(n), np.zeros(n)
+        wider = np.full(n, np.inf)
+        both, of = np.unique(pair[rim & (self.thin_sag > 0.0)], axis=0, return_inverse=True)
+        area = np.bincount(ids, self.area, n)[both]  # over the edge's length: the widths there
+        for s in (0, 1):
+            np.add.at(border, pair[rim, s], table.length[rim])
+            np.add.at(corners, pair[rim, s], corner[rim])
+            np.maximum.at(own, pair[rim, s], self.thin_sag[rim])
+            np.minimum.at(wider, both[:, s], area[:, s] / area[:, 1 - s])
+        wall = np.isfinite(wider) & (wider >= WIDE) & (corners >= WALL_CORNERS * border)
+        self._wall_sag = np.where(wall, ISOTROPIC_SAG * own, np.inf)[ids]
+        return self._wall_sag
 
     def holds_locally(self, f, tris: np.ndarray, tau: float) -> bool:
         """The facets within the tolerance of ``f`` plus each one's OWN chord error (from its
@@ -169,7 +284,8 @@ class MeshCtx:
             if shown and f.kind == "torus":
                 P = self.V[np.unique(self.T[tris])]
                 shown = torus_circles(f.params, P, max(10.0 * f.max_resid, 1e-3)) >= CIRCLES
-            cap = ROUND_SAG / ISOTROPIC_SAG * wide if shown else min(self.facet_cap, wide)
+            cap = (ROUND_SAG / ISOTROPIC_SAG * wide if shown else
+                   np.minimum(self.type_cap(f.kind, tris), wide))  # fmt: skip
             return bool(F.facet_ok(f.kind, f.params, self.V, self.T[tris], exact, cap=cap,
                                    exact=True).all())  # fmt: skip
 

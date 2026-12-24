@@ -285,16 +285,18 @@ def test_the_wall_time_budget_ends_a_worker_that_is_silent_and_holds_the_gil(
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("field", ["part_bent", "part_nodes"], ids=["bent", "similarity"])
 def test_the_validation_budget_keeps_geometry_and_accuracy_and_ends_inconclusive(
-    part_step, part_bent, tmp_path
+    field, part_step, request, tmp_path
 ):
     """Report 29: with a separate validation budget, a run stopped in validation keeps its
     measured accuracy and its unverified geometry and is INCONCLUSIVE, never a success; the
-    checks it did not reach are ``not_evaluated``."""
+    checks it did not reach are ``not_evaluated``. A similarity takes the path of its own."""
+    nodes = request.getfixturevalue(field).csv_path
     fault = {"stage": "strict_validation", "action": "sleep", "seconds": 600}
     out = tmp_path / "job"
-    sup, r = _supervise(_job(part_step, part_bent.csv_path, out), fault=fault, timeout_s=600.0,
-                        validation_timeout_s=30.0)  # fmt: skip
+    sup, r = _supervise(_job(part_step, nodes, out), fault=fault, timeout_s=600.0,
+                        validation_timeout_s=5.0)  # fmt: skip
     assert r.status is Status.INCONCLUSIVE
     assert [i.code for i in r.issues] == ["RESOURCE.VALIDATION_BUDGET"]
     assert sup.stats["terminated"] == "RESOURCE.VALIDATION_BUDGET"

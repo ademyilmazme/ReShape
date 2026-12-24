@@ -86,6 +86,26 @@ def test_a_bound_that_is_no_number_is_no_proof(monkeypatch):
     assert info["lowered"] == info["raised"] == 0
 
 
+def test_an_edge_states_what_was_shown_on_one_of_its_faces():
+    """Beside an offset face there is no proof, and the edge kept 2.4e-4 mm where its other face was
+    shown to be 3.3e-4 mm away."""
+    before = _drilled(1e-4)
+    names, inf = [str(e) for e in before.index.edges], math.inf
+    said = {names[0]: ((2.9e-4, 3e-4), (0.0, inf)), names[1]: ((1e-5, 2e-5), (4e-4, inf)),
+            names[2]: ((1e-5, 2e-5), (0.0, inf))}  # fmt: skip
+    uses = [EdgeUse(e, f"f{k}", 1e-4, SpanBound(
+                SpanStatus.UNRESOLVED if hi == inf else SpanStatus.WITHIN, lo, hi, 1))
+            for e in names for k, (lo, hi) in enumerate(said.get(e, ((0.0, inf),)))]  # fmt: skip
+    after, info = stated(before, spans=(uses, 0))
+    assert np.allclose(_tolerances(after)[:3], [3e-4, 4e-4, 1e-4], rtol=1e-12)
+    assert (_tolerances(after)[3:] == 1e-4).all()
+    assert (info["raised"], info["lowered"]) == (2, 0)
+    for name in after.index.edges:
+        edge = after.index.edge(name)
+        for v in (topexp.FirstVertex(edge), topexp.LastVertex(edge)):
+            assert BRep_Tool.Tolerance(v) >= BRep_Tool.Tolerance(edge)
+
+
 def test_without_a_proof_the_tolerance_stays():
     before = _drilled(0.3)
     after, info = stated(before, max_pieces=-1)  # no edge is examined

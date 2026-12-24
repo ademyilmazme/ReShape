@@ -155,7 +155,7 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
                             "RECOGNITION.INTENT_NOT_VERIFIED", Severity.WARNING, "design_intent",
                             f"the constrained model was not used: {why}"))  # fmt: skip
 
-        loose: list[Issue] = []  # what S6 says of the solid checked last
+        loose: list[Issue] = []  # what the round trip and S6 say of the solid checked last
 
         def check(result):
             """S1-S6, the STEP round trip and the accuracy of a result (its verdicts)."""
@@ -185,11 +185,12 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
                                           criteria=crit)  # fmt: skip
                 write_brep(result, brep)
                 sections["roundtrip"] = rt.to_dict()
-                verdicts["step_roundtrip"] = "pass" if rt.passed else "fail"
+                undecided = "inconclusive" if rt.inconclusive else "pass"
+                verdicts["step_roundtrip"] = undecided if rt.passed else "fail"
                 s6 = evaluate_strict(rt.reimported, None, tc, criteria=("S6",),
                                      expected_solids=1).criteria[0]  # fmt: skip
                 checks.append(s6.to_dict())
-                verdicts["S6"], loose[:] = s6.status, s6.issues
+                verdicts["S6"], loose[:] = s6.status, (*rt.issues, *s6.issues)
                 if scratch is not None:
                     scratch.cleanup()
             cancel.check("deviation")
@@ -249,7 +250,7 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
         )
         if failed or acc == "fail":
             status = Status.FAILED
-        elif any(c["status"] == "inconclusive" for c in checks):
+        elif rt.inconclusive or any(c["status"] == "inconclusive" for c in checks):
             status = Status.INCONCLUSIVE  # unverified: never a success
         elif acc == "local":
             status = Status.SUCCESS_WITH_WARNINGS
@@ -266,6 +267,9 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
         verdicts["result_class"] = result_class(verdicts, acc)
         if not failed and (vague := unresolved_issue(sections["accuracy"], tc)) is not None:
             ctx.diagnostics.add(vague)
+            if status is Status.SUCCESS:  # the faces hold the mesh; it cannot tell what they are
+                status = Status.SUCCESS_WITH_WARNINGS
+                verdicts["result_class"] = "strips_may_be_round"
         if layout is not None and graph is not None:
             fg = layout.outputs / "feature_graph.json"
             fg.write_text(graph.to_json(), encoding="utf-8")

@@ -179,13 +179,17 @@ class CurveForm:
         return lo, hi
 
     def at(self, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Points and weights at ``t``."""
+        """Points and weights at ``t``: of a periodic B-spline anywhere, of an open one at its
+        nearest end where ``t`` lies past it."""
         if self.kind == "line":
             return self.o + t[:, None] * self.x, np.ones(len(t))
         if self.kind in CONICS:
             f, g = CONICS[self.kind]
             return self.o + f(t)[:, None] * self.x + g(t)[:, None] * self.y, np.ones(len(t))
-        t = np.clip(t, self.knots[self.p], self.knots[-self.p - 1])
+        lo, hi = self.knots[self.p], self.knots[-self.p - 1]
+        if self.period:  # an edge may run past the end of the period the knots describe
+            t = np.where((t < lo) | (t > hi), lo + np.mod(t - lo, self.period), t)
+        t = np.clip(t, lo, hi)
         span, d = basis_ders(t, self.knots, self.p, 0)
         cols = (span - self.p)[:, None] + np.arange(self.p + 1)[None, :]
         b = d[0].T * self.weights[cols]

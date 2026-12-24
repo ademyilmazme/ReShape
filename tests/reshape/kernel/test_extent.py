@@ -21,10 +21,11 @@ from OCC.Core.Geom import (
     Geom_Plane,
     Geom_SurfaceOfLinearExtrusion,
     Geom_SurfaceOfRevolution,
+    Geom_ToroidalSurface,
     Geom_TrimmedCurve,
 )
 from OCC.Core.GeomConvert import geomconvert
-from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt
+from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt
 from OCC.Core.TColgp import TColgp_Array1OfPnt, TColgp_Array2OfPnt
 from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
 from OCC.Core.TopAbs import TopAbs_EDGE
@@ -114,6 +115,47 @@ def test_a_wavy_face_lies_in_its_box(kind):
         assert (P <= hi).all()
         if "offset" not in kind and "turned" not in kind:  # and is not much larger than the face
             assert (hi - lo).sum() < 1.25 * np.ptp(P, axis=0).sum()
+
+
+def _spindle(ring: float, tube: float) -> Geom_ToroidalSurface:
+    return Geom_ToroidalSurface(gp_Ax3(gp_Pnt(1, 2, 3), gp_Dir(0, 0, 1)), ring, tube)
+
+
+def _turned_parabola() -> Geom_SurfaceOfRevolution:
+    at = gp_Ax2(gp_Pnt(4, 7, 7), gp_Dir(-1.7, 0.2, 0.3), gp_Dir(0.4, -1.2, 0.7))
+    axis = gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(-0.2, -0.7, 1.5))
+    return Geom_SurfaceOfRevolution(Geom_Parabola(at, 2.7), axis)
+
+
+@pytest.mark.parametrize(("surface", "window"), [
+    (_spindle(2.0, 9.0), (1.63, 3.98, 1.76, 4.09)), (_spindle(4.0, 7.0), (0.32, 2.65, 2.7, 4.57)),
+    (_turned_parabola(), (0.2, 1.0, -7.3, 7.6)),
+])  # fmt: skip
+def test_a_face_turned_about_an_axis_lies_in_its_box(surface, window):
+    """The kernel's boxes left out 2.3, 0.67 and 0.46 mm, and a plate beside the face was nearest to
+    a point on it."""
+    face = BRepBuilderAPI_MakeFace(surface, *window, 1e-7).Face()
+    P, (lo, hi) = _points(surface, window), _box(face)
+    assert (P >= lo).all()
+    assert (P <= hi).all()
+    assert (hi - lo).sum() < 1.02 * np.ptp(P, axis=0).sum()
+
+
+def test_an_extrusion_lies_in_the_box_of_its_edges():
+    poles = TColgp_Array1OfPnt(1, 9)
+    rng = np.random.default_rng(4)
+    for i, x in enumerate(np.linspace(0, 20, 9)):
+        poles.SetValue(i + 1, gp_Pnt(float(x), float(8 * rng.normal()), 0.0))
+    wave = Geom_BSplineCurve(poles, *_spline(9, 3, 1), 3)
+    for way in ((0, 0, 1), (0.3, 0, 1), (0.1, 0.2, -0.3)):
+        basis = Geom_SurfaceOfLinearExtrusion(wave, gp_Dir(*map(float, way)))
+        for surface in (basis, Geom_OffsetSurface(basis, 2.0)):
+            window = (0.05, 0.93, -2.0, 3.0)
+            P = _points(surface, window)
+            lo, hi = _box(BRepBuilderAPI_MakeFace(surface, *window, 1e-5).Face())
+            assert (P >= lo).all()
+            assert (P <= hi).all()
+            assert (hi - lo).sum() < 1.05 * np.ptp(P, axis=0).sum()
 
 
 def test_a_folded_offset_lies_in_its_box():

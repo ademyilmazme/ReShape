@@ -34,6 +34,7 @@ from ..kernel import (
     topology_signature,
 )
 from ..kernel.pinch import pinched_ids
+from ..kernel.shells import sheets
 from .planar_si import absolute_s4
 from .selfint import CLEAR, INTERSECTING, SIParams
 from .selfint_rel import RelativeS4, relative_check
@@ -152,24 +153,36 @@ def _s2(h: ShapeHandle, ref: ShapeHandle | None = None, ordered: bool = True) ->
     return res
 
 
-def _s3(h: ShapeHandle, expected_solids: int) -> CriterionResult:
+def _s3(h: ShapeHandle, expected_solids: int, ref: ShapeHandle | None = None) -> CriterionResult:
+    """Solids with closed shells, material inside. A shell in no solid, or a face in no shell, is a
+    surface and no body: only those that the reference has as well are kept (a warning)."""
     s = solid_report(h)
+    known = sheets(ref.shape) if ref and s.n_sheets else 0
     ok = (
         s.n_solids == expected_solids
         and bool(s.shells_closed)
         and all(s.shells_closed)
         and s.volume_mm3 > 0
         and s.far_point_outside
+        and s.n_sheets <= known
     )
-    return _res("S3", "solid structure (count, closed shells, volume, orientation)", ok,
-                {"n_solids": s.n_solids, "expected_solids": expected_solids,
-                 "n_shells": s.n_shells, "shells_closed": list(s.shells_closed),
-                 "volume_mm3": s.volume_mm3, "far_point": list(s.far_point),
-                 "far_point_classified_outside": s.far_point_outside},
-                "VALIDATION.SOLID_STRUCTURE",
-                f"{s.n_solids} solid(s) (expected {expected_solids}), shells closed "
-                f"{list(s.shells_closed)}, volume {s.volume_mm3:.6g}, far point outside: "
-                f"{s.far_point_outside}")  # fmt: skip
+    res = _res("S3", "solid structure (count, closed shells, volume, orientation)", ok,
+               {"n_solids": s.n_solids, "expected_solids": expected_solids,
+                "n_shells": s.n_shells, "shells_closed": list(s.shells_closed),
+                "shells_in_no_solid": s.n_sheets, "shells_in_no_solid_in_reference": known,
+                "volume_mm3": s.volume_mm3, "far_point": list(s.far_point),
+                "far_point_classified_outside": s.far_point_outside},
+               "VALIDATION.SOLID_STRUCTURE",
+               f"{s.n_solids} solid(s) (expected {expected_solids}), shells closed "
+               f"{list(s.shells_closed)}, {s.n_sheets} in no solid ({known} in the reference), "
+               f"volume {s.volume_mm3:.6g}, far point outside: {s.far_point_outside}")  # fmt: skip
+    if ok and known:
+        warn = Issue("REFERENCE.SHEET_BODIES", Severity.WARNING, _STAGE,
+                     f"S3: {known} closed shell(s) of the reference are in no solid; the result "
+                     "keeps them as surfaces", measured=float(known))  # fmt: skip
+        res = CriterionResult(res.id, res.name, res.passed, res.status, res.details,
+                              (*res.issues, warn))  # fmt: skip
+    return res
 
 
 def _s4_relative(h: ShapeHandle, rel: RelativeS4, si_params, cancel_check):
@@ -405,7 +418,7 @@ def evaluate_strict(
         elif cid == "S2":
             out.append(_s2(handle, reference, ordered_topology))
         elif cid == "S3":
-            out.append(_s3(handle, exp))
+            out.append(_s3(handle, exp, reference))
         elif cid == "S4":
             out.append(_s4(s4_shape or handle, si_params, cancel_check, s4_relative))
         elif cid == "S5":

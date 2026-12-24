@@ -131,6 +131,7 @@ def _fit_union(ctx, table, tris: np.ndarray, sharp: np.ndarray, params, deadline
     """The production fit of a union: simplest analytic, else a whole-union B-spline (not a
     wrapped one); accepted like a region's fit. ``(kind, Fit)`` or ``None``."""
     from .groupspline import freeform_fit
+    from .segment import straightened
 
     _, P, FN, TC, VN = ctx.region_data(tris)
     W = ctx.weights(tris)
@@ -144,6 +145,7 @@ def _fit_union(ctx, table, tris: np.ndarray, sharp: np.ndarray, params, deadline
     f, ok = F.choose(tuple(params.type_order), lambda k: F.fit_type(k, P, FN, TC, VN, W),
                      accepted, tau, ctx.facets_exact(tris, tau))  # fmt: skip
     if ok and f is not None:
+        f = straightened(ctx, tris, f, accepted, params.tau_mm)
         return f.kind, f
     if not params.freeform_fit or workclock.now() > deadline:
         return None

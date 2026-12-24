@@ -50,13 +50,16 @@ def test_a_sphere_without_a_fit(subdivisions):
     assert e.max() == pytest.approx(true, rel=0.15)
 
 
-def test_a_fitted_cylinder_gives_the_error_exactly_and_is_evident():
-    V, T, labels = _cylinder(12)
+@pytest.mark.parametrize(("n", "vouched"), [(12, False), (20, False), (24, True), (48, True)])
+def test_a_fitted_cylinder_gives_the_error_exactly_and_is_evident(n, vouched):
+    """Not from strips that turn by more than 15 degrees: a bar of 12 sides has the same mesh, and
+    is as far from the cylinder as the strips are."""
+    V, T, labels = _cylinder(n)
     fits = {0: ("cylinder", {"a": np.array([0.0, 0, 1]), "p0": np.zeros(3), "R": 10.0})}
     out = _limit(V, T, labels, fits)
-    assert out.evident[labels == 0].all()
+    assert (out.evident[labels == 0] == vouched).all()
     assert not out.evident[labels > 0].any()
-    assert out.facet_mm.max() == pytest.approx(10.0 * (1 - np.cos(np.pi / 12)), rel=1e-6)
+    assert out.facet_mm.max() == pytest.approx(10.0 * (1 - np.cos(np.pi / n)), rel=1e-6)
 
 
 def test_noise_is_not_read_as_curvature():

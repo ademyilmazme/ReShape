@@ -108,6 +108,8 @@ def _rim(face, axis: int, lines: np.ndarray, cut: int, points: int) -> np.ndarra
     while ex.More():
         edge = topods.Edge(ex.Current())
         ex.Next()
+        if edge.Orientation() not in (TopAbs_FORWARD, TopAbs_REVERSED):
+            continue  # an edge inside the face bounds nothing
         c, a, b = BRep_Tool.CurveOnSurface(edge, face)
         on = Geom2dAdaptor_Curve(c, a, b)
         ends = _smooth(on.NbIntervals, on.Intervals)

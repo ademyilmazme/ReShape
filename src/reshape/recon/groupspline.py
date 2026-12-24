@@ -10,17 +10,22 @@ surface within the tolerance of the vertices that leaves some of the facets is h
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from dataclasses import replace
+from functools import wraps
 from typing import Any
 
 import numpy as np
 
+from ..core.errors import Cancelled
 from . import fits as F
 from . import workclock
 from .holdfacets import hold_facets
 from .meshgraph import EdgeTable
 from .swept import fit_swept
 
+_LOG = logging.getLogger("reshape.recon.groupspline")
 BSPLINE = "bspline"
 SPLIT_OVERLAP = 0.03  # parameter overlap of the two surfaces of a split wrapped region
 FEW = 0.05  # share of the facets a surface may leave to be held to them (``held``)
@@ -52,6 +57,26 @@ def held(ctx, tris: np.ndarray, res: Any, tau: float) -> Any:
     return replace(res, surface=surface, max_resid=float(d.max()), rms=rms, median_resid=median)
 
 
+def _guarded(fit: Callable) -> Callable:
+    """``fit``, whose errors leave the group without that surface instead of ending the run; they
+    are logged and kept in the context (``fit_errors``)."""
+
+    @wraps(fit)
+    def one(ctx, *args, **kwargs):
+        try:
+            return fit(ctx, *args, **kwargs)
+        except Cancelled, MemoryError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - whatever it is, there is no surface
+            text = f"{fit.__name__}: {type(exc).__name__}: {exc}"
+            _LOG.warning("no surface for a group of facets: %s", text, exc_info=exc)
+            vars(ctx).setdefault("fit_errors", []).append(text)
+            return None
+
+    return one
+
+
+@_guarded
 def swept_fit(ctx, tris: np.ndarray, params: Any, steady: bool = False
               ) -> tuple[F.Fit, Any] | None:  # fmt: skip
     """The turned or extruded surface of the triangles ``tris``, accepted like any other fit."""
@@ -65,6 +90,7 @@ def swept_fit(ctx, tris: np.ndarray, params: Any, steady: bool = False
     return F.Fit(BSPLINE, g, res.max_resid, res.rms), res
 
 
+@_guarded
 def freeform_fit(ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarray,
               params: Any) -> tuple[F.Fit, Any] | None:  # fmt: skip
     """B-spline fit of the triangles ``tris`` accepted like an analytic fit (vertex distance
@@ -100,6 +126,7 @@ def freeform_fit(ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarr
     return None if best is None else best[1:]
 
 
+@_guarded
 def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
              deadline: float | None = None) -> tuple[F.Fit, Any] | None:  # fmt: skip
     """B-spline closed in u of a group that is a tube (two ends, holes filled for the

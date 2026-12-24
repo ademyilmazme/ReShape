@@ -38,15 +38,16 @@ from pathlib import Path
 from typing import Any
 
 from ..core.context import CancelToken, ProgressSink, RunContext
+from ..core.errors import ReShapeError
 from ..core.issues import DiagnosticsSink, Issue, Severity
 from ..core.tolerance import Verdict
 from ..validation.summary import ValidationSummary
 from ._jobobject import KillOnCloseJob
 from .acceptance import accuracy_outcome, result_class
-from .job import Job, JobLayout
+from .job import PROVISIONAL, Job, JobLayout
 from .mode1 import run_mode1
 from .mode2 import run_mode2
-from .mode3 import PROVISIONAL, VALIDATION_STAGES, run_mode3
+from .mode3 import VALIDATION_STAGES, run_mode3
 from .report import RunReport, environment_record
 from .resources import process_memory
 from .result import RunResult, Status
@@ -350,7 +351,10 @@ class JobSupervisor:
         return self.execution.blas_threads or 1
 
     def run(self) -> RunResult:
-        layout = JobLayout(self.job.output_dir).ensure()  # type: ignore[arg-type]
+        try:
+            layout = self.job.begin().ensure()  # type: ignore[union-attr]
+        except ReShapeError as exc:
+            return RunResult.not_started(exc.issue, self.job.mode)
         mp = multiprocessing.get_context("spawn")
         recv, send = mp.Pipe(duplex=False)
         cancel_event = mp.Event()
@@ -370,7 +374,7 @@ class JobSupervisor:
             "peak": 0, "cancel_t": None, "cause": None, "exit_t": None, "terminate_s": None,
             "val_t0": None,
         }  # fmt: skip
-        with layout.log.open("a", encoding="utf-8") as log:
+        with layout.log.open("w", encoding="utf-8") as log:
             try:
                 while True:
                     self._drain(recv, st, log, t0)
@@ -507,10 +511,10 @@ class JobSupervisor:
                   "elapsed_s": self.stats.get("elapsed_s")}  # fmt: skip
         report = _minimal_report(status, (cause,), worker)
         report = replace(report, peak_working_set_bytes=st["peak"])
-        if not layout.report_json.exists():  # a partial report of the killed run
+        if layout.report_json not in self.job.written():  # a report of the killed run
             layout.report_json.write_text(report.to_json(), encoding="utf-8")
             layout.report_md.write_text(report.to_markdown(), encoding="utf-8")
-        outputs: dict[str, Path] = {p.name: p for p in sorted(layout.outputs.glob("*"))}
+        outputs = {p.name: p for p in self.job.written() if p.parent == layout.outputs}
         outputs.update({"report": layout.report_json, "report_md": layout.report_md})
         return RunResult(status, outputs, ValidationSummary(), (cause,), report)
 
@@ -520,7 +524,7 @@ class JobSupervisor:
         ``INCONCLUSIVE`` (``FAILED`` when the accuracy or a check is known to fail); the geometry
         stays as ``unverified_result.brep``."""
         prov = layout.root / PROVISIONAL
-        if not prov.exists():
+        if prov not in self.job.written():
             return None
         report = RunReport.from_dict(json.loads(prov.read_text(encoding="utf-8")))
         verdicts = dict(report.verdicts)
@@ -545,7 +549,7 @@ class JobSupervisor:
         prov.unlink(missing_ok=True)
         layout.report_json.write_text(report.to_json(), encoding="utf-8")
         layout.report_md.write_text(report.to_markdown(), encoding="utf-8")
-        outputs: dict[str, Path] = {p.name: p for p in sorted(layout.outputs.glob("*"))}
+        outputs = {p.name: p for p in self.job.written() if p.parent == layout.outputs}
         outputs.update({"report": layout.report_json, "report_md": layout.report_md})
         return RunResult(status, outputs, ValidationSummary(verdicts, {}),
                          (cause,), report)  # fmt: skip

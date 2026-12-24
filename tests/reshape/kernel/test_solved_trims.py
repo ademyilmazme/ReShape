@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
@@ -13,6 +15,7 @@ from reshape.kernel import ShapeHandle, analyzer_report, vertex_positions
 from reshape.kernel.convert import edge_curves, nurbs_convert
 from reshape.kernel.settle import solved_trims
 from reshape.kernel.update import update_geometry
+from reshape.pipeline.morph_path import _update_round
 from reshape.surfnet import Clearance, Skeleton, SolvedEdge
 
 SLIP = 0.1  # mm: how far the inner poles of the top face are moved along it
@@ -68,13 +71,32 @@ def test_a_face_that_misses_nothing_keeps_its_trimming_curves(slipped):
     assert solved_trims(model, still, patches, set()) == ({}, {}, {})
 
 
+def _crossing(trims):
+    """The trimming curve made one that crosses the outline of its face."""
+    ((use, trim),) = trims.items()
+    middle = trim.poles.mean(axis=0)
+    return {use: trim.with_poles(middle + 3.0 * (trim.poles - middle))}  # 12 mm on 20 mm
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_the_report_has_the_gap_with_the_curves_that_are_used(slipped, refused):
+    model, still, patches, top = slipped
+    trims, gaps, _ = solved_trims(model, still, patches, {top})
+    face = dict(zip(("gap_at_reference_trims_mm", "gap_after_mm"), gaps[top], strict=True))
+    info = {"network": {"faces": {top + 1: face}}}
+    trims = _crossing(trims) if refused else trims
+    tr = SimpleNamespace(morphed=patches, skeleton=still, info=info, trims=trims)
+    up, bad, _ = _update_round(model, tr, (), SimpleNamespace(target_mm=0.1), [])
+    assert not bad
+    own = max(gap for (_, k), gap in up.edge_gap.items() if k == top)
+    assert (own > 0.5 * SLIP) == refused
+    assert face["gap_after_mm"] == pytest.approx(own, abs=1e-3)
+
+
 def test_curves_that_spoil_a_face_are_not_used(slipped):
     """A trimming curve that crosses the outline of its face: that face keeps the old ones."""
     model, still, patches, top = slipped
     trims, *_ = solved_trims(model, still, patches, {top})
-    ((use, trim),) = trims.items()
-    middle = trim.poles.mean(axis=0)
-    wide = trim.with_poles(middle + 3.0 * (trim.poles - middle))  # a circle of 12 mm on 20 mm
-    result = _updated(slipped, {use: wide})
+    result = _updated(slipped, _crossing(trims))
     assert result.report["trimming_curves_renewed"] == []
     assert result.edge_tolerance == _updated(slipped, {}).edge_tolerance

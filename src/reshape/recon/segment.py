@@ -21,6 +21,7 @@ that has neither, nor a clean split, is tried with the scraps that false creases
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -82,9 +83,44 @@ def _tri_resid_ok(ctx: _Ctx, tris: np.ndarray, fit: F.Fit, tau: float, facet: bo
     return ok
 
 
+LARGE = 20.0  # times the size of its region: a torus with a larger radius shows no tube there
+
+
+def straightened(ctx: _Ctx, tris: np.ndarray, f: F.Fit, accepted, tau: float, **options) -> F.Fit:
+    """``f``; for a torus with a radius of more than ``LARGE`` times the region's size the plane,
+    cylinder or cone that comes before it (``fits.choose``), if one does: the tube is straight
+    there. On a few facets of a cone of half a degree the fit of a cone has no start that leads to
+    it (its apex is far away) and that of a torus 92 m large has; the tangent of the tube in the
+    middle of the region is one."""
+    if f.kind != "torus":
+        return f
+    g, data = f.params, ctx.region_data(tris)
+    P = data[1]
+    if max(abs(g["R"]), g["r"]) <= LARGE * np.linalg.norm(np.ptp(P, axis=0)):
+        return f
+    a, q = np.asarray(g["a"], float), P - g["c"]
+    z = q @ a
+    rho, z = float(np.linalg.norm(q - np.outer(z, a), axis=1).mean()), float(z.mean())
+    slope = -z / ((rho - float(g["R"])) or 1e-9)  # of the tangent: the radius by the height
+    up, foot = a if slope >= 0.0 else -a, np.asarray(g["c"], float) + z * a
+    starts = {"plane": (None,), "cylinder": (None, {"p0": foot, "a": a, "R": rho}),
+              "cone": (None, {"apex": foot - rho / max(abs(slope), 1e-9) * up, "a": up,
+                              "beta": math.atan(abs(slope))})}  # fmt: skip
+
+    def fit_of(kind: str) -> F.Fit | None:
+        if kind == f.kind:
+            return f
+        fits = [F.fit_type(kind, *data[1:], ctx.weights(tris), init=init, **options)
+                for init in starts[kind]]  # fmt: skip
+        return min((s for s in fits if s is not None), key=lambda s: s.max_resid, default=None)
+
+    s, ok = F.choose((*starts, f.kind), fit_of, accepted, tau, ctx.facets_exact(tris, tau))
+    return s if ok else f
+
+
 def _simplest(ctx: _Ctx, tris: np.ndarray, params: SegParams):
     """Simplest type (in ``params.type_order``) within tau and facet-consistent; a richer type
-    when it fits far closer (``fits.choose``)."""
+    when it fits far closer (``fits.choose``), but no torus that is none (``straightened``)."""
     _, P, FN, TC, VN = ctx.region_data(tris)
     tau = params.tau_mm
 
@@ -94,9 +130,10 @@ def _simplest(ctx: _Ctx, tris: np.ndarray, params: SegParams):
         )
 
     W = ctx.weights(tris)
-    return F.choose(tuple(params.type_order),
-                    lambda k: F.fit_type(k, P, FN, TC, VN, W, **params.fit_options()), accepted,
-                    tau, ctx.facets_exact(tris, tau))  # fmt: skip
+    f, ok = F.choose(tuple(params.type_order),
+                     lambda k: F.fit_type(k, P, FN, TC, VN, W, **params.fit_options()), accepted,
+                     tau, ctx.facets_exact(tris, tau))  # fmt: skip
+    return (straightened(ctx, tris, f, accepted, tau, **params.fit_options()) if ok else f), ok
 
 
 def _grow(ctx, seed_tris, group_mask, assigned, fit, tau, params):
@@ -437,4 +474,6 @@ def join_groups(groups: Groups, table: EdgeTable, params: SegParams, sharp: np.n
         "seconds": groups.seconds + time.perf_counter() - t0,
         "fits": fits,
     }
+    if errors := vars(ctx).get("fit_errors"):  # groups that a fit failed on (``groupspline``)
+        info["fit_errors"] = errors
     return labels, types, info

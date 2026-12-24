@@ -34,7 +34,7 @@ from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 from .guard import occ_guard
 from .queries import MASS_EPS, bounding_box, volume_precision
 from .shapes import ShapeHandle
-from .shells import loose_shells
+from .shells import loose_shells, sheets
 
 _KINDS = {
     "vertex": TopAbs_VERTEX,
@@ -182,6 +182,7 @@ class SolidReport:
     far_point: tuple[float, float, float]
     far_point_outside: bool  # classified OUT by BRepClass3d_SolidClassifier (every solid)
     n_loose: int = 0  # shells that are no walls of cavities but bodies of their own in a solid
+    n_sheets: int = 0  # shells that are in no solid, and faces that are in no shell
 
 
 def solid_report(handle: ShapeHandle, *, volume_eps: float = MASS_EPS) -> SolidReport:
@@ -200,8 +201,9 @@ def solid_report(handle: ShapeHandle, *, volume_eps: float = MASS_EPS) -> SolidR
             outside = outside and clf.State() == TopAbs_OUT
         loose = sum(loose_shells(solids.FindKey(i)) for i in range(1, solids.Size() + 1))
     return SolidReport(
-        solids.Size(), shells.Size(), closed, vol, tuple(float(x) for x in far), outside, loose
-    )
+        solids.Size(), shells.Size(), closed, vol, tuple(float(x) for x in far), outside, loose,
+        sheets(shp),
+    )  # fmt: skip
 
 
 # -- S5 ----------------------------------------------------------------------------------------

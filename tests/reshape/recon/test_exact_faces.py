@@ -11,7 +11,7 @@ import pytest
 import trimesh
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeFillet
-from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCone
 from OCC.Core.TopAbs import TopAbs_EDGE
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import topods
@@ -321,3 +321,17 @@ def test_a_box_with_edges_of_three_radii(tmp_path):
     # beside it a plane and the largest cylinder are still within 1e-4 mm of each other
     corner = vertex_positions(solid)
     assert cKDTree(V).query(corner)[0].max() < np.sqrt(2.0 * 3.0 * 1e-4)
+
+
+@pytest.mark.parametrize("degrees", [0.1, 0.25, 0.5, 2.0])
+def test_a_slightly_conical_face_is_a_cone(degrees):
+    """A torus with a tube of 91 m to 4.5 km holds a few of its facets as well."""
+    top = 15.2 - 9.8 * np.tan(np.radians(degrees))
+    m = tessellate(ShapeHandle.from_shape(BRepPrimAPI_MakeCone(15.2, top, 9.8).Shape(), "cone"),
+                   0.1, 0.35)  # fmt: skip
+    V, at = np.unique(np.asarray(m.vertices, np.float32), axis=0, return_inverse=True)
+    r = find_regions(V.astype(float), at.ravel()[m.triangles], fit_tol_mm=TAU, facet_cap_mm=0.12)
+    kinds = [r.fits[k][0] for k in np.unique(r.labels).tolist()]
+    assert sorted(kinds) == ["cone", "plane", "plane"]
+    beta = next(f["beta"] for kind, f in r.fits.values() if kind == "cone")
+    assert np.degrees(abs(beta)) == pytest.approx(degrees, abs=1e-3)

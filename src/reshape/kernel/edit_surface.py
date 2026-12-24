@@ -73,11 +73,14 @@ def surface_distance(surface, points: np.ndarray) -> np.ndarray:
     """Distance of each point to the untrimmed ``surface`` (its nearest orthogonal foot; inf
     where it has none). A bare plane, cylinder, sphere or torus is measured in closed form
     (``geometry.primitives.primitive_distance``; report 33, item 10), anything else (a cone:
-    the formula ignores its other nappe) by ``GeomAPI_ProjectPointOnSurf``."""
+    the formula ignores its other nappe; a torus with a tube larger than its ring: it ignores the
+    inner sheet) by ``GeomAPI_ProjectPointOnSurf``."""
     from ..geometry.primitives import primitive_distance
     from .analytic import surface_primitive
 
     prim = surface_primitive(surface)
+    if prim is not None and prim[0] == "torus" and prim[1]["r"] > prim[1]["R"]:
+        prim = None
     if prim is not None and prim[0] in CLOSED_FORM and len(points):
         return np.abs(primitive_distance(prim[0], prim[1], np.asarray(points, float)))
     out = np.full(len(points), np.inf)

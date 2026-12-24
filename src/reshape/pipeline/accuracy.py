@@ -30,6 +30,7 @@ _ASSUMES = [
     "a confirmed crease of the mesh is a crease of the original",
     "the original has no detail smaller than the facets",
 ]
+NAMED = 3  # rows of strips that a message names
 _NOT_CERTIFIED = (
     "the mesh holds the original only at its vertices; different parts share one mesh, so no "
     "bound on the distance to the original follows from it"
@@ -48,7 +49,13 @@ def assess(dev: ShapeDeviation, limit: dict[str, Any] | None, tc: ToleranceConte
     becomes ``NOT_RESOLVABLE`` where every vertex holds the target and the deviation is no larger
     than the chord error of the facets: the mesh cannot tell, in either direction. A partial one
     replaces the mesh itself, so there the chord error has to explain the deviation place by place
-    (``recon.accept.beyond_chords``), but for the share a deviation may always have."""
+    (``recon.accept.beyond_chords``), but for the share a deviation may always have. Below the floor
+    the mesh confirms nothing, but it still refutes: a deviation above the floor and the chord
+    error, on more than that share of the points and of the mesh, is a failure. No estimate is
+    below what the facets leave of the measured deviation.
+
+    Neighbouring flat strips that turn the same way may be the mesh of a round face: how far that
+    would be from them is stated (``if_strips_are_round_mm``) and part of the upper estimate."""
     target = tc.target_mm
     if not limit:
         return dev, {}
@@ -67,7 +74,14 @@ def assess(dev: ShapeDeviation, limit: dict[str, Any] | None, tc: ToleranceConte
     failed = dev.verdict is Verdict.FAIL and (dev.over_fraction or 0.0) > LOCAL_FRACTION
     by_mesh = failed and explained(target)
 
+    def refuted(mm: float) -> bool:
+        share = min(dev.over_fraction or 0.0, limit.get("beyond_chords_share", 0.0))
+        return share > LOCAL_FRACTION and dev.combined.lower_mm > max(
+            mm, tc.floor_for(mm), EXPLAINED * chord)  # fmt: skip
+
     def claim(v: Verdict, mm: float) -> Verdict:
+        if v is Verdict.NOT_RESOLVABLE and refuted(mm):
+            return Verdict.FAIL
         if v is Verdict.PASS and open_["max_mm"] > mm:
             return Verdict.NOT_RESOLVABLE
         if v is Verdict.FAIL and by_mesh and explained(mm):
@@ -86,11 +100,14 @@ def assess(dev: ShapeDeviation, limit: dict[str, Any] | None, tc: ToleranceConte
     # The original is about as far from facets as the surface their angles suggest, also where a
     # face was fitted that their vertices do not vouch for: 16 flat faces on a round pin. Such a
     # face can be as far from the original as both distances together.
-    estimate = apart = max(vertices, open_["max_mm"])
+    estimate = apart = max(vertices, open_["max_mm"], dev.combined.upper_mm - chord)
     assumes = "the fitted surfaces are the part's own"
     if open_["facets"] > kept["facets"]:
         apart = max(apart, dev.result_to_mesh.upper_mm + open_["max_mm"])
         assumes += " where the mesh vertices vouch for them"
+    rows = whole.get("strips_that_may_be_round", [])
+    as_round = max((r["max_mm"] for r in rows), default=0.0)
+    apart = max(apart, as_round)
     faceted = level == "faceted"
     section = {
         "statement": "The distance to the mesh is no accuracy of the part: a solid built from "
@@ -105,6 +122,7 @@ def assess(dev: ShapeDeviation, limit: dict[str, Any] | None, tc: ToleranceConte
             "quantisation_mm": quantisation_mm, "basis": "estimated",
             "facets_the_result_follows": open_,
             "strips_taken_as_chamfers": limit.get("strips_as_chamfers", 0),
+            "strips_that_may_be_round": rows,
             "method": "regions on an analytic surface that their vertices vouch for: its "
                       "distance from the facets; elsewhere the least curved surface that "
                       "explains the angles between the facets",
@@ -112,6 +130,7 @@ def assess(dev: ShapeDeviation, limit: dict[str, Any] | None, tc: ToleranceConte
         "reconstruction_to_original": {
             "measured_mm": None, "estimated_mm": estimate + quantisation_mm,
             "estimated_upper_mm": apart + quantisation_mm, "basis": "estimated",
+            "if_strips_are_round_mm": as_round,
             "assumes": None if faceted else assumes,
             "verdict_at_target": verdict.value, "not_resolvable_because": cause},
         "certified": {
@@ -121,13 +140,35 @@ def assess(dev: ShapeDeviation, limit: dict[str, Any] | None, tc: ToleranceConte
     return judged, section
 
 
+def _named(rows: list[dict[str, Any]]) -> str:
+    """The rows of strips that may be round, the farthest off first: how many strips, where, their
+    regions and the distance."""
+    rows = sorted(rows, key=lambda r: -r["max_mm"])
+    text = "; ".join(
+        f"{len(r['regions'])} near ({', '.join(f'{x:.4g}' for x in r['at'])}), regions "
+        f"{', '.join(map(str, r['regions']))}: about {r['max_mm']:.2g} mm" for r in rows[:NAMED]
+    )  # fmt: skip
+    return text + (f"; and {len(rows) - NAMED} more" if len(rows) > NAMED else "")
+
+
 def unresolved_issue(section: dict[str, Any], tc: ToleranceContext) -> Issue | None:
     """The warning of a result whose accuracy the mesh cannot verify: what is known, what is not,
-    and what would help. The geometry is delivered with it."""
-    if not section or section["reconstruction_to_original"]["verdict_at_target"] != (
-        Verdict.NOT_RESOLVABLE.value
-    ):
+    and what would help. The geometry is delivered with it. Where the verdict stands, the warning
+    of the flat strips that may be a round face farther from them than the target."""
+    if not section:
         return None
+    if section["reconstruction_to_original"]["verdict_at_target"] != Verdict.NOT_RESOLVABLE.value:
+        far = [r for r in section["mesh_discretisation"]["strips_that_may_be_round"]
+               if r["max_mm"] > tc.target_mm]  # fmt: skip
+        if not far:
+            return None
+        return Issue("VALIDATION.STRIPS_MAY_BE_ROUND", Severity.WARNING, "deviation",
+                     "neighbouring flat strips that turn the same way are built as chamfers. A "
+                     "round face meshed with as many strips has the same mesh and would be "
+                     f"farther from them than the target {tc.target_mm:.3g} mm (estimated): "
+                     f"{_named(far)}. Compare these faces with the part, or use a finer mesh",
+                     measured=max(r["max_mm"] for r in far), limit=tc.target_mm,
+                     unit="mm")  # fmt: skip
     mesh, part = section["reconstruction_to_mesh"], section["mesh_discretisation"]
     cause = section["reconstruction_to_original"]["not_resolvable_because"]
     t = f"{tc.target_mm:.3g} mm"
@@ -175,6 +216,10 @@ def accuracy_lines(section: dict[str, Any]) -> list[str]:
     strips = part.get("strips_taken_as_chamfers", 0)
     narrow = [f"narrow strips taken as chamfers: {strips} (a rounded edge meshed with one strip "
               "looks the same)"] if strips else []  # fmt: skip
+    rows = part.get("strips_that_may_be_round", [])
+    if rows:
+        narrow.append("distance if neighbouring flat strips are the mesh of a round face: "
+                      f"{_named(rows)}")  # fmt: skip
     return [
         f"distance to the mesh: {mesh['max_mm']:.3g} mm ({how})",
         f"mesh discretisation uncertainty: about {part['max_mm']:.3g} mm (estimated; "

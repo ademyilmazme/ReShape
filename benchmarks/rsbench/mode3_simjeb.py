@@ -115,6 +115,7 @@ def load_nodes(model: str, load_case: str) -> tuple[np.ndarray, np.ndarray, np.n
 
 def prepare(c: SJCase, work: Path) -> dict[str, Any]:
     work.mkdir(parents=True, exist_ok=True)
+    (work / "job" / "report.json").unlink(missing_ok=True)  # of an earlier run of the case
     (work / "reference.step").write_bytes((SJ / "step" / f"{c.model}.stp").read_bytes())
     ids, X, U = load_nodes(c.model, c.load_case)
     meta = {"units": "mm", "source": f"SimJEB {c.model} load case {c.load_case} (FE, OptiStruct)"}

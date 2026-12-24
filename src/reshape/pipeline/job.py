@@ -6,7 +6,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core.config import Mode3Options
+from ..core.errors import InputError
 from ..core.tolerance import ToleranceSpec
+
+PROVISIONAL = "provisional_report.json"  # read by the worker supervisor after a validation stop
+#: What runs leave in ``JobLayout.root``, beside the log, and in ``JobLayout.outputs``.
+REPORTS = ("report.json", "report.md", "worker_result.json", PROVISIONAL)
+RESULTS = (
+    *(f"{p}result.{form}" for p in ("", "partial_", "unverified_") for form in ("step", "brep")),
+    "feature_graph.json",
+    "feature_history.json",
+    "feature_history_solid.step",
+    "feature_history_F1.step",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,8 +27,8 @@ class JobLayout:
 
     ``report.json`` and ``report.md`` hold the shareable report (names and checksums only);
     ``outputs/`` the result artefacts (``partial_`` prefix when incomplete);
-    ``checkpoints/`` stage checkpoints; ``job.log.jsonl`` the event log of the worker runner;
-    ``worker_result.json`` the result of the worker process.
+    ``checkpoints/`` stage checkpoints; ``job.log.jsonl`` the event log of the last run in a
+    worker; ``worker_result.json`` the result of the worker process.
     """
 
     root: Path
@@ -50,6 +62,14 @@ class JobLayout:
         for d in (self.root, self.outputs, self.checkpoints):
             d.mkdir(parents=True, exist_ok=True)
         return self
+
+
+def _discard(path: Path) -> None:
+    """Delete the file. One that another program has open is emptied: that is allowed more often."""
+    try:
+        path.unlink()
+    except PermissionError:
+        path.write_bytes(b"")
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,3 +112,27 @@ class Job:
 
     def layout(self) -> JobLayout | None:
         return None if self.output_dir is None else JobLayout(self.output_dir)
+
+    def written(self) -> list[Path]:
+        """The files of runs in the job directory now, not empty and not read by this job."""
+        layout = self.layout()
+        if layout is None:
+            return []
+        read = [p for p in (self.reference, self.nodal_file, self.mesh_file) if p and p.is_file()]
+        runs = [*(layout.root / n for n in REPORTS), *(layout.outputs / n for n in RESULTS)]
+        found = (p for p in runs if p.is_file() and p.stat().st_size)
+        return [p for p in found if not any(p.samefile(q) for q in read)]
+
+    def begin(self) -> JobLayout | None:
+        """The layout for a new run: what an earlier one left is deleted, or a run that is stopped
+        would be read as that one. What the job reads stays, and every file that no run writes."""
+        for old in self.written():
+            try:
+                _discard(old)
+            except OSError as exc:
+                raise InputError.create(
+                    "INPUT.WRITE_FAILED",
+                    f"{old.name} of an earlier run cannot be replaced: {exc.strerror}",
+                    stage="start",
+                ) from exc
+        return self.layout()

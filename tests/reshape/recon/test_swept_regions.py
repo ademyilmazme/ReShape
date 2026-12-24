@@ -9,12 +9,15 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from reshape.core.errors import Cancelled
 from reshape.recon import fits as F
-from reshape.recon.groupspline import swept_fit
+from reshape.recon import groupspline
+from reshape.recon.groupspline import freeform_fit, swept_fit
 from reshape.recon.meshctx import MeshCtx
 from reshape.recon.meshgraph import build_edge_table
 from reshape.recon.meshlimit import evident
 from reshape.recon.reconstruct import reconstruct
+from reshape.recon.regions import find_regions
 from reshape.recon.segment import SegParams
 
 TOL, LONG, DEEP = 0.05, 60.0, 25.0
@@ -94,3 +97,34 @@ def test_a_part_with_a_wavy_top_has_six_faces():
     assert info["level"] == "analytic_freeform", info.get("fallback_reason")
     assert Counter(solid.index.surface_type_counts()) == {"plane": 5, "bspline": 1}
     assert info["analytic_build"]["edge_gap_mm"] < 1e-3
+
+
+def _raising(error):
+    def fit(*_args, **_options):
+        raise error
+
+    return fit
+
+
+def test_a_fit_that_fails_leaves_its_facets_and_the_run_goes_on(monkeypatch):
+    monkeypatch.setattr(groupspline, "fit_swept", _raising(ValueError("no such knots")))
+    monkeypatch.setattr("reshape.recon.freeform.fit_freeform", _raising(ZeroDivisionError()))
+    V, T, face = _part(25)
+    r = find_regions(V, T, fit_tol_mm=TOL, facet_cap_mm=0.02)
+    assert (r.labels >= 0).all()
+    walls = np.unique(r.labels[face > 0])
+    assert {r.fits[k][0] for k in walls.tolist() if k in r.fits} == {"plane"}
+    assert "swept_fit: ValueError: no such knots" in r.seg["fit_errors"]
+    assert any(x.startswith("freeform_fit: ZeroDivisionError") for x in r.seg["fit_errors"])
+
+
+@pytest.mark.parametrize("error", [Cancelled.create("CANCELLED.REQUESTED", "stop"), MemoryError()])
+def test_a_cancelled_run_stops_in_a_fit_as_well(error, monkeypatch):
+    monkeypatch.setattr(groupspline, "fit_swept", _raising(error))
+    V, T, face = _part(25)
+    table, top = build_edge_table(V, T), np.flatnonzero(face == 0)
+    ctx, params = MeshCtx(table, 0.02), SegParams(tau_mm=TOL)
+    with pytest.raises(type(error)):
+        swept_fit(ctx, top, params)
+    with pytest.raises(type(error)):
+        freeform_fit(ctx, table, top, np.zeros(0, int), params)

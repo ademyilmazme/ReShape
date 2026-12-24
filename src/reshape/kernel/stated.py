@@ -1,13 +1,13 @@
 """Tolerances that say what was proven (report 39, priority 5).
 
 An edge's tolerance states how far its 3D curve and its pcurves may be from one another. The
-kernel sets it from 23 points of the edge and never lowers it again: an edge can state 0.28 mm
-after a projection that was corrected since (ABC 2062, 0.02 mm proven), and another 0.039 mm with
-a gap of 0.050 mm between the points. ``stated`` gives every edge whose distance is bounded over
+kernel sets it from 23 points of the edge and never lowers it again: an edge could state 0.28 mm
+after a projection that had been corrected since (0.02 mm proven), and another 0.039 mm with a gap
+of 0.050 mm between the points. ``stated`` gives every edge whose distance is bounded over
 its whole length (``certify.boundary_spans``) that bound as its tolerance, up or down, and every
 vertex the ball that holds the ends of its edges and the whole image of a degenerate one. No
 geometry changes and no gap is closed or hidden: the number is the proven one. An edge without a
-proof keeps its tolerance."""
+proof on every one of its faces keeps its tolerance, unless more than that was shown on one."""
 
 from __future__ import annotations
 
@@ -51,9 +51,12 @@ def stated(
     kernel's check refuses the result. ``spans``: its ``boundary_spans``, if known."""
     uses, left = spans or boundary_spans(handle, max_pieces=max_pieces)
     proven: dict[str, float] = {}
+    shown: dict[str, float] = {}  # on one of its faces at least
     for u in uses:
         upper = u.bound.upper_mm if math.isfinite(u.bound.upper_mm) else math.inf
         proven[u.edge] = max(proven.get(u.edge, CONFUSION_MM), upper)
+        known = upper if math.isfinite(upper) else u.bound.lower_mm
+        shown[u.edge] = max(shown.get(u.edge, 0.0), known)
     if left:  # the faces of an edge that was left out are not all examined
         n_uses = {str(handle.index.edges[e]): len(dict.fromkeys(f))
                   for e, f in enumerate(handle.index.edge_faces)}  # fmt: skip
@@ -74,9 +77,11 @@ def stated(
             was = tol = float(BRep_Tool.Tolerance(edge))
             bound, point = proven.get(str(name), math.inf), BRep_Tool.Degenerated(edge)
             sure = math.isfinite(bound)
+            if not sure:
+                bound = max(was, shown.get(str(name), 0.0))
             if point and sure:
                 tol = max(was, bound)  # its vertex has to hold the image; it states nothing
-            elif sure and _other(was, bound):
+            elif not point and _other(was, bound):
                 fix.SetTolerance(edge, bound, TopAbs_EDGE)
                 tol = bound
                 info["lowered" if bound < was else "raised"] += 1

@@ -7,12 +7,14 @@ import math
 
 import numpy as np
 import pytest
+from OCC.Core.BRep import BRep_Builder
 from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakeWire,
 )
 from OCC.Core.BRepLib import breplib
+from OCC.Core.GCE2d import GCE2d_MakeSegment
 from OCC.Core.Geom import (
     Geom_BezierCurve,
     Geom_BSplineCurve,
@@ -30,7 +32,8 @@ from OCC.Core.GeomConvert import geomconvert
 from OCC.Core.gp import gp_Ax1, gp_Ax2d, gp_Ax3, gp_Dir, gp_Dir2d, gp_Pnt, gp_Pnt2d, gp_Vec
 from OCC.Core.TColgp import TColgp_Array1OfPnt
 from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
-from OCC.Core.TopoDS import topods
+from OCC.Core.TopAbs import TopAbs_EXTERNAL, TopAbs_INTERNAL
+from OCC.Core.TopoDS import TopoDS_Wire, topods
 
 from reshape.geometry.bspline import Patch
 from reshape.kernel import facearea
@@ -103,6 +106,21 @@ def test_a_face_in_any_period_of_a_closed_spline(start):
     face = BRepBuilderAPI_MakeFace(s, u0 + start * turn, u0 + (start + 1.0) * turn,
                                    v0 + 0.25 * (v1 - v0), v1, 1e-7).Face()  # fmt: skip
     assert rim_integral(face) == pytest.approx(2.0 * np.pi * 3.0 * 6.0, rel=1e-4)
+
+
+@pytest.mark.parametrize("side", [TopAbs_INTERNAL, TopAbs_EXTERNAL])
+def test_an_edge_inside_the_face_bounds_nothing(side):
+    """It was counted as if the face lay on its left: 2.1 of 100 mm^2 were missing."""
+    surface = Geom_CylindricalSurface(AX, 5.0)
+    face = BRepBuilderAPI_MakeFace(surface, 0.0, 2.0, 0.0, 10.0, 1e-7).Face()
+    line = GCE2d_MakeSegment(gp_Pnt2d(0.5, 2.0), gp_Pnt2d(0.9, 7.0)).Value()
+    edge = BRepBuilderAPI_MakeEdge(line, surface).Edge()
+    breplib.BuildCurves3d(edge)
+    build, wire = BRep_Builder(), TopoDS_Wire()
+    build.MakeWire(wire)
+    build.Add(wire, edge.Oriented(side))
+    build.Add(face, wire.Oriented(side))
+    assert rim_integral(face) == pytest.approx(100.0, rel=1e-9)
 
 
 @pytest.mark.parametrize("start", [2, 3, -1])

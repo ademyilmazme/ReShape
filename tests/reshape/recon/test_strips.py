@@ -275,3 +275,60 @@ def test_chamfers_are_counted_and_stay_faces_whatever_the_classifier_calls_their
         out = _limit_as_classified(*_bar(P, rows))
         assert out.facet_mm.max() < 1e-6
         assert out.chamfers == chamfers
+
+
+def _curve(a: float, b: float, turns):
+    """The corner of ``_box_with`` as a quarter of an ellipse in chords that turn by ``turns``
+    (degrees of its parameter), and how far they are from it."""
+    at = np.radians(np.r_[0.0, np.cumsum(turns)])
+
+    def points(t):
+        return np.c_[40 - a + a * np.cos(t), 30 - b + b * np.sin(t)]
+
+    off = 0.0
+    for s, t in zip(at, at[1:], strict=False):
+        p, q = points(np.array([s, t]))
+        d = (q - p) / np.linalg.norm(q - p)
+        r = points(np.linspace(s, t, 200)) - p
+        off = max(off, float(np.abs(r[:, 0] * d[1] - r[:, 1] * d[0]).max()))
+    return [tuple(p) for p in points(at)], off
+
+
+@pytest.mark.parametrize("rows", [2, 4])
+@pytest.mark.parametrize(("a", "b", "turns"), [
+    (12, 6, (30, 22, 38)), (20, 10, (30, 22, 38)), (10, 10, (32, 32, 26)), (4, 4, (30, 30, 30)),
+    (12, 6, (45, 45)), (20, 10, (22.5, 22.5, 22.5, 22.5)),
+])  # fmt: skip
+def test_strips_beside_each_other_tell_how_far_a_round_face_would_be(a, b, turns, rows):
+    """Uneven or of an ellipse, on no circle: the mesh of chamfers as well, and passed for them
+    0.8 mm off the part without a word."""
+    corner, true = _curve(a, b, turns)
+    out = _limit_as_classified(*_bar(_box_with(corner), rows))
+    found = max([out.facet_mm.max()] + [mm for _regions, mm, _at in out.rounds])
+    assert 0.9 * true <= found <= 2.1 * true
+    for regions, _mm, at in out.rounds:
+        assert set(regions) <= set(range(2, 2 + len(turns)))  # the sides of the corner
+        assert 40 - a <= at[0] <= 40
+        assert 30 - b <= at[1] <= 30
+        assert at[2] == pytest.approx(10.0)
+
+
+def test_one_chamfer_and_the_sides_of_a_polygon_are_no_row_that_may_be_round():
+    for P in (_box_with([(40, 27), (37, 30)]), _cut(RECTANGLE, 3.0), HEXAGON, _round(5, 10.0),
+              RECTANGLE):  # fmt: skip
+        for rows in (2, 4):
+            assert _limit_as_classified(*_bar(P, rows)).rounds == ()
+    shaft = [(0, 30), (8, 30), (10, 28), (10, 2), (8, 0), (0, 0)]  # a long wall between two
+    assert _limit(*_turned(shaft)).rounds == ()
+
+
+def test_a_row_that_may_be_round_changes_no_estimate_of_the_chamfers():
+    out = _limit(*_bar(_box_with([(40, 24), (38, 28), (34, 30)]), 4))
+    ((regions, mm, _at),) = out.rounds
+    assert regions == (2, 3)
+    assert 0.2 < mm < 0.6  # chords of 4.5 mm that turn by 27 to 37 degrees
+    assert out.facet_mm.max() < 1e-6
+    whole = out.summary(0.1, {})
+    assert whole["strips_that_may_be_round"] == [
+        {"regions": [2, 3], "max_mm": mm, "at": list(out.rounds[0][2])}]  # fmt: skip
+    assert "strips_that_may_be_round" not in out.summary(0.1, {}, out.evident)

@@ -87,7 +87,8 @@ def test_a_wall_is_not_given_up_for_the_free_face_beside_it(waved):
     model, tr = waved
     top = tr.morphed[5]
     off = (*tr.morphed[:5], top.with_poles(top.poles + [0.0, 0.0, 0.1]))
-    moved = SimpleNamespace(morphed=off, skeleton=tr.skeleton, trims={})
+    moved = SimpleNamespace(morphed=off, skeleton=tr.skeleton, trims={},
+                            info={"network": {"faces": {}}})  # fmt: skip
     assert _given_up(model, moved, tr.plans) == set()
 
 

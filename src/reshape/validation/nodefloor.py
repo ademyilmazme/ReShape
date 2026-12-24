@@ -1,13 +1,14 @@
 """Per-node floor (Phase 5, decision D1).
 
 A reference entity is *loose* for a target when its own tolerance puts the achievability floor
-above the target (the floor's ``shape_tol`` term is the largest face or edge tolerance). Without
+above the target (the floor's ``shape_tol`` term is the largest entity tolerance). Without
 D1 one loose edge makes the whole run ``NOT_RESOLVABLE``. With D1 the floor of the run is computed
 without the loose entities, and the nodes inside their tolerance zones (within the entity's
 tolerance of it) are not judged: they are excluded from the accuracy verdict and listed. If they
 are more than ``MAX_FRACTION`` of the nodes, the run stays ``NOT_RESOLVABLE``.
 
-Zones are found by sampling: edges at a spacing of at most half their tolerance, a node counts
+The zone of a vertex is the ball around it. The others are found by sampling: edges at a spacing
+of at most half their tolerance, a node counts
 when it lies within the tolerance of a sample (so within it of the edge as well: the sampled
 zone is inside the true zone, and nodes it misses stay in the accuracy check). Loose faces: the
 nodes whose nearest reference face (exact B-Rep distance) is that face, within its tolerance.
@@ -24,13 +25,13 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from ..core.tolerance import InputCharacteristics, ToleranceContext, floor
-from ..kernel import BRepDistance, ShapeHandle, entity_tolerances
+from ..kernel import BRepDistance, ShapeHandle, entity_tolerances, vertex_positions
 from ..kernel.facegeom import edge_points
 
 MAX_FRACTION = 0.05  # D1: the run may succeed if at most 5 % of the nodes are not resolvable
 MAX_EDGE_SAMPLES = 20_000
-METHOD = ("edges sampled at <= tol/2, node within tol of a sample; faces: nearest reference face "
-          "(exact distance) within tol")  # fmt: skip
+METHOD = ("vertices: node within tol; edges sampled at <= tol/2, node within tol of a sample; "
+          "faces: nearest reference face (exact distance) within tol")  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,8 +66,8 @@ class NodeFloor:
 def loose_entities(
     reference: ShapeHandle, ch: InputCharacteristics, target_mm: float
 ) -> tuple[dict[str, float], float]:
-    """Loose faces and edges (id -> tolerance) and the floor computed without them."""
-    tols = {k: v for k, v in entity_tolerances(reference).items() if k.split(":")[-1][:1] in "EF"}
+    """Loose faces, edges and vertices (id -> tolerance) and the floor computed without them."""
+    tols = entity_tolerances(reference)
 
     def fl(shape_tol: float) -> float:
         return floor(replace(ch, shape_tolerance_mm=shape_tol), method="exact").total_mm
@@ -88,12 +89,17 @@ def zone_mask(
     mask = np.zeros(len(X), bool)
     idx = reference.index
     edge_of = {eid: i for i, eid in enumerate(idx.edges)}
+    vertex_of = {vid: i for i, vid in enumerate(idx.vertices)}
+    corners = vertex_positions(reference)
     face_of = {fid: i for i, fid in enumerate(idx.faces)}
     loose_faces: dict[int, float] = {}
     for eid, tol in loose.items():
         cancel()
         if eid in face_of:
             loose_faces[face_of[eid]] = tol
+            continue
+        if eid in vertex_of:
+            mask |= np.linalg.norm(X - corners[vertex_of[eid]], axis=1) <= tol
             continue
         e = edge_of.get(eid)
         if e is None:

@@ -20,6 +20,7 @@ from ..core.tolerance import ToleranceContext
 from ..kernel import ShapeHandle, shape_to_bytes, similarity_transform
 from ..kernel.consistency import reference_stages
 from ..morph.affine import AffineAssessment, assess_affine
+from ..morph.coverage import bare_warnings
 from ..morph.nodal_io import NodalField
 from ..morph.plan import EDGE_SHARE
 from ..surfnet.diagnose import consistency
@@ -47,11 +48,11 @@ def run_affine_path(
     ctx: RunContext,
     recorder: StageRecorder,
     layout: JobLayout | None,
+    out: PathOutcome,
     *,
     measure=None,
 ) -> PathOutcome:
     """``measure`` (Mode 2: the shape against the mesh) replaces the nodal deviation."""
-    out = PathOutcome()
     opts = ctx.config
     cancel = ctx.cancel
 
@@ -90,6 +91,7 @@ def run_affine_path(
             unit="mm",
         )
     )
+    ctx.diagnostics.extend(bare_warnings(field_.validation, "affine_test"))
 
     cancel.check("transform")
     ctx.report("transform", 0.6, "transforming a copy of the reference")
@@ -149,10 +151,11 @@ def run_affine_path(
 
 def _affine_deviation(result, reference, field_, tr, assessment: AffineAssessment, scale: float,
                       tc: ToleranceContext, ctx: RunContext):  # fmt: skip
-    opts = ctx.config
+    """Every node is projected, however many there are (0.1 to 0.7 ms each): of the largest distance
+    a subset gives no upper bound, and without one no target is met."""
     return measure_deviation(
         result, reference, field_.X, field_.U, tr.apply(field_.X), assessment.holdout, tc,
-        max_distance_nodes=opts.thresholds.max_check_nodes, seed=opts.seed, det_a=scale**3,
+        max_distance_nodes=field_.n, det_a=scale**3,
         cancel_check=lambda: ctx.cancel.check("deviation"),
     )  # fmt: skip
 

@@ -62,11 +62,13 @@ NEIGHBOURS = 64
 
 @dataclass(frozen=True, slots=True)
 class Strips:
-    """The regions that are ``doubtful``, and how many narrow strips are taken for faces of their
-    own, chamfers for the most part."""
+    """The regions that are ``doubtful``, how many narrow strips are taken for faces of their own,
+    chamfers for the most part, and the rows of them that a round face would give as well, each with
+    how far that face would be from them (mm)."""
 
     doubtful: frozenset[int]
     chamfers: int
+    rounds: tuple[tuple[frozenset[int], float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,7 +301,33 @@ def find_strips(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray,
     for group in _rows(row):
         if len(group) >= ROW:
             doubtful |= group
-    return Strips(frozenset(doubtful), len(narrow - doubtful))
+    return Strips(frozenset(doubtful), len(narrow - doubtful), _or_round(bent, wide, doubtful))
+
+
+def _or_round(bent: dict[int, list[tuple[_Side, _Side]]], wide: dict[tuple[int, int], float],
+              doubtful: set[int]) -> tuple[tuple[frozenset[int], float], ...]:  # fmt: skip
+    """The rows of two strips or more beside each other that turn the same way and are taken for
+    faces of their own, and how far a round face through their lines would be from them. One more
+    than ``LIKE`` times as wide as those on both of its sides is a wall between two rounds.
+
+    Such a face leaves a strip of width ``w`` by ``w tan(p / 4) / 2`` (a circle: its sagitta),
+    ``p`` the angles at which it meets the strip at both ends together. At the end of the row it
+    may go on into the face there: that is the whole turn. Between two strips it takes a share of
+    the turn, half of it or more where the strip is the wider one."""
+    beside: dict[int, set[int]] = {}
+    off: dict[int, float] = {}
+    for r, both in bent.items():
+        for i, j in both if r not in doubtful else ():
+            within = [s for s in (i, j) if s.to in bent and s.to not in doubtful]
+            beyond = [s.width / wide.get((s.to, r), np.inf) for s in within]
+            if len(within) == 2 and min(beyond) > LIKE:
+                continue
+            beside.setdefault(r, set()).update(s.to for s in within)
+            share = {s.to: max(0.5, k / (1.0 + k)) for s, k in zip(within, beyond, strict=True)}
+            turn = sum(abs(s.turn) * share.get(s.to, 1.0) for s in (i, j))
+            off[r] = max(off.get(r, 0.0), 0.5 * i.width * float(np.tan(0.25 * turn)))
+    rows = _rows([(r, q) for r, found in beside.items() for q in found if r in beside.get(q, ())])
+    return tuple((frozenset(row), max(off[r] for r in row)) for row in rows)
 
 
 def _rows(pairs: list[tuple[int, int]]) -> list[set[int]]:

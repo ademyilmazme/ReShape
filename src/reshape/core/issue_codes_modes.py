@@ -37,6 +37,13 @@ _register(
     "regions are not. It is not a complete CAD model: check the faceted share in the report.",
 )
 _register(
+    "VALIDATION.STRIPS_MAY_BE_ROUND",
+    "neighbouring flat strips may be the mesh of one round face",
+    "Two or more narrow faces beside each other turn the same way. A round face meshed with as "
+    "many strips gives the same mesh, so the mesh does not tell which of the two the part has: "
+    "they are built as chamfers. Compare them with the part, or use a finer mesh.",
+)
+_register(
     "REFERENCE.REGISTRATION_ILL_CONDITIONED",
     "the rigid registration leaves a motion poorly constrained",
     "Typical for turned parts (rotation about the axis). The shape claim is unaffected; any "
@@ -66,6 +73,13 @@ _register(
     "The solid is valid and within the target; the gap is reported.",
 )
 _register(
+    "IO.STEP_ROUNDTRIP_UNPROVEN",
+    "some faces of the STEP file are only compared with the solid at points",
+    "The points agree, but no exact bound covers the places between them (the report names the "
+    "faces in roundtrip.surfaces.unproven). An offset surface is the usual cause: replace it by a "
+    "B-spline surface in the CAD system.",
+)
+_register(
     "REFERENCE.EDGES_JOINED",
     "the reference stores a shared edge twice; the two were joined before the run",
     "Both edges are the same curve within their own tolerances; no tolerance was raised. The "
@@ -82,6 +96,12 @@ _register(
     "edges of the reference bound more than two faces",
     "The faces do not enclose one body there (S2). Split the listed edges in the CAD system, or "
     "remove the faces inside the part.",
+)
+_register(
+    "REFERENCE.SHEET_BODIES",
+    "closed shells of the reference belong to no solid",
+    "The file states them as surfaces, and the result keeps them so: they bound no material. If "
+    "they are bodies, make them solids in the CAD system.",
 )
 _register(
     "REFERENCE.LOOSE_EDGES",

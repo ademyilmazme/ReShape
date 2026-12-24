@@ -206,12 +206,3 @@ def test_another_size_is_another_surface():
                        (BRepPrimAPI_MakeCone, (5.0, 2.0, 10.0), (5.001, 2.001, 10.0))):  # fmt: skip
         x, y = (ShapeHandle.from_shape(make(*p).Shape(), "solid") for p in (a, b))
         assert 9e-4 < surface_distance(x, 0, y, 0, 0.1)[0] < 5e-3
-
-
-def test_faces_that_the_edges_do_not_tell_apart_are_not_compared():
-    a = ShapeHandle.from_shape(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape(), "a")
-    b = ShapeHandle.from_shape(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape(), "b")
-    assert roundtrip._same_faces(a, b) == list(range(6))
-    longer = ShapeHandle.from_shape(BRepPrimAPI_MakeBox(10.0, 20.0, 30.1).Shape(), "c")
-    assert roundtrip._same_faces(a, longer) is None
-    assert roundtrip._surfaces(a, longer, None)[0]["compared"] == 0

@@ -5,22 +5,24 @@ handles the one case that is a matter of bookkeeping only: two open edges that a
 within the tolerances the file already states, stored twice instead of shared (SimJEB 630: edges
 123 and 186, 0.19 mm long, less than 1e-11 mm apart, on the only two faces with a free boundary).
 They become one edge, a closed shell becomes a solid, and no tolerance is raised beyond the ones
-of the two edges and their ends, whatever another edge of the part states. A part keeps its
-solids, however many there are and whatever cavities they have. Any other opening is a missing or
-incompatible piece of the reference and is reported, not closed."""
+of the two edges and their ends, whatever another edge of the part states. A part keeps the
+solids of its file, however many there are and whatever cavities they have; one without a solid gets
+those its closed shells are the borders of. Any other opening is a missing or incompatible piece of
+the reference and is reported, not closed."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
-from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Sewing
 from OCC.Core.BRepLib import breplib
 from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_SHAPE, TopAbs_SHELL, TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer
-from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Shell, TopoDS_Solid, topods
+from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Shell, TopoDS_Solid
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
 from .checks import (
@@ -33,6 +35,7 @@ from .checks import (
 from .guard import occ_guard
 from .queries import bounding_box
 from .shapes import ShapeHandle
+from .shells import nested_solids, sheets
 
 N_COMPARE = 65  # points of an edge compared with another edge
 MAX_OPEN = 400  # more open edges are a surface model, not a slip in a solid
@@ -100,23 +103,12 @@ def _each(shape, kind, outside=TopAbs_SHAPE) -> list:
     return out
 
 
-def _solid_of(shape):
-    """``shape`` with its single closed shell made a solid, material inside."""
-    shells = _each(shape, TopAbs_SHELL)
-    if len(shells) != 1 or not BRep_Tool.IsClosed(shell := topods.Shell(shells[0])):
-        return shape
-    solid = BRepBuilderAPI_MakeSolid(shell).Solid()
-    breplib.OrientClosedSolid(solid)
-    return solid
-
-
 def _with_solids(given, sew: BRepBuilderAPI_Sewing):
     """The sewn shape, which has no solids, with those of ``given``: each of the shells its
     own faces are in now, those of its cavities too, on the side of them it was on. ``None`` when a
-    face cannot be told from the sewn ones; without solids in ``given`` see ``_solid_of``."""
+    face cannot be told from the sewn ones. Where ``given`` has no solids: those that its shells are
+    the borders of, once all of them are closed and no two of them meet."""
     sewn, solids, bld = sew.SewedShape(), _each(given, TopAbs_SOLID), BRep_Builder()
-    if not solids:
-        return _solid_of(sewn)
     shells, faces, home = _each(sewn, TopAbs_SHELL), TopTools_IndexedMapOfShape(), {}
     for face in _each(sewn, TopAbs_FACE, TopAbs_SHELL):  # a ball comes back without its shell
         shell = TopoDS_Shell()
@@ -124,6 +116,10 @@ def _with_solids(given, sew: BRepBuilderAPI_Sewing):
         bld.Add(shell, face)
         shell.Closed(BRep_Tool.IsClosed(shell))
         shells.append(shell)
+    if not solids:
+        closed = all(BRep_Tool.IsClosed(shell) for shell in shells)
+        bodies = nested_solids(shells) if closed else None
+        return sewn if bodies is None else _together(bodies)
     for i, shell in enumerate(shells):
         for f in _each(shell, TopAbs_FACE):
             home[faces.Add(f)] = i, f.Orientation()
@@ -142,12 +138,15 @@ def _with_solids(given, sew: BRepBuilderAPI_Sewing):
         breplib.OrientClosedSolid(solid)
         out.append(solid)
         used |= way.keys()
-    out += [shell for i, shell in enumerate(shells) if i not in used]
-    if len(out) == 1:
-        return out[0]
-    whole = TopoDS_Compound()
+    return _together(out + [shell for i, shell in enumerate(shells) if i not in used])
+
+
+def _together(shapes: list):
+    if len(shapes) == 1:
+        return shapes[0]
+    whole, bld = TopoDS_Compound(), BRep_Builder()
     bld.MakeCompound(whole)
-    for x in out:
+    for x in shapes:
         bld.Add(whole, x)
     return whole
 
@@ -177,11 +176,16 @@ def _joint_raised(old: ShapeHandle, new: ShapeHandle, pairs) -> bool:
     return False
 
 
-def join_open_edges(handle: ShapeHandle) -> tuple[ShapeHandle, dict[str, Any]]:
+def join_open_edges(
+    handle: ShapeHandle, stated: Callable[[], ShapeHandle] | None = None
+) -> tuple[ShapeHandle, dict[str, Any]]:
     """``(handle, report)``: the reference with its doubled edges shared, or the same handle when
     there is nothing to join or the joined shape is not better in every respect checked here:
-    the same faces, as many solids, closed shells, valid, no larger tolerance at a joint or
-    anywhere."""
+    the same faces, as many solids, closed shells, none of them newly without a solid, valid, no
+    larger tolerance at a joint or anywhere. ``stated`` gives the same shape with the solids of its
+    file (``read_step`` without ``repair_solids``): in ``handle`` the shell with a doubled edge has
+    lost its solid, and nothing tells the wall of its cavity from a body inside it. What is in no
+    solid there is a surface, and may have doubled edges as well."""
     idx = handle.index
     n_open = len(open_edges(handle))
     report: dict[str, Any] = {"open_edges": n_open, "joined": [], "left_open": []}
@@ -193,10 +197,11 @@ def join_open_edges(handle: ShapeHandle) -> tuple[ShapeHandle, dict[str, Any]]:
         report["note"] = "open edges without a counterpart: the reference has an opening"
         return handle, report
     gap = max(g for *_, g in pairs)
+    given, lost = (handle, True) if stated is None else (stated(), False)
     with occ_guard("join_open_edges"):
         sew = BRepBuilderAPI_Sewing(max(1.5 * gap, 1e-6))
         sew.SetSameParameterMode(False)
-        work = handle.copy_for_update().shape  # the given shape is never changed
+        work = given.copy_for_update().shape  # the given shape is never changed
         sew.Add(work)
         sew.Perform()
         shape = _with_solids(work, sew)
@@ -205,10 +210,11 @@ def join_open_edges(handle: ShapeHandle) -> tuple[ShapeHandle, dict[str, Any]]:
         return handle, report
     new = ShapeHandle.from_shape(shape, f"joined:{handle.origin}", prefix=idx.prefix)
     before, after = tolerance_report(handle), tolerance_report(new)
-    solids = idx.counts["solids"]
+    solids = given.index.counts["solids"]
     same = (
         len(new.index.faces) == len(idx.faces)
         and (not solids or new.index.counts["solids"] == solids)
+        and sheets(new.shape, closed=lost) <= sheets(given.shape, closed=lost)
         and new.index.surface_type_counts() == idx.surface_type_counts()
         and bool(np.allclose(bounding_box(new).lo, bounding_box(handle).lo, atol=1e-6))
         and bool(np.allclose(bounding_box(new).hi, bounding_box(handle).hi, atol=1e-6))

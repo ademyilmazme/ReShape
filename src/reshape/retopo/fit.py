@@ -48,9 +48,9 @@ from ..recon.groupspline import freeform_fit, tube_fit
 from ..recon.meshgraph import EdgeTable, build_edge_table
 from ..recon.network import Network
 from ..recon.reconstruct import chord_cap
-from ..recon.segment import BSPLINE, SegParams, _Ctx, _simplest
+from ..recon.segment import BSPLINE, SegParams, _Ctx, _simplest, straightened
 
-CACHE_VERSION = 2  # bump when a fitter changes: older cached fits are then not read
+CACHE_VERSION = 3  # bump when a fitter changes: older cached fits are then not read
 ANALYTIC = F.TYPE_ORDER
 SEEDED = "mode1-seeded.done"  # the session's cache holds Mode 1's own fits
 
@@ -203,6 +203,11 @@ def _analytic(md: MeshContext, tris: np.ndarray, kind: str):
     if f is None:
         return None, f"no {kind} through the region's {len(P)} vertices", np.nan, np.nan
     ok, big, rms, why = accepted(md, tris, kind, f.params)
+    plain = straightened(md.ctx, tris, f, lambda s: accepted(md, tris, s.kind, s.params)[0],
+                         md.params.tau_mm)  # fmt: skip
+    if ok and plain is not f:
+        ok, why = False, (f"the region shows no torus: a {plain.kind} holds it as well as one "
+                          f"{max(abs(f.params['R']), f.params['r']):.3g} mm large")  # fmt: skip
     return (F.Fit(kind, f.params, big, rms) if ok else None), why, big, rms
 
 

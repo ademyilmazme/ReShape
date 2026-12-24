@@ -259,8 +259,12 @@ def pick_face(surface, wires: list, inward: bool, mesh_area: float, inside=None,
     if first is None and region is not None:
         if room is None:
             lifted, room = lifted_area(surface, *region), rim_area(*region)
+        known: dict[tuple, float] = {}  # (seconds on a folded spline; the same for both sides)
         for f in made if lifted is not None else ():
-            if holds_region(f, surface, *region, lifted, room):
+            quick = tuple(abs(integral(f, eps)) for eps in (None, ADAPTIVE))
+            if quick not in known:
+                known[quick] = face_area(f)
+            if holds_region(f, surface, *region, lifted, room, known[quick]):
                 return f
     return first
 
@@ -308,37 +312,46 @@ def changed_face(before: list, after: list) -> int | None:
 def lost_faces(before: list, after: list) -> list[int]:
     """Indices in ``before`` of the faces that are not in ``after`` as they were: ShapeFix cuts a
     face whose wires cross into several (the leading edge of a coarse airfoil). Those that were
-    not valid, else those whose area no face of ``after`` has."""
+    not valid, else those whose area no face of ``after`` has in their place (no farther than the
+    face is large; the nearest pairs first: a part has many faces of one size)."""
     bad = [i for i, f in enumerate(before) if face_status(f)]
     if bad:
         return bad
-    left = sorted(abs(integral(f)) for f in after)  # (a face as it was has the same integral)
-    out = []
-    for i, f in enumerate(before):
-        a = abs(integral(f))
-        k = min(range(len(left)), key=lambda j: abs(left[j] - a), default=None)
-        if k is None or abs(left[k] - a) > AREA_REL * a:
-            out.append(i)
-        else:
-            left.pop(k)
-    return out
+    area, place = _measured(after)
+    pairs = []
+    for i, (a, c) in enumerate(zip(*_measured(before), strict=True)):
+        far = np.linalg.norm(place - c, axis=1)
+        no = (np.abs(area - a) > AREA_REL * a) | (far > np.sqrt(a))
+        pairs += [(far[j], i, j) for j in np.flatnonzero(~no)]
+    kept, used = set(), set()
+    for _far, i, j in sorted(pairs):
+        if i not in kept and j not in used:
+            kept.add(i)
+            used.add(j)
+    return [i for i in range(len(before)) if i not in kept]
+
+
+def _measured(faces: list) -> tuple[np.ndarray, np.ndarray]:
+    """Areas and centroids of the faces."""
+    return (np.array([abs(integral(f)) for f in faces]),
+            np.array([_centroid(f) for f in faces]).reshape(-1, 3))  # fmt: skip
+
+
+def _centroid(face) -> np.ndarray:
+    props = GProp_GProps()
+    brepgprop.SurfaceProperties(face, props)
+    return np.array(props.CentreOfMass().Coord())
 
 
 def invalid_faces(before: list, after: list) -> list[int]:
     """Indices in ``before`` of the faces that are not valid (BRepCheck) in the solid, ``after``.
     Sewing and the solid's fix keep neither the faces' order nor their identity, so each is
     matched by its centroid."""
-
-    def centroid(face) -> np.ndarray:
-        props = GProp_GProps()
-        brepgprop.SurfaceProperties(face, props)
-        return np.array(props.CentreOfMass().Coord())
-
     bad = [f for f in after if face_status(f)]
     if not bad:
         return []
-    C = np.array([centroid(f) for f in before])
-    return sorted({int(np.linalg.norm(C - centroid(f), axis=1).argmin()) for f in bad})
+    C = np.array([_centroid(f) for f in before])
+    return sorted({int(np.linalg.norm(C - _centroid(f), axis=1).argmin()) for f in bad})
 
 
 LIFT_SEGMENTS = 4  # each triangle edge cut in four: 16 sub-triangles
@@ -417,16 +430,17 @@ def rim_area(V: np.ndarray, tris: np.ndarray) -> float:
 
 
 def holds_region(face, surface, V: np.ndarray, tris: np.ndarray, lifted: float,
-                 room: float) -> bool:  # fmt: skip
+                 room: float, area: float | None = None) -> bool:  # fmt: skip
     """The face is the region it was built for: points inside the region's triangles, projected
     on the surface, lie on the trimmed face (its complement holds none of them), and its area
-    is at least the lifted region's and larger by no more than the rim explains."""
+    (``area``, if it is known) is at least the lifted region's and larger by no more than the rim
+    explains."""
     from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
     from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
     from OCC.Core.gp import gp_Pnt, gp_Pnt2d
     from OCC.Core.TopAbs import TopAbs_IN, TopAbs_ON
 
-    area = face_area(face)
+    area = face_area(face) if area is None else area
     room = min(RIM_ROOM * room, RIM_CAP * lifted)
     if not (1.0 - AREA_REL) * lifted <= area <= (1.0 + AREA_REL) * lifted + room:
         return False

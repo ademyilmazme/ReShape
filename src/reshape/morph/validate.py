@@ -17,6 +17,8 @@ Promoted from ``benchmarks/rsbench/deform/validate.py`` (Phase 2, E8 inputs), ch
   it;
 - the translation estimate (diagnostic ICP) runs only when the median offset is above the pass
   level, on at most 1000 nodes;
+- where the chords of the check mesh could decide whether the nodes are offset, the exact
+  distances of 200 nodes do;
 - new checks: displacement outliers (median + k scaled MADs), all-zero displacement, a note
   when the proximity check used a random subset; nodes may be checked with either spatial
   index method (E9).
@@ -37,6 +39,7 @@ from ..kernel.queries import BoundingBox, BRepDistance, bounding_box
 from ..kernel.shapes import ShapeHandle
 from ..kernel.tessellate import FaceMesh, tessellate
 from ..mesh.spatial import TriangleIndex, count_within
+from .coverage import BARE_SPACINGS, bare_faces, describe
 from .nodal_io import NodalField, declared_unit
 from .nodal_report import FAIL, PASS, SKIPPED, WARN, NodalValidationReport, ReportBuilder
 
@@ -51,6 +54,7 @@ _UNIT_HINTS = {
 }
 _ICP_POINTS = 1000
 _ICP_ITERATIONS = 6
+_DECIDING_NODES = 200  # measured exactly where the check mesh is too coarse to decide
 
 Cancel = Callable[[], None] | None
 
@@ -262,20 +266,20 @@ def _principal_axes_angle(nodes: np.ndarray, cad_pts: np.ndarray) -> float | Non
 
 
 def _translation_estimate(
-    index: TriangleIndex, pts: np.ndarray, start: np.ndarray, cancel_check: Cancel
+    nearest: Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]],
+    pts: np.ndarray,
+    start: np.ndarray,
 ) -> tuple[np.ndarray, float]:
-    """Translation-only ICP onto the CAD mesh from the bbox-centre shift (diagnostic).
+    """Translation-only ICP onto the CAD from the bbox-centre shift (diagnostic); ``nearest`` gives
+    the points of the CAD nearest to some points, and their distances.
 
     Returns ``t`` such that ``nodes - t`` lie on the CAD, and the median distance after it.
     """
     t = np.asarray(start, dtype=np.float64).copy()
-    sub = pts if len(pts) <= _ICP_POINTS else pts[:: len(pts) // _ICP_POINTS]
     for _ in range(_ICP_ITERATIONS):
-        moved = sub - t
-        near = index.nearest(moved, cancel_check=cancel_check)
-        t = t - np.mean(near.point - moved, axis=0)
-    final = index.nearest(sub - t, cancel_check=cancel_check)
-    return t, float(np.median(final.distance))
+        moved = pts - t
+        t = t - np.mean(nearest(moved)[0] - moved, axis=0)
+    return t, float(np.median(nearest(pts - t)[1]))
 
 
 def _face_node_counts(
@@ -346,39 +350,66 @@ def _check_geometry(
         pts = X
     dist = index.nearest(pts, cancel_check=cancel_check).distance
     med, p95, mx = float(np.median(dist)), float(np.percentile(dist, 95)), float(dist.max())
+    pass_tol = max(th.offset_pass_mm, th.offset_pass_rel * diag)
+    fail_tol = max(th.offset_fail_mm, th.offset_fail_rel * diag)
+    far_tol = max(th.node_far_mm, th.node_far_rel * diag)
+
+    # rigid offset diagnostics (never applied). The kernel's box holds the poles of spline faces
+    # too (SimJEB 220: 48 mm below the part), the vertices of the check mesh lie on the CAD
+    middle = mesh.vertices.min(axis=0) / 2 + mesh.vertices.max(axis=0) / 2
+    centre_shift = X.min(axis=0) / 2 + X.max(axis=0) / 2 - middle
+    centre_rel = float(np.linalg.norm(centre_shift) / diag)
+    angle = _principal_axes_angle(X, mesh.vertices)
+    # the chords of a bent sheet all lie on one side of it, by more than the pass level: near the
+    # CAD exact distances decide
+    close = (med > pass_tol or centre_rel > th.centre_offset_warn_rel) and (
+        med <= fail_tol + deflection and not scale_mismatch
+    )
 
     # exact kernel distances on a sample (face-based: valid for nodes inside the material)
+    engine = BRepDistance(reference)
     rng = np.random.default_rng(th.seed)
-    sample = np.sort(rng.choice(len(pts), min(th.exact_sample, len(pts)), replace=False))
-    exact = BRepDistance(reference).distance(pts[sample], cancel_check=cancel_check).distance
+    wanted = max(th.exact_sample, _DECIDING_NODES) if close else th.exact_sample
+    sample = np.sort(rng.choice(len(pts), min(wanted, len(pts)), replace=False))
+    exact = engine.distance(pts[sample], cancel_check=cancel_check).distance
     exact_med = float(np.median(exact)) if len(exact) else 0.0
     exact_max = float(exact.max()) if len(exact) else 0.0
     mesh_err = float(np.max(np.abs(dist[sample] - exact))) if len(sample) else 0.0
 
-    # rigid offset diagnostics (never applied)
-    centre_shift = X.min(axis=0) / 2 + X.max(axis=0) / 2 - box.centre
-    centre_rel = float(np.linalg.norm(centre_shift) / diag)
-    angle = _principal_axes_angle(X, mesh.vertices)
-    pass_tol = max(th.offset_pass_mm, th.offset_pass_rel * diag)
-    fail_tol = max(th.offset_fail_mm, th.offset_fail_rel * diag)
-    t_est, med_after = (None, None)
-    if med > pass_tol:
-        t_est, med_after = _translation_estimate(index, pts, centre_shift, cancel_check)
+    judged, largest = (exact_med, max(exact_max, mx)) if close else (med, mx)
+    if close and mx <= far_tol:  # those farthest from the check mesh: the largest exact distance
+        last = pts[np.argsort(dist)[-_DECIDING_NODES:]]
+        exact_max = max(
+            exact_max, float(engine.distance(last, cancel_check=cancel_check).distance.max())
+        )
+        largest = exact_max
 
-    if med <= pass_tol:
-        st, sev, msg = PASS, None, f"median node-to-CAD distance {med:.3g} mm"
-    elif med <= fail_tol:
+    def nearest(p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        if close:
+            on_cad = engine.distance(p, cancel_check=cancel_check)
+            return on_cad.foot, on_cad.distance
+        on_mesh = index.nearest(p, cancel_check=cancel_check)
+        return on_mesh.point, on_mesh.distance
+
+    t_est, med_after = (None, None)
+    if judged > pass_tol:
+        some = pts[sample] if close else pts[:: max(1, len(pts) // _ICP_POINTS)]
+        t_est, med_after = _translation_estimate(nearest, some, centre_shift)
+
+    if judged <= pass_tol:
+        st, sev, msg = PASS, None, f"median node-to-CAD distance {judged:.3g} mm"
+    elif judged <= fail_tol:
         st, sev = WARN, Severity.WARNING
-        msg = f"median node-to-CAD distance {med:.3g} mm exceeds {pass_tol:.3g} mm"
+        msg = f"median node-to-CAD distance {judged:.3g} mm exceeds {pass_tol:.3g} mm"
     else:
         st, sev = FAIL, Severity.ERROR
-        msg = f"median node-to-CAD distance {med:.3g} mm exceeds {fail_tol:.3g} mm"
+        msg = f"median node-to-CAD distance {judged:.3g} mm exceeds {fail_tol:.3g} mm"
     rb.add(
         "node_to_cad_distance",
         st,
         msg,
         issue=None if sev is None else ("NODAL.OFFSET_ABOVE_TOLERANCE", sev),
-        measured=med,
+        measured=judged,
         limit=pass_tol if st == WARN else fail_tol,
         unit="mm",
         median_mm=med,
@@ -393,10 +424,15 @@ def _check_geometry(
         fail_tol_mm=fail_tol,
     )
 
-    rigid = centre_rel > th.centre_offset_warn_rel or (
-        angle is not None and angle > th.axes_angle_warn_deg and med > pass_tol
+    counts = _face_node_counts(mesh, pts, far_tol, th.proximity_method, cancel_check)
+    covered = counts >= th.face_min_nodes
+    # nodes that lie on the CAD and on all of its faces are not offset, wherever the centre of their
+    # box is: those of a coarse mesh stop short of a bent end
+    amiss = largest > pass_tol or not covered.all()
+    rigid = (centre_rel > th.centre_offset_warn_rel and amiss) or (
+        angle is not None and angle > th.axes_angle_warn_deg and judged > pass_tol
     )
-    explained = med_after is not None and med_after < 0.5 * med
+    explained = med_after is not None and med_after < 0.5 * judged
     if scale_mismatch:
         # a bbox-centre shift is meaningless when the node set has the wrong scale (VS1 fix)
         rb.add(
@@ -407,7 +443,7 @@ def _check_geometry(
         )
         rigid = explained = False
     elif rigid or explained:
-        fatal = med > fail_tol or explained
+        fatal = judged > fail_tol or explained
         rb.add(
             "coordinate_system",
             FAIL if fatal else WARN,
@@ -432,7 +468,6 @@ def _check_geometry(
             principal_axes_angle_deg=angle,
         )
 
-    far_tol = max(th.node_far_mm, th.node_far_rel * diag)
     far = dist > far_tol
     far_frac = float(far.mean())
     if far_frac > th.far_fraction_fail:
@@ -453,8 +488,6 @@ def _check_geometry(
         tol_mm=far_tol,
     )
 
-    counts = _face_node_counts(mesh, pts, far_tol, th.proximity_method, cancel_check)
-    covered = counts >= th.face_min_nodes
     cov = float(covered.mean()) if mesh.n_faces else 1.0
     if cov < th.face_coverage_fail:
         st, sev = FAIL, Severity.FATAL
@@ -463,11 +496,20 @@ def _check_geometry(
     else:
         st, sev = PASS, None
     uncovered = [reference.index.faces[i] for i in np.nonzero(~covered)[0]]
+    msg = (
+        f"{int(covered.sum())} of {mesh.n_faces} CAD faces have >= {th.face_min_nodes} node(s) "
+        f"within {far_tol:.3g} mm"
+    )
+    spacings = BARE_SPACINGS * (1.0 if pts is X else 1.5)  # a random subset has larger gaps
+    bare = bare_faces(
+        reference, mesh, index, pts[~far], dist[~far], spacings=spacings, cancel_check=cancel_check
+    )
+    if bare:
+        msg += "; " + describe(bare, spacings)
     rb.add(
         "face_coverage",
         st,
-        f"{int(covered.sum())} of {mesh.n_faces} CAD faces have >= {th.face_min_nodes} node(s) "
-        f"within {far_tol:.3g} mm",
+        msg,
         issue=None if sev is None else ("NODAL.UNCOVERED_FACES", sev),
         measured=cov,
         limit=th.face_coverage_fail if sev is Severity.FATAL else th.face_coverage_warn,
@@ -475,6 +517,8 @@ def _check_geometry(
         uncovered_faces=uncovered[:50],
         n_uncovered=len(uncovered),
         nodes_per_face_min=int(counts.min(initial=0)) if mesh.n_faces else 0,
+        faces_far_from_nodes=[b.to_dict() for b in bare[:50]],
+        n_far_from_nodes=len(bare),
     )
 
 

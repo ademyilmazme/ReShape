@@ -7,7 +7,7 @@ import math
 
 import numpy as np
 import pytest
-from OCC.Core.BRep import BRep_Tool
+from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
 from OCC.Core.BRepPrimAPI import (
@@ -28,6 +28,7 @@ from reshape.kernel import (
     max_entity_tolerance,
     reference_distance,
     tessellate,
+    tolerance_report,
     volume,
 )
 from reshape.kernel.extent import boxes
@@ -44,6 +45,19 @@ def test_bounding_box_volume_area_of_box_with_hole(part_handle):
     assert volume(part_handle) == pytest.approx(BOX_HOLE_VOLUME, rel=1e-10)
     assert area(part_handle) == pytest.approx(BOX_HOLE_AREA, rel=1e-10)
     assert max_entity_tolerance(part_handle) >= 1e-7
+
+
+def test_the_largest_tolerance_is_that_of_any_entity():
+    """A vertex holds the ends of all its edges, so it mostly has the largest one."""
+    box = ShapeHandle.from_shape(BRepPrimAPI_MakeBox(10, 10, 10).Shape(), "t").copy_for_update()
+    index, build = box.index, BRep_Builder()
+    assert max_entity_tolerance(box) == pytest.approx(1e-7)
+    build.UpdateFace(index.face(index.faces[2]), 1e-4)
+    assert max_entity_tolerance(box) == 1e-4
+    build.UpdateEdge(index.edge(index.edges[5]), 2e-4)
+    assert max_entity_tolerance(box) == 2e-4
+    build.UpdateVertex(index.vertex(index.vertices[3]), 3e-3)
+    assert max_entity_tolerance(box) == tolerance_report(box).max_mm == 3e-3
 
 
 def test_bounding_box_of_sphere_is_geometric_not_tessellated():

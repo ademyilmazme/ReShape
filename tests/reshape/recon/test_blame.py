@@ -47,18 +47,29 @@ def test_only_the_face_away_from_the_mesh_is_blamed():
     assert suspects(built, V, T, labels, list(range(6)), 0.6) != bad  # within the bound: not it
 
 
-def test_a_face_that_was_cut_in_two_is_named():
-    def face(*xy):
-        p = BRepBuilderAPI_MakePolygon()
-        for a, b in xy:
-            p.Add(gp_Pnt(a, b, 0.0))
-        p.Close()
-        return BRepBuilderAPI_MakeFace(p.Wire()).Face()
+def _face(*xy):
+    p = BRepBuilderAPI_MakePolygon()
+    for a, b in xy:
+        p.Add(gp_Pnt(a, b, 0.0))
+    p.Close()
+    return BRepBuilderAPI_MakeFace(p.Wire()).Face()
 
-    a, b = face((0, 0), (4, 0), (4, 4), (0, 4)), face((4, 0), (9, 0), (9, 4), (4, 4))
-    b1, b2 = face((4, 0), (6, 0), (6, 4), (4, 4)), face((6, 0), (9, 0), (9, 4), (6, 4))
+
+def test_a_face_that_was_cut_in_two_is_named():
+    a, b = _face((0, 0), (4, 0), (4, 4), (0, 4)), _face((4, 0), (9, 0), (9, 4), (4, 4))
+    b1, b2 = _face((4, 0), (6, 0), (6, 4), (4, 4)), _face((6, 0), (9, 0), (9, 4), (6, 4))
     assert lost_faces([a, b], [b1, a, b2]) == [1]
     assert lost_faces([a, b], [b, a]) == []
+
+
+def test_the_face_that_was_cut_is_named_and_no_other_of_like_size():
+    a, b = _face((0, 0), (4, 0), (4, 4), (0, 4)), _face((4, 0), (8.1, 0), (8.1, 4), (4, 4))
+    a1, a2 = _face((0, 0), (2, 0), (2, 4), (0, 4)), _face((2, 0), (4, 0), (4, 4), (2, 4))
+    assert lost_faces([a, b], [a1, b, a2]) == [0]
+    assert lost_faces([b, a], [a1, b, a2]) == [1]
+    far = _face((90, 0), (94, 0), (94, 4), (90, 4))  # as large, but not where it was
+    assert lost_faces([a, b], [far, b]) == [0]
+    assert lost_faces([a, b], []) == [0, 1]
 
 
 def _dome(n: int = 24, R: float = 60.0):

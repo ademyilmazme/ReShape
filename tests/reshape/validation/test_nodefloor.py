@@ -14,7 +14,12 @@ from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import topods
 
 from reshape.core.tolerance import InputCharacteristics, ToleranceContext, ToleranceSpec, Verdict
-from reshape.kernel import ShapeHandle, entity_tolerances, max_entity_tolerance
+from reshape.kernel import (
+    ShapeHandle,
+    entity_tolerances,
+    max_entity_tolerance,
+    vertex_positions,
+)
 from reshape.kernel.facegeom import edge_points
 from reshape.validation.deviation import measure_deviation
 from reshape.validation.nodefloor import MAX_FRACTION, apply, loose_entities, node_floor
@@ -86,6 +91,26 @@ def test_few_zone_nodes_apply_d1_many_do_not():
     nf2 = node_floor(h, loose, core, pts)
     assert nf2.fraction == 1.0
     assert not nf2.applied
+
+
+def test_a_loose_vertex_is_left_out_with_the_ball_around_it():
+    """It raises the floor of the whole reference, as an edge does, and costs no more than the
+    nodes beside it."""
+    box = ShapeHandle.from_shape(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape(), "t")
+    h = box.copy_for_update()
+    BRep_Builder().UpdateVertex(h.index.vertex(h.index.vertices[2]), LOOSE)
+    ch = InputCharacteristics(30.0, 37.4, shape_tolerance_mm=max_entity_tolerance(h))
+    tc = ToleranceContext.from_spec(ToleranceSpec.tier("standard"), ch)
+    assert not tc.resolvable
+    loose, core = loose_entities(h, ch, tc.target_mm)
+    assert loose == {h.index.vertices[2]: LOOSE}
+    assert core < tc.target_mm
+    corners = vertex_positions(h)
+    X = np.vstack([corners + 0.5 * LOOSE, corners[2:3] + [0.0, 0.0, 1.1 * LOOSE], _face_nodes()])
+    nf = node_floor(h, loose, core, X)
+    assert nf.mask[2]
+    assert not nf.mask[[0, 1, 3, 4, 5, 6, 7, 8]].any()
+    assert nf.applied
 
 
 def test_zone_nodes_are_excluded_from_the_accuracy_verdict_only():

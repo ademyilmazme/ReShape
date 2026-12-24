@@ -29,7 +29,9 @@ from OCC.Core.IFSelect import (
     IFSelect_RetVoid,
 )
 from OCC.Core.Interface import Interface_Static
+from OCC.Core.Resource import Resource_DataMapOfAsciiStringAsciiString
 from OCC.Core.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCC.Core.TCollection import TCollection_AsciiString
 from OCC.Core.TColStd import TColStd_SequenceOfAsciiString
 from OCC.Core.TopAbs import TopAbs_COMPOUND, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer
@@ -154,8 +156,12 @@ def _source_unit(reader: STEPControl_Reader) -> tuple[str, float | None]:
     return name, _UNIT_TO_MM.get(name)
 
 
-def read_step(path: str | Path, *, stage: str = "import") -> StepImport:
+def read_step(path: str | Path, *, stage: str = "import", repair_solids: bool = True) -> StepImport:
     """Read a STEP file into millimetres and wrap it in a ``ShapeHandle``.
+
+    The kernel's repair takes a shell that is not closed out of its solid and makes solids of the
+    other shells of it, the walls of its cavities too. Without ``repair_solids`` every solid has
+    the shells that the file gives it; faces, edges and tolerances are the same.
 
     Raises ``InputError`` (``INPUT.FILE_NOT_FOUND``, ``INPUT.EMPTY_FILE``,
     ``INPUT.STEP_READ_FAILED``, ``INPUT.NO_SHAPE``) and never returns an empty shape.
@@ -169,6 +175,11 @@ def read_step(path: str | Path, *, stage: str = "import") -> StepImport:
             status = reader.ReadFile(str(p))
             check_status(status, (IFSelect_RetDone,), "step_read", names=_STATUS_NAMES, stage=stage)
             unit, unit_mm = _source_unit(reader)
+            if not repair_solids:
+                asked = Resource_DataMapOfAsciiStringAsciiString()
+                asked.Bind(TCollection_AsciiString("FixShape.FixShellOrientationMode"),
+                           TCollection_AsciiString("0"))  # fmt: skip
+                reader.SetShapeFixParameters(asked)
             n_roots = int(reader.TransferRoots())
             shape = reader.OneShape() if reader.NbShapes() > 0 else TopoDS_Shape()
     except KernelError as exc:

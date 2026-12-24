@@ -44,10 +44,10 @@ from OCC.Core.TopoDS import topods
 
 from ..ir.history import FeatureHistory, HistoryFeature, Sketch
 from .checks import analyzer_report
+from .facepoints import solid_points
 from .guard import occ_guard
 from .pinch import filleted
 from .queries import BRepDistance, area, volume
-from .sampling import area_samples
 from .shapes import ShapeHandle
 
 
@@ -266,20 +266,13 @@ def compare_solids(
     a: ShapeHandle,
     b: ShapeHandle,
     *,
-    spacing_mm: float | None = None,
     max_points: int = 4000,
     seed: int = 0,
 ) -> dict[str, float]:
-    """Two-sided sampled distance (exact distance of area samples of each solid to the other)
-    and the volumes and areas of both."""
+    """Two-sided sampled distance (exact distance of about ``max_points`` points on the faces and
+    edges of each solid to the other, ``facepoints``) and the volumes and areas of both."""
     va, vb, aa, ab = volume(a), volume(b), area(a), area(b)
-    h = spacing_mm or max(0.05, math.sqrt(max(aa, ab) / max_points))
-    rng = np.random.default_rng(seed)
-
-    def sub(P):
-        return P[rng.choice(len(P), max_points, replace=False)] if len(P) > max_points else P
-
-    pa, pb = sub(area_samples(a, h)[0]), sub(area_samples(b, h)[0])
+    pa, pb = (solid_points(s, max_points, seed=seed).all for s in (a, b))
     d_ab = BRepDistance(b).distance(pa).distance if len(pa) else np.zeros(1)
     d_ba = BRepDistance(a).distance(pb).distance if len(pb) else np.zeros(1)
     return {
@@ -291,7 +284,7 @@ def compare_solids(
         "area_a_mm2": aa,
         "area_b_mm2": ab,
         "volume_rel_diff": abs(va - vb) / max(abs(vb), 1e-300),
-        "spacing_mm": h,
+        "spacing_mm": math.sqrt(max(aa, ab) / max_points),
         "n_samples": int(len(pa) + len(pb)),
     }
 

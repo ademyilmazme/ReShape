@@ -1,12 +1,13 @@
 """Kernel-neutral parametric feature history (``feature_history.json``).
 
 An ordered list of CAD operations that rebuilds a solid: a base feature (``extrude`` of a planar
-sketch, ``revolve`` of a sketch in a half-plane, or ``imported_body``) followed by ``hole``,
-``pattern_circular`` and ``fillet`` features. Lengths are millimetres, angles degrees, points
-and directions global coordinates. Sketch segments are 2D in their plane's (x_dir, y_dir) frame:
-``line`` (start, end), ``arc`` (start, mid, end; centre and radius for information) and
-``circle`` (centre, radius). The history is ``verified`` only when its replay matched the input
-solid within the tolerance; ``verification`` says how. No CAD-system concepts.
+sketch, ``revolve`` of a sketch in a half-plane, or ``imported_body``) followed by extrudes that
+add or cut, ``hole``, ``pattern_circular`` and ``fillet`` features. Lengths are millimetres, angles
+degrees, points and directions global coordinates. Sketch segments are 2D in their plane's (x_dir,
+y_dir) frame: ``line`` (start, end), ``arc`` (start, mid, end; centre and radius for information),
+``circle`` (centre, radius) and ``spline`` (a curve that is none of these, see ``Segment``). The
+history is ``verified`` only when its replay matched the input solid within the tolerance;
+``verification`` says how. No CAD-system concepts.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 FORMAT = "reshape.feature_history"
-VERSION = 1
+VERSION = 2  # 2: spline segments; extrudes and revolves that add or cut
 
 Vec3 = tuple[float, float, float]
 Vec2 = tuple[float, float]
@@ -48,14 +49,24 @@ class SketchPlane:
 
 @dataclass(frozen=True, slots=True)
 class Segment:
-    """One sketch curve in 2D sketch coordinates (see the module docstring)."""
+    """One sketch curve in 2D sketch coordinates (see the module docstring).
 
-    kind: str  # line, arc, circle
+    A ``spline`` is a B-spline that is not rational and not periodic: ``poles``, distinct rising
+    ``knots`` and their ``multiplicities``, clamped, so that it begins at its first pole (=
+    ``start``) and ends at its last (= ``end``). A closed profile of splines has at least two of
+    them. ``deviation_mm``: how far it lies from the curve it stands for."""
+
+    kind: str  # line, arc, circle, spline
     start: Vec2 | None = None
     end: Vec2 | None = None
     mid: Vec2 | None = None
     center: Vec2 | None = None
     radius: float | None = None
+    degree: int | None = None
+    poles: tuple[Vec2, ...] | None = None
+    knots: tuple[float, ...] | None = None
+    multiplicities: tuple[int, ...] | None = None
+    deviation_mm: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {k: v for k, v in asdict(self).items() if v is not None}
@@ -80,7 +91,7 @@ class HistoryFeature:
     """One operation. ``params`` holds JSON-compatible values (see ``FeatureHistory``)."""
 
     id: str
-    kind: str  # extrude, revolve, imported_body, hole, pattern_circular, fillet
+    kind: str  # extrude, revolve, imported_body, pocket, hole, pattern_circular, fillet
     params: dict[str, Any]
     sketch: Sketch | None = None
     depends_on: tuple[str, ...] = ()
@@ -103,19 +114,29 @@ class FeatureHistory:
 
     Parameters by kind:
 
-    - ``extrude``: ``direction`` (the sketch normal), ``distance``; sketch on the start cap.
+    - ``extrude``: ``direction`` (along the sketch normal or against it), ``distance``; the sketch
+      lies where the extrusion begins. ``operation``: ``new`` (when absent: the base), ``add``
+      (united with the body; the sketch lies on the face it stands on) or ``cut``: the sketch lies
+      where the cut opens, ``direction`` points into the material; ``through`` (open at its end
+      too), ``through_all`` (nothing of the body lies further on, so everything may be cut) and
+      ``margin`` as of a hole (0: closed at both ends).
     - ``revolve``: ``axis_point``, ``axis_direction``, ``angle_deg``; sketch in a plane through
-      the axis (u = radius along ``x_dir``, v = position along the axis).
+      the axis (u = radius along ``x_dir``, v = position along the axis); ``operation`` as above.
     - ``imported_body``: ``file`` (STEP next to the history), ``volume_mm3``, ``area_mm2``,
       ``faces``.
+    - ``pocket``: ``depth``, ``margin``; sketch on the floor, its normal out of the material: a cut
+      from the floor to ``margin`` above the open side.
     - ``hole``: ``diameter``, ``depth`` (entry to bottom), ``through``, ``entry`` (axis point
       where the hole meets the body), ``direction`` (into the material), ``margin`` (the cutting
       tool starts ``margin`` before the entry and, for a through hole, ends ``margin`` past the
-      exit); flat bottom.
+      exit), ``through_all`` (as of a cut); flat bottom.
     - ``pattern_circular``: ``seed`` (a hole id), ``count`` (with the seed),
       ``angle_step_deg`` (right-handed about the axis), ``axis_point``, ``axis_direction``.
     - ``fillet``: ``radius`` and ``edges`` (each ``mid``, ``start``, ``end``: points of the
       sharp edge of the body before the fillet, for geometric matching).
+
+    ``verification["volumes_mm3"]``: the volume of the body after each feature of the replay, by
+    its id; whoever builds the history elsewhere can compare every step.
     """
 
     features: tuple[HistoryFeature, ...]
@@ -201,10 +222,20 @@ def _segment(s: dict[str, Any]) -> Segment:
     def v2(key):
         return None if s.get(key) is None else (float(s[key][0]), float(s[key][1]))
 
-    r = s.get("radius")
-    return Segment(
-        s["kind"], v2("start"), v2("end"), v2("mid"), v2("center"), None if r is None else float(r)
-    )
+    def number(key):
+        return None if s.get(key) is None else float(s[key])
+
+    spline = {}
+    if s["kind"] == "spline":
+        spline = {
+            "degree": int(s["degree"]),
+            "poles": tuple((float(x), float(y)) for x, y in s["poles"]),
+            "knots": tuple(float(k) for k in s["knots"]),
+            "multiplicities": tuple(int(m) for m in s["multiplicities"]),
+            "deviation_mm": number("deviation_mm"),
+        }
+    ends = (v2(key) for key in ("start", "end", "mid", "center"))
+    return Segment(s["kind"], *ends, number("radius"), **spline)
 
 
 def arc_through(p0: Vec2, pm: Vec2, p1: Vec2) -> tuple[Vec2, float] | None:

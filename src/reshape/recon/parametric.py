@@ -212,12 +212,13 @@ def _attempt(S, F, E, units, holes, tol, eps, *, recognise_base=True) -> dict[st
                 "imported_input": True,
             }
         return {**out, "ok": False, "reason": "no feature could be placed"}
+    volumes: dict[str, float] = {}
     try:
-        R = replay(hist, bodies, edge_tol_mm=max(1e-3, 2 * tol))
+        R = replay(hist, bodies, edge_tol_mm=max(1e-3, 2 * tol), volumes=volumes)
     except ReplayError as exc:
         return {**out, "ok": False, "reason": f"replay failed at {exc.feature}: {exc}"}
     ok, c = _judge(R, S, tol)
-    out.update(ok=ok, hist=hist, solid=R, bodies=bodies, check=c)
+    out.update(ok=ok, hist=hist, solid=R, bodies=bodies, check=c, volumes=volumes)
     if not ok:
         out["reason"] = (
             f"replay deviates {c['distance_mm']:.3g} mm (limit {tol:.3g}), volume "
@@ -314,6 +315,7 @@ def build_history(
         "volume_rel_diff": c.get("volume_rel_diff"),
         "volume_abs_diff_mm3": c.get("volume_abs_diff_mm3"),
         "volume_limit_mm3": c.get("volume_limit_mm3"),
+        "volumes_mm3": chosen.get("volumes", {}),
         "imported_input": bool(chosen.get("imported_input", False)),
         "method": (
             "none needed: the history is the input body itself, no parametric feature"

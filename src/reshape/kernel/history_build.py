@@ -3,6 +3,8 @@
 - ``extrude``: the sketch face (``BRepBuilderAPI_MakeFace`` on the sketch plane, wires fixed
   by ``ShapeFix_Face``) swept by ``BRepPrimAPI_MakePrism``;
 - ``revolve``: the sketch face turned by ``BRepPrimAPI_MakeRevol``;
+- either of them as ``add`` or ``cut``: united with the body or cut from it, faces that then lie
+  on one surface merged;
 - ``imported_body``: the solid given by the caller;
 - ``hole``: a cylinder from ``entry - margin * direction`` cut with ``BRepAlgoAPI_Cut``;
 - ``pattern_circular``: the seed's tool rotated ``count - 1`` times and cut;
@@ -20,7 +22,7 @@ from typing import Any
 
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
-from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
@@ -38,12 +40,14 @@ from OCC.Core.BRepPrimAPI import (
 from OCC.Core.GC import GC_MakeArcOfCircle
 from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 from OCC.Core.ShapeFix import ShapeFix_Face
+from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import topods
 
 from ..ir.history import FeatureHistory, HistoryFeature, Sketch
 from .checks import analyzer_report
+from .edit_chains import bspline_curve
 from .facepoints import solid_points
 from .guard import occ_guard
 from .pinch import filleted
@@ -81,6 +85,10 @@ def sketch_face(sketch: Sketch):
                     _pnt(pl.point(s.start)), _pnt(pl.point(s.mid)), _pnt(pl.point(s.end))
                 ).Value()
                 e = BRepBuilderAPI_MakeEdge(arc).Edge()
+            elif s.kind == "spline":
+                flat = np.repeat(np.asarray(s.knots, float), s.multiplicities)
+                poles = np.array([pl.point(q) for q in s.poles])
+                e = BRepBuilderAPI_MakeEdge(bspline_curve(poles, flat, s.degree)).Edge()
             else:
                 c = gp_Circ(gp_Ax2(_pnt(pl.point(s.center)), _dir(pl.normal)), float(s.radius))
                 e = BRepBuilderAPI_MakeEdge(c).Edge()
@@ -115,6 +123,47 @@ def _cut(body, tool, fid: str):
     if not op.IsDone() or op.HasErrors():
         raise ReplayError(fid, "boolean cut failed")
     return _one_solid(op.Shape(), fid)
+
+
+def _merged(shape):
+    """``shape`` with the faces on one surface joined; as it is where that fails."""
+    try:
+        joined = ShapeUpgrade_UnifySameDomain(shape, True, True, False)
+        joined.Build()
+        return joined.Shape()
+    except RuntimeError:
+        return shape
+
+
+def _swept(f: HistoryFeature):
+    """The prism of an ``extrude`` (of a cut with its margins) or the turned ``revolve``."""
+    face, p = sketch_face(f.sketch), f.params
+    if f.kind == "revolve":
+        ax = gp_Ax1(_pnt(p["axis_point"]), _dir(p["axis_direction"]))
+        return BRepPrimAPI_MakeRevol(face, ax, math.radians(float(p["angle_deg"]))).Shape()
+    d, length = np.asarray(p["direction"], float), float(p["distance"])
+    if p.get("operation") == "cut" and p.get("margin"):
+        m = float(p["margin"])
+        back = gp_Trsf()
+        back.SetTranslation(gp_Vec(*map(float, -m * d)))
+        face = BRepBuilderAPI_Transform(face, back, True).Shape()
+        length += 2.0 * m if p.get("through") else m
+    return BRepPrimAPI_MakePrism(face, gp_Vec(*map(float, length * d))).Shape()
+
+
+def _extended(body, f: HistoryFeature):
+    """The body after an ``extrude`` or ``revolve``: a new one, or united with it or cut."""
+    tool, operation = _one_solid(_swept(f), f.id), f.params.get("operation", "new")
+    if operation == "new":
+        return tool
+    if body is None:
+        raise ReplayError(f.id, "no base body before this feature")
+    if operation not in ("add", "cut"):
+        raise ReplayError(f.id, f"unknown operation {operation!r}")
+    op = BRepAlgoAPI_Fuse(body, tool) if operation == "add" else BRepAlgoAPI_Cut(body, tool)
+    if not op.IsDone() or op.HasErrors():
+        raise ReplayError(f.id, f"boolean {operation} failed")
+    return _one_solid(_merged(op.Shape()), f.id)
 
 
 def hole_tool(p: dict[str, Any]):
@@ -189,24 +238,19 @@ def replay(
     bodies: dict[str, ShapeHandle] | None = None,
     *,
     edge_tol_mm: float = 1e-3,
+    volumes: dict[str, float] | None = None,
 ) -> ShapeHandle:
     """The solid of ``history``; ``bodies`` maps ``imported_body`` feature ids to solids.
-    Raises ``ReplayError`` naming the feature that failed."""
+    ``volumes`` receives the volume of the body after each feature, by its id. Raises
+    ``ReplayError`` naming the feature that failed."""
     body = None
     tools: dict[str, Any] = {}
     for f in history.features:
         p = f.params
         try:
             with occ_guard("history_replay", entities=(f.id,)):
-                if f.kind == "extrude":
-                    face = sketch_face(f.sketch)
-                    vec = gp_Vec(*(float(x) * float(p["distance"]) for x in p["direction"]))
-                    body = _one_solid(BRepPrimAPI_MakePrism(face, vec).Shape(), f.id)
-                elif f.kind == "revolve":
-                    face = sketch_face(f.sketch)
-                    ax = gp_Ax1(_pnt(p["axis_point"]), _dir(p["axis_direction"]))
-                    mk = BRepPrimAPI_MakeRevol(face, ax, math.radians(float(p["angle_deg"])))
-                    body = _one_solid(mk.Shape(), f.id)
+                if f.kind in ("extrude", "revolve"):
+                    body = _extended(body, f)
                 elif f.kind == "imported_body":
                     if not bodies or f.id not in bodies:
                         raise ReplayError(f.id, "imported body not supplied")
@@ -236,6 +280,8 @@ def replay(
                     body = _fillet(body, f, edge_tol_mm)
                 else:
                     raise ReplayError(f.id, f"unknown feature kind {f.kind!r}")
+                if volumes is not None:
+                    volumes[f.id] = volume(ShapeHandle.from_shape(body, f.id))
         except ReplayError:
             raise
         except Exception as exc:  # noqa: BLE001 - any kernel failure names the feature

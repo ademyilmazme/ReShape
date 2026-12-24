@@ -359,8 +359,10 @@ time (`--cancel-file` on the command line). Every run has a hard timeout (420 s 
   The part holds the B-Rep and no feature history; in NX its faces can be changed with Move Face,
   Offset Region, Resize Face, Resize Blend and Delete Face.
 - **Your file is safe.** The new part takes the place of an earlier one only when it is complete and
-  was not found wrong. After a failure or a cancel the earlier part is as it was. A part that is
-  open in NX is not overwritten: the new one is saved beside it as `<name>_new1.prt`.
+  was not found wrong. After a failure or a cancel the earlier part is as it was. If another program
+  has locked it, the new one is saved beside it as `<name>_new1.prt`, and the message says so. NX
+  itself does not lock a part it has open: the file is replaced, and NX still shows the earlier one.
+  Close the part there and open it again.
 - **When it fails**, the message says why and what can be done: no licence, a target folder that
   cannot be written, a name NX refuses, a part larger than NX's 1 km box (almost always a wrong
   unit). The records of the run are kept in `%LOCALAPPDATA%\ReShape\logs\nx` (the newest ten).
@@ -387,11 +389,14 @@ the solid, checks that rebuilding them gives the solid within the tolerance (`--
 - **What was tested.** The body is measured after every feature, and the finished part like an imported solid.
   Then the saved part is opened again and its numbers are changed by about 1 %, up and down, for at most half a
   minute; the message says how many. If NX refuses a change, the message names it. In every sketch the
-  dimensions are changed and read back when it is made; one that does not drive its curve is left out.
+  dimensions are changed and read back when it is made; one that does not drive its curve is left out. Arcs
+  have a radius and a centre, or the positions of their ends where a small change of the radius would tear
+  the profile.
 - **If it does not work out.** When no features are recognised, or NX cannot build one, the part holds the
   solid without features, checked in the same way. The GUI shows that in amber with the reason; the command
   line ends with exit code 3. The features are recognised in a process of its own, which may take one to two
-  minutes on a part with hundreds of faces; whatever happens to it, the solid is still exported.
+  minutes on a part with hundreds of faces; whatever happens to it, the solid is still exported. If NX itself
+  crashes or hangs on the features, it is started a second time for the solid alone.
 - **Beside the part**, in `<name>_nx`: `feature_history.json` with its STEP files, a description of the
   features without anything of NX in it, and `nx_record.json`, what NX built and measured.
 - **Limits.** Holes have a flat bottom and no countersink or thread; patterns are circular; blends have a

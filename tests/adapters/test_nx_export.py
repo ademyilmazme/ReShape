@@ -3,8 +3,10 @@ caller is told (report 40)."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+from pathlib import Path
 
 import pytest
 from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
@@ -70,6 +72,56 @@ def test_what_could_not_be_decided_is_said_and_not_called_verified(nx):
     assert out.verified is None
     assert out.prt == target
     assert "the volume is known to 3 %" in out.message
+
+
+def test_a_part_whose_place_is_taken_while_nx_works_is_returned_where_it_is(
+        nx, step, tmp_path, monkeypatch, capsys):  # fmt: skip
+    monkeypatch.setattr("reshape_adapters.nx_batch.time.sleep", lambda _s: None)
+    with open(tmp_path / "Parça ğş" / "rod.prt", "rb"):  # another program reads the earlier one
+        out, target, _ = nx()
+    assert target.read_bytes() == OLD
+    assert out.prt == target.with_name("rod_new1.prt")
+    assert out.prt.read_bytes() == b"NEW PART rod.step"
+    assert (out.verified, out.code, out.earlier_part) == (True, "target_locked", target)
+    assert "is in use by another program: the new part is " in out.message
+    assert "Close it" in out.hint
+    monkeypatch.setattr(cli, "export_to_nx", lambda *a, **k: out)
+    assert cli.main(["nx", "--step", str(step), "--out", str(target)]) == 3
+    assert json.loads(capsys.readouterr().out)["prt"] == str(out.prt)
+
+
+@pytest.mark.parametrize("name", ["points.txt", "job.py"])
+def test_a_full_drive_for_temporary_files_is_named(nx, monkeypatch, name):
+    write = Path.write_text
+
+    def full(self, *args, **kwargs):
+        if self.name == name:
+            raise OSError(errno.ENOSPC, "No space left on device", str(self))
+        return write(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", full)
+    out, target, _ = nx()
+    assert (out.verified, out.prt, out.code) == (False, None, "disk_full")
+    assert "No space left on device" in out.message
+    assert name in out.message
+    assert "Free some space" in out.hint
+    assert target.read_bytes() == OLD
+
+
+def test_the_history_of_the_earlier_part_does_not_stay_beside_another_one(nx, tmp_path):
+    beside = tmp_path / "Parça ğş" / "rod_nx"
+    beside.mkdir()
+    for name in ("feature_history.json", "feature_history_solid.step", "nx_record.json"):
+        (beside / name).write_text("of the earlier part")
+    out, target, _ = nx()
+    assert not beside.exists()
+    assert any("feature history of the earlier part was removed" in r
+               for r in out.checks["remarks"])  # fmt: skip
+    beside.mkdir()
+    (beside / "notes.txt").write_text("the user's own")
+    out, _, _ = nx()
+    assert [p.name for p in beside.iterdir()] == ["notes.txt"]
+    assert out.checks["remarks"] == []
 
 
 def test_a_cancelled_export_leaves_the_earlier_part(nx):

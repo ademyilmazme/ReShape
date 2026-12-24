@@ -3,6 +3,7 @@ part is never lost, nothing is left running or lying about (report 40)."""
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import subprocess
@@ -158,6 +159,29 @@ def test_a_stopped_job_leaves_no_process_and_says_where_it_was(nx, tmp_path, why
     assert not any(_running(int(p)) for p in (tmp_path / "pids.txt").read_text().split())
 
 
+@pytest.mark.parametrize("end", [KeyboardInterrupt, OSError(errno.EPIPE, "nobody listens")])
+def test_nx_ends_with_whom_it_works_for(nx, tmp_path, end):
+    """The user interrupts the export, or the program that reads its stages is gone."""
+
+    def told(stage, _seconds):
+        if stage == "import step":
+            raise end
+
+    with pytest.raises(type(end) if isinstance(end, OSError) else end):
+        nx("hang", tmp_path / "part.prt", on_stage=told)
+    assert list((tmp_path / "jobs").iterdir()) == []
+    assert not any(_running(int(p)) for p in (tmp_path / "pids.txt").read_text().split())
+
+
+def test_an_nx_that_windows_does_not_start_is_named(tmp_path, monkeypatch):
+    monkeypatch.setattr(nx_batch.tempfile, "tempdir", str(tmp_path))
+    exe = tmp_path / "run_journal.exe"
+    exe.write_bytes(b"not a program")
+    with NxJob("part") as job, pytest.raises(NxJobError, match="cannot start") as err:
+        job.run(exe, "journal", {}, timeout_s=10.0)
+    assert err.value.code == "nx_start"
+
+
 def test_only_the_newest_logs_are_kept(nx, tmp_path, monkeypatch):
     monkeypatch.setattr(nx_batch, "KEPT_LOGS", 2)
     root = tmp_path / "local" / "ReShape" / "logs" / "nx"
@@ -169,12 +193,35 @@ def test_only_the_newest_logs_are_kept(nx, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("name", "code"), [
     ("a`b.prt", "target_name"), ("con.prt", "target_name"), ("a.prt.prt", "target_name"),
-    ("y" * 260 + ".prt", "target_path_too_long"),
+    ("a?b.prt", "target_name"), ("bracket <v2>.prt", "target_name"), ("a\tb.prt", "target_name"),
+    ("ab:c.prt", "target_name"), ("y" * 260 + ".prt", "target_path_too_long"),
 ])  # fmt: skip
-def test_names_nx_refuses_are_refused_before_it_starts(tmp_path, name, code):
+def test_names_nx_or_windows_refuses_are_refused_before_nx_starts(tmp_path, name, code):
     with pytest.raises(NxJobError) as err:
-        check_target(tmp_path / name)
+        check_target(f"{tmp_path}{os.sep}{name}")
     assert err.value.code == code
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_part_with_the_longest_path_is_written(tmp_path):
+    new = tmp_path / "new.prt"
+    new.write_bytes(b"NEW")
+    room = nx_batch.LONGEST_PATH - len(str(tmp_path)) - 1
+    long = "y" * (room - 4)
+    short = "d" * (room - 11) + "/yyyyyy"
+    for name in (long, short):
+        target = check_target(tmp_path / name)
+        assert len(str(target)) == nx_batch.LONGEST_PATH
+        assert replace_file(new, target) == target
+        assert target.read_bytes() == b"NEW"
+
+
+def test_a_folder_that_windows_does_not_make_is_said_to_be_too_long(tmp_path):
+    folder = tmp_path / ("d" * (nx_batch.LONGEST_FOLDER + 1 - len(str(tmp_path)) - 1))
+    with pytest.raises(NxJobError) as err:
+        check_target(folder / "a.prt")
+    assert err.value.code == "target_path_too_long"
+    assert "folder" in str(err.value)
 
 
 def test_the_target_is_checked_and_completed(tmp_path):
@@ -211,10 +258,25 @@ def test_a_part_that_is_in_use_stays_and_the_new_one_is_saved_beside_it(tmp_path
     new, target = tmp_path / "new.prt", tmp_path / "part.prt"
     new.write_bytes(b"NEW")
     target.write_bytes(OLD)
-    with open(target, "rb"), pytest.raises(NxJobError) as err:  # Windows: no delete sharing
-        replace_file(new, target)
-    assert err.value.code == "target_locked"
-    assert "part_new1.prt" in str(err.value)
+    with open(target, "rb"):  # Windows: no delete sharing
+        assert replace_file(new, target) == tmp_path / "part_new1.prt"
+        assert replace_file(new, target) == tmp_path / "part_new2.prt"
     assert target.read_bytes() == OLD
     assert (tmp_path / "part_new1.prt").read_bytes() == b"NEW"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["new.prt", "part.prt", "part_new1.prt"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "new.prt", "part.prt", "part_new1.prt", "part_new2.prt"]  # fmt: skip
+
+
+def test_a_full_drive_at_the_target_leaves_the_earlier_part(tmp_path, monkeypatch):
+    def full(_fd):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(nx_batch.os, "fsync", full)
+    new, target = tmp_path / "new.prt", tmp_path / "part.prt"
+    new.write_bytes(b"NEW")
+    target.write_bytes(OLD)
+    with pytest.raises(NxJobError, match="No space left") as err:
+        replace_file(new, target)
+    assert (err.value.code, err.value.hint) == ("disk_full", nx_batch.HINTS["disk_full"])
+    assert target.read_bytes() == OLD
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["new.prt", "part.prt"]

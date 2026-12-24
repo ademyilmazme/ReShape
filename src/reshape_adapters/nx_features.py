@@ -10,8 +10,9 @@ named number is changed both ways to see what can be edited.
 
 ``NxExport.native`` says whether the part has the features. If none were recognised, or NX could not
 build one, the part holds the solid without features, as ``export_to_nx`` makes it, and ``message``
-says why. Beside the part, in ``<name>_nx``: the history with its STEP files (it can be used for
-other CAD systems) and NX's account."""
+says why. Where NX itself crashed or hung on the features, a second job makes that part. Beside the
+part, in ``<name>_nx``: the history with its STEP files (it can be used for other CAD systems) and
+NX's account."""
 
 from __future__ import annotations
 
@@ -20,7 +21,6 @@ import math
 import os
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -31,17 +31,22 @@ from .nx import (
     NxExport,
     Tell,
     check_back,
+    export_to_nx,
     failed,
     find_run_journal,
     forms_of,
     prepare,
+    publish,
     run_nx,
+    where,
 )
 from .nx_batch import NxJob, NxJobError, check_step, check_target, replace_file
 
 NX_MIN_MM = 0.01  # NX's modelling distance tolerance: shorter sketch curves cannot be built
 SAME_MM = 1e-4  # holes that differ by less are made by one feature
 TIMEOUT_S = 600.0
+#: what a second job without the features would only meet again
+LASTING = ("cancelled", "nx_licence", "nx_start", "disk_full", "target_folder")
 #: what the features are called in the part, by their kind or by what they do to the body
 NAMES = {"new": "Base", "add": "Boss", "cut": "Cut", "pocket": "Pocket", "hole": "Hole",
          "imported_body": "Body", "pattern_circular": "Pattern", "fillet": "Blend",
@@ -195,16 +200,19 @@ def _said(record: Mapping[str, Any], found: str, why: str) -> str:
     return f"{said}; {found}"
 
 
-def _put_beside(job: NxJob, target: Path, record: Mapping[str, Any]) -> None:
-    """The history and NX's account as files in ``<name>_nx``, in the place of earlier ones."""
+def _put_beside(job: NxJob, target: Path, record: Mapping[str, Any]) -> list[str]:
+    """The history and NX's account as files in ``<name>_nx``, in the place of earlier ones; what
+    there is to say about them. There is only the account if nothing was recognised."""
     folder, new = target.with_name(f"{target.stem}_nx"), job.folder / "history"
+    new.mkdir(exist_ok=True)
     (new / "nx_record.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     folder.mkdir(exist_ok=True)
     for old in folder.glob("feature_history*"):
         if not (new / old.name).exists():
             old.unlink()
-    for path in new.iterdir():
-        replace_file(path, folder / path.name)
+    put = {path.name: replace_file(path, folder / path.name) for path in new.iterdir()}
+    return [f"{folder / name} is in use: the new file is {there.name}"
+            for name, there in put.items() if there.name != name]  # fmt: skip
 
 
 def build_nx_features(
@@ -244,26 +252,41 @@ def build_nx_features(
                 request |= _native(job, history)
             if cancelled():
                 raise NxJobError("cancelled", "the export was cancelled before NX was started")
-            result = run_nx(job, exe, request, timeout_s, on_stage, cancelled)
-            record = result.record
-            ready = record.get("ready") and result.code != "cancelled"  # only the tests are open
-            if not result.ok and not ready:
-                raise NxJobError(result.code, result.message)
-            if not result.ok:
-                record["edits"] = {"error": result.message}
-            why = why or record.get("fallback", "")
-            verified, found, checks = check_back(job, hand, result, on_stage)
-            job.publish(record["part"], target)
             try:
-                _put_beside(job, target, record)
+                result = run_nx(job, exe, request, timeout_s, on_stage, cancelled)
+                record = result.record
+                ready = record.get("ready") and result.code != "cancelled"  # only tests are open
+                if not result.ok and not ready:
+                    raise NxJobError(result.code, result.message)
+                if not result.ok:
+                    record["edits"] = {"error": result.message}
+                why = why or record.get("fallback", "")
+                verified, found, checks = check_back(job, hand, result, on_stage)
+                put = publish(job, record["part"], target)
+            except NxJobError as exc:
+                if why or exc.code in LASTING:
+                    raise
+                job.keep()
+                why = f"NX failed while it built them: {exc}"
+                plain = export_to_nx(source, target, run_journal=exe, on_stage=on_stage,
+                                     cancelled=cancelled)  # fmt: skip
+                if plain.prt is None:
+                    raise NxJobError(plain.code, plain.message, plain.hint) from exc
+                record, verified, checks = plain.record, plain.verified, plain.checks
+                found = plain.message
+                put = {k: getattr(plain, k) for k in ("prt", "code", "hint", "earlier_part")}
+            try:
+                checks["remarks"] += _put_beside(job, put["prt"], record)
             except (OSError, NxJobError) as exc:
                 checks["remarks"].append(f"the feature history could not be saved: {exc}")
-    except NxJobError as exc:
+    except (NxJobError, OSError) as exc:
         return failed(exc, record, job, target, history=history)
     checks |= {"tolerance_mm": history.get("verification", {}).get("tolerance_mm"),
                "edits": record.get("edits", {}), "without_features": why}  # fmt: skip
-    out = NxExport(True, target, record, verified, checks, message=_said(record, found, why))
-    return replace(out, history=history, native=not why)
+    return NxExport(
+        True, record=record, verified=verified, checks=checks, history=history, native=not why,
+        message=where(put) + _said(record, found, why), log_folder=job.log_folder, **put,
+    )  # fmt: skip
 
 
 __all__ = ["NAMES", "NX_MIN_MM", "build_nx_features", "plan", "size_problem"]

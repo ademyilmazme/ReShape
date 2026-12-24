@@ -3,8 +3,9 @@
 ``nx --features [--feature-graph feature_graph.json] [--tier coarse]`` builds the ReShape
 feature history as native NX features (sketch + extrude/revolve, edge blends, holes, circular
 patterns) instead of importing the body. The result is one JSON object on stdout; what is being
-done is told on stderr ("stage: ..."). Exit codes: 0 verified, 1 failed, 3 not available or
-inconclusive, or the part had to be made without the features that were asked for.
+done is told on stderr ("stage: ..."). Exit codes: 0 verified, 1 failed: there is no part, 3 not
+available or inconclusive, or the part had to be made without the features that were asked for, or
+it is beside the earlier part because another program holds that one.
 """
 
 from __future__ import annotations
@@ -67,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3 if res.catpart is not None else 1
     if res.prt is None:
         return 1
-    return 0 if res.verified and (res.native or not a.features) else 3
+    return 0 if res.verified and not res.code and (res.native or not a.features) else 3
 
 
 if __name__ == "__main__":

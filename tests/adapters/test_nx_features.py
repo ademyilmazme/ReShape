@@ -197,6 +197,19 @@ def test_the_tree_is_published_with_its_history_beside_it(simulated, plate_step)
 
 
 @WINDOWS
+def test_the_history_is_beside_the_part_wherever_that_is(
+        simulated, plate_step, tmp_path, monkeypatch):  # fmt: skip
+    monkeypatch.setattr("reshape_adapters.nx_batch.time.sleep", lambda _s: None)
+    with open(tmp_path / "Parça ğş" / "rod.prt", "rb"):  # another program reads the earlier one
+        out, target, _ = simulated(build_nx_features, plate_step)
+    assert (out.verified, out.native, out.code) == (True, True, "target_locked")
+    assert out.prt == target.with_name("rod_new1.prt")
+    assert target.read_bytes() == OLD
+    assert sorted(p.name for p in target.parent.iterdir()) == [
+        "rod.prt", "rod_new1.prt", "rod_new1_nx"]  # fmt: skip
+
+
+@WINDOWS
 def test_a_feature_that_nx_cannot_build_leaves_the_solid_and_says_so(simulated, plate_step):
     why = "NX could not build Blend_1 (Edge Blend: the radius is too large)"
     out, target, _ = simulated(build_nx_features, plate_step,
@@ -204,6 +217,21 @@ def test_a_feature_that_nx_cannot_build_leaves_the_solid_and_says_so(simulated, 
     assert (out.verified, out.native, out.prt) == (True, False, target)
     assert out.checks["without_features"] == why
     assert out.message.startswith(f"the part holds the solid without features, because {why}")
+
+
+@WINDOWS
+def test_when_nx_itself_fails_on_the_features_a_second_job_exports_the_solid(simulated, plate_step):
+    out, target, stages = simulated(build_nx_features, plate_step, crash=0xC0000005 - 2**32)
+    assert (out.verified, out.native, out.prt, out.code) == (True, False, target, "")
+    assert target.read_bytes() == b"NEW PART plate.step"
+    assert simulated.request()["job"] == "solid"
+    assert out.message.startswith(
+        "the part holds the solid without features, because NX failed while it built them: NX "
+        "ended with the Windows error 0xc0000005 (last step: building the features); 1 solid")
+    assert stages.count("starting NX (half a minute to 1.5 minutes)") == 2
+    beside = {p.name for p in target.with_name("rod_nx").iterdir()}
+    assert "feature_history.json" in beside  # it is right, and other systems may build it
+    assert (out.log_folder / "request.json").is_file()  # of the job that failed
 
 
 @WINDOWS
@@ -217,13 +245,19 @@ def test_a_number_without_effect_is_named(simulated, plate_step):
 @pytest.mark.parametrize(
     "wrong", [ValueError("it holds 2 solids"), KernelError.create("KERNEL.CRASH", "a crash"),
               IndexError("a bug")])  # fmt: skip
-def test_what_is_not_recognised_is_exported_as_a_solid(simulated, plate_step, monkeypatch, wrong):
+def test_what_is_not_recognised_is_exported_as_a_solid(
+        simulated, plate_step, monkeypatch, tmp_path, wrong):  # fmt: skip
     def recognise(*args, **kwargs):
         raise wrong
 
     monkeypatch.setattr(reshape.api, "parametric_history", recognise)
+    beside = tmp_path / "Parça ğş" / "rod_nx"  # the history of an earlier part
+    beside.mkdir()
+    (beside / "feature_history.json").write_text("of the earlier part")
     out, _, _ = simulated(build_nx_features, plate_step)
     assert (out.verified, out.native) == (True, False)
+    assert [p.name for p in beside.iterdir()] == ["nx_record.json"]
+    assert out.checks["remarks"] == []
     assert simulated.request()["job"] == "solid"
     said = wrong.issue.message if isinstance(wrong, KernelError) else str(wrong)
     assert f"the features could not be recognised: {said}; " in out.message

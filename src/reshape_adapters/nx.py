@@ -11,7 +11,9 @@ feature history as native NX features instead, with the same steps around it (``
 
 ``NxExport.verified``: ``True``, the part is the solid; ``None``, nothing speaks against it but
 not everything could be decided (the part is written, ``message`` says what is open); ``False``,
-there is no part (``code``, ``message``, ``hint``, and the job's records in ``log_folder``).
+there is no part (``code``, ``message``, ``hint``, and the job's records in ``log_folder``). A part
+with the ``code`` ``target_locked`` is not at its target but beside it: another program holds the
+earlier one.
 """
 
 from __future__ import annotations
@@ -19,11 +21,12 @@ from __future__ import annotations
 import glob
 import os
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .nx_batch import HINTS, NxJob, NxJobError, NxResult, check_step, check_target
+from .nx_batch import HINTS, NxJob, NxJobError, NxResult, check_step, check_target, trouble
 from .nx_script import script
 
 NX_BOX_MM = 500_000.0  # a part must lie within this of the origin along every axis
@@ -56,10 +59,10 @@ class NxExport:
     record: dict[str, Any] = field(default_factory=dict)  # NX's own account
     verified: bool | None = None
     checks: dict[str, Any] = field(default_factory=dict)
-    code: str = ""  # why there is no part, for programs
+    code: str = ""  # why there is no part, or not where it was to be, for programs
     message: str = ""  # what was found, for people
     hint: str = ""  # what can be done about it
-    log_folder: Path | None = None
+    log_folder: Path | None = None  # the records of a job that failed
     earlier_part: Path | None = None  # what was at the target and was left as it was
     history: dict[str, Any] = field(default_factory=dict)  # the feature history, if asked for
     native: bool = False  # the part is made of features, not of an imported solid
@@ -201,9 +204,42 @@ def check_back(job: NxJob, hand, result: NxResult, on_stage: Tell):
     return verified, message, {**checks, "seconds": result.seconds, "back": back}
 
 
-def failed(exc: NxJobError, record: Mapping[str, Any], job: NxJob | None, target: Path | None,
-           **more: Any) -> NxExport:  # fmt: skip
+def publish(job: NxJob, name: str, target: Path) -> dict[str, Any]:
+    """Put the job's part in its place: what the result says about where it is."""
+    placed = job.publish(name, target)
+    if placed == target:
+        return {"prt": target}
+    return {"prt": placed, "earlier_part": target, "code": "target_locked",
+            "hint": HINTS["target_locked"]}  # fmt: skip
+
+
+def where(put: Mapping[str, Any]) -> str:
+    """What is said about a part that could not take the place of the earlier one."""
+    if not put.get("code"):
+        return ""
+    return f"{put['earlier_part']} is in use by another program: the new part is {put['prt']}; "
+
+
+def forget_history(part: Path) -> list[str]:
+    """Remove the feature history of an earlier export beside ``part``: it is not this part's."""
+    folder = part.with_name(f"{part.stem}_nx")
+    old = [*folder.glob("feature_history*"), *folder.glob("nx_record.json")]
+    try:
+        for path in old:
+            path.unlink()
+    except OSError as exc:
+        return [f"{folder} holds the feature history of an earlier part: {exc.strerror or exc}"]
+    with suppress(OSError):  # not there, or it holds something else
+        folder.rmdir()
+    return [f"the feature history of the earlier part was removed from {folder}"] if old else []
+
+
+def failed(exc: NxJobError | OSError, record: Mapping[str, Any], job: NxJob | None,
+           target: Path | None, **more: Any) -> NxExport:  # fmt: skip
     """There is no part."""
+    if isinstance(exc, OSError):  # everything but the target is in the folder of the job
+        at = f" ({exc.filename})" if exc.filename else ""
+        exc = trouble(exc, f"the files for NX could not be written{at}", "job_folder")
     return NxExport(
         True, None, dict(record), False, {"reason": str(exc)}, exc.code, str(exc), exc.hint,
         job.log_folder if job else None, target if target and target.is_file() else None, **more,
@@ -237,11 +273,13 @@ def export_to_nx(
             if not result.ok:
                 raise NxJobError(result.code, result.message)
             verified, message, checks = check_back(job, hand, result, on_stage)
-            job.publish(record["part"], target)
-    except NxJobError as exc:
+            put = publish(job, record["part"], target)
+    except (NxJobError, OSError) as exc:
         return failed(exc, record, job, target)
+    checks["remarks"] += forget_history(put["prt"])
     checks["form"] = record["form"]
-    return NxExport(True, target, record, verified, checks, message=message)
+    return NxExport(True, record=record, verified=verified, checks=checks,
+                    message=where(put) + message, **put)  # fmt: skip
 
 
 __all__ = [

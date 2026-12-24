@@ -29,6 +29,9 @@ measure = dict(verdict="same", reasons=[], undecided=[], near=[], remarks=[], so
 measure.update(say.get("measure", {}))
 result = dict(ok=True, stage="done", form=request["forms"][0]["form"], measure=measure,
               verdict=measure["verdict"], part="form0.prt", nx_points="nx_points.txt")
+if request["job"] == "features" and "crash" in say:
+    json.dump(dict(ok=False, stage="features", detail="2 of 5"), open("result.json", "w"))
+    sys.exit(say["crash"])
 if request["job"] == "features":
     result.update(native=True, ready=True, features=[
         dict(name=s["name"], kind=s["kind"], ids=s["ids"], built=True, way="Extrude", numbers={})

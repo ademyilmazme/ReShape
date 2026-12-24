@@ -516,6 +516,18 @@ def test_nx_outcome_of_an_imported_solid_says_what_is_known_of_it():
     assert "not fully checked" in out.summary and "Verified" not in out.detail
 
 
+def test_nx_outcome_of_a_part_beside_a_locked_one_says_where_it_is():
+    part = {"available": True, "prt": "C:/a_new1.prt", "verified": True, "record": {},
+            "checks": {"remarks": []}, "code": "target_locked", "earlier_part": "C:/a.prt",
+            "hint": "Close it in the program that has it open.",
+            "message": "C:/a.prt is in use: the new part is C:/a_new1.prt"}  # fmt: skip
+    for features in (False, True):
+        out = nx_outcome(3, json.dumps(part), features=features)
+        assert (out.ok, out.state, out.prt) == (True, "inconclusive", "C:/a_new1.prt")
+        assert out.summary.endswith("verified, saved as a_new1.prt: a.prt is in use")
+        assert "Close it in the program" in out.detail
+
+
 def test_nx_outcome_of_a_failure_says_why_what_to_do_and_what_is_left():
     failed = {"available": True, "prt": None, "verified": False, "checks": {}, "record": {},
               "code": "target_locked", "message": "cannot replace C:/a.prt: in use",
@@ -590,6 +602,8 @@ def test_nx_outcome_without_the_features_that_were_asked_for_is_no_success():
     out = nx_outcome(3, json.dumps(plain), features=True)
     assert (out.ok, out.kind, out.state) == (True, "imported solid only", "inconclusive")
     assert "without features (NX could not build Blend_1), verified" in out.summary
+    assert "C:/logs/nx/1" in nx_outcome(3, json.dumps({**plain, "log_folder": "C:/logs/nx/1"}),
+                                        features=True).detail  # fmt: skip
     assert "editable" not in out.summary
     assert not nx_outcome(3, json.dumps({"available": False}), features=False).ok
     assert "cancelled" in nx_outcome(None, "cancelled: ", features=True).summary

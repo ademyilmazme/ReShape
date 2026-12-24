@@ -17,6 +17,7 @@ exit code 1, and what went wrong is on stderr or in a log file. So the work is d
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -26,6 +27,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -33,8 +35,10 @@ from typing import Any
 from .process import kill_tree
 
 LONGEST_PATH = 256  # characters of a part's whole path that NX 2506 still opens
+LONGEST_FOLDER = 247  # characters of a folder's path that Windows makes
 CREATE_NO_WINDOW = 0x08000000
 DEVICES = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)$", re.IGNORECASE)
+REFUSED = re.compile(r'[\x00-\x1f<>:"/\\|?*`]')  # in a name: by Windows, the last one by NX
 PREFIX = "reshape_nx_"
 KEPT_LOGS = 10
 STALE_S = 2 * 86400.0  # a job folder this old was left by a process that was killed
@@ -71,6 +75,7 @@ HINTS = {
     "target_locked": "Close it in the program that has it open.",
     "target_read_only": "Choose another name, or remove the write protection.",
     "target_folder": "Choose a folder you may write to.",
+    "job_folder": "Check the folder for temporary files (TEMP): it must exist and be writable.",
     "target_name": "Choose another name.",
     "target_path_too_long": "Choose a shorter name or a folder nearer to the drive.",
     "disk_full": "Free some space on the drive.",
@@ -86,13 +91,19 @@ class NxJobError(Exception):
         self.hint = hint or HINTS.get(code, "")
 
 
+def trouble(exc: OSError, what: str, code: str) -> NxJobError:
+    """What Windows said while ``what``: the drive is full, or ``code``."""
+    full = getattr(exc, "winerror", None) in (39, 112) or exc.errno == errno.ENOSPC
+    return NxJobError("disk_full" if full else code, f"{what}: {exc.strerror or exc}")
+
+
 # -- before NX starts -------------------------------------------------------------------------
 def check_target(target: str | os.PathLike[str]) -> Path:
     """The path of the part to write: one NX accepts, in a folder that can be written, and an
     earlier part there can be replaced. Creates the folder. Raises ``NxJobError``."""
     name = os.path.basename(os.fspath(target))  # before Windows makes a device of "con.prt"
     stem = name[:-4] if name.lower().endswith(".prt") else name
-    if (not stem or stem != stem.strip() or "`" in stem or stem.lower().endswith(".prt")
+    if (not stem or stem != stem.strip() or REFUSED.search(stem) or stem.lower().endswith(".prt")
             or DEVICES.match(stem.split(".")[0])):  # fmt: skip
         raise NxJobError("target_name", f"NX does not accept the part name {name!r}")
     p = Path(os.path.abspath(target))
@@ -103,12 +114,14 @@ def check_target(target: str | os.PathLike[str]) -> Path:
                          f"characters; NX opens at most {LONGEST_PATH}")  # fmt: skip
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        fd, probe = tempfile.mkstemp(prefix=".reshape_", dir=p.parent)
+        fd, probe = _unfinished(p)
         os.close(fd)
         os.unlink(probe)
     except OSError as exc:
-        raise NxJobError("target_folder", f"cannot write into {p.parent}: "
-                         f"{exc.strerror or exc}") from exc  # fmt: skip
+        if len(str(p.parent)) > LONGEST_FOLDER:
+            raise NxJobError("target_path_too_long", f"the path of the folder {p.parent} is too "
+                             "long for Windows") from exc  # fmt: skip
+        raise trouble(exc, f"cannot write into {p.parent}", "target_folder") from exc
     if p.is_dir():
         raise NxJobError("target_name", f"{p} is a folder")
     if p.exists():
@@ -242,26 +255,32 @@ class NxJob:
         start, seen = time.monotonic(), ("", "")
         with (open(self.folder / "stdout.txt", "wb") as out,
               open(self.folder / "stderr.txt", "wb") as err):  # fmt: skip
-            p = subprocess.Popen(  # noqa: S603 - a fixed argument list, no shell
-                cmd, cwd=self.folder, env=job_environment(self.folder / "nx_tmp"),
-                stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)  # fmt: skip
-            while True:
-                try:
-                    return p.wait(0.2), ""
-                except subprocess.TimeoutExpired:
-                    spent = time.monotonic() - start
-                if on_stage is not None:
-                    record = self.record()
-                    stage, detail = (str(record.get(k) or "") for k in ("stage", "detail"))
-                    if stage and (stage, detail) != seen:
-                        seen = stage, detail
-                        said = self._stages.get(stage, stage)
-                        on_stage(f"{said} ({detail})" if detail else said, spent)
-                why = "cancelled" if cancelled() else "timeout" if spent > timeout_s else ""
-                if why:
+            env = job_environment(self.folder / "nx_tmp")
+            try:
+                p = subprocess.Popen(  # noqa: S603 - a fixed argument list, no shell
+                    cmd, cwd=self.folder, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                    creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)  # fmt: skip
+            except OSError as exc:
+                raise NxJobError("nx_start", f"cannot start {cmd[0]}: {exc.strerror}") from exc
+            try:
+                while True:
+                    try:
+                        return p.wait(0.2), ""
+                    except subprocess.TimeoutExpired:
+                        spent = time.monotonic() - start
+                    if on_stage is not None:
+                        record = self.record()
+                        stage, detail = (str(record.get(k) or "") for k in ("stage", "detail"))
+                        if stage and (stage, detail) != seen:
+                            seen = stage, detail
+                            said = self._stages.get(stage, stage)
+                            on_stage(f"{said} ({detail})" if detail else said, spent)
+                    why = "cancelled" if cancelled() else "timeout" if spent > timeout_s else ""
+                    if why:
+                        return None, why
+            finally:  # also when this process is interrupted, or whom it tells the stages is gone
+                if p.poll() is None:
                     self._stop(p)
-                    return None, why
 
     @staticmethod
     def _stop(p: subprocess.Popen[bytes]) -> None:
@@ -316,15 +335,16 @@ class NxJob:
     # -- afterwards --
     def publish(self, name: str, target: Path) -> Path:
         """Put the job's file ``name`` in the place of ``target``: an earlier file stays until
-        the new one is complete. A target another program holds stays as well; the new file is then
-        saved beside it and ``NxJobError`` says where."""
+        the new one is complete. Returns where it is now (``replace_file``)."""
         source = self.folder / name
         if not source.is_file():
             raise NxJobError("nx_no_result", f"NX wrote no {name}")
         return replace_file(source, target)
 
     def keep(self) -> Path | None:
-        """Copy the job's records to the log folder (the newest ``KEPT_LOGS`` are kept)."""
+        """Copy the job's records to the log folder (the newest ``KEPT_LOGS`` are kept), once."""
+        if self.log_folder is not None:
+            return self.log_folder
         root = log_root() / "nx"
         stem = re.sub(r"[^A-Za-z0-9_-]+", "_", self.name)[:40]
         out = root / f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}_{stem}"
@@ -341,34 +361,38 @@ class NxJob:
         return out
 
 
+def _unfinished(target: Path) -> tuple[int, str]:
+    """A new file beside ``target``, open, for what becomes ``target`` when it is complete. Its name
+    of 8 letters fits wherever the path of a part does."""
+    return tempfile.mkstemp(prefix="", dir=target.parent)
+
+
 def replace_file(source: Path, target: Path) -> Path:
-    """Copy ``source`` beside ``target`` and rename it over ``target`` in one step."""
-    part = target.with_name(f".{target.stem[:40]}.{os.getpid()}.reshape_tmp")
+    """Copy ``source`` beside ``target`` and rename it over ``target`` in one step. A target that
+    another program holds stays as it is; the new file is then ``<name>_new1`` (or 2, …) beside
+    it. Returns where the new file is."""
+    part = ""
     try:
-        with open(source, "rb") as s, open(part, "wb") as d:
+        fd, part = _unfinished(target)
+        with open(source, "rb") as s, open(fd, "wb") as d:
             shutil.copyfileobj(s, d, 1 << 20)
             d.flush()
             os.fsync(d.fileno())
-        problem: OSError | None = None
         for wait in (0.0, 0.2, 0.5, 1.0, 2.0):  # a virus scanner or a preview holds it briefly
             time.sleep(wait)
-            try:
+            with suppress(PermissionError):
                 os.replace(part, target)
                 return target
-            except PermissionError as exc:
-                problem = exc
         k = 1
         while (other := target.with_name(f"{target.stem}_new{k}{target.suffix}")).exists():
             k += 1
         os.replace(part, other)
-        raise NxJobError("target_locked", f"{target} is in use ({problem and problem.strerror}); "
-                         f"the new part was saved as {other}")  # fmt: skip
+        return other
     except OSError as exc:
-        full = getattr(exc, "winerror", 0) in (39, 112) or exc.errno == 28
-        raise NxJobError("disk_full" if full else "target_folder",
-                         f"cannot write {target}: {exc.strerror or exc}") from exc  # fmt: skip
+        raise trouble(exc, f"cannot write {target}", "target_folder") from exc
     finally:
-        part.unlink(missing_ok=True)
+        with suppress(OSError):  # it is gone when all went well
+            os.unlink(part)
 
 
 def log_root() -> Path:
@@ -389,4 +413,5 @@ __all__ = [
     "job_environment",
     "log_root",
     "replace_file",
+    "trouble",
 ]

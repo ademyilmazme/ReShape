@@ -29,11 +29,12 @@ from PySide6.QtCore import QThread, Signal
 
 from .workers import adapter_command, adapter_env, run_command
 
-NX_TIMEOUT_S = 900.0  # the adapter ends NX by itself long before that
+NX_TIMEOUT_S = 1500.0  # the adapter ends by itself before: recognition 300 s, NX 600 + 420 s
 CANCEL_GRACE_S = 40.0  # for the adapter to end NX and to remove its files
 STAGE = "stage: "  # what begins a line in which the adapter says what it is doing
 DIRECT_EDITS = ("In NX its faces can be changed with Move Face, Offset Region, Resize Face, Resize "
                 "Blend and Delete Face; it has no feature history.")  # fmt: skip
+RECORDS = "Records of this export (NX's messages, the request): "
 SHOWN = 12  # numbers of one feature that are listed; NX lists them all
 EXPRESSIONS = "Each number can be changed in NX: Tools > Expressions, or a double click on its feature."
 
@@ -55,8 +56,8 @@ class NxOutcome:
     ``native feature tree``, ``imported body with features``, ``imported solid only`` (features were
     asked for, the part has none) or ``""``. ``summary``: one line; ``detail``: the lines for the
     message log. ``state``: the key of its colour: ``success``, ``inconclusive`` (a part was written,
-    but not everything about it could be checked, or it has no features), ``cancelled`` or
-    ``failed``."""
+    but not everything about it could be checked, or it has no features, or it is beside the earlier
+    part because another program holds that one), ``cancelled`` or ``failed``."""
 
     ok: bool
     kind: str
@@ -87,7 +88,7 @@ def _failure(data: dict[str, Any]) -> NxOutcome:
     if data.get("earlier_part"):
         lines.append(f"The earlier part {data['earlier_part']} was left as it was.")
     if data.get("log_folder") and state == "failed":
-        lines.append(f"Records of this export (NX's messages, the request): {data['log_folder']}")
+        lines.append(f"{RECORDS}{data['log_folder']}")
     return NxOutcome(False, "", summary, "\n".join(s for s in lines if s), state=state)
 
 
@@ -96,8 +97,14 @@ def _checked(data: dict[str, Any]) -> tuple[str, str, list[str]]:
     verified = data.get("verified")
     lines = [f"{'Verified' if verified else 'Not fully checked'}: {data.get('message')}",
              *(f"Note: {r}" for r in (data.get("checks") or {}).get("remarks", []))]  # fmt: skip
-    return (("verified", "success", lines) if verified
-            else ("not fully checked", "inconclusive", lines))  # fmt: skip
+    if data.get("log_folder"):  # of a job that failed before another one made the part
+        lines.append(f"{RECORDS}{data['log_folder']}")
+    head = "verified" if verified else "not fully checked"
+    if data.get("code"):  # the part is there, but not where it was to be
+        head += f", saved as {Path(data['prt']).name}: {Path(data['earlier_part']).name} is in use"
+        lines.append(data.get("hint") or "")
+        return head, "inconclusive", lines
+    return head, "success" if verified else "inconclusive", lines
 
 
 def _imported_solid(data: dict[str, Any]) -> NxOutcome:
@@ -149,7 +156,7 @@ def nx_outcome(code: int | None, text: str, *, features: bool) -> NxOutcome:
     data = _payload(text)
     if data is None:
         return NxOutcome(False, "", "NX export failed: the adapter wrote no result", text[-2000:])
-    if data.get("code") or not data.get("prt"):
+    if not data.get("prt"):
         return _failure(data)
     return _feature_tree(data) if features else _imported_solid(data)
 

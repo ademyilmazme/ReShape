@@ -24,7 +24,6 @@ from typing import NamedTuple
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
-from OCC.Core.BRepTools import breptools
 from OCC.Core.GCPnts import GCPnts_AbscissaPoint
 from OCC.Core.Geom import Geom_BSplineSurface, Geom_RectangularTrimmedSurface
 from OCC.Core.GeomConvert import GeomConvert_BSplineSurfaceToBezierSurface, geomconvert
@@ -36,6 +35,7 @@ from . import splines
 from .curvehull import pieces_over
 from .guard import _kernel_error, occ_guard
 from .outline import Use, trim_outline
+from .ownperiod import uv_bounds
 from .seams import surplus
 from .shapes import ShapeHandle
 from .sweeps import swept_patches
@@ -248,7 +248,7 @@ def face_patches(handle: ShapeHandle, k: int, max_patches: int = 40000) -> FaceP
 def _face_patches(handle: ShapeHandle, k: int, max_patches: int) -> FacePatches:
     face = handle.index.face(handle.index.faces[k])
     surface = splines.untrimmed(BRep_Tool.Surface(face))
-    bounds = breptools.UVBounds(face)
+    bounds = uv_bounds(face)
     trim, tsag, uses = trim_outline(face, bounds)
     bounds = _reach(bounds, trim, tsag)
     more = surplus(face, surface, bounds, trim, tsag, uses)

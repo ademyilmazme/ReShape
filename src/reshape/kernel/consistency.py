@@ -21,7 +21,6 @@ from dataclasses import replace
 
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
-from OCC.Core.BRepTools import breptools
 from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FORWARD, TopAbs_REVERSED, TopAbs_WIRE
 from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import topods
@@ -37,6 +36,7 @@ from .checks import (
 )
 from .convert import stored_pcurves
 from .guard import occ_guard
+from .ownperiod import uv_bounds
 from .pinch import pinched_ids
 from .shapes import ShapeHandle
 
@@ -93,7 +93,7 @@ def loop_gaps(handle: ShapeHandle, k: int) -> list[tuple[str, float, float]]:
                 ex.Next()
             loops.append(uses)
             wires.Next()
-        u0, u1, v0, v1 = breptools.UVBounds(face)
+        u0, u1, v0, v1 = uv_bounds(face)
         size = np.maximum([u1 - u0, v1 - v0], 1e-12)
         for uses in loops:
             for _, v1, _, q in uses:

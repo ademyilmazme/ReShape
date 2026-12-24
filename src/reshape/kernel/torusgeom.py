@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
-from OCC.Core.BRepTools import breptools
 from OCC.Core.Geom import Geom_SurfaceOfRevolution, Geom_ToroidalSurface, Geom_TrimmedCurve
 from OCC.Core.GeomConvert import geomconvert
 
 from ..geometry.bernstein import product, restricted
 from . import splines
+from .ownperiod import uv_bounds
 
 KINDS = ["Geom_SurfaceOfRevolution", "Geom_ToroidalSurface"]
 PROFILES = {"Geom_BezierCurve", "Geom_BSplineCurve", "Geom_Circle", "Geom_Ellipse"}
@@ -32,7 +32,7 @@ def torus_bound(fa, fb) -> float | None:
         return None
     (face, s), (_, t) = (faces[k] for k in KINDS)
     turned, torus = Geom_SurfaceOfRevolution.DownCast(s), Geom_ToroidalSurface.DownCast(t).Torus()
-    H = _profile(turned.BasisCurve(), *breptools.UVBounds(face)[2:])
+    H = _profile(turned.BasisCurve(), *uv_bounds(face)[2:])
     if H is None:
         return None
     axis, own = turned.Axis(), torus.Axis()

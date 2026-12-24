@@ -33,7 +33,6 @@ from OCC.Core.BRepBndLib import brepbndlib
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCC.Core.BRepExtrema import BRepExtrema_DistShapeShape
 from OCC.Core.BRepGProp import brepgprop
-from OCC.Core.BRepTools import breptools
 from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
 from OCC.Core.Extrema import Extrema_ExtPC
 from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
@@ -55,7 +54,7 @@ from ..core.errors import KernelError
 from ..geometry.boxes import Near, neighbours
 from .extent import boxes
 from .guard import check_status, occ_guard
-from .ownperiod import measurable
+from .ownperiod import measurable, uv_bounds
 from .shapes import ShapeHandle
 from .splines import untrimmed
 
@@ -218,7 +217,7 @@ class Projectors:
             return bounds
         if surface.IsKind("Geom_ElementarySurface"):
             return None
-        own = breptools.UVBounds(self._faces[k])
+        own = uv_bounds(self._faces[k])
         return tuple(b if abs(b) < FINITE else c for b, c in zip(bounds, own, strict=True))
 
     def edge(self, j: int, point: gp_Pnt) -> Extrema_ExtPC:
@@ -250,7 +249,7 @@ def _under(face):
     surface that ends before they do, and no foot is found beyond: these get it untrimmed."""
     surface = BRep_Tool.Surface(face)
     if surface.DynamicType().Name() == "Geom_RectangularTrimmedSurface":
-        (a, b, c, d), (u0, u1, v0, v1) = surface.Bounds(), breptools.UVBounds(face)
+        (a, b, c, d), (u0, u1, v0, v1) = surface.Bounds(), uv_bounds(face)
         near_u, near_v = 1e-9 * (b - a), 1e-9 * (d - c)
         if u0 < a - near_u or u1 > b + near_u or v0 < c - near_v or v1 > d + near_v:
             return untrimmed(surface)

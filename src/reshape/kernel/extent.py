@@ -22,7 +22,6 @@ from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepBndLib import brepbndlib
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
-from OCC.Core.BRepTools import breptools
 from OCC.Core.Geom import (
     Geom_BSplineSurface,
     Geom_OffsetSurface,
@@ -41,6 +40,7 @@ from ..geometry.bernstein import restricted
 from ..geometry.unroll import window
 from . import splines
 from .bezier import face_patches
+from .ownperiod import uv_bounds
 from .shapes import ShapeHandle
 
 CELLS = 16  # a surface is cut into at least so many pieces each way: with 8, a tenth more faces of
@@ -162,7 +162,7 @@ def _inner(face, gap_mm: float) -> np.ndarray | None:
         surface = geomconvert.SurfaceToBSplineSurface(surface)
     if not surface.IsKind("Geom_BSplineSurface"):
         return None
-    net = _net(Geom_BSplineSurface.DownCast(surface), breptools.UVBounds(face))
+    net = _net(Geom_BSplineSurface.DownCast(surface), uv_bounds(face))
     if net is None:
         return None
     out = np.array([[np.inf] * 3, [-np.inf] * 3])

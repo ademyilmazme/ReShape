@@ -23,7 +23,6 @@ import math
 import numpy as np
 from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepGProp import brepgprop
-from OCC.Core.BRepTools import breptools
 from OCC.Core.Geom import Geom_BSplineSurface
 from OCC.Core.Geom2dAdaptor import Geom2dAdaptor_Curve
 from OCC.Core.GeomAbs import GeomAbs_CN
@@ -39,6 +38,7 @@ from ..geometry.bspline import Patch, basis_ders, distinct_spans
 from . import splines
 from .certify import pcurve_form
 from .convert import geom_to_patch
+from .ownperiod import uv_bounds
 
 ADAPTIVE = 1e-3  # relative error asked of the adaptive integral
 AGREE = 1e-3  # two integrals farther apart than this share leave the area to ``rim_integral``: a
@@ -94,7 +94,7 @@ def _smooth(count, intervals) -> np.ndarray:
 def _knot_lines(surface, face, axis: int) -> np.ndarray:
     """The knots of a surface along ``u`` (``axis`` 0) or ``v`` between the ends of a face, those of
     other periods too."""
-    on = GeomAdaptor_Surface(surface, *breptools.UVBounds(face))
+    on = GeomAdaptor_Surface(surface, *uv_bounds(face))
     along = (on.NbVIntervals, on.VIntervals) if axis else (on.NbUIntervals, on.UIntervals)
     return _smooth(*along)[1:-1]
 

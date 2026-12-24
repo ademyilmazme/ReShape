@@ -16,7 +16,6 @@ from OCC.Core.BOPTools import BOPTools_AlgoTools3D
 from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
 from OCC.Core.BRepGProp import brepgprop
-from OCC.Core.BRepTools import breptools
 from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
 from OCC.Core.gp import gp_Pnt, gp_Pnt2d, gp_Vec
 from OCC.Core.GProp import GProp_GProps
@@ -26,6 +25,7 @@ from OCC.Core.TopoDS import topods
 
 from .facegeom import edge_points
 from .guard import occ_guard
+from .ownperiod import uv_bounds
 from .shapes import ShapeHandle
 
 DRAWN = 3  # candidates inside a face for every point wanted, from which those kept are drawn
@@ -51,7 +51,7 @@ def _on_face(face, want: int, rng) -> np.ndarray:
     fwd = topods.Face(face.Oriented(TopAbs_FORWARD))
     sign = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
     ad, inside = BRepAdaptor_Surface(fwd), BRepTopAdaptor_FClass2d(fwd, 1e-9)
-    u0, u1, v0, v1 = breptools.UVBounds(fwd)
+    u0, u1, v0, v1 = uv_bounds(fwd)
     p, du, dv, rows, weight = gp_Pnt(), gp_Vec(), gp_Vec(), [], []
 
     def take(u: float, v: float) -> None:

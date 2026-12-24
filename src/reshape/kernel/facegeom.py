@@ -31,7 +31,6 @@ from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_MakeVert
 from OCC.Core.BRepExtrema import BRepExtrema_DistShapeShape
 from OCC.Core.BRepGProp import brepgprop
 from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
-from OCC.Core.BRepTools import breptools
 from OCC.Core.Extrema import Extrema_ExtFlag_MIN
 from OCC.Core.Geom import Geom_BSplineSurface
 from OCC.Core.GeomAbs import (
@@ -59,6 +58,7 @@ from .curvegeom import KNOT_REL, compared, curve_bound, nearest, weight_term
 from .extent import parabola
 from .guard import occ_guard
 from .offsetgeom import offset_bound
+from .ownperiod import uv_bounds
 from .shapes import ShapeHandle
 from .torusgeom import torus_bound
 
@@ -188,7 +188,7 @@ def _spline_bound(fa, fb) -> float | None:
     if sa is None or sb is None:
         return None
     if any(getattr(sa, x)() != getattr(sb, x)() for x in ("IsUPeriodic", "IsVPeriodic")):
-        box, ends = np.array(breptools.UVBounds(fa)), np.array(sa.Bounds())
+        box, ends = np.array(uv_bounds(fa)), np.array(sa.Bounds())
         room = KNOT_REL * np.repeat(ends[1::2] - ends[::2], 2)
         if (np.abs(np.clip(box, *np.repeat(ends.reshape(2, 2).T, 2, axis=1)) - box) > room).any():
             return None  # they go on differently past their ends
@@ -226,7 +226,7 @@ def _analytic_bound(fa, fb) -> float | None:
              GeomAbs_Sphere: lambda g: (g.Radius(),),
              GeomAbs_Torus: lambda g: (g.MajorRadius(), g.MinorRadius())}[t]  # fmt: skip
     ra, rb = np.array(radii(ga), float), np.array(radii(gb), float)
-    u0, u1, v0, v1 = breptools.UVBounds(fa)
+    u0, u1, v0, v1 = uv_bounds(fa)
     origin = pa.Location()
     reach = max(A.Value(float(u), float(v)).Distance(origin)
                 for u in np.linspace(u0, u1, 5) for v in np.linspace(v0, v1, 5))  # fmt: skip
@@ -258,7 +258,7 @@ def _whatever_frame(fa, fb) -> float | None:
         )  # fmt: skip
         reach = 0.0 if t == GeomAbs_Sphere else ga.MajorRadius() + ga.MinorRadius()
         return float(shift + reach * turned + size)
-    u0, u1, v0, v1 = breptools.UVBounds(fa)  # the farthest points lie at the ends of v
+    u0, u1, v0, v1 = uv_bounds(fa)  # the farthest points lie at the ends of v
     reach = max(np.linalg.norm(np.array(A.Value(float(u), float(v)).Coord()) - oa)
                 for u in np.linspace(u0, u1, 5) for v in (v0, v1))  # fmt: skip
     size = 0.0 if t == GeomAbs_Plane else (
@@ -279,7 +279,7 @@ def _swept_bound(fa, fb) -> float | None:
     A, B = (surface_form(BRep_Tool.Surface(f)) for f in (fa, fb))
     if A is None or B is None or A.kind != B.kind or A.curve is None:
         return None
-    bounds = breptools.UVBounds(fa)
+    bounds = uv_bounds(fa)
     along, way = (bounds[2:], bounds[:2]) if A.kind == "revolution" else (bounds[:2], bounds[2:])
     off = curve_bound(A.curve, B.curve, *along)
     if off is None:
@@ -328,7 +328,7 @@ def surface_deviation(a: ShapeHandle, b: ShapeHandle, n_grid: int = 9,
             if bound is not None:
                 out.append((bound, "exact"))
                 continue
-            u0, u1, v0, v1 = breptools.UVBounds(fa)
+            u0, u1, v0, v1 = uv_bounds(fa)
             Sa, Sb = BRep_Tool.Surface(fa), BRep_Tool.Surface(fb)
             d = 0.0
             for u in np.linspace(u0, u1, n_grid):

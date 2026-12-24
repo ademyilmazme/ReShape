@@ -55,6 +55,7 @@ from ..core.errors import KernelError
 from ..geometry.boxes import Near, neighbours
 from .extent import boxes
 from .guard import check_status, occ_guard
+from .ownperiod import measurable
 from .shapes import ShapeHandle
 
 
@@ -101,7 +102,7 @@ def volume(shape: ShapeHandle | TopoDS_Shape, eps: float = 1e-9) -> float:
     """Volume in mm^3 by adaptive Gauss integration to relative accuracy ``eps``."""
     props = GProp_GProps()
     with occ_guard("volume"):
-        brepgprop.VolumeProperties(_shape(shape), props, eps, False, False)
+        brepgprop.VolumeProperties(measurable(_shape(shape)), props, eps, False, False)
     return float(props.Mass())
 
 
@@ -109,7 +110,7 @@ def area(shape: ShapeHandle | TopoDS_Shape, eps: float = 1e-9) -> float:
     """Surface area in mm^2 by adaptive Gauss integration to relative accuracy ``eps``."""
     props = GProp_GProps()
     with occ_guard("area"):
-        brepgprop.SurfaceProperties(_shape(shape), props, eps, False)
+        brepgprop.SurfaceProperties(measurable(_shape(shape)), props, eps, False)
     return float(props.Mass())
 
 
@@ -435,7 +436,7 @@ def volume_precision(shape: ShapeHandle | TopoDS_Shape, eps: float = 1e-9) -> Ma
     def compute() -> MassProperty:
         props = GProp_GProps()
         with occ_guard("volume"):
-            err = brepgprop.VolumeProperties(_shape(shape), props, eps, False, False)
+            err = brepgprop.VolumeProperties(measurable(_shape(shape)), props, eps, False, False)
         return MassProperty(float(props.Mass()), eps, float(err))
 
     return _memoised("volume", shape, eps, compute)
@@ -447,7 +448,7 @@ def area_precision(shape: ShapeHandle | TopoDS_Shape, eps: float = 1e-9) -> Mass
     def compute() -> MassProperty:
         props = GProp_GProps()
         with occ_guard("area"):
-            err = brepgprop.SurfaceProperties(_shape(shape), props, eps, False)
+            err = brepgprop.SurfaceProperties(measurable(_shape(shape)), props, eps, False)
         return MassProperty(float(props.Mass()), eps, float(err))
 
     return _memoised("area", shape, eps, compute)

@@ -9,7 +9,11 @@ import pytest
 from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
-from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_MakeFace
+from OCC.Core.BRepBuilderAPI import (
+    BRepBuilderAPI_Copy,
+    BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_Transform,
+)
 from OCC.Core.BRepCheck import BRepCheck_Analyzer
 from OCC.Core.BRepPrimAPI import (
     BRepPrimAPI_MakeBox,
@@ -23,11 +27,11 @@ from OCC.Core.Geom import (
     Geom_RectangularTrimmedSurface,
 )
 from OCC.Core.GeomAbs import GeomAbs_BSplineCurve, GeomAbs_Circle
-from OCC.Core.gp import gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt, gp_Vec
+from OCC.Core.gp import gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCC.Core.TopoDS import topods
 
 from reshape.kernel import BRepDistance, ShapeHandle, area, read_step, volume, write_step
-from reshape.kernel.exchange import halved, within_radius
+from reshape.kernel.exchange import halved, turned, within_radius
 from reshape.kernel.facepoints import solid_points
 from reshape.kernel.ownperiod import begun_at_faces
 
@@ -160,3 +164,37 @@ def test_a_closed_wall_is_written_with_a_surface_that_begins_at_its_seam(tmp_pat
     u0, u1, *_ = breptools.UVBounds(face)
     s0, s1, *_ = BRep_Tool.Surface(face).Bounds()
     assert (u0, u1) == pytest.approx((s0, s1), abs=1e-6)
+
+
+def _kinds(shape) -> list[str]:
+    index = _handle(shape).index
+    faces = [topods.Face(index.face(f)) for f in index.faces]
+    return [BRep_Tool.Surface(f).DynamicType().Name() for f in faces]
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+def test_a_torus_becomes_the_surface_its_circle_makes(tmp_path, mirrored):
+    """Also in a left-handed frame, as mirroring makes it."""
+    solid = _drilled()
+    if mirrored:
+        mirror = gp_Trsf()
+        mirror.SetMirror(gp_Ax2(gp_Pnt(1, 2, 3), gp_Dir(1, 2, 0.5)))
+        solid = BRepBuilderAPI_Transform(solid, mirror, True).Shape()
+    before = breptools.WriteToString(solid)
+    made = turned(solid)
+    assert breptools.WriteToString(solid) == before
+    was, now = _kinds(solid), _kinds(made)
+    assert was.count("Geom_ToroidalSurface") == 1
+    assert now == [k.replace("ToroidalSurface", "SurfaceOfRevolution") for k in was]
+    assert BRepCheck_Analyzer(made).IsValid()
+    write_step(made, tmp_path / "turned.step")
+    for other in (_handle(made), read_step(tmp_path / "turned.step").handle):
+        assert volume(other) == pytest.approx(volume(solid), rel=1e-7)
+        assert area(other) == pytest.approx(area(solid), rel=1e-7)
+        drawn = solid_points(other, 400).all
+        assert BRepDistance(_handle(solid)).distance(drawn).distance.max() < 1e-6
+
+
+def test_without_a_torus_nothing_is_turned():
+    block = BRepPrimAPI_MakeBox(4.0, 3.0, 2.0).Shape()
+    assert turned(block) is block

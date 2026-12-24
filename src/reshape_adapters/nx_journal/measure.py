@@ -14,9 +14,14 @@ ReShape's own solid. Nothing is written into the part. Measured in NX 2506 and r
   tolerance: such a point may lie off the face, only 1 counts.
 - ``GetResults`` of Examine Geometry: n > 0 findings, -1 ran and found nothing, -2 nothing of that
   kind was selected, -3 skipped.
+- ``AskMassProps3d`` can be wrong about a body that is right, with an error estimate of 3e-6: a
+  groove of 246 mm2 on a bent shaft counted 0.05 mm2. NX's own triangulation of the body
+  (``PutSolidInStlFile``) had the right volume, so it is asked where the integral disagrees.
 """
 
 import math
+import os
+import struct
 import time
 
 import NXOpen
@@ -108,9 +113,21 @@ def write_points(path, rows):
         fh.writelines(f"{k} {x:.9f} {y:.9f} {z:.9f}\n" for k, x, y, z in rows)
 
 
+def along_edges(face, parts=(0.25, 0.5, 0.75)):
+    """Points on the edges of a face."""
+    ask, out = uf().Modeling, []
+    for e in face.GetEdges():
+        for t in parts:
+            try:
+                out.append(ask.AskCurveProps(e.Tag, t)[0])
+            except NXOpen.NXException:
+                pass
+    return out
+
+
 def sample_faces(bodies, total=1500, least=2, most=200, budget_s=20.0):
     """Points strictly inside the faces of NX's own bodies, more on larger faces: rows (face, x,
-    y, z), and the faces on which none was found."""
+    y, z), and the faces on which none was found: of those, points on the edges."""
     t, ask = time.time(), uf().Modeling
     faces = [f for b in bodies for f in b.GetFaces()]
     areas = [a for a, _ in face_areas(faces)]
@@ -131,6 +148,7 @@ def sample_faces(bodies, total=1500, least=2, most=200, budget_s=20.0):
             pass
         if not got:
             bare.append(k)
+            rows += [[k, *q] for q in along_edges(f)]
         if time.time() - t > budget_s:
             break
     return rows, bare
@@ -158,6 +176,48 @@ def mass(bodies, accuracy=None, budget_s=6.0):
         if left <= 2e-5 or now - t + 10.0 * (now - begun) > limit:
             break
     return out
+
+
+def triangulated(body, tolerance_mm):
+    """(volume, area) of NX's own triangulation of ``body``."""
+    u, name = uf(), os.path.abspath("nx_mesh.stl")
+    handle = u.Std.OpenBinaryStlFile(name, False, "body")
+    try:
+        u.Std.PutSolidInStlFile(handle, 0, body.Tag, 0.0, 0.0, tolerance_mm)
+    finally:
+        u.Std.CloseStlFile(handle)
+    with open(name, "rb") as fh:
+        data = fh.read()[84:]
+    os.remove(name)
+    volume = area = sx = sy = sz = 0.0
+    ox, oy, oz = struct.unpack_from("<3f", data, 12)
+    for ax, ay, az, bx, by, bz, cx, cy, cz in struct.iter_unpack("<12x9f2x", data):
+        ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+        x, y, z = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        area += math.sqrt(x * x + y * y + z * z)
+        volume += (ax - ox) * x + (ay - oy) * y + (az - oz) * z
+        sx, sy, sz = sx + x, sy + y, sz + z
+    if math.sqrt(sx * sx + sy * sy + sz * sz) > 1e-3 * area:
+        raise ValueError("NX's triangulation of the body is not closed")
+    return volume / 6.0, area / 2.0
+
+
+def mesh_mass(bodies, tolerance_mm, budget_s=30.0):
+    """Volume and area from NX's own triangulation, at two tolerances: the triangles miss in
+    proportion to them, so the two say where it goes, and how much is open."""
+    t, got = time.time(), []
+    for one in (4.0 * tolerance_mm, tolerance_mm):
+        parts = [triangulated(b, one) for b in bodies]
+        got.append((one, sum(p[0] for p in parts), sum(p[1] for p in parts)))
+        if 5.0 * (time.time() - t) > budget_s:
+            break
+    (coarse, *a), (fine, *b) = got[0], got[-1]
+    if coarse == fine:
+        return {"volume": b[0], "area": b[1], "volume_error": fine * b[1],
+                "area_error": 0.01 * b[1]}
+    third = [(y - x) / 3.0 for x, y in zip(a, b, strict=True)]
+    return {"volume": b[0] + third[0], "area": b[1] + third[1], "volume_error": abs(third[0]),
+            "area_error": abs(third[1])}
 
 
 def face_areas(faces, accuracy=0.99):
@@ -250,6 +310,19 @@ def measure(part, reference, points, edge_points, limits=None, budget_s=20.0):
     # a skin of NX's tolerance over all faces, and a strip along all edges as wide as they are vague
     vague = {"volume": lim["point_mm"] * m.get("area", 0.0), "area": reference.get("edge_length",
              0.0) * (lim["point_mm"] + own + min(r["edge_tolerance_mm"], lim["accept_mm"]))}
+    def triangles_agree(key, want, allowed):
+        """NX's triangulation of this body has the value that its integral does not have."""
+        if "accuracy" in reference:  # NX's own number is what is looked for
+            return False
+        if "mesh" not in r:
+            try:
+                r["mesh"] = mesh_mass(bodies, lim["point_mm"])
+            except Exception as exc:  # it needs a licence of its own; the finding then stands
+                r["mesh"] = {"error": reason(exc)}
+        mesh = r["mesh"]
+        return (key in mesh and mesh[key + "_error"] <= lim["resolved_rel"] * abs(want)
+                and abs(mesh[key] - want) <= allowed + mesh[key + "_error"])
+
     for key, unit in (("volume", "mm3"), ("area", "mm2")):
         want = reference.get(key)
         if want is None or key not in m:
@@ -260,8 +333,13 @@ def measure(part, reference, points, edge_points, limits=None, budget_s=20.0):
         off = abs(m[key] - want)
         m[key + "_rel_diff"], m[key + "_unsure_rel"] = off / abs(want), unsure / abs(want)
         what = f"the {key} is {m[key]:.7g} {unit} instead of {want:.7g}"
-        if off > max(lim[key + "_rel"] * abs(want), vague[key]) + unsure:
-            why.append(what)
+        allowed = max(lim[key + "_rel"] * abs(want), vague[key]) + unsure
+        if off > allowed:
+            if triangles_agree(key, want, allowed):
+                near.append(f"NX computes the {key} of this body wrongly, {m[key]:.7g} {unit}: "
+                            f"its own triangles have {r['mesh'][key]:.7g}, the solid {want:.7g}")
+            else:
+                why.append(what)
         elif off > lim[key + "_rel"] * abs(want) + unsure:
             near.append(what)
         elif unsure > lim["resolved_rel"] * abs(want):

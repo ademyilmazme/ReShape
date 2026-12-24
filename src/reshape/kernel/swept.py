@@ -155,33 +155,39 @@ def _same_as(face, box) -> Geom_BSplineSurface | None:
     return out
 
 
-def on_splines(face):
-    """``face`` itself, or a copy of it on the B-spline surface that is the same when it is swept
-    from a spline. The trimming curves and the tolerances stay what they are."""
-    box = breptools.UVBounds(face)
-    surface = _same_as(face, box)
-    if surface is None:
-        return face
-    out, build = topods.Face(BRepBuilderAPI_Copy(face).Shape()), BRep_Builder()
-    both = (TopAbs_FORWARD, TopAbs_REVERSED)
+def put_on(face, surface) -> None:
+    """``face`` itself is changed: it lies on ``surface``, which is the same as its own one with the
+    same parameters (in the face's own frame). The trimming curves and the tolerances stay what
+    they are."""
+    build, both = BRep_Builder(), (TopAbs_FORWARD, TopAbs_REVERSED)
     # from behind, a seam's two curves come the other way round
-    front = topods.Face(out.Oriented(TopAbs_FORWARD))
-    todo, seen, ex = [], TopTools_MapOfShape(), TopExp_Explorer(out, TopAbs_EDGE)
+    front = topods.Face(face.Oriented(TopAbs_FORWARD))
+    todo, seen, ex = [], TopTools_MapOfShape(), TopExp_Explorer(face, TopAbs_EDGE)
     while ex.More():
         e = topods.Edge(ex.Current())
         ex.Next()
         if not seen.Add(e):
             continue
-        ways = both if BRep_Tool.IsClosed(e, out) else both[:1]
+        ways = both if BRep_Tool.IsClosed(e, face) else both[:1]
         got = [BRep_Tool.CurveOnSurface(topods.Edge(e.Oriented(w)), front) for w in ways]
         todo.append((e, [g[0] for g in got], got[0][1], got[0][2]))
     loc = TopLoc_Location()
-    BRep_Tool.Surface(out, loc)
-    build.UpdateFace(out, surface, loc, BRep_Tool.Tolerance(out))
+    BRep_Tool.Surface(face, loc)
+    build.UpdateFace(face, surface, loc, BRep_Tool.Tolerance(face))
     for e, curves, first, last in todo:
         build.UpdateEdge(e, *curves, surface, loc, BRep_Tool.Tolerance(e))
         build.Range(e, surface, loc, first, last)
+
+
+def on_splines(face):
+    """``face`` itself, or a copy of it on the B-spline surface that is the same when it is swept
+    from a spline."""
+    surface = _same_as(face, breptools.UVBounds(face))
+    if surface is None:
+        return face
+    out = topods.Face(BRepBuilderAPI_Copy(face).Shape())
+    put_on(out, surface)
     return out
 
 
-__all__ = ["on_splines"]
+__all__ = ["on_splines", "put_on"]

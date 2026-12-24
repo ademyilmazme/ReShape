@@ -10,15 +10,17 @@ here knows which system it is."""
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+import shutil
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from OCC.Core.TopoDS import TopoDS_Shape
 
 from ..core.errors import InputError, KernelError
-from .exchange import halved, within_radius
+from .exchange import halved, turned, within_radius
 from .facepoints import solid_points
 from .io import read_step, write_step
 from .queries import (
@@ -30,8 +32,14 @@ from .queries import (
     volume,
 )
 from .shapes import ShapeHandle
+from .tessellate import tessellate
 
 ACCURACIES = (1e-9, 1e-6)  # of the integrals: what they differ by is what they leave open
+FLAT = 5e-3  # of the thickness: how far off the triangles may lie that check the integrals
+FLAT_MM, FLAT_RAD = 0.005, 0.35  # no finer than this
+FLAT_AREA = 0.01  # of the area: what triangles of ``FLAT_RAD`` may miss of it
+CLOSED = 1e-9  # of the area: the sum of the triangles' area vectors, if they close
+UNUSABLE = (KernelError, RuntimeError, TypeError, ValueError)  # of one form: the others are left
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -58,12 +66,41 @@ def _write_points(path: Path, points: np.ndarray, rng) -> None:
     path.write_text("".join(f"{x:.9f} {y:.9f} {z:.9f}\n" for x, y, z in rows), encoding="ascii")
 
 
+def _numbers(solid: ShapeHandle) -> dict[str, float]:
+    """Volume and area, each with what is open about it: what its two accuracies differ by, and what
+    a triangulation differs by beyond what triangles can say. Integrals have been wrong by a
+    third without a word; then the number must not condemn the other system's body. Triangles that
+    do not close say nothing: the kernel's own covered two cones of a bent shaft three times."""
+    out = {}
+    for name, integral in (("volume", volume), ("area", area)):
+        fine, coarse = (integral(solid, eps) for eps in ACCURACIES)
+        out |= {name: fine, f"{name}_error": abs(fine - coarse)}
+    flat = max(FLAT_MM, FLAT * abs(out["volume"]) / max(out["area"], 1e-300))
+    try:
+        mesh = tessellate(solid, flat, FLAT_RAD)
+    except KernelError:
+        return out
+    a, b, c = (mesh.vertices[mesh.triangles[:, k]] - mesh.vertices[0] for k in range(3))
+    across = np.cross(b - a, c - a)
+    size = float(np.linalg.norm(across, axis=1).sum()) / 2.0
+    held = float(np.einsum("ij,ij->", a, across)) / 6.0
+    if np.linalg.norm(across.sum(axis=0)) > CLOSED * size:
+        return out
+    for name, by_mesh, open_ in (("volume", held, flat * out["area"]),
+                                 ("area", size, FLAT_AREA * out["area"])):  # fmt: skip
+        off = abs(by_mesh - out[name])
+        if off > open_:
+            out[f"{name}_error"] = max(out[f"{name}_error"], off)
+    return out
+
+
 def hand_over(
     step: str | Path, folder: str | Path, *, max_radius_mm: float = math.inf, n_points: int = 2000
 ) -> HandOver:
     """The solid of ``step`` as files in ``folder``: ``solid.step``, without circles larger than
-    ``max_radius_mm``; ``halved.step``, for a system that takes a closed face wrongly;
-    ``points.txt`` and ``edge_points.txt``. Raises ``InputError`` if there is no solid."""
+    ``max_radius_mm``; ``turned.step`` if there are tori, and ``halved.step``, for a system that
+    takes those or a closed face wrongly (``exchange``); ``points.txt`` and ``edge_points.txt``.
+    Raises ``InputError`` if there is no solid."""
     out, solid, rng = Path(folder), read_step(step).handle, np.random.default_rng(0)
     count = solid.index.counts
     if not count["solids"]:
@@ -76,19 +113,29 @@ def hand_over(
         "faces_without_points": len(drawn.bare),
         "points": "points.txt", "edge_points": "edge_points.txt",
     }  # fmt: skip
-    for name, integral in (("volume", volume), ("area", area)):
-        fine, coarse = (integral(solid, eps) for eps in ACCURACIES)
-        reference |= {name: fine, f"{name}_error": abs(fine - coarse)}
+    reference |= _numbers(solid)
     _write_points(out / "points.txt", drawn.points, rng)
     _write_points(out / "edge_points.txt", drawn.edge_points, rng)
-    shape = within_radius(solid.shape, max_radius_mm)
-    write_step(shape, out / "solid.step")
-    files = [("solid", "solid.step")]
-    try:
-        write_step(halved(shape), out / "halved.step")
-        files.append(("halved", "halved.step"))
-    except KernelError:  # only the second choice
-        pass
+    shape, files = solid.shape, []
+
+    def form(name: str, make: Callable[[TopoDS_Shape], TopoDS_Shape]) -> None:
+        nonlocal shape
+        try:
+            made = make(shape)
+            if files and made is shape:
+                return
+            write_step(made, out / f"{name}.step")
+        except UNUSABLE:
+            return
+        shape = made
+        files.append((name, f"{name}.step"))
+
+    form("solid", lambda s: within_radius(s, max_radius_mm))
+    if not files:  # what cannot be put into a better form is handed over as it came
+        shutil.copyfile(step, out / "solid.step")
+        files.append(("solid", "solid.step"))
+    form("turned", turned)
+    form("halved", halved)
     return HandOver(tuple(files), reference, solid)
 
 

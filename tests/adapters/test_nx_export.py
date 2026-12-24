@@ -15,7 +15,7 @@ from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
 import reshape_adapters.__main__ as cli
 from reshape.kernel import write_step
 from reshape_adapters import export_to_nx, nx_batch
-from reshape_adapters.nx import ACCEPT_MM, LEAST_BACK, judge, size_problem
+from reshape_adapters.nx import ACCEPT_MM, LEAST_BACK, forms_of, judge, size_problem
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="NX runs on Windows")
 
@@ -143,6 +143,28 @@ def test_a_very_small_part_is_exported_with_a_word_on_its_unit(nx, tmp_path):
 def test_size_problem_looks_at_where_the_part_lies():
     assert size_problem({"low": [0, 0, 0], "high": [499_000.0, 1, 1]}) == ""
     assert "from the origin" in size_problem({"low": [-501_000.0, 0, 0], "high": [-500_990, 1, 1]})
+
+
+@pytest.mark.parametrize(
+    ("made", "tried"),
+    [
+        (("solid", "halved"), ("solid", "solid, simplified by NX", "halved")),
+        (("solid", "turned", "halved"),
+         ("solid", "turned", "turned, simplified by NX", "halved")),
+        (("solid",), ("solid", "solid, simplified by NX")),
+    ],
+)  # fmt: skip
+def test_the_forms_nx_tries(made, tried):
+    forms = forms_of([(f, f"{f}.step") for f in made])
+    assert tuple(f["form"] for f in forms) == tried
+    simple = next(f for f in forms if f.get("optimize"))
+    assert simple["file"] == f"{simple['form'].split(',')[0]}.step"
+
+
+def test_faces_without_a_point_are_told():
+    checks = judge(MEASURE, {"n": 900, "max_mm": 0.0, "bare": 2}, {"faces": 6})[2]
+    assert checks["remarks"] == ["2 of NX's faces are too thin for a point on them: they were "
+                                 "checked along their edges"]  # fmt: skip
 
 
 MEASURE = {"solids": 1, "faces": 6, "points": {"measured": 2000, "max_mm": 1e-7}}

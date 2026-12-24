@@ -93,17 +93,19 @@ def size_problem(reference: Mapping[str, Any]) -> str:
 
 
 def forms_of(files) -> list[dict[str, Any]]:
-    """What NX tries, in order: the solid as it is, the same file with NX's own simplification of
-    surfaces, then the other forms of the solid."""
-    (form, name), *others = files
-    return [{"form": form, "file": name}, {"form": f"{form}, simplified by NX", "file": name,
-            "optimize": True}, *({"form": f, "file": n} for f, n in others)]  # fmt: skip
+    """What NX tries, in order: the solid as it is, the same with its tori turned (if there are
+    any), the last of these with NX's own simplification of surfaces, then the halved one."""
+    forms = [{"form": form, "file": name} for form, name in files]
+    whole = [f for f in forms if f["form"] != "halved"]
+    simple = {**whole[-1], "form": f"{whole[-1]['form']}, simplified by NX", "optimize": True}
+    return [*whole, simple, *forms[len(whole):]]
 
 
 def judge(measure: Mapping[str, Any], back: Mapping[str, Any], reference: Mapping[str, Any]
           ) -> tuple[bool | None, str, dict[str, Any]]:  # fmt: skip
     """The verdict on the part NX saved: ``measure``, what NX found with ReShape's points and
-    numbers; ``back``, NX's points measured by ReShape. (verified, message, the numbers)."""
+    numbers; ``back``, NX's points measured by ReShape, and ``bare``, the number of NX's faces
+    without a point inside. (verified, message, the numbers)."""
     mass = measure.get("mass", {})
     far = [measure.get(k, {}).get("max_mm") for k in ("points", "edge_points")]
     far = [d for d in (*far, back.get("max_mm")) if d is not None]
@@ -116,6 +118,9 @@ def judge(measure: Mapping[str, Any], back: Mapping[str, Any], reference: Mappin
         "limits": {"point_mm": POINT_MM, "accept_mm": ACCEPT_MM},
         "remarks": [*measure.get("near", []), *measure.get("remarks", [])],
     }  # fmt: skip
+    if back.get("bare"):
+        checks["remarks"].append(f"{back['bare']} of NX's faces are too thin for a point on them: "
+                                 "they were checked along their edges")  # fmt: skip
     if back.get("max_mm", 0.0) > ACCEPT_MM:
         why = f"NX's body reaches {back['max_mm']:.4g} mm off the solid at {back['at']}"
         return False, why, {**checks, "reason": why}
@@ -189,6 +194,7 @@ def export_to_nx(
                 raise NxJobError(result.code, result.message)
             on_stage(STAGES["back"])
             back = hand.off(read_rows(job.folder / record["nx_points"]), POINT_MM)
+            back["bare"] = record.get("nx_faces_bare", 0)
             verified, message, checks = judge(record["measure"], back, hand.reference)
             checks |= {"form": record["form"], "seconds": result.seconds, "back": back}
             if verified is False:

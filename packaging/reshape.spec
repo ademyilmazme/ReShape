@@ -21,6 +21,8 @@ hidden = (
 )
 datas = [(str(BUILD / "samples"), "samples")]
 datas += collect_data_files("trimesh")
+# read as text and handed to Siemens NX, which runs it in its own Python
+datas += collect_data_files("reshape_adapters.nx_journal", include_py_files=True)
 binaries = collect_dynamic_libs("rtree")
 
 UNUSED_QT = ("QtWebEngineCore", "QtWebEngineWidgets", "QtWebEngineQuick", "QtWebChannel",

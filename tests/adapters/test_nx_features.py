@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import json
 import math
+from pathlib import Path
 
 import pytest
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
@@ -161,7 +162,7 @@ def test_features_cli_exit_codes(monkeypatch, tmp_path, verified, available, cod
 
     def fake(step, out, *, feature_graph=None, tolerance="standard"):
         seen.update(step=step, graph=feature_graph, tier=tolerance)
-        return NxFeatureExport(available, None, verified=verified)
+        return NxFeatureExport(available, Path(out) if verified else None, verified=verified)
 
     monkeypatch.setattr(cli, "build_nx_features", fake)
     argv = [

@@ -1423,12 +1423,13 @@ class MainWindow(QMainWindow):
     def _nx_tick(self) -> None:
         if self.nx_busy:
             elapsed = time.monotonic() - self._nx_started
-            self.bottom.set_busy(f"NX export ({self._nx_label}): NX running, {elapsed:.0f} s")
+            stage = "ending NX" if self._nx_thread.cancelled else self._nx_thread.stage  # type: ignore[union-attr]
+            self.bottom.set_busy(f"NX export ({self._nx_label}): {stage or 'starting'}, {elapsed:.0f} s")
 
     def _on_nx_done(self, outcome: NxOutcome) -> None:
-        cancelled = self._nx_thread is not None and self._nx_thread.cancelled
+        cancelled = outcome.state == "cancelled"
         self.bottom.append_log(f"{outcome.summary}\n{outcome.detail}".rstrip())
-        key = "success" if outcome.ok else ("cancelled" if cancelled else "failed")
+        key = outcome.state
         self.bottom.set_idle(outcome.summary, 1.0 if outcome.ok else 0.0)
         self.bottom.set_stage_colour(key)
         self.set_state_text("NX export cancelled" if cancelled else outcome.summary, key)
@@ -1478,7 +1479,7 @@ class MainWindow(QMainWindow):
         for thread in (self._field_thread, self._nx_thread, self._seg_thread, self.repair.thread):
             if thread is not None and thread.isRunning():
                 thread.cancel()
-                thread.wait(10000)
+                thread.wait(45000 if thread is self._nx_thread else 10000)
         if self._persist:
             self.save_layout()
         super().closeEvent(event)

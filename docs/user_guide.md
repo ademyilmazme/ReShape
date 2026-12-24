@@ -126,7 +126,8 @@ reshape-adapters nx --step job1f/outputs/result.step --out part.prt --features -
 - **Export.** The Export menu (toolbar, File menu, the result's property panel or its context
   menu) writes the result, or the selected bodies, as STEP or BREP, or as a Siemens NX part (see
   [Siemens NX](#siemens-nx)): the imported solid, or the feature tree. NX runs in the background
-  with a moving progress bar and the elapsed time; Cancel (Shift+F5) ends it and the NX process.
+  with a moving progress bar, the current step and the elapsed time; Cancel (Shift+F5) ends it, the
+  NX process and its temporary files.
   The message log says what was built: an imported solid (not parametric), a native, editable
   feature tree (sketch-based base feature), or an imported body with native features; an export
   that is not verified is reported as such and never as a parametric model.
@@ -304,9 +305,9 @@ Mode 3 measures accuracy as Gaun et al. (2014) Eq. (21): the distance of each di
 result, at training and held-out nodes; the distance of the displaced FE nodes and the fixed-parameter
 residual are reported, not judged.
 
-`reshape-adapters` exits 0 only when NX's part matches the STEP (one solid, equal face
-count, volume and area within 1e-4; with `--features`, see below). A CATIA part is never
-checked, so CATIA exits 3. A missing CAD system also exits 3, and a failed import or build
+`reshape-adapters` exits 0 only when NX's part was measured to be the solid (see
+[Siemens NX](#siemens-nx)). A CATIA part is never checked, so CATIA exits 3. A part of which
+something could not be checked and a missing CAD system also exit 3; a failed import or build
 exits 1.
 
 The console summary names the deciding criterion, the finest tier the result meets, a suggested
@@ -344,11 +345,24 @@ the displacements can demand more than the faces can follow. A kink above 1 degr
 ## Siemens NX
 
 `reshape-adapters nx` runs an NX Open journal in batch (`run_journal.exe` of the newest NX
-installation, or `UGII_BASE_DIR`). Every run has a hard timeout (300 s for the feature tree,
-900 s for the import); on timeout the whole NX process tree is killed.
+installation, or `UGII_BASE_DIR`). A start of NX takes half a minute to a minute and a half, most
+of it for the licence. Every run has a hard timeout (420 s for the import, 300 s for the feature
+tree); on timeout the whole NX process tree is ended.
 
-- **Import (default).** The STEP becomes a body in a new millimetre part; NX's solid count,
-  faces, volume and area are compared with the STEP.
+- **Import (default).** The solid becomes a body in a new millimetre part. NX measures it against
+  ReShape's solid: number of solids, volume, area, its own checks, and the distance to about 2000
+  points on the faces and to points along every edge. The part is saved, opened again and measured
+  once more, and points that NX draws on its own faces are measured against ReShape's solid.
+  *Verified* means that both ways agree within 0.10 mm (normally far below NX's own 0.01 mm). If NX
+  takes the file wrongly, other forms of the same solid are tried in the same session.
+  The part holds the B-Rep and no feature history; in NX its faces can be changed with Move Face,
+  Offset Region, Resize Face, Resize Blend and Delete Face.
+- **Your file is safe.** The new part takes the place of an earlier one only when it is complete and
+  was not found wrong. After a failure or a cancel the earlier part is as it was. A part that is
+  open in NX is not overwritten: the new one is saved beside it as `<name>_new1.prt`.
+- **When it fails**, the message says why and what can be done: no licence, a target folder that
+  cannot be written, a name NX refuses, a part larger than NX's 1 km box (almost always a wrong
+  unit). The records of the run are kept in `%LOCALAPPDATA%\ReShape\logs\nx` (the newest ten).
 - **Feature tree (`--features`).** ReShape first turns the solid into a parametric feature
   history (`reshape.api.parametric_history`; written as `<part>_history/feature_history.json`),
   then the journal builds it as native, editable NX features:

@@ -1,105 +1,65 @@
-"""Siemens NX adapter: the ReShape result (STEP) as a native NX part, verified.
+"""Siemens NX adapter: the ReShape result (STEP) as a native NX part, verified (report 40).
 
-An NX Open Python journal is run in batch (``run_journal.exe``): it creates a millimetre part,
-imports the STEP (AP242 importer, AP214 as fallback) into it, measures the solid bodies (NX mass
-properties), saves the ``.prt`` and writes a JSON record. ``verify`` compares NX's volume, area
-and face count with the exact values of the STEP (``reshape.api.step_properties``). The part
-holds the B-Rep with its faces, not a parametric model; ``nx_features`` builds the parametric
-feature history as native NX features instead. The batch run has a hard timeout that ends the
-whole NX process tree (``process.run_tree``).
+One NX session in batch (``run_journal.exe``, ``nx_batch``) imports the solid, measures its own body
+against numbers and points of ReShape's solid, saves the part, opens the file again and measures
+once more; points it draws on NX's faces are measured against ReShape's solid here. Where NX takes
+the STEP file wrongly, other forms of the same solid are tried in the same session. The part takes
+its place at the target last, in one step: a failed or cancelled export leaves an earlier part as it
+was. The part holds the B-Rep with its faces, not a parametric model; ``nx_features`` builds the
+feature history as native NX features instead.
+
+``NxExport.verified``: ``True``, the part is the solid; ``None``, nothing speaks against it but
+not everything could be decided (the part is written, ``message`` says what is open); ``False``,
+there is no part (``code``, ``message``, ``hint``, and the job's records in ``log_folder``).
 """
 
 from __future__ import annotations
 
 import glob
-import json
 import os
-import subprocess
-import tempfile
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .process import run_tree
+from .nx_batch import HINTS, NxJob, NxJobError, check_step, check_target
+from .nx_script import script
 
-JOURNAL = r"""
-import json
-import sys
-
-import NXOpen
-
-
-def _new_part(session, prt):
-    try:
-        return session.Parts.NewDisplay(prt, NXOpen.Part.Units.Millimeters)
-    except Exception:
-        fn = session.Parts.FileNew()
-        fn.TemplateFileName = "model-plain-1-mm-template.prt"
-        fn.UseBlankTemplate = False
-        fn.ApplicationName = "ModelTemplate"
-        fn.Units = NXOpen.Part.Units.Millimeters
-        fn.NewFileName = prt
-        fn.MasterFileName = ""
-        fn.MakeDisplayedPart = True
-        fn.Commit()
-        fn.Destroy()
-        return session.Parts.Work
-
-
-def main(step, prt, out):
-    s = NXOpen.Session.GetSession()
-    res = {"step": step, "prt": prt}
-    try:
-        _new_part(s, prt)
-        try:
-            imp = s.DexManager.CreateStep242Importer()
-            imp.ImportTo = NXOpen.Step242Importer.ImportToOption.WorkPart
-            res["importer"] = "STEP242"
-        except Exception:
-            imp = s.DexManager.CreateStep214Importer()
-            res["importer"] = "STEP214"
-        imp.InputFile = step
-        imp.ObjectTypes.Solids = True
-        imp.ObjectTypes.Surfaces = True
-        imp.FileOpenFlag = False
-        imp.ProcessHoldFlag = True
-        imp.Commit()
-        imp.Destroy()
-        work = s.Parts.Work
-        bodies = [b for b in work.Bodies if b.IsSolidBody]
-        res["n_solid_bodies"] = len(bodies)
-        units = [work.UnitCollection.FindObject(n) for n in
-                 ("SquareMilliMeter", "CubicMilliMeter", "Kilogram", "MilliMeter", "Newton")]
-        if bodies:
-            mp = work.MeasureManager.NewMassProperties(units, 0.999, bodies)
-            res["volume_mm3"] = mp.Volume
-            res["area_mm2"] = mp.Area
-        res["n_faces"] = sum(len(b.GetFaces()) for b in bodies)
-        work.Save(NXOpen.BasePart.SaveComponents.TrueValue,
-                  NXOpen.BasePart.CloseAfterSave.FalseValue)
-        res["saved"] = True
-    except Exception as exc:
-        res["error"] = "%s: %s" % (type(exc).__name__, exc)
-    with open(out, "w") as f:
-        json.dump(res, f, indent=1)
-
-
-if __name__ == "__main__":
-    main(*sys.argv[1:4])
-"""
-
-#: NX measures mass properties to its own accuracy setting (0.999 in the journal)
-VOLUME_REL_LIMIT = 1e-4
-AREA_REL_LIMIT = 1e-4
+NX_BOX_MM = 500_000.0  # a part must lie within this of the origin along every axis
+NX_RADIUS_MM = 9e6  # NX refuses circles above 1e7 mm; the face that needs one is lost
+SMALL_MM = 1.0  # a smaller part is more likely to have the wrong unit
+POINT_MM = 0.01  # NX's modelling tolerance: closer than this is the same
+ACCEPT_MM = 0.10  # the accuracy ReShape works to: further off than this is another solid
+LEAST_BACK = 50  # points of NX's own faces without which the way back has decided nothing
+TIMEOUT_S = 420.0
+WRONG_UNIT = ("Check the unit of the input file: it is chosen when the file is opened, and the "
+              "result then has to be made again.")  # fmt: skip
+#: what a stage of the job is called for people
+STAGES = {
+    "prepare": "preparing the solid", "start": "starting NX",
+    "import": "importing the solid", "features": "building the features",
+    "measure": "measuring NX's body", "save": "saving the part",
+    "reopen": "opening the saved part again", "sample": "drawing points on NX's body",
+    "edit": "testing that the features can be edited", "done": "closing NX",
+    "back": "measuring NX's points",
+}  # fmt: skip
+START_TAKES = "half a minute to 1.5 minutes"
 
 
 @dataclass(frozen=True, slots=True)
 class NxExport:
+    """What an export did (see the module text)."""
+
     available: bool
     prt: Path | None
-    record: dict[str, Any] = field(default_factory=dict)
-    verified: bool | None = None  # None: not checked (NX not available or nothing imported)
+    record: dict[str, Any] = field(default_factory=dict)  # NX's own account
+    verified: bool | None = None
     checks: dict[str, Any] = field(default_factory=dict)
+    code: str = ""  # why there is no part, for programs
+    message: str = ""  # what was found, for people
+    hint: str = ""  # what can be done about it
+    log_folder: Path | None = None
+    earlier_part: Path | None = None  # what was at the target and was left as it was
 
 
 def find_run_journal() -> Path | None:
@@ -116,82 +76,144 @@ def find_run_journal() -> Path | None:
     return next((c for c in cands if c.is_file()), None)
 
 
+NOT_FOUND = NxExport(
+    False, None, code="nx_not_found", message="Siemens NX was not found on this computer",
+    hint="Install NX, or set UGII_BASE_DIR to the folder of its installation.",
+)  # fmt: skip
+
+
+def size_problem(reference: Mapping[str, Any]) -> str:
+    """Why NX cannot hold a part of this size where it lies ("" when it can)."""
+    low, high = reference["low"], reference["high"]
+    far, size = max(map(abs, (*low, *high))), max(b - a for a, b in zip(low, high, strict=True))
+    if far > NX_BOX_MM:
+        return (f"the solid is {size / 1000.0:.4g} m large and reaches {far / 1000.0:.4g} m from "
+                f"the origin; NX holds nothing beyond {NX_BOX_MM / 1000.0:.0f} m")  # fmt: skip
+    return ""
+
+
+def forms_of(files) -> list[dict[str, Any]]:
+    """What NX tries, in order: the solid as it is, the same file with NX's own simplification of
+    surfaces, then the other forms of the solid."""
+    (form, name), *others = files
+    return [{"form": form, "file": name}, {"form": f"{form}, simplified by NX", "file": name,
+            "optimize": True}, *({"form": f, "file": n} for f, n in others)]  # fmt: skip
+
+
+def judge(measure: Mapping[str, Any], back: Mapping[str, Any], reference: Mapping[str, Any]
+          ) -> tuple[bool | None, str, dict[str, Any]]:  # fmt: skip
+    """The verdict on the part NX saved: ``measure``, what NX found with ReShape's points and
+    numbers; ``back``, NX's points measured by ReShape. (verified, message, the numbers)."""
+    mass = measure.get("mass", {})
+    far = [measure.get(k, {}).get("max_mm") for k in ("points", "edge_points")]
+    far = [d for d in (*far, back.get("max_mm")) if d is not None]
+    n = sum(measure.get(k, {}).get("measured", 0) for k in ("points", "edge_points"))
+    checks = {
+        "n_solid_bodies": measure.get("solids"), "faces_nx": measure.get("faces"),
+        "faces_step": reference["faces"], "volume_rel_diff": mass.get("volume_rel_diff"),
+        "area_rel_diff": mass.get("area_rel_diff"), "distance_mm": max(far, default=None),
+        "points": n, "points_back": back.get("n", 0),
+        "limits": {"point_mm": POINT_MM, "accept_mm": ACCEPT_MM},
+        "remarks": [*measure.get("near", []), *measure.get("remarks", [])],
+    }  # fmt: skip
+    if back.get("max_mm", 0.0) > ACCEPT_MM:
+        why = f"NX's body reaches {back['max_mm']:.4g} mm off the solid at {back['at']}"
+        return False, why, {**checks, "reason": why}
+    solids = measure.get("solids", 0)
+    found = (f"{solids} solid{'s' * (solids != 1)}, {measure.get('faces')} faces, at most "
+             f"{max(far, default=0.0):.2g} mm from ReShape's solid ({n + back.get('n', 0)} points)")
+    open_ = list(measure.get("undecided", []))
+    if back.get("n", 0) < LEAST_BACK:
+        open_.append(f"only {back.get('n', 0)} points of NX's own body could be measured")
+    if open_:
+        why = "not everything could be checked: " + "; ".join(open_)
+        return None, f"{found}; {why}", {**checks, "reason": why}
+    return True, found, checks
+
+
+def read_rows(path: Path) -> list[list[float]]:
+    """The points that NX wrote (face, x, y, z)."""
+    with open(path, encoding="ascii") as f:
+        return [[float(c) for c in line.split()[1:4]] for line in f if line.strip()]
+
+
+def attributes(step: Path) -> dict[str, str]:
+    """What the part says about where it came from."""
+    from reshape import __version__
+
+    return {"RESHAPE_VERSION": __version__, "RESHAPE_SOURCE": step.name}
+
+
 def export_to_nx(
     step: str | os.PathLike[str],
     prt: str | os.PathLike[str],
     *,
     run_journal: Path | None = None,
-    timeout_s: float = 900.0,
+    timeout_s: float = TIMEOUT_S,
+    on_stage: Callable[[str], None] = lambda text: None,
+    cancelled: Callable[[], bool] = lambda: False,
 ) -> NxExport:
-    """Import ``step`` into a new NX part ``prt`` in batch and verify it against the STEP."""
+    """The solid of ``step`` as the NX part ``prt`` (see the module text). ``on_stage`` is told
+    what is being done; ``cancelled`` is asked several times a second."""
     exe = run_journal or find_run_journal()
-    step, prt = Path(step).resolve(), Path(prt).resolve()
     if exe is None:
-        return NxExport(False, None, {"error": "NX run_journal.exe not found"})
-    prt.parent.mkdir(parents=True, exist_ok=True)
-    if prt.exists():
-        prt.unlink()
-    with tempfile.TemporaryDirectory(prefix="reshape_nx_") as tmp:
-        journal = Path(tmp) / "reshape_import.py"
-        journal.write_text(JOURNAL, encoding="utf-8")
-        out = Path(tmp) / "result.json"
-        cmd = [str(exe), str(journal), "-args", str(step), str(prt), str(out)]
-        try:
-            p = run_tree(cmd, timeout_s)
-        except subprocess.TimeoutExpired:
-            return NxExport(True, None, {"error": f"NX did not finish within {timeout_s:.0f} s"})
-        if not out.is_file():
-            return NxExport(
-                True,
-                None,
-                {
-                    "error": "the journal wrote no result",
-                    "stdout": p.stdout[-800:],
-                    "returncode": p.returncode,
-                },
-            )
-        record = json.loads(out.read_text(encoding="utf-8"))
-    ok, checks = verify(step, record)
-    return NxExport(True, prt if prt.is_file() else None, record, ok, checks)
+        return NOT_FOUND
+    from reshape.api import hand_over
+
+    record: dict[str, Any] = {}
+    job: NxJob | None = None
+    target: Path | None = None
+    try:
+        source, target = Path(os.path.abspath(step)), check_target(prt)
+        check_step(source)
+        with NxJob(target.stem) as job:
+            on_stage(STAGES["prepare"])
+            try:
+                hand = hand_over(source, job.folder, max_radius_mm=NX_RADIUS_MM)
+            except ValueError as exc:
+                raise NxJobError("step_unusable", str(exc)) from exc
+            if why := size_problem(hand.reference):
+                raise NxJobError("too_large", why, WRONG_UNIT)
+            if cancelled():
+                raise NxJobError("cancelled", "the export was cancelled before NX was started")
+            request = {
+                "job": "solid", "forms": forms_of(hand.files), "reference": hand.reference,
+                "limits": {"point_mm": POINT_MM, "accept_mm": ACCEPT_MM},
+                "attributes": attributes(source), "body_name": "RESHAPE_SOLID",
+            }  # fmt: skip
+            on_stage(f"{STAGES['start']} ({START_TAKES})")
+            result = job.run(exe, script(), request, timeout_s=timeout_s, cancelled=cancelled,
+                             stages=STAGES, on_stage=lambda stage, _: on_stage(stage))  # fmt: skip
+            record = result.record
+            if not result.ok:
+                raise NxJobError(result.code, result.message)
+            on_stage(STAGES["back"])
+            back = hand.off(read_rows(job.folder / record["nx_points"]), POINT_MM)
+            verified, message, checks = judge(record["measure"], back, hand.reference)
+            checks |= {"form": record["form"], "seconds": result.seconds, "back": back}
+            if verified is False:
+                job.keep()
+                raise NxJobError("geometry_differs", message)
+            job.publish(record["part"], target)
+    except NxJobError as exc:
+        return NxExport(
+            True, None, record, False, {"reason": str(exc)}, exc.code, str(exc), exc.hint,
+            job.log_folder if job else None, target if target and target.is_file() else None,
+        )  # fmt: skip
+    size = max(b - a for a, b in zip(hand.reference["low"], hand.reference["high"], strict=True))
+    if size < SMALL_MM:
+        checks["remarks"].append(f"the part is only {size:.3g} mm large. {WRONG_UNIT}")
+    return NxExport(True, target, record, verified, checks, message=message)
 
 
-def verify(step: Path, record: dict[str, Any]) -> tuple[bool | None, dict[str, Any]]:
-    """NX's part against the STEP: one solid, equal face count, volume and area within the
-    limits of NX's mass-property accuracy (``None``: the STEP's own volume is not resolved
-    to that limit)."""
-    if "error" in record or not record.get("n_solid_bodies"):
-        return None if "error" in record else False, {"reason": record.get("error", "no solid")}
-    from reshape.api import step_properties
-
-    ref = step_properties(step)
-    # OCC's adaptive integration is not always stable on a closed freeform face with many
-    # spans (an HPT vane: 9720, 9664 and 9526 mm^3 at eps 1e-9, 1e-6 and 1e-4; the mesh 9667,
-    # NX 9672): a reference that moves more than the limit between two accuracies cannot
-    # decide the comparison, which is then inconclusive, not failed
-    alt = step_properties(step, eps=1e-6)["volume_mm3"]
-    if abs(alt - ref["volume_mm3"]) > VOLUME_REL_LIMIT * abs(ref["volume_mm3"]):
-        return None, {"reason": "the STEP's volume is not resolved to the limit by OCC",
-                      "volume_step_eps_1e-9": ref["volume_mm3"], "volume_step_eps_1e-6": alt,
-                      "volume_nx": record["volume_mm3"], "faces_nx": record["n_faces"],
-                      "faces_step": ref["faces"],
-                      "n_solid_bodies": record["n_solid_bodies"]}  # fmt: skip
-    dv = abs(record["volume_mm3"] - ref["volume_mm3"]) / abs(ref["volume_mm3"])
-    da = abs(record["area_mm2"] - ref["area_mm2"]) / abs(ref["area_mm2"])
-    checks = {
-        "n_solid_bodies": record["n_solid_bodies"],
-        "faces_nx": record["n_faces"],
-        "faces_step": ref["faces"],
-        "volume_rel_diff": dv,
-        "area_rel_diff": da,
-        "limits": {"volume": VOLUME_REL_LIMIT, "area": AREA_REL_LIMIT},
-    }
-    ok = (
-        record["n_solid_bodies"] == 1
-        and record["n_faces"] == ref["faces"]
-        and dv <= VOLUME_REL_LIMIT
-        and da <= AREA_REL_LIMIT
-    )
-    return ok, checks
-
-
-__all__ = ["JOURNAL", "NxExport", "export_to_nx", "find_run_journal", "verify"]
+__all__ = [
+    "ACCEPT_MM",
+    "HINTS",
+    "NOT_FOUND",
+    "NxExport",
+    "STAGES",
+    "export_to_nx",
+    "find_run_journal",
+    "judge",
+    "size_problem",
+]

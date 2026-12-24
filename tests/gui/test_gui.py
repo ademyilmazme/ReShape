@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import QApplication
 
 from reshape_gui import icons, scene
 from reshape_gui.app import MainWindow
-from reshape_gui.exports import nx_outcome
+from reshape_gui.exports import NxExportThread, nx_outcome
 from reshape_gui.jobs import FieldThread
 from reshape_gui.legend import ContourScale
 from reshape_gui.project import Project, ProjectError
@@ -484,9 +485,8 @@ def test_export_nx_is_disabled_without_nx_and_runs_the_adapter_with_it(
     window.update_state()
     assert not window.export_nx_action.isEnabled()
     assert "NX was not found" in window.export_nx_action.toolTip()
-    checks = {"n_solid_bodies": 1, "faces_nx": 7, "faces_step": 7, "volume_rel_diff": 1e-9}
-    record = {"available": True, "prt": "part.prt", "verified": True, "checks": checks,
-              "record": {"n_solid_bodies": 1}}  # fmt: skip
+    record = {"available": True, "prt": "part.prt", "verified": True, "checks": {"remarks": []},
+              "record": {}, "message": "1 solid, 7 faces"}  # fmt: skip
     stub = [sys.executable, "-c", f"print({json.dumps(json.dumps(record))})"]
     monkeypatch.setattr("reshape_gui.exports.nx_command", lambda *a, **k: stub)
     window.nx_path = Path("run_journal.exe")
@@ -499,13 +499,69 @@ def test_export_nx_is_disabled_without_nx_and_runs_the_adapter_with_it(
     QApplication.processEvents()
     log = window.bottom.log.toPlainText()
     assert "imported solid (not parametric), verified" in log, log
+    assert "Verified: 1 solid, 7 faces" in log
+
+
+def test_nx_outcome_of_an_imported_solid_says_what_is_known_of_it():
+    part = {"available": True, "prt": "a.prt", "verified": True, "record": {},
+            "checks": {"remarks": ["the part is only 0.4 mm large"]},
+            "message": "1 solid, 6 faces"}  # fmt: skip
+    out = nx_outcome(0, json.dumps(part), features=False)
+    assert (out.ok, out.kind, out.state) == (True, "imported solid", "success")
+    assert "not parametric" in out.summary
+    assert "only 0.4 mm large" in out.detail and "Move Face" in out.detail
+    open_ = {**part, "verified": None, "message": "1 solid; the volume is known to 3 %"}
+    out = nx_outcome(3, json.dumps(open_), features=False)
+    assert (out.ok, out.state) == (True, "inconclusive")
+    assert "not fully checked" in out.summary and "Verified" not in out.detail
+
+
+def test_nx_outcome_of_a_failure_says_why_what_to_do_and_what_is_left():
+    failed = {"available": True, "prt": None, "verified": False, "checks": {}, "record": {},
+              "code": "target_locked", "message": "cannot replace C:/a.prt: in use",
+              "hint": "Close it in the program that has it open.", "earlier_part": "C:/a.prt",
+              "log_folder": "C:/logs/nx/1"}  # fmt: skip
+    for features in (False, True):
+        out = nx_outcome(1, "stage: starting NX\n" + json.dumps(failed), features=features)
+        assert (out.ok, out.state, out.prt) == (False, "failed", None)
+        assert out.summary == "NX export failed: cannot replace C:/a.prt: in use"
+        for told in ("Close it in the program", "C:/a.prt was left as it was", "C:/logs/nx/1"):
+            assert told in out.detail
+    out = nx_outcome(1, json.dumps({**failed, "code": "cancelled"}), features=False)
+    assert (out.summary, out.state) == ("NX export cancelled", "cancelled")
+    missing = {"available": False, "prt": None, "code": "nx_not_found", "hint": "Install NX",
+               "message": "Siemens NX was not found on this computer"}  # fmt: skip
+    out = nx_outcome(3, json.dumps(missing), features=False)
+    assert "was not found" in out.summary and "Install NX" in out.detail
+
+
+ADAPTER = """
+import json, os, sys, time
+print("stage: starting NX", file=sys.stderr, flush=True)
+wish = sys.argv[sys.argv.index("--cancel-file") + 1]
+while not os.path.exists(wish):
+    time.sleep(0.05)
+print(json.dumps({"available": True, "prt": None, "code": "cancelled", "message": "cancelled"}))
+"""
+
+
+def test_cancel_lets_the_adapter_end_nx_and_clean_up(qapp, tmp_path, monkeypatch):
+    stub = [sys.executable, "-c", ADAPTER]
+    monkeypatch.setattr("reshape_gui.exports.nx_command", lambda *a, **k: stub)
+    thread, got = NxExportThread("a.step", str(tmp_path / "a.prt")), []
+    thread.finished_export.connect(got.append)
+    thread.start()
+    deadline = time.monotonic() + 30
+    while not thread.stage and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert thread.stage == "starting NX"
+    thread.cancel()
+    assert thread.wait(30_000)
+    QApplication.processEvents()
+    assert [o.state for o in got] == ["cancelled"]
 
 
 def test_nx_outcome_names_what_was_built():
-    imported = {"available": True, "prt": "a.prt", "verified": True, "record": {},
-                "checks": {"n_solid_bodies": 1, "faces_nx": 6, "faces_step": 6}}  # fmt: skip
-    out = nx_outcome(0, json.dumps(imported), features=False)
-    assert out.ok and out.kind == "imported solid" and "not parametric" in out.summary
     native = {"available": True, "prt": "a.prt", "verified": True,
               "history": {"features": [{"kind": "extrude"}, {"kind": "fillet"}, {"kind": "hole"}]},
               "record": {"features": [{"built": True, "nx_type": "EXTRUDE", "nx_name": "E(1)"}]},

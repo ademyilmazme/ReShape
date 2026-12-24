@@ -9,6 +9,7 @@ import glob
 import os
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -108,9 +109,11 @@ def run_command(
     is_cancelled: Callable[[], bool] = lambda: False,
     poll_s: float = 0.1,
     env: dict[str, str] | None = None,
+    on_line: Callable[[str], None] = lambda line: None,
 ) -> tuple[int | None, str]:
     """Run ``command`` and return ``(exit code, output)``; ``(None, reason)`` if it was killed
-    for the hard timeout or a cancel. Only the process started here is ever killed."""
+    for the hard timeout or a cancel. ``on_line`` gets every line as it comes, on another thread.
+    Only the process started here is ever killed."""
     proc = subprocess.Popen(  # noqa: S603 - a fixed argument list, no shell
         command,
         stdout=subprocess.PIPE,
@@ -122,26 +125,28 @@ def run_command(
         errors="replace",
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    deadline = time.monotonic() + timeout_s
-    reason = ""
-    try:
-        while True:
-            try:
-                out, _ = proc.communicate(timeout=poll_s)
-                return proc.returncode, out or ""
-            except subprocess.TimeoutExpired:
-                pass
-            if is_cancelled():
-                reason = "cancelled"
-            elif time.monotonic() > deadline:
-                reason = f"timed out after {timeout_s:g} s"
-            if reason:
-                break
-    finally:
-        if proc.poll() is None and reason:
-            kill_tree(proc)
-    try:
-        out, _ = proc.communicate(timeout=5)
-    except subprocess.TimeoutExpired:
-        out = ""
-    return None, f"{reason}: {out}".strip()
+    lines: list[str] = []
+
+    def read() -> None:
+        for line in proc.stdout or ():
+            lines.append(line)
+            on_line(line.rstrip())
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    deadline, reason = time.monotonic() + timeout_s, ""
+    while not reason:
+        try:
+            proc.wait(poll_s)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+        if is_cancelled():
+            reason = "cancelled"
+        elif time.monotonic() > deadline:
+            reason = f"timed out after {timeout_s:g} s"
+    if reason:
+        kill_tree(proc)
+    reader.join(5)  # longer only if a process it left behind holds the pipe
+    out = "".join(lines)
+    return (None, f"{reason}: {out}".strip()) if reason else (proc.returncode, out)

@@ -343,9 +343,8 @@ def run_one(name: str, res: str, tag: str) -> dict:
 
 def nx_check(row: dict) -> dict:
     """The result in Siemens NX: its native feature tree when the run has a feature graph,
-    else the STEP imported into a native part; both verified against the STEP (one solid,
-    face count, volume and area; ``inconclusive`` when OCC does not resolve the STEP's own
-    volume to the limit)."""
+    else the solid imported into a native part; both verified against the STEP
+    (``inconclusive``: a part was made, but something about it could not be checked)."""
     from reshape_adapters import build_nx_features, export_to_nx, find_run_journal
 
     if not row.get("step") or find_run_journal() is None:
@@ -359,12 +358,13 @@ def nx_check(row: dict) -> dict:
         rec = nx.record or {}
         how = {"nx_features": [(f.get("nx_type"), f.get("built"))
                                for f in rec.get("features", [])]}  # fmt: skip
+        faces = rec.get("n_faces")
     else:
         nx = export_to_nx(ROOT / row["step"], work / "nx" / "import.prt")
-        rec, how = nx.record or {}, {"nx_import": True}
+        how, faces = {"nx_import": True}, nx.checks.get("faces_nx")
     state = {True: "verified", False: "not verified", None: "inconclusive"}[nx.verified]
     return {"nx": state, "nx_seconds": time.perf_counter() - t0, **how,
-            "nx_faces": rec.get("n_faces"), "nx_checks": nx.checks}  # fmt: skip
+            "nx_faces": faces, "nx_checks": nx.checks}  # fmt: skip
 
 
 def main() -> int:

@@ -45,6 +45,7 @@ reported in [19](19_phase4_report.md).
 | [38 Accuracy certification](38_accuracy_certification.md) | Mode 1: distance to the mesh, chord error of the mesh, estimated and certified accuracy; Fusion 116576 | after 1.4 |
 | [39 Surface network](39_surface_network.md) | shared vertices and edges first, then faces that follow them; proof along whole edges; realization with readback; benchmark against reports 35, 37 and 38 | after 1.4 |
 | [40 Siemens NX](40_nx_export.md) | why exports failed, hand-over to other CAD systems, feature history from the solid, native features built, measured and tried out in NX 2506 | after 1.4 |
+| [41 Surface consolidation](41_surface_consolidation.md) | research: which faces are needless and which are needed, sets of possible surfaces, proofs, rule for joins, joint replacement, consolidated reference before the morph, exact faces at the noise of a mesh, algorithm and order of work; defects found | after 1.4 |
 
 Feasibility probes (isolated research code, `research/prototypes/`):
 

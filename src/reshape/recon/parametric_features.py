@@ -14,6 +14,7 @@ from ..kernel.feature_geom import EdgeGeom, FaceGeom
 
 SMOOTH_DEG = 3.0  # an edge with outward normals within this angle is tangent
 PARALLEL = math.cos(math.radians(0.5))
+FAR = 100.0  # of the extent of the holes: a circle through them that is larger is no pattern
 
 
 def _unit(v) -> np.ndarray:
@@ -171,7 +172,10 @@ class Pattern:
     step_deg: float
 
 
-def find_patterns(holes: list[Hole], tol: float) -> list[Pattern]:
+def find_patterns(holes: list[Hole], tol: float, same: float) -> list[Pattern]:
+    """Equal holes at equal steps on a circle; ``same``: how far two sizes or places of the part
+    may be apart and still be one. Holes in a straight row are on a circle too, on one thousands of
+    kilometres large: a row, and an arc that is hardly told from one, is no pattern."""
     out, used = [], set()
     for i, h in enumerate(holes):
         if i in used:
@@ -180,9 +184,9 @@ def find_patterns(holes: list[Hole], tol: float) -> list[Pattern]:
             j
             for j, g in enumerate(holes)
             if j not in used
-            and abs(g.diameter - h.diameter) <= tol
+            and abs(g.diameter - h.diameter) <= same
             and g.through == h.through
-            and abs(g.depth - h.depth) <= tol
+            and abs(g.depth - h.depth) <= same
             and g.direction @ h.direction > PARALLEL
         ]
         if len(grp) < 3:
@@ -190,19 +194,24 @@ def find_patterns(holes: list[Hole], tol: float) -> list[Pattern]:
         a = h.direction
         x, y = _perp(a)
         P = np.array([[holes[j].entry @ x, holes[j].entry @ y] for j in grp])
-        if np.ptp([holes[j].entry @ a for j in grp]) > tol:
+        if np.ptp([holes[j].entry @ a for j in grp]) > same:
+            continue
+        about = P - P.mean(axis=0)
+        if np.abs(about @ np.linalg.svd(about, full_matrices=False)[2][1]).max() <= tol:
             continue
         A = np.c_[2 * P, np.ones(len(P))]
         sol = np.linalg.lstsq(A, (P * P).sum(1), rcond=None)[0]
         c2, rad = sol[:2], math.sqrt(max(sol[2] + sol[:2] @ sol[:2], 0.0))
-        if rad <= tol or np.abs(np.hypot(*(P - c2).T) - rad).max() > tol:
+        if not tol < rad <= FAR * np.linalg.norm(np.ptp(P, axis=0)):
+            continue
+        if np.abs(np.hypot(*(P - c2).T) - rad).max() > same:
             continue
         th = np.arctan2(P[:, 1] - c2[1], P[:, 0] - c2[0])
         order = np.argsort(th)
         th = th[order]
         n = len(grp)
         steps = np.diff(np.concatenate([th, th[:1] + 2 * math.pi]))
-        ang_tol = 2 * tol / rad
+        ang_tol = 2 * same / rad
         if np.abs(steps - 2 * math.pi / n).max() <= ang_tol:
             seed, step = 0, 2 * math.pi / n
         else:  # a partial arc: equal steps except one gap

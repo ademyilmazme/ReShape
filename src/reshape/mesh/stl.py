@@ -25,7 +25,10 @@ _UNIT_NAMES = {
     "m": "m", "meter": "m", "meters": "m", "metre": "m", "metres": "m",
     "in": "in", "inch": "in", "inches": "in", "ft": "ft", "foot": "ft", "feet": "ft",
 }  # fmt: skip
-_UNIT_TEXT = re.compile(rb"\bunits?\s*[=:]\s*[\"']?\s*([A-Za-z]+)", re.IGNORECASE)
+#: What is stated, up to where it ends; and the word after it, if one follows.
+_UNIT_TEXT = re.compile(
+    rb"\bunits?\s*[=:]\s*[\"']?\s*([A-Za-z]+)(?=[\s\0\"'<>()\[\],;.]|$)[\s\0]*(\w*)", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,10 +79,16 @@ def _is_binary(data: bytes) -> bool:
 def stated_unit(data: bytes, binary: bool) -> str | None:
     """The length unit an STL's header states (``Design1<stl unit=MM>``, as Ansys SpaceClaim and
     Discovery write it), as a key of ``UNIT_FACTORS``; ``None`` when it states none, as most
-    files. Only an explicit ``unit = ...`` counts: a name or a size is no statement."""
-    head = data[:80] if binary else data[:200].split(b"\n", 1)[0]
-    found = _UNIT_TEXT.search(head)
-    return _UNIT_NAMES.get(found.group(1).decode("ascii").lower()) if found else None
+    files. Only an explicit ``unit = ...`` counts: a name (``Unit: M12 Flange``, ``Unit: In Line
+    Pump``) or a size is no statement, nor is a word that the end of the header may cut off."""
+    size = 80 if binary else 200
+    found = _UNIT_TEXT.search(data[:size].split(b"\n", 1)[0] if not binary else data[:size])
+    if not found or found.end(1) == size:
+        return None
+    name, more = (word.decode("ascii").lower() for word in found.groups())
+    if more and len(name) <= 2 and name != "mm":
+        return None  # the short words begin names too
+    return _UNIT_NAMES.get(name)
 
 
 def _adjacent_sagitta(m: trimesh.Trimesh) -> tuple[np.ndarray, np.ndarray]:

@@ -1,4 +1,5 @@
-"""Faces swept from a spline, on a B-spline surface with the same parameters (report 40).
+"""Faces swept from a spline or offset from one, on a B-spline surface with the same parameters
+(report 40).
 
 OpenCascade integrates over a surface of extrusion or of revolution as if it were smooth: its
 profile's knots are not asked for. A prism over a spline of 40 spans had a volume 15 to 32 % off and
@@ -8,9 +9,12 @@ that is the same:
 
 - **along a line**: the profile's poles, twice; exact;
 - **about an axis**: the profile's poles turned by the cosine and the sine, which are polynomials of
-  degree 9 on arcs of at most a quarter turn here (within 5e-11 of the true ones).
+  degree 9 on arcs of at most a quarter turn here (within 5e-11 of the true ones);
+- **offset**: an approximation within ``OFFSET_OFF`` (two such walls of an ABC part had made its
+  volume 4 % too small, or 10 % too large at another accuracy).
 
-The parameters stay the same, and with them the trimming curves of the face.
+The parameters stay the same, and with them the trimming curves of the face. The integral then is
+off by no more than the distance of the two surfaces times the area.
 """
 
 from __future__ import annotations
@@ -25,10 +29,13 @@ from OCC.Core.Geom import (
     Geom_BezierCurve,
     Geom_BSplineCurve,
     Geom_BSplineSurface,
+    Geom_OffsetSurface,
+    Geom_RectangularTrimmedSurface,
     Geom_SurfaceOfLinearExtrusion,
     Geom_SurfaceOfRevolution,
 )
-from OCC.Core.GeomConvert import geomconvert
+from OCC.Core.GeomAbs import GeomAbs_C0
+from OCC.Core.GeomConvert import GeomConvert_ApproxSurface, geomconvert
 from OCC.Core.gp import gp_Pnt
 from OCC.Core.TColgp import TColgp_Array2OfPnt
 from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal, TColStd_Array2OfReal
@@ -42,6 +49,13 @@ from .splines import knots, poles, untrimmed, weights
 
 TURN_DEGREE = 9
 SAME = 1e-9  # of the size: the new surface has to be this close to the old one
+OFFSET_MM = 1e-6  # how close an approximation is asked for
+OFFSET_OFF = 1e-4  # ... and how close it has to be, mm
+OFFSET_PIECES = 400  # the most of an approximation
+SWEPT = {
+    "Geom_SurfaceOfLinearExtrusion": Geom_SurfaceOfLinearExtrusion,
+    "Geom_SurfaceOfRevolution": Geom_SurfaceOfRevolution,
+}
 
 
 def _profile(curve) -> Geom_BSplineCurve | None:
@@ -114,11 +128,42 @@ def _begun(c: Geom_BSplineCurve, at: float) -> Geom_BSplineCurve:
     return c
 
 
+def _apart(s, out, box) -> float:
+    """How far two surfaces lie apart at the same parameters."""
+    u0, u1, v0, v1 = box
+    places = [(u0 + x * (u1 - u0), v0 + y * (v1 - v0))
+              for x in np.linspace(0.0, 1.0, 5) for y in np.linspace(0.0, 1.0, 5)]  # fmt: skip
+    return max(s.Value(u, v).Distance(out.Value(u, v)) for u, v in places)
+
+
+def _near(s: Geom_OffsetSurface, box) -> Geom_BSplineSurface | None:
+    """A B-spline surface close to the offset of another surface, if that has knots."""
+    base = untrimmed(s.BasisSurface())
+    kind = base.DynamicType().Name()
+    swept = kind in SWEPT and _profile(SWEPT[kind].DownCast(base).BasisCurve()) is not None
+    if kind != "Geom_BSplineSurface" and not swept:
+        return None
+    try:
+        found = GeomConvert_ApproxSurface(
+            Geom_RectangularTrimmedSurface(s, *box), OFFSET_MM, GeomAbs_C0, GeomAbs_C0,
+            TURN_DEGREE, TURN_DEGREE, OFFSET_PIECES, 1,
+        )  # fmt: skip
+    except RuntimeError:  # the kernel does not trim every one across the end of its period
+        return None
+    if not found.HasResult() or found.MaxError() > OFFSET_OFF:
+        return None
+    out = found.Surface()  # trimming may have moved it on by a period
+    return out if _apart(s, out, box) <= OFFSET_OFF else None
+
+
 def _same_as(face, box) -> Geom_BSplineSurface | None:
-    """The B-spline surface that is the surface of ``face``, a swept spline, with its parameters."""
+    """The B-spline surface that is the surface of ``face``, a swept spline or the offset of one,
+    with its parameters."""
     s = untrimmed(BRep_Tool.Surface(face, TopLoc_Location()))
     kind = s.DynamicType().Name()
     u0, u1, v0, v1 = box
+    if kind == "Geom_OffsetSurface":
+        return _near(Geom_OffsetSurface.DownCast(s), box)
     if kind == "Geom_SurfaceOfLinearExtrusion":
         s = Geom_SurfaceOfLinearExtrusion.DownCast(s)
         if (c := _profile(s.BasisCurve())) is None:
@@ -147,12 +192,7 @@ def _same_as(face, box) -> Geom_BSplineSurface | None:
     else:
         return None
     size = max(float(np.ptp(p, axis=0).max()), float(np.abs(p).max()), abs(v1 - v0))
-    for x in np.linspace(0.0, 1.0, 5):
-        for y in np.linspace(0.0, 1.0, 5):
-            u, v = u0 + x * (u1 - u0), v0 + y * (v1 - v0)
-            if s.Value(u, v).Distance(out.Value(u, v)) > SAME * size:
-                return None
-    return out
+    return out if _apart(s, out, box) <= SAME * size else None
 
 
 def put_on(face, surface) -> None:
@@ -181,7 +221,7 @@ def put_on(face, surface) -> None:
 
 def on_splines(face):
     """``face`` itself, or a copy of it on the B-spline surface that is the same when it is swept
-    from a spline."""
+    from a spline or offset from one."""
     surface = _same_as(face, breptools.UVBounds(face))
     if surface is None:
         return face

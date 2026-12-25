@@ -57,8 +57,13 @@ def _ends_often(pipe, request, order):
 
 
 def _stays_on_three(pipe, request, order):
-    made = _calls(pipe, order, "ABCD", "ABC", lambda: time.sleep(60.0))
-    pipe.send(("history", made))
+    """It writes down when it begins to stay."""
+
+    def stay():
+        (request[3] / str(len(order.left_out))).write_text(str(time.monotonic()))
+        time.sleep(60.0)
+
+    pipe.send(("history", _calls(pipe, order, "ABCD", "ABC", stay)))
 
 
 def _slow_but_known(pipe, request, order):
@@ -116,22 +121,23 @@ def test_after_many_lost_calls_what_was_found_is_kept(block, monkeypatch):
     assert H.recognise_apart(block, COARSE, None, None) == ["good 0", "good 1", "good 2"]
 
 
-def test_calls_that_do_not_come_back_are_left_out_with_less_and_less_patience(block, monkeypatch):
+def test_calls_that_do_not_come_back_are_left_out_with_less_and_less_patience(
+    block, monkeypatch, tmp_path
+):
     monkeypatch.setattr(H, "_work", _stays_on_three)
-    monkeypatch.setattr(H, "CALL_S", 3.0)
-    waited, inner = [], H._attempt
+    monkeypatch.setattr(H, "CALL_S", 6.0)
+    ends, inner = [], H._attempt
 
     def attempt(*args):
-        began = time.monotonic()
         said = inner(*args)
-        waited.append(time.monotonic() - began)
+        ends.append(time.monotonic())  # one clock for all processes
         return said
 
     monkeypatch.setattr(H, "_attempt", attempt)
-    assert H.recognise_apart(block, COARSE, None, None) == ["D"]
-    start = waited.pop()  # a process that nothing holds up
-    for seen, patience in zip(waited, (3.0, 1.5, 1.0), strict=True):
-        assert seen - start == pytest.approx(patience, abs=0.9)
+    assert H.recognise_apart(block, COARSE, None, tmp_path) == ["D"]
+    for n, patience in enumerate((6.0, 3.0, 2.0)):
+        waited = ends[n] - float((tmp_path / str(n)).read_text())
+        assert patience - 0.1 < waited < patience + 0.9
 
 
 def test_a_call_that_once_came_back_is_waited_for(block, monkeypatch):

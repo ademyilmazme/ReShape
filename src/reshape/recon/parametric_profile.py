@@ -27,52 +27,68 @@ PARALLEL = math.cos(math.radians(0.5))
 ACROSS = math.sin(math.radians(0.5))
 VERTEX_SHARE = 2.0  # a corner this many tolerances from the B-Rep vertex is not the vertex's
 VERTEX_MM = 1e-3  # ... and never nearer than this, whatever the tolerance
+EXACT_MM = 1e-5  # what the rounding of a file leaves: two traces that meet this near do so there
 
 # a 2D trace: ("line", point, unit direction) or ("circle", centre, radius)
 Trace = tuple[str, np.ndarray, Any]
 
 
-def _intersect(t1: Trace, t2: Trace, guess: np.ndarray, tol: float) -> np.ndarray | None:
-    """Intersection of two traces nearest ``guess`` (tangent traces: the touching point)."""
-    cands: list[np.ndarray] = []
+def _crossings(t1: Trace, t2: Trace) -> list[np.ndarray]:
+    """Where two traces cross: none, one or two points."""
     if t1[0] == "line" and t2[0] == "line":
         p, d, q, e = t1[1], t1[2], t2[1], t2[2]
         den = d[0] * e[1] - d[1] * e[0]
         if abs(den) < 1e-9:
-            return None
-        s = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / den
-        cands.append(p + s * d)
-    elif t1[0] == "circle" and t2[0] == "circle":
+            return []
+        return [p + ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / den * d]
+    if t1[0] == "circle" and t2[0] == "circle":
         c1, r1, c2, r2 = t1[1], t1[2], t2[1], t2[2]
-        v = c2 - c1
-        dist = float(np.linalg.norm(v))
+        dist = float(np.linalg.norm(c2 - c1))
         if dist < 1e-12:
-            return None
-        u = v / dist
-        if abs(dist - (r1 + r2)) <= tol or abs(dist - abs(r1 - r2)) <= tol:
-            s = 1.0 if dist > abs(r1 - r2) + tol or r1 >= r2 else -1.0
-            cands.append(c1 + s * r1 * u)
-        else:
-            a = (r1 * r1 - r2 * r2 + dist * dist) / (2 * dist)
-            h2 = r1 * r1 - a * a
-            if h2 < 0:
-                return None
-            h = math.sqrt(h2)
-            m = c1 + a * u
-            cands += [m + h * np.array([-u[1], u[0]]), m - h * np.array([-u[1], u[0]])]
+            return []
+        u = (c2 - c1) / dist
+        a = (r1 * r1 - r2 * r2 + dist * dist) / (2 * dist)
+        middle, way, rest = c1 + a * u, np.array([-u[1], u[0]]), r1 * r1 - a * a
     else:
         ln, ci = (t1, t2) if t1[0] == "line" else (t2, t1)
-        p, d, c, r = ln[1], ln[2], ci[1], ci[2]
-        foot = p + ((c - p) @ d) * d
-        off = float(np.linalg.norm(c - foot))
-        if abs(off - r) <= tol:
-            cands.append(foot if off < 1e-12 else c + r * (foot - c) / off)
-        elif off < r:
-            h = math.sqrt(r * r - off * off)
-            cands += [foot + h * d, foot - h * d]
-        else:
+        p, way, c, r = ln[1], ln[2], ci[1], ci[2]
+        middle = p + ((c - p) @ way) * way
+        rest = r * r - float((c - middle) @ (c - middle))
+    if rest < 0.0:
+        return []
+    return [middle + math.sqrt(rest) * way, middle - math.sqrt(rest) * way]
+
+
+def _touching(t1: Trace, t2: Trace, tol: float) -> np.ndarray | None:
+    """Where a circle touches a line or another circle, within ``tol``."""
+    if t1[0] == "circle" and t2[0] == "circle":
+        c1, r1, c2, r2 = t1[1], t1[2], t2[1], t2[2]
+        dist = float(np.linalg.norm(c2 - c1))
+        if dist < 1e-12 or min(abs(dist - (r1 + r2)), abs(dist - abs(r1 - r2))) > tol:
             return None
-    return min(cands, key=lambda x: float(np.linalg.norm(x - guess)))
+        s = 1.0 if dist > abs(r1 - r2) + tol or r1 >= r2 else -1.0
+        return c1 + s * r1 * (c2 - c1) / dist
+    if t1[0] == t2[0]:
+        return None
+    ln, ci = (t1, t2) if t1[0] == "line" else (t2, t1)
+    p, d, c, r = ln[1], ln[2], ci[1], ci[2]
+    foot = p + ((c - p) @ d) * d
+    off = float(np.linalg.norm(c - foot))
+    if abs(off - r) > tol:
+        return None
+    return foot if off < 1e-12 else c + r * (foot - c) / off
+
+
+def _intersect(t1: Trace, t2: Trace, guess: np.ndarray, tol: float) -> np.ndarray | None:
+    """Intersection of two traces nearest ``guess``. Traces that nearly touch meet where they
+    touch, unless they cross at ``guess``: the arc is not tangent then, and was not meant to be."""
+    def off(x: np.ndarray) -> float:
+        return float(np.linalg.norm(x - guess))
+
+    touch, cross = _touching(t1, t2, tol), min(_crossings(t1, t2), key=off, default=None)
+    if touch is None or (cross is not None and off(cross) <= EXACT_MM < off(touch)):
+        return cross
+    return touch
 
 
 def profile_segment(tr: Trace, a: np.ndarray, b: np.ndarray, mid: np.ndarray | None) -> Segment:

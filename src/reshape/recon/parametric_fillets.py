@@ -5,7 +5,8 @@ A fillet face is a cylinder or torus with at least two tangent edges, or a spher
 all tangent (the blend of a corner). The chains are independent of each other: one that cannot be
 removed costs no other. Only the equal rounded corners of a profile go or stay together: all of
 them are fillets, or all are arcs of the sketch. A chain that runs along a smaller fillet waits
-until that one is gone: its own rails, the two faces it is tangent to, are complete only then."""
+until that one is gone: its own rails, the two faces it is tangent to, are complete only then.
+``same`` is how far two radii may be apart and still be one (``parametric_sizes``)."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import math
 import numpy as np
 
 from .parametric_features import PARALLEL, SMOOTH_DEG, Fillet, same_surface
+from .parametric_sizes import middle
 
 FULL_ROUND_DEG = 150.0  # a fillet that turns further has its sharp edge far away or nowhere
 WAITS = "a smaller fillet runs along it"
@@ -41,11 +43,11 @@ def _candidates(F, E, skip) -> dict[int, float]:
     return out
 
 
-def _one_radius(r: float, s: float, tol: float) -> bool:
-    return abs(r - s) <= min(tol, 0.25 * max(r, s))
+def _one_radius(r: float, s: float, same: float) -> bool:
+    return abs(r - s) <= min(same, 0.25 * max(r, s))
 
 
-def _chains(radius: dict[int, float], F, E, tol: float) -> list[list[int]]:
+def _chains(radius: dict[int, float], F, E, same: float) -> list[list[int]]:
     left, out = set(radius), []
     for f in sorted(radius, key=radius.get):
         if f not in left:
@@ -54,7 +56,7 @@ def _chains(radius: dict[int, float], F, E, tol: float) -> list[list[int]]:
         chain, k = [f], 0
         while k < len(chain):
             for g in sorted(_tangent(chain[k], F, E)):
-                if g in left and _one_radius(radius[g], radius[f], tol):
+                if g in left and _one_radius(radius[g], radius[f], same):
                     left.discard(g)
                     chain.append(g)
             k += 1
@@ -101,32 +103,34 @@ def _corner_axis(chain: list[int], F, E) -> np.ndarray | None:
     return axis if ends and across else None
 
 
-def _joined(corners: list[tuple[np.ndarray, Fillet]], tol: float) -> list[Fillet]:
+def _joined(corners: list[tuple[np.ndarray, Fillet]], same: float) -> list[Fillet]:
     """The rounded corners of one direction and one radius as one fillet each."""
     groups: list[tuple[np.ndarray, list[Fillet]]] = []
     for axis, fl in corners:  # by radius
         for other, group in groups:
-            if abs(axis @ other) > PARALLEL and _one_radius(group[0].radius, fl.radius, tol):
+            if abs(axis @ other) > PARALLEL and _one_radius(group[0].radius, fl.radius, same):
                 group.append(fl)
                 break
         else:
             groups.append((axis, [fl]))
     return [
         Fillet(tuple(sorted(f for fl in group for f in fl.faces)),
-               float(np.mean([fl.radius for fl in group])),
+               middle(fl.radius for fl in group),
                tuple(r for fl in group for r in fl.rails))
         for _, group in groups
     ]  # fmt: skip
 
 
-def find_fillets(F, E, tol: float, skip=frozenset()) -> tuple[list[Fillet], list[dict]]:
+def find_fillets(
+    F, E, tol: float, same: float, skip=frozenset()
+) -> tuple[list[Fillet], list[dict]]:
     """The fillet chains that can go now, the smallest radius first, and the others with the
     reason; faces in ``skip`` belong to other features."""
     radius = _candidates(F, E, skip)
     fillets, corners, others = [], [], []
     to_go: set[int] = set()  # faces of the chains that go now or later
-    for chain in _chains(radius, F, E, tol):
-        r = float(np.mean([radius[f] for f in chain]))
+    for chain in _chains(radius, F, E, same):
+        r = middle(radius[f] for f in chain)
         if any(g in to_go for f in chain for g in _tangent(f, F, E)):
             rails: list | str = WAITS
         else:
@@ -139,7 +143,7 @@ def find_fillets(F, E, tol: float, skip=frozenset()) -> tuple[list[Fillet], list
             fillets.append(fillet) if axis is None else corners.append((axis, fillet))
         if rails == WAITS or not isinstance(rails, str):
             to_go.update(chain)
-    fillets += _joined(corners, tol)
+    fillets += _joined(corners, same)
     return sorted(fillets, key=lambda fl: fl.radius), others
 
 

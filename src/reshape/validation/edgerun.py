@@ -130,14 +130,14 @@ class Edges:
         self._pools(np.array(faces))
 
     def _uses(self, faces, fps, e: int) -> list | None:
-        """The trimming curves of a shared edge on its two faces."""
+        """The trimming curves of a shared edge on its two faces, if both have a net."""
         uses = [[u for u in fp.uses if u.edge == e] for fp in fps]
         if any(len(u) != 1 or np.isnan(u[0].params).any() for u in uses):
             return None
         for k, fp in zip(faces, fps, strict=True):
             if k not in self.nets:
                 self.nets[k] = FaceNet.of(fp)
-        return [u[0] for u in uses]
+        return None if any(self.nets[k] is None for k in faces) else [u[0] for u in uses]
 
     def _frames(self, fr) -> None:
         """``M``: from each parameter plane to mm along the edge and to one side of it, ``back`` its

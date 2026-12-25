@@ -6,7 +6,8 @@ Stages: ``read_mesh`` (closed, consistently oriented 2-manifold required), ``cha
 segmentation, analytic fits, assembly; faceted fallback), ``validate`` (S1-S4 without a
 reference), ``export`` (STEP round trip, and S6: the largest entity tolerance of the solid read
 back), ``deviation`` (two-sided distance to the mesh, and what it is worth against the original
-part: ``accuracy``).
+part: ``accuracy``). With design intent ``feature_history`` follows, after the report has been
+written: what the kernel does to it costs the run nothing.
 The claim is the shape of the mesh within the target, as a valid solid, where the mesh itself is
 fine enough to show the part within the target (estimated); else the solid is delivered as
 ``not_resolvable``. Feature intent (constraints, features) is Mode 1 Design Intent and not part
@@ -19,6 +20,7 @@ import logging
 import math
 import multiprocessing
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +56,7 @@ from .resources import StageRecorder
 from .result import RunResult, Status
 
 _LOG = logging.getLogger("reshape.pipeline.mode1")
+RESERVE_S = 10.0  # of the caller's time: kept for the end of the run after the features
 
 
 def mesh_tolerance(stl, spec, config) -> ToleranceContext:
@@ -90,6 +93,27 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
     tolerance: dict[str, Any] = {}
     layout = job.layout()
     cancel = ctx.cancel
+    graph, ended = None, False
+
+    def concluded() -> RunResult:
+        """The result as it stands, with its report written."""
+        report = RunReport(
+            status=status.value, mode="mode1", environment=environment_record(),
+            inputs=tuple(r.to_dict() for r in inputs),
+            configuration={"hash": ctx.config.fingerprint(), "values": ctx.config.to_dict()},
+            tolerance=tolerance, stages=tuple(r.to_dict() for r in recorder.records),
+            peak_working_set_bytes=recorder.peak_working_set_bytes, issues=ctx.diagnostics.issues,
+            verdicts=verdicts, sections=sections,
+        )  # fmt: skip
+        if layout is not None:
+            layout.ensure()
+            layout.report_json.write_text(report.to_json(), encoding="utf-8")
+            layout.report_md.write_text(report.to_markdown(), encoding="utf-8")
+            outputs.update({"report": layout.report_json, "report_md": layout.report_md})
+        return RunResult(status=status, outputs=outputs,
+                         validation=ValidationSummary(dict(verdicts), {}),
+                         issues=ctx.diagnostics.issues, report=report)  # fmt: skip
+
     try:
         cancel.check("start")
         ctx.report("read_mesh", 0.0, "reading the mesh")
@@ -128,7 +152,6 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             )  # fmt: skip
             sections["reconstruction"] = info
             sections["network_consistency"] = _network(info, tc)
-        graph = None
         if job.design_intent:
             cancel.check("design_intent")
             ctx.report("design_intent", 0.5, "relations, features, replay")
@@ -276,22 +299,6 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             fg = layout.outputs / "feature_graph.json"
             fg.write_text(graph.to_json(), encoding="utf-8")
             outputs["feature_graph"] = fg
-            # -- v1.1 parametric feature history (recon.parametric), next to feature_graph.json; a
-            # worker process has another one do it, which may end without costing the run
-            try:
-                from . import history as H
-
-                request = step, ToleranceSpec(absolute_mm=tc.target_mm), graph.to_dict()
-                if multiprocessing.parent_process() is None:
-                    ph = H.recognise(*request, layout.outputs)
-                else:
-                    ph = H.recognise_apart(*request, layout.outputs, cancelled=ctx.cancel.is_set)
-                outputs["feature_history"] = layout.outputs / "feature_history.json"
-                hd = ph.to_dict()
-                sections["feature_history"] = {k: hd[k] for k in ("base", "verified", "parametric")}
-                sections["feature_history"]["features"] = [f["kind"] for f in hd["features"]]
-            except Exception as exc:  # optional output: never fails the run
-                _LOG.warning("feature history not built: %s: %s", type(exc).__name__, exc)
         if layout is not None:
             prefix = "partial_" if status is Status.FAILED else ""
             for key, p in (("step", step), ("brep", brep)):
@@ -299,7 +306,7 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
                 if q != p:
                     p.replace(q)
                 outputs[prefix + key] = q
-        ctx.report("done", 1.0, "finished")
+        ended = True
     except _Stop:
         pass
     except Cancelled as exc:
@@ -311,22 +318,45 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
         _LOG.exception("unexpected exception")
         ctx.diagnostics.add(Issue("INTERNAL.UNEXPECTED", Severity.FATAL, "pipeline",
                                   f"{type(exc).__name__}: {exc}"))  # fmt: skip
-    report = RunReport(
-        status=status.value, mode="mode1", environment=environment_record(),
-        inputs=tuple(r.to_dict() for r in inputs),
-        configuration={"hash": ctx.config.fingerprint(), "values": ctx.config.to_dict()},
-        tolerance=tolerance, stages=tuple(r.to_dict() for r in recorder.records),
-        peak_working_set_bytes=recorder.peak_working_set_bytes, issues=ctx.diagnostics.issues,
-        verdicts=verdicts, sections=sections,
-    )  # fmt: skip
-    if layout is not None:
-        layout.ensure()
-        layout.report_json.write_text(report.to_json(), encoding="utf-8")
-        layout.report_md.write_text(report.to_markdown(), encoding="utf-8")
-        outputs.update({"report": layout.report_json, "report_md": layout.report_md})
-    return RunResult(status=status, outputs=outputs,
-                     validation=ValidationSummary(dict(verdicts), {}),
-                     issues=ctx.diagnostics.issues, report=report)  # fmt: skip
+    result = concluded()
+    if ended and layout is not None and graph is not None:
+        step = outputs.get("step") or outputs["partial_step"]
+        with recorder.stage("feature_history"):
+            found = _feature_history(step, tolerance["target_mm"], graph.to_dict(), ctx)
+        if found is not None:
+            outputs["feature_history"] = step.with_name("feature_history.json")
+            sections["feature_history"] = found
+        result = concluded()
+    if ended:
+        ctx.report("done", 1.0, "finished")
+    return result
+
+
+def _feature_history(
+    step: Path, target_mm: float, graph: dict[str, Any], ctx: RunContext
+) -> dict[str, Any] | None:
+    """The parametric feature history (``recon.parametric``) beside ``step``, and what the report
+    says of it; ``None``, with an issue, if there is none. A worker process has another one do it
+    (``history.recognise_apart``), in the time that the caller leaves. A program that calls the
+    library may not be one that can be started a second time: there it is done here."""
+    try:
+        from . import history as H
+
+        ctx.report(H.STAGE, 0.95, "recognising the features")
+        request = step, ToleranceSpec(absolute_mm=target_mm), graph, step.parent
+        if multiprocessing.parent_process() is None:
+            found = H.recognise(*request).to_dict()
+        else:
+            left = math.inf if ctx.until is None else ctx.until - time.monotonic() - RESERVE_S
+            found = H.recognise_apart(*request, timeout_s=min(H.TIMEOUT_S, left),
+                                      cancelled=ctx.cancel.is_set).to_dict()  # fmt: skip
+    except Exception as exc:  # optional output: never fails the run
+        why = exc.issue.message if isinstance(exc, ReShapeError) else f"{type(exc).__name__}: {exc}"
+        ctx.diagnostics.add(Issue("RECOGNITION.NO_FEATURE_HISTORY", Severity.WARNING,
+                                  "feature_history", f"no feature history: {why}"))  # fmt: skip
+        return None
+    told = {k: found[k] for k in ("base", "verified", "parametric")}
+    return {**told, "features": [f["kind"] for f in found["features"]]}
 
 
 def _network(info: dict[str, Any], tc: ToleranceContext, intent: dict[str, Any] | None = None

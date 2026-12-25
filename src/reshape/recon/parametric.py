@@ -50,11 +50,12 @@ from ..kernel.history_build import ReplayError, replay
 from . import parametric_profile as PP
 from .parametric_base import find_base
 from .parametric_check import edge_tolerance, judge
-from .parametric_cuts import with_through_all
+from .parametric_cuts import with_clear_margins, with_through_all
 from .parametric_features import find_holes, find_patterns, same_surface
 from .parametric_fillets import find_fillets
 from .parametric_freeform import closed_by_surface
 from .parametric_rounds import Round, take_rounds
+from .parametric_sizes import one_size_mm
 from .parametric_straight import straightened
 from .workclock import Deadline
 
@@ -176,7 +177,7 @@ def build_history(
     clock = Deadline.after(budget_s)
 
     def build(solid: ShapeHandle) -> ParametricResult:
-        closed, _ = tried("freeform_cap", closed_by_surface, solid, tol, build)
+        closed, _ = tried("freeform_cap", closed_by_surface, solid, tol, build, clock.over)
         return closed or _recognised(solid, tol, graph, clock)
 
     found, why = tried("feature_history", build, S)
@@ -208,7 +209,9 @@ def _recognised(
 
     def verified(base: tuple[HistoryFeature, ...], k: int) -> bool:
         exact = _assembled(base or (_imported(bodies[k], True),), rounds[:k])
-        neat, _ = tried("history_straight", straightened, exact, near)
+        clear, _ = tried("history_margins", with_clear_margins, exact, S, THIN_SHARE * tol)
+        exact = clear or exact
+        neat, _ = tried("history_straight", straightened, exact, near, one_size_mm(F, near))
         for features, done in ([neat] if neat else []) + [(exact, None)]:
             a, why = tried("history_attempt", _attempt, S, features, bodies[k], rounds[:k], tol)
             if a is None:

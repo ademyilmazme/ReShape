@@ -40,6 +40,7 @@ FLAT_MM, FLAT_RAD = 0.005, 0.35  # no finer than this
 FLAT_AREA = 0.01  # of the area: what triangles of ``FLAT_RAD`` may miss of it
 CLOSED = 1e-9  # of the area: the sum of the triangles' area vectors, if they close
 UNUSABLE = (KernelError, RuntimeError, TypeError, ValueError)  # of one form: the others are left
+FILES = ("solid.step", "turned.step", "halved.step", "points.txt", "edge_points.txt")
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -100,11 +101,18 @@ def hand_over(
     """The solid of ``step`` as files in ``folder``: ``solid.step``, without circles larger than
     ``max_radius_mm``; ``turned.step`` if there are tori, and ``halved.step``, for a system that
     takes those or a closed face wrongly (``exchange``); ``points.txt`` and ``edge_points.txt``.
-    Raises ``InputError`` if there is no solid."""
-    out, solid, rng = Path(folder), read_step(step).handle, np.random.default_rng(0)
+    The folder is made if it is not there. Raises ``InputError`` if there is no solid, or if
+    ``step`` itself is one of these files."""
+    out, rng = Path(folder), np.random.default_rng(0)
+    here = [out / name for name in FILES if (out / name).is_file()]
+    if Path(step).is_file() and any(p.samefile(step) for p in here):
+        raise InputError.create("INPUT.WRITE_FAILED", f"{Path(step).name} would be written over: "
+                                "another folder is needed")  # fmt: skip
+    solid = read_step(step).handle
     count = solid.index.counts
     if not count["solids"]:
         raise InputError.create("INPUT.NO_SHAPE", f"{Path(step).name} holds no solid")
+    out.mkdir(parents=True, exist_ok=True)
     drawn, box = solid_points(solid, n_points, least=2), bounding_box(solid)
     reference: dict[str, Any] = {
         "solids": count["solids"], "faces": count["faces"], "edges": count["edges"],

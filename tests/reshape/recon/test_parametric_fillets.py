@@ -89,7 +89,7 @@ def lid():
 
 def test_a_fillet_along_a_larger_one_goes_first():
     F, E = describe_solid(ShapeHandle.from_shape(lid(), "lid"))
-    now, later = find_fillets(F, E, TOL)
+    now, later = find_fillets(F, E, TOL, 0.05 * TOL)
     assert [(round(f.radius, 6), len(f.faces)) for f in now] == [(1.0, 8)]
     assert [r["reason"] for r in later] == [WAITS] * 4
 

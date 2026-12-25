@@ -22,6 +22,7 @@ from OCC.Core.TColgp import TColgp_Array2OfPnt
 from reshape.kernel import ShapeHandle, read_step
 from reshape.kernel.history_build import compare_solids, replay, solids_of
 from reshape.recon.parametric import build_history, write_outputs
+from reshape.recon.parametric_freeform import closed_by_surface
 
 A, B, TOL = 60.0, 40.0, 0.1
 
@@ -52,6 +53,10 @@ def _plate(below=False):
 
 def _kinds(history):
     return [f.kind for f in history.features]
+
+
+def test_no_face_is_tried_when_the_time_is_up():
+    assert closed_by_surface(_plate(), TOL, lambda _: 1 / 0, lambda: True) is None
 
 
 def test_the_prism_is_native_and_the_surface_its_last_feature(tmp_path):

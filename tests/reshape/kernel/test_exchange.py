@@ -32,8 +32,10 @@ from OCC.Core.TopoDS import topods
 
 from reshape.kernel import BRepDistance, ShapeHandle, area, read_step, volume, write_step
 from reshape.kernel.exchange import halved, turned, within_radius
+from reshape.kernel.facegeom import surface_deviation
 from reshape.kernel.facepoints import solid_points
 from reshape.kernel.ownperiod import begun_at_faces
+from reshape.validation.sameshape import same_shape
 
 
 def _handle(shape) -> ShapeHandle:
@@ -164,6 +166,34 @@ def test_a_closed_wall_is_written_with_a_surface_that_begins_at_its_seam(tmp_pat
     u0, u1, *_ = breptools.UVBounds(face)
     s0, s1, *_ = BRep_Tool.Surface(face).Bounds()
     assert (u0, u1) == pytest.approx((s0, s1), abs=1e-6)
+
+
+@pytest.mark.parametrize("start", [0.0, 0.3, 0.9])
+def test_such_a_wall_is_compared_with_the_one_that_was_written(start, tmp_path):
+    """The file's surface has a knot more, where the face begins, and no bound held for the two: a
+    vane that came back within 1e-8 mm failed, 0.36 mm off by a wrong distance of the kernel's."""
+    from test_ownperiod import _wall
+
+    wall = _handle(_wall(start))
+    write_step(wall, tmp_path / "w.step")
+    same = same_shape(wall, read_step(tmp_path / "w.step").handle)
+    assert not same.reasons
+    assert not same.unproven
+    assert same.surfaces["exact"] == 1
+    assert same.surfaces["max_mm"] < 1e-9
+
+
+def test_a_wall_that_begins_a_hair_before_its_surface_is_compared_too():
+    """What comes back from a file may do so by the rounding of its numbers. Begun there, it has a
+    knot more than the one that was written, and a face of an ABC part stayed undecided."""
+    from test_ownperiod import _wall
+
+    exact, hair = _handle(_wall(0.0)), _handle(_wall(-3e-9))
+    assert begun_at_faces(hair.shape) is not hair.shape
+    for a, b in ((exact, hair), (hair, exact)):
+        ((off, basis),) = surface_deviation(a, b)
+        assert basis == "exact"
+        assert off < 1e-9
 
 
 def _kinds(shape) -> list[str]:

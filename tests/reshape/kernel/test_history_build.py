@@ -5,8 +5,12 @@ from __future__ import annotations
 import math
 
 import pytest
+from OCC.Core.BRep import BRep_Builder
+from OCC.Core.TopAbs import TopAbs_FACE
+from OCC.Core.TopoDS import TopoDS_Shell, TopoDS_Solid
 
 from reshape.ir.history import FeatureHistory, HistoryFeature, Segment, Sketch, SketchPlane
+from reshape.kernel import history_build
 from reshape.kernel.history_build import ReplayError, replay
 from reshape.kernel.queries import volume
 
@@ -118,3 +122,30 @@ def test_what_cannot_be_replayed_names_its_feature(features, reason):
     with pytest.raises(ReplayError, match=reason) as told:
         replayed(*features)
     assert told.value.feature == features[-1].id
+
+
+@pytest.mark.parametrize(("open_", "used"), [(True, False), (False, True)])
+def test_joined_faces_are_used_only_if_the_shape_is_valid(open_, used, monkeypatch):
+    """Joining has given a solid whose edges had no curve on a cylinder; the program that asked for
+    their normals was ended by the kernel. Here a box without its lid stands for it."""
+    solid, _ = replayed(PLATE)
+
+    class Joined:
+        def __init__(self, *_):
+            pass
+
+        def Build(self):
+            self.made = BRep_Builder(), TopoDS_Shell(), TopoDS_Solid()
+
+        def Shape(self):
+            builder, shell, out = self.made
+            builder.MakeShell(shell)
+            for face in history_build._parts(solid.shape, TopAbs_FACE)[1 if open_ else 0 :]:
+                builder.Add(shell, face)
+            builder.MakeSolid(out)
+            builder.Add(out, shell)
+            return out
+
+    monkeypatch.setattr(history_build, "ShapeUpgrade_UnifySameDomain", Joined)
+    got = history_build._merged(solid.shape)
+    assert got.IsSame(solid.shape) is not used

@@ -80,6 +80,7 @@ class RunContext:
     diagnostics: DiagnosticsSink = field(default_factory=DiagnosticsSink)
     tolerances: ToleranceContext | None = None  # set by the characterise stage
     seed: int = 0
+    until: float | None = None  # by ``time.monotonic()``: when the caller ends the run
 
     def logger(self, stage: str) -> logging.Logger:
         """``reshape.<stage>`` logger; ``stage`` is e.g. ``"pipeline.import"``."""

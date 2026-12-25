@@ -109,10 +109,10 @@ def _attempt(
     mp = multiprocessing.get_context("spawn")
     here, there = mp.Pipe(duplex=False)
     process = mp.Process(target=_work, args=(there, request, order), name="reshape-history")
+    process.start()
     held = KillOnCloseJob()  # it ends with this process, however that ends
     said, since = ("at", ""), time.monotonic()
     try:
-        process.start()
         held.assign(process.pid)  # type: ignore[arg-type]
         there.close()
         while said[0] == "at":
@@ -152,7 +152,12 @@ def recognise_apart(
 ) -> FeatureHistory:
     """``recognise`` in a process of its own. Raises what it raises, ``KernelError`` where the
     process ends and leaving out a call does not help, ``ResourceExceeded`` after ``timeout_s`` and
-    ``Cancelled`` when ``cancelled`` says so; it is asked several times a second."""
+    ``Cancelled`` when ``cancelled`` says so; it is asked several times a second. A process of a
+    pool may have no other one: there it is done in that."""
+    if timeout_s <= 0.0:
+        raise _problem("RESOURCE.TIME_BUDGET", ResourceExceeded, "no time is left for the features")
+    if multiprocessing.current_process().daemon:
+        return recognise(step, tolerance, graph, folder, min(BUDGET_S, 0.5 * timeout_s))
     lost: list[str] = []
     back: set[str] = set()
     end, last = time.monotonic() + timeout_s, False

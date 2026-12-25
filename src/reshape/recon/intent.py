@@ -218,6 +218,9 @@ def _circular_patterns(holes, tol) -> list[dict]:
         a = np.asarray(gi["a"])
         e1, e2 = F._frame(a)
         pts = np.array([[np.dot(g["p0"], e1), np.dot(g["p0"], e2)] for _r, g in grp])
+        flat = pts - pts.mean(axis=0)
+        if np.abs(flat @ np.linalg.svd(flat, full_matrices=False)[2][1]).max() <= 2 * tol:
+            continue  # a straight row lies on a circle too: one of 4665 km, for holes 30 mm apart
         cx, cy, R = F._circle_kasa(pts[:, 0], pts[:, 1])
         if R <= 0 or np.abs(np.hypot(pts[:, 0] - cx, pts[:, 1] - cy) - R).max() > 2 * tol:
             continue

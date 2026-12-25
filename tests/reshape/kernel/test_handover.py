@@ -103,6 +103,22 @@ def test_a_file_without_a_solid_is_refused(tmp_path):
         hand_over(tmp_path / "face.step", tmp_path)
 
 
+def test_the_folder_is_made(block, tmp_path):
+    h = hand_over(block, tmp_path / "new" / "one")
+    assert (tmp_path / "new" / "one" / h.files[0][1]).is_file()
+
+
+@pytest.mark.parametrize("name", ["solid.step", "halved.step"])
+def test_the_input_is_not_written_over(block, tmp_path, name):
+    """``halved.step`` had replaced the user's file of that name."""
+    mine = tmp_path / name
+    mine.write_bytes(block.read_bytes())
+    with pytest.raises(InputError, match="written over"):
+        hand_over(mine, tmp_path / ".." / tmp_path.name)
+    assert mine.read_bytes() == block.read_bytes()
+    assert [p.name for p in tmp_path.iterdir()] == [name]
+
+
 def test_a_solid_with_a_torus_has_one_form_more(tmp_path):
     write_step(BRepPrimAPI_MakeTorus(20.0, 4.0).Shape(), tmp_path / "ring.step")
     h = hand_over(tmp_path / "ring.step", tmp_path)

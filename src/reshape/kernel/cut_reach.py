@@ -63,24 +63,28 @@ def _found(body, face, d: np.ndarray, start: float, end: float, thin: float) -> 
 
 
 def gaps(
-    body: ShapeHandle, sketch: Sketch, direction, distance: float, thin: float
-) -> tuple[float, float]:
+    body: ShapeHandle, sketch: Sketch, direction, distance: float, thin: float,
+    within: float = math.inf,
+) -> tuple[float, float]:  # fmt: skip
     """How far the material of ``body`` inside the profile of a cut (``distance`` along
     ``direction`` from ``sketch``) is from the beginning of the cut, going back, and from its end,
-    going on; infinite where there is none. What is thinner than ``thin`` is none."""
+    going on; infinite where there is none, or none ``within`` so much. What is thinner than
+    ``thin`` is none."""
     d = np.asarray(direction, float)
     zero = float(np.asarray(sketch.plane.origin, float) @ d)
     before = beyond = math.inf
     with occ_guard("gaps"):
-        low, high = (h - zero for h in _span(body.shape, d))
-        if low < -thin or high > distance + thin:
+        back = on = within
+        if within == math.inf:  # as far as the body reaches
+            low, high = (h - zero for h in _span(body.shape, d))
+            back = 1.0 - low if low < -thin else 0.0
+            on = high - distance + 1.0 if high > distance + thin else 0.0
+        if back or on:
             face = sketch_face(sketch)
-            if low < -thin:
-                for _, top in _found(body.shape, face, d, low - 1.0, 0.0, thin):
-                    before = min(before, max(zero - top, 0.0))
-            if high > distance + thin:
-                for bottom, _ in _found(body.shape, face, d, distance, high + 1.0, thin):
-                    beyond = min(beyond, max(bottom - zero - distance, 0.0))
+            for _, top in _found(body.shape, face, d, -back, 0.0, thin) if back else ():
+                before = min(before, max(zero - top, 0.0))
+            for low, _ in _found(body.shape, face, d, distance, distance + on, thin) if on else ():
+                beyond = min(beyond, max(low - zero - distance, 0.0))
     return before, beyond
 
 

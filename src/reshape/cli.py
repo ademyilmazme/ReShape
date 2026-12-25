@@ -142,7 +142,8 @@ def build_parser() -> argparse.ArgumentParser:
     m1.add_argument("--design-intent", action="store_true",
                     help="relations, features and replay check (feature_graph.json)")  # fmt: skip
     m1.add_argument("--out", required=True, help="output (job) directory")
-    m1.add_argument("--worker", action="store_true", help="run in a worker process")
+    m1.add_argument("--worker", action="store_true", help="run in a worker process and show the "
+                    "progress (with --design-intent it runs in one anyway)")  # fmt: skip
     m1.add_argument("--timeout-s", type=_positive, help="wall-time budget (needs --worker)")
     m1.add_argument("--memory-budget-mb", type=_positive, help="memory budget (needs --worker)")
     m1.add_argument("--grace-s", type=_positive, default=5.0, help="grace after cancel")
@@ -374,11 +375,12 @@ def _run_mode1(args: argparse.Namespace) -> int:
     if not args.worker and (args.timeout_s or args.memory_budget_mb):
         raise ConfigError("--timeout-s and --memory-budget-mb need --worker")
     extra: dict = {}
-    if args.worker:
+    if args.worker or args.design_intent:  # there the features are recognised in one more process
         extra["execution"] = Execution(
             mode="worker", timeout_s=args.timeout_s, memory_budget_mb=args.memory_budget_mb,
             grace_s=args.grace_s,
         )  # fmt: skip
+    if args.worker:
         extra["progress"] = _StderrProgress()
     result = reconstruct_mesh(
         args.mesh,

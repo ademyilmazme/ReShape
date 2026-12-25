@@ -18,8 +18,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import numpy as np
-
 from ..ir.history import HistoryFeature
 from ..kernel import ShapeHandle
 from ..kernel.feature_geom import defeature, describe_solid
@@ -27,6 +25,7 @@ from ..kernel.guard import tried
 from ..kernel.history_build import ReplayError
 from . import parametric_profile as PP
 from .parametric_check import deviation, rebuilt
+from .parametric_cuts import cut_margin
 from .parametric_features import (
     Hole,
     Unit,
@@ -40,6 +39,7 @@ from .parametric_features import (
 )
 from .parametric_fillets import WAITS, fillet_edges, find_fillets
 from .parametric_frame import clean_direction, clean_point
+from .parametric_sizes import middle, one_size_mm
 
 MAX_ROUNDS = 6
 TRIES = 2  # a feature that could not be removed gets another chance on another body
@@ -63,6 +63,7 @@ class _Look:
     units: list[Unit]
     others: list[dict]  # what is no feature, with the reason
     waiting: bool  # something has to wait for a fillet of this round
+    same: float  # sizes this close are one (``one_size_mm``)
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,22 +110,24 @@ def _key(u: Unit, look: _Look) -> tuple:
     return (u.kind, round(size, 3), *(round(float(x), 2) + 0.0 for x in at))
 
 
-def _look(body: ShapeHandle, tol: float, refused: _Refused) -> _Look:
+def _look(body: ShapeHandle, tol: float, refused: _Refused, same: float | None) -> _Look:
+    """``same``: as the whole part told it; ``None``: this is the whole part."""
     F, E = describe_solid(body)
+    same = one_size_mm(F, tol) if same is None else same
     holes, others = find_holes(F, E, tol)
     pockets = find_pockets(F, E, holes, tol)
     skip = {f for h in holes for f in h.faces}
     skip |= {f for pk in pockets for f in (pk.floor, *pk.walls)}
-    look = _Look(F, E, holes, [], others, False)
+    look = _Look(F, E, holes, [], others, False, same)
     while True:
-        fillets, not_yet = find_fillets(F, E, tol, skip)
+        fillets, not_yet = find_fillets(F, E, tol, same, skip)
         out = [f for f in fillets if refused.out(_key(Unit("fillet", fillet=f), look))]
         if not out:
             break
         skip |= {i for f in out for i in f.faces}  # a face like others from now on
     rails = {g for fl in fillets for _, *beside in fl.rails for g in beside}
     ready = [h for h in holes if rails.isdisjoint(h.faces)]  # else its rim is rounded
-    pats = find_patterns(ready, tol)
+    pats = find_patterns(ready, tol, same)
     in_pat = {i for p in pats for i in p.holes}
     drilled = [Unit("pattern", holes=p.holes, pattern=p) for p in pats]
     drilled += [Unit("hole", holes=(i,)) for i in range(len(ready)) if i not in in_pat]
@@ -132,7 +135,7 @@ def _look(body: ShapeHandle, tol: float, refused: _Refused) -> _Look:
     units += [Unit("fillet", fillet=f) for f in fillets]
     units += in_runs(drilled, ready, tol)
     waiting = len(ready) < len(holes) or any(r["reason"] == WAITS for r in not_yet)
-    look = _Look(F, E, ready, units, others + not_yet, waiting)
+    look = _Look(F, E, ready, units, others + not_yet, waiting, same)
     units[:] = [u for u in units if not refused.out(_key(u, look))]
     return look
 
@@ -145,8 +148,8 @@ def hole_params(h: Hole, eps: float) -> dict[str, Any]:
         "through": h.through,
         "entry": clean_point(h.entry).tolist(),
         "direction": clean_direction(_snap(h.direction, eps)).tolist(),
-        "margin": max(0.2, 0.05 * h.diameter),
-        "through_all": False,  # measured once the history is complete
+        "margin": cut_margin(h.diameter),  # this and the next are looked at again in the end
+        "through_all": False,
     }
 
 
@@ -184,8 +187,7 @@ def _fillet_features(
             if found is None:
                 return "sharp edge not found on the defeatured solid"
             edges += found
-        size = [len(fl.faces) for fl in group]
-        r = float(np.average([fl.radius for fl in group], weights=size))
+        r = middle(fl.radius for fl in group for _ in fl.faces)
         faces = tuple(sorted(f for fl in group for f in fl.faces))
         out.append(("fillet", {"radius": r, "edges": edges}, None, faces))
     return out
@@ -236,7 +238,7 @@ def _taken_off(
     if isinstance(pockets, str):
         return None, pockets
     radii = [u.fillet.radius for u in of["fillet"]]
-    for within in (tol, 0.0) if len(set(radii)) > 1 else (tol,):
+    for within in (look.same, 0.0) if len(set(radii)) > 1 else (look.same,):
         fillets = _fillet_features(look, of["fillet"], D, tol, within)
         if isinstance(fillets, str):
             return None, fillets
@@ -307,7 +309,7 @@ def take_rounds(
     refused = _Refused()
     body, look = S, None
     while len(rounds) < MAX_ROUNDS and not late("the features"):
-        look = _look(body, tol, refused)
+        look = _look(body, tol, refused, None if look is None else look.same)
         if not look.units:
             break
 

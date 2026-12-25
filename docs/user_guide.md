@@ -54,7 +54,7 @@ reshape-adapters nx --step job1/outputs/result.step --out part.prt --features   
   every threshold of a run (fitting, segmentation, assembly, entity tolerances) follows the
   target chosen, and the validity checks (S1-S6, round trip) are the same at every target.
 - **Worker mode.** `--worker` runs the job in a cancellable process with `--timeout-s` and
-  `--memory-budget-mb`.
+  `--memory-budget-mb`. A Mode 1 run with `--design-intent` always has a process of its own.
 - **Mode 3 labels.** `--semantics` and `--direction` are recorded labels; vectors are never
   reversed.
 - **What the reference should be.** Modes 2 and 3 keep the topology of the reference, its faults
@@ -88,7 +88,9 @@ reshape-adapters nx --step job1/outputs/result.step --out part.prt --features   
   `outputs/feature_graph.json` when verified, and `outputs/feature_history.json` (see
   [Siemens NX](#siemens-nx)). The solid with the relations built in is delivered only when it is
   valid, lies within the target of the solid without them and its edges are as close to its faces;
-  else the solid without them is.
+  else the solid without them is. The report is written before the features for the history are
+  looked for. If that fails or time runs out, the run stands as it is and the report says so
+  (`RECOGNITION.NO_FEATURE_HISTORY`).
 
 ## Desktop GUI
 
@@ -404,6 +406,7 @@ the solid, checks that rebuilding them gives the solid within the tolerance (`--
 - **Parts from a noisy scan** have the numbers of the scan (6.5694 mm rather than 6.5). Only what is off by no
   more than the noise is made regular, if the solid then still agrees within the tolerance: a line that is almost
   horizontal or vertical becomes so, lines that almost meet end to end lie on one line, radii that are almost equal are equal.
+  In a part with exact sizes nothing is averaged: fillets of 1.98 and 2 mm stay two features.
 
 ## What ReShape does not do
 

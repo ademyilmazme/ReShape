@@ -104,7 +104,7 @@ def mass_report(reference: ShapeHandle, result: ShapeHandle, det: float | None) 
         "area_rel_change": a1.value / a0.value - 1.0,
         "error_estimate_returned_volume": v1.error_estimate,
         "error_estimate_returned_area": a1.error_estimate,
-        "note": "error estimates are upper limits returned by the integrator, not measured errors",
+        "note": "the error estimates are the integrator's own and no bounds",
     }
     if det is not None:
         out["expected_volume_ratio_det_A"] = det

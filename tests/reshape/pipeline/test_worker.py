@@ -249,11 +249,11 @@ def test_process_memory_of_a_pid():
 def test_a_validation_that_is_stopped_says_what_is_known(known, share, status, what, tmp_path):
     """Its accuracy of 0.17 mm at a target of 0.10 was reported as nothing but unverified."""
     layout = JobLayout(tmp_path).ensure()
-    provisional = replace(_minimal_report(Status.INCONCLUSIVE, (), {}), verdicts=known,
+    job = _job(Path("x.step"), Path("x.csv"), tmp_path)
+    provisional = replace(_minimal_report(job, Status.INCONCLUSIVE, (), {}), verdicts=known,
                           sections={"deviation": {"share_of_nodes_above_target": share}})
     (layout.root / PROVISIONAL).write_text(provisional.to_json(), encoding="utf-8")
-    sup = JobSupervisor(_job(Path("x.step"), Path("x.csv"), tmp_path),
-                        execution=Execution(mode="worker"))  # fmt: skip
+    sup = JobSupervisor(job, execution=Execution(mode="worker"))
     cause = Issue("RESOURCE.VALIDATION_BUDGET", Severity.ERROR, "roundtrip", "stopped")
     r = sup._unverified(layout, cause, {"stage": "roundtrip", "entity": None, "peak": 0})
     assert (r.status, r.report.verdicts["result_class"]) == (status, what)

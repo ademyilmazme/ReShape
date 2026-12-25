@@ -50,9 +50,36 @@ def _size(sketch: Sketch) -> float:
     return float(np.ptp(np.array(points), axis=0).min())
 
 
-def cut_margin(size: float, ahead: float) -> float:
+def cut_margin(size: float, ahead: float = math.inf) -> float:
     """How far before its profile a cut of this ``size`` begins."""
     return min(max(0.2, 0.05 * size), 0.5 * ahead)
+
+
+def with_clear_margins(
+    features: tuple[HistoryFeature, ...], S: ShapeHandle, thin: float
+) -> tuple[HistoryFeature, ...]:
+    """The holes and pockets of ``S`` with margins that end half the way to what else it has
+    inside their profile: a hole in one half of a clamp must not reach into the other."""
+    patterns = {f.params["seed"]: f for f in features if f.kind == "pattern_circular"}
+    out = list(features)
+    for k, f in enumerate(features):
+        if f.kind == "hole":
+            places, both = _profiles(f, patterns.get(f.id)), bool(f.params["through"])
+        elif f.kind == "pocket":  # drawn on its floor
+            places, both = [(f.sketch, -np.asarray(f.sketch.plane.normal, float))], False
+        else:
+            continue
+        margin, ahead = float(f.params["margin"]), math.inf
+        for sketch, d in places:
+            start = np.asarray(sketch.plane.origin, float)
+            if f.kind == "pocket":
+                start = start - float(f.params["depth"]) * d
+            at = replace(sketch, plane=replace(sketch.plane, origin=plain(start)))
+            before, beyond = gaps(S, at, d, float(f.params["depth"]), thin, within=2.0 * margin)
+            ahead = min(ahead, before, beyond if both else math.inf)
+        if thin < ahead < 2.0 * margin:  # nearer than that it touches, which the replay judges
+            out[k] = replace(f, params=f.params | {"margin": 0.5 * ahead})
+    return tuple(out)
 
 
 def as_cut(f: HistoryFeature, before: float, beyond: float) -> HistoryFeature:
@@ -162,4 +189,11 @@ def with_through_all(
     return tuple(out)
 
 
-__all__ = ["as_cut", "cut_margin", "from_the_other_end", "placed", "with_through_all"]
+__all__ = [
+    "as_cut",
+    "cut_margin",
+    "from_the_other_end",
+    "placed",
+    "with_clear_margins",
+    "with_through_all",
+]

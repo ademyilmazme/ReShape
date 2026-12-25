@@ -191,6 +191,21 @@ def test_the_axis_of_a_turned_part_stays():
     assert g.sketch.plane == plane
 
 
+def test_an_oblique_rib_does_not_make_one_of_two_holes():
+    """A press fit of 6 mm and a slip fit of 6.05 in an exact part, whose rib is 0.01 mm askew."""
+    rib = extrude(polygon([(0.0, 0.0), (30.0, 0.01), (30.0, 4.01), (0.0, 4.0)]))
+    way = {"depth": 5.0, "entry": [9.0, 9.0, 0.0], "direction": [0.0, 0.0, 1.0], "margin": 0.3,
+           "through": True, "through_all": False}  # fmt: skip
+    holes = [HistoryFeature(f"F{k + 2}", "hole", {"diameter": d, **way})
+             for k, d in enumerate((6.0, 6.05))]  # fmt: skip
+    (_, *kept), done = straightened((rib, *holes), TOL, 0.005)
+    assert [f.params["diameter"] for f in kept] == [6.0, 6.05]
+    assert done["radii"] == 0
+    (_, *kept), done = straightened((rib, *holes), TOL)  # nothing known of the part's radii
+    assert [f.params["diameter"] for f in kept] == [6.025, 6.025]
+    assert done["radii"] == 2
+
+
 def test_the_straight_history_is_used_only_while_it_gives_the_part(monkeypatch):
     f = extrude(polygon(noisy(SQUARE)))
     part = ShapeHandle.from_shape(_one_solid(_swept(f), "F1"), "part")
@@ -200,7 +215,7 @@ def test_the_straight_history_is_used_only_while_it_gives_the_part(monkeypatch):
     assert 0.0 < h.verification["distance_mm"] < 0.01
     assert h.verification["straightened"]["lines"] == 4
 
-    def wrong(features, tol):
+    def wrong(*_):
         far = polygon([(x * 1.01, y) for x, y in SQUARE])
         return (extrude(far),), {"lines": 4}
 

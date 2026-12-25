@@ -11,6 +11,12 @@ _register(
     "No relation was accepted, the constrained solid could not be built, or it deviates from "
     "the As-Is solid by more than the target; the As-Is solid is delivered.",
 )
+_register(
+    "RECOGNITION.NO_FEATURE_HISTORY",
+    "the features of the solid were not recognised",
+    "The geometry kernel ended or did not come back, or the time was up. The solid and its checks "
+    "are not affected; there is no feature_history.json.",
+)
 
 _register(
     "MESH.NOT_CLOSED",

@@ -408,8 +408,8 @@ def parametric_history(
     tolerance (``history.verified``). ``feature_graph`` (Mode 1 ``feature_graph.json`` or its
     content) is recorded as provenance. With ``output_dir``: ``feature_history.json``, the
     replayed solid and any imported body are written there as STEP. ``isolated``: in a process of
-    its own, since OpenCascade may end it or not come back (``pipeline.history``); ``cancelled``
-    stops it. Raises ``ValueError`` when the file does not hold exactly one solid."""
+    its own, since OpenCascade may end it or not come back (``pipeline.history``), which
+    ``cancelled`` stops. Raises ``ValueError`` when the file does not hold exactly one solid."""
     import json
 
     from .pipeline.history import recognise, recognise_apart
@@ -446,10 +446,10 @@ def hand_over(
     *,
     max_radius_mm: float = math.inf,
 ) -> HandOver:
-    """The solid in ``step_file`` for another CAD system: STEP files in ``folder`` in the order to
-    try them, and numbers and points of the solid to measure the other system's body by
-    (``kernel.handover``). ``max_radius_mm``: the largest circle that system knows. Raises
-    ``ValueError`` for a file that cannot be read or holds no solid."""
+    """The solid in ``step_file`` for another CAD system: STEP files in ``folder``, made if it is
+    not there, in the order to try them, and numbers and points of the solid to measure the other
+    system's body by (``kernel.handover``). ``max_radius_mm``: the largest circle it knows. Raises
+    ``ValueError`` for a file that cannot be read, holds no solid or would be written over."""
     from .kernel.handover import hand_over as write
 
     step, out = _path(step_file, "step_file"), _path(folder, "folder")

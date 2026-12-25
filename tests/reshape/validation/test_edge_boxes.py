@@ -332,6 +332,19 @@ def test_more_boxes_than_a_word_has_bits():
     assert not B.holding(rect, np.zeros(n, int), np.ones(n, int)).any()
 
 
+def test_a_face_whose_patches_form_no_grid_has_no_boxes(monkeypatch):
+    """A bent ABC part (00009070) has one, and its check ended in an error."""
+    h = ShapeHandle.from_shape(_plate_with_a_hole(), "plate")
+    _, asked, _ = _boxes(h)
+    lost, net_of = asked[0].faces[0], FaceNet.of
+    monkeypatch.setattr(FaceNet, "of", lambda fp: None if fp is gone[0] else net_of(fp))
+    hs = HullSeparation(h)
+    gone = [hs.patches(lost)]
+    B = edge_boxes(hs.patches, hs._joint, asked, CM)
+    assert set(B.pair.tolist()) == {n for n, p in enumerate(asked) if lost not in p.faces}
+    assert len(B.pair)
+
+
 def test_runs_cover_the_edge_and_overlap():
     h = ShapeHandle.from_shape(_plate_with_a_hole(), "plate")
     _, asked, B = _boxes(h)

@@ -158,8 +158,8 @@ def begun_at_face(face):
 
 def measurable(shape: TopoDS_Shape) -> TopoDS_Shape:
     """What the integrals of the volume and the area of ``shape`` are taken over: ``shape`` itself
-    or, with a face or an edge as described above or a face swept from a spline (``swept``), its
-    faces alone, that one replaced. ``shape`` is not changed."""
+    or, with a face or an edge as described above or a face swept or offset from a spline
+    (``swept``), its faces alone, that one replaced. ``shape`` is not changed."""
     if shape.IsNull():
         return shape
     old = _faces(shape)

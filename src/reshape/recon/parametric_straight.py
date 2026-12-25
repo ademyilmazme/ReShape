@@ -315,9 +315,10 @@ def _straight_loop(loop: Loop, places: _Places, move: float, tol: float) -> Loop
 
 # -- histories -------------------------------------------------------------------------------
 def straightened(
-    features: tuple[HistoryFeature, ...], tol: float
+    features: tuple[HistoryFeature, ...], tol: float, one_size: float = math.inf
 ) -> tuple[tuple[HistoryFeature, ...], dict[str, Any]] | None:
-    """``features`` with straight sketches, and what was done; nothing where nothing changes."""
+    """``features`` with straight sketches, and what was done; nothing where nothing changes.
+    ``one_size``: how far apart two radii of the part may be and still be one."""
     move = MOVE_SHARE * tol
     drawings: list[tuple[_Drawing, _Noise | None]] = []
     for group in _groups(features):
@@ -338,7 +339,7 @@ def straightened(
     segments = [s for d, _ in drawings for loop in d.loops for s in loop]
     radii = [s.radius for s in segments if s.kind in ("arc", "circle")]
     radii += [0.5 * float(f.params["diameter"]) for f in features if f.kind == "hole"]
-    one_radius = _one_value(((r, 1.0) for r in radii), same)
+    one_radius = _one_value(((r, 1.0) for r in radii), min(same, one_size))
 
     out, lines, farthest = list(features), 0, 0.0
     for f_k, f in enumerate(features):
@@ -363,7 +364,8 @@ def straightened(
             back = tuple(tuple(_mapped(s, lambda p, d=d: (p - d.zero) * d.scale) for s in loop)
                          for loop in loops)  # fmt: skip
             out[d.at] = replace(features[d.at], sketch=Sketch(d.frame.plane(), back))
-    done = {"lines": lines, "farthest_mm": farthest}
+    changed = sum(abs(r - one_radius[r]) > ROUND_OFF for r in radii)
+    done = {"lines": lines, "farthest_mm": farthest, "radii": changed}
     return (tuple(out), done) if _differ(features, out) else None
 
 

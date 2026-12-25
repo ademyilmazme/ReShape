@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pytest
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
@@ -18,7 +19,7 @@ from reshape.kernel.queries import volume
 from reshape.recon.parametric import build_history
 from reshape.recon.parametric_check import deviation, rebuilt
 from reshape.recon.parametric_cuts import cut_margin, with_through_all
-from reshape.recon.parametric_slabs import layered
+from reshape.recon.parametric_slabs import heights_across, layered
 
 
 def box(x, y, z, a, b, c):
@@ -50,6 +51,17 @@ def prisms(shape):
     assert deviation(again, body, 0.1) == ""
     assert volume(again) == pytest.approx(volume(body), rel=1e-9)
     return plans[0]
+
+
+@pytest.mark.parametrize(("low", "high"), [(0.0, 1.6), (1.6, 0.0)])
+def test_a_level_is_where_its_largest_face_is(low, high):
+    """Copper pads of 0.035 mm are nothing at a tolerance of 0.1; the board stays 1.6 mm thick."""
+    side = 1.0 if high > low else -1.0
+    board = united(box(0, 0, 0, 80, 40, 1.6),
+                   *(box(x, 10, 1.6 if side > 0 else -0.035, 10, 10, 0.035) for x in (10, 50)))
+    F = describe_solid(ShapeHandle.from_shape(board, "board"))[0]
+    caps = [f for f in F if f.kind == "plane" and abs(f.frame["z"][2]) > 0.9]
+    assert heights_across(caps, np.array([0.0, 0.0, 1.0]), 0.1) == pytest.approx((0.0, 1.6))
 
 
 def short(f):

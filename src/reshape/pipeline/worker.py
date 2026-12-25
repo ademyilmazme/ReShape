@@ -250,8 +250,9 @@ def _write_result(layout: JobLayout, result: RunResult, seconds: float) -> None:
 
 
 def worker_main(
-    conn: Any, job: Job, cancel_event: Any, fault: dict[str, Any] | None = None
-) -> None:
+    conn: Any, job: Job, cancel_event: Any, fault: dict[str, Any] | None = None,
+    until: float | None = None,
+) -> None:  # fmt: skip
     """Entry point of the spawned process: run the job, write the results to the job directory
     and report ``Finished``. Never raises."""
     emit = _Emitter(conn)
@@ -270,6 +271,7 @@ def worker_main(
         progress=_Sink(emit, cancel),
         diagnostics=_EventDiagnostics(emit),
         seed=job.options.seed,
+        until=until,
     )
     try:
         run = {"mode1": run_mode1, "mode2": run_mode2, "mode3": run_mode3}[job.mode]
@@ -277,7 +279,7 @@ def worker_main(
     except BaseException as exc:  # bug barrier: the supervisor always finds a result file
         message = f"{type(exc).__name__}: {exc}"
         issue = Issue("INTERNAL.UNEXPECTED", Severity.FATAL, "worker", message)
-        report = _minimal_report(Status.FAILED, (issue,), {"worker": {"error": str(exc)}})
+        report = _minimal_report(job, Status.FAILED, (issue,), {"worker": {"error": str(exc)}})
         result = RunResult(Status.FAILED, {}, ValidationSummary(), (issue,), report)
     _write_result(layout.ensure(), result, time.monotonic() - t0)
     emit(Finished(result.status.value))
@@ -288,9 +290,9 @@ def worker_main(
         pass
 
 
-def _minimal_report(status: Status, issues: tuple[Issue, ...], worker: dict[str, Any]) -> RunReport:
+def _minimal_report(job: Job, status: Status, issues: tuple[Issue, ...], worker: dict) -> RunReport:
     return RunReport(
-        status=status.value, mode="mode3", environment=environment_record(), inputs=(),
+        status=status.value, mode=job.mode, environment=environment_record(), inputs=(),
         configuration={}, tolerance={}, stages=(), peak_working_set_bytes=0, issues=issues,
         sections={"worker": worker},
     )  # fmt: skip
@@ -358,11 +360,12 @@ class JobSupervisor:
         mp = multiprocessing.get_context("spawn")
         recv, send = mp.Pipe(duplex=False)
         cancel_event = mp.Event()
+        t0 = time.monotonic()  # one clock for all processes
+        until = None if self.execution.timeout_s is None else t0 + self.execution.timeout_s
         proc = mp.Process(
-            target=worker_main, args=(send, self.job, cancel_event, self._fault),
+            target=worker_main, args=(send, self.job, cancel_event, self._fault, until),
             name="reshape-worker",
         )  # fmt: skip
-        t0 = time.monotonic()
         self._job_obj = KillOnCloseJob()  # the worker dies with this process, however it dies
         with _blas_environment(self._blas_threads()):
             proc.start()
@@ -509,7 +512,7 @@ class JobSupervisor:
         worker = {"exit_code": exit_code, "last_heartbeat": {"stage": st["stage"],
                   "entity": st["entity"]}, "terminated_by_supervisor": st["cause"] is not None,
                   "elapsed_s": self.stats.get("elapsed_s")}  # fmt: skip
-        report = _minimal_report(status, (cause,), worker)
+        report = _minimal_report(self.job, status, (cause,), worker)
         report = replace(report, peak_working_set_bytes=st["peak"])
         if layout.report_json not in self.job.written():  # a report of the killed run
             layout.report_json.write_text(report.to_json(), encoding="utf-8")

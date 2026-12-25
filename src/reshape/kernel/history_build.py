@@ -33,6 +33,7 @@ from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeWire,
     BRepBuilderAPI_Transform,
 )
+from OCC.Core.BRepCheck import BRepCheck_Analyzer
 from OCC.Core.BRepClass3d import BRepClass3d_SolidClassifier
 from OCC.Core.BRepExtrema import BRepExtrema_DistShapeShape
 from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeFillet
@@ -137,11 +138,13 @@ def _cut(body, tool, fid: str):
 
 
 def _merged(shape):
-    """``shape`` with the faces on one surface joined; as it is where that fails."""
+    """``shape`` with the faces on one surface joined; as it is where that fails. Joined faces have
+    come out with edges that have no curve on them, and whoever reads such an edge is ended."""
     try:
-        joined = ShapeUpgrade_UnifySameDomain(shape, True, True, False)
-        joined.Build()
-        return joined.Shape()
+        joining = ShapeUpgrade_UnifySameDomain(shape, True, True, False)
+        joining.Build()
+        joined = joining.Shape()
+        return joined if BRepCheck_Analyzer(joined, True, False).IsValid() else shape
     except RuntimeError:
         return shape
 

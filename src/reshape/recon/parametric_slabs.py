@@ -116,15 +116,15 @@ def normals(F: list, most: int = MAX_DIRECTIONS) -> list[np.ndarray]:
 
 
 def heights_across(caps: list, d: np.ndarray, tol: float) -> tuple[float, ...]:
-    """The heights along ``d`` of planar faces across it; what lies close together is one."""
-    levels: list[list[float]] = []  # height and area
+    """The heights along ``d`` of planar faces across it; what lies close together is one, at the
+    height of its largest face: a pad of 0.04 mm must not make the board thicker."""
+    levels: list[list[tuple[float, float]]] = []  # area and height
     for h, size in sorted((float(f.point @ d), f.area) for f in caps):
-        if levels and h - levels[-1][0] <= LEVEL_SHARE * tol:
-            whole = levels[-1][1] + size
-            levels[-1][:] = [(levels[-1][0] * levels[-1][1] + h * size) / whole, whole]
+        if levels and h - levels[-1][0][1] <= LEVEL_SHARE * tol:
+            levels[-1].append((size, h))
         else:
-            levels.append([h, size])
-    return tuple(h for h, _ in levels)
+            levels.append([(size, h)])
+    return tuple(max(level)[1] for level in levels)
 
 
 def _runs_along(D: ShapeHandle, f, d: np.ndarray) -> bool:

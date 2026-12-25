@@ -70,14 +70,18 @@ def _closed(found: ParametricResult, cut: Levelled, S: ShapeHandle, tol: float
 
 
 def closed_by_surface(
-    S: ShapeHandle, tol: float, build: Callable[[ShapeHandle], ParametricResult]
-) -> ParametricResult | None:
+    S: ShapeHandle, tol: float, build: Callable[[ShapeHandle], ParametricResult],
+    over: Callable[[], bool],
+) -> ParametricResult | None:  # fmt: skip
     """The history of ``S`` with a freeform face as its last feature, or ``None``. ``build`` gives
-    the history of what is left without that face; only one with a native base is worth it."""
+    the history of what is left without that face; only one with a native base is worth it. No
+    face is tried once the time is ``over``."""
     caps = freeform_faces(S)
     if len(caps) > MOST:
         return None
     for cap in caps:
+        if over():
+            break
         cut = levelled(S, cap, tol)
         if cut is None:
             continue

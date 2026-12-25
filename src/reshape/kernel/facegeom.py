@@ -58,7 +58,7 @@ from .curvegeom import KNOT_REL, compared, curve_bound, nearest, weight_term
 from .extent import parabola
 from .guard import occ_guard
 from .offsetgeom import offset_bound
-from .ownperiod import uv_bounds
+from .ownperiod import begun_at_face, uv_bounds
 from .shapes import ShapeHandle
 from .torusgeom import torus_bound
 
@@ -158,18 +158,31 @@ def _same_structure(a: Geom_BSplineSurface, b: Geom_BSplineSurface) -> bool:
 
 def _knot_term(a: Geom_BSplineSurface, b: Geom_BSplineSurface, P: np.ndarray) -> float:
     """Bound of the effect of the knot rounding: the largest knot change times a bound of the
-    parametric derivative in that direction (degree times the largest pole step over the
-    smallest non-zero knot span)."""
+    parametric derivative in that direction, degree times the largest pole step over the smallest
+    range of as many spans as the degree (of a rational surface over the smallest span): the
+    derivative's own poles are the steps over these ranges, and a knot inserted right beside another
+    one makes none of them short."""
     out = 0.0
+    w = splines.weights(a)
+    plain = float(w.max()) == float(w.min())
     for way, deg, axis in (("U", a.UDegree(), 0), ("V", a.VDegree(), 1)):
         ka, kb = _flat_knots(a, way), _flat_knots(b, way)
         dk = float(np.abs(ka - kb).max()) if len(ka) else 0.0
         if dk == 0.0:
             continue
-        spans = np.diff(ka)
-        spans = spans[spans > 0]
-        step = np.linalg.norm(np.diff(P, axis=axis), axis=-1).max() if P.shape[axis] > 1 else 0.0
-        out += dk * deg * step / (spans.min() if len(spans) else 1.0)
+        n, over = P.shape[axis], getattr(a, f"Is{way}Periodic")()
+        steps = np.diff(P, axis=axis, append=np.take(P, [0] if over else [-1], axis=axis))
+        if plain:
+            if over:  # on into the next periods
+                ka = np.concatenate([ka[:n] + k * (ka[-1] - ka[0]) for k in range(deg // n + 2)])
+                ka = ka[: n + deg]
+            wide = float((ka[deg:] - ka[:-deg]).min()) - 2.0 * dk  # (on the way to ``kb``)
+        else:
+            spans = np.diff(ka)
+            wide = float(spans[spans > 0].min()) if (spans > 0).any() else 1.0
+        if wide <= 0.0:
+            return float("inf")
+        out += dk * deg * float(np.linalg.norm(steps, axis=-1).max()) / wide
     return out
 
 
@@ -182,11 +195,22 @@ def _opened(s: Geom_BSplineSurface) -> Geom_BSplineSurface:
 
 
 def _spline_bound(fa, fb) -> float | None:
-    """Bound of ``|S_a(u, v) - S_b(u, v)|`` for two B-splines of the same structure. A STEP reader
-    makes a closed one periodic."""
-    sa, sb = _bspline(fa), _bspline(fb)
-    if sa is None or sb is None:
+    """Bound of ``|S_a(u, v) - S_b(u, v)|`` for two B-splines of the same structure. In a file a
+    closed wall begins where its face does (``stepfile.writable``), so the two are also compared
+    begun there; the other one as it is first, since the rounding of a file can leave a face a
+    hair before its surface."""
+    if _bspline(fa) is None or _bspline(fb) is None:
         return None
+    begun = begun_at_face(fa)
+    for a, b in ((begun, fb), (begun, begun_at_face(fb)), (fa, fb)):
+        if (off := _alike_bound(a, b)) is not None:
+            return off
+    return None
+
+
+def _alike_bound(fa, fb) -> float | None:
+    """The same for the two as they are. A STEP reader makes a closed surface periodic."""
+    sa, sb = _bspline(fa), _bspline(fb)
     if any(getattr(sa, x)() != getattr(sb, x)() for x in ("IsUPeriodic", "IsVPeriodic")):
         box, ends = np.array(uv_bounds(fa)), np.array(sa.Bounds())
         room = KNOT_REL * np.repeat(ends[1::2] - ends[::2], 2)

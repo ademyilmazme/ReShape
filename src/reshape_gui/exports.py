@@ -142,7 +142,8 @@ def _feature_tree(data: dict[str, Any]) -> NxOutcome:
     edits = data["record"].get("edits") or {}
     lines += [f"NX does not accept {change} ({why})" for change, why in edits.get("refused", {}).items()]
     if edits.get("idle"):
-        lines.append(f"Changing {', '.join(edits['idle'])} has no effect on the part.")
+        lines.append(f"Changing {', '.join(edits['idle'])} has no effect on the part now: a side of "
+                     "a profile that lies in the open, or inside the body where something was added.")
     lines.append(EXPRESSIONS)
     return NxOutcome(True, kind, f"NX part written: {summary}, {head}", "\n".join(lines), prt, state)
 

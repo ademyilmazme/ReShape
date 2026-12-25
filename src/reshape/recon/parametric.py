@@ -61,7 +61,7 @@ from .workclock import Deadline
 
 MAX_FACES = 2000  # above this (a faceted solid) the body is imported as it is
 SIZE_SHARE = 0.01  # of the part's size: a larger tolerance would make one of what is two
-BUDGET_S = 60.0  # seconds after which nothing new is looked for
+BUDGET_S = 90.0  # seconds after which nothing new is looked for
 THIN_SHARE = 0.5  # of the tolerance: what is thinner beyond a cut does not stop it
 TURNED_FEATURES = 3  # so many on a cylinder, all about its axis: a turned part, not a disc
 
@@ -189,13 +189,14 @@ def build_history(
 def _recognised(
     S: ShapeHandle, tol: float, graph: dict[str, Any] | None, clock: Deadline
 ) -> ParametricResult:
+    untouched = S.copy_for_update()  # booleans leave their marks on what they were given
     F, E = describe_solid(S)
     pts = np.vstack([e.points for e in E] + [f.point[None] for f in F])
     diag = float(np.linalg.norm(np.ptp(pts, axis=0)))
     left_out: list[str] = []  # what was not begun because the time was up
 
-    def late(what: str) -> bool:
-        over = clock.over()
+    def late(what: str, over: bool = False) -> bool:
+        over = over or clock.over()
         if over and what not in left_out:
             left_out.append(what)
         return over
@@ -213,7 +214,8 @@ def _recognised(
         exact = clear or exact
         neat, _ = tried("history_straight", straightened, exact, near, one_size_mm(F, near))
         for features, done in ([neat] if neat else []) + [(exact, None)]:
-            a, why = tried("history_attempt", _attempt, S, features, bodies[k], rounds[:k], tol)
+            how = (untouched, features, bodies[k], rounds[:k], tol)
+            a, why = tried("history_attempt", _attempt, *how)
             if a is None:
                 a = {"units": [u for r in rounds[:k] for u in r.units], "ok": False, "reason": why}
             if done:

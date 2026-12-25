@@ -238,7 +238,10 @@ def test_when_nx_itself_fails_on_the_features_a_second_job_exports_the_solid(sim
 def test_a_number_without_effect_is_named(simulated, plate_step):
     edits = {"numbers": 3, "tried": 3, "refused": {}, "idle": ["Base_Height"], "restored": True}
     out, _, _ = simulated(build_nx_features, plate_step, result={"edits": edits})
-    assert "3 of them changed as a test; Base_Height: no effect; " in out.message
+    assert "3 of them changed as a test; Base_Height: no effect now (a side of a " in out.message
+    edits["idle"] = [f"Cut_{k}_Width" for k in range(1, 5)]
+    out, _, _ = simulated(build_nx_features, plate_step, result={"edits": edits})
+    assert "; 4 of them: no effect now (" in out.message
 
 
 @WINDOWS

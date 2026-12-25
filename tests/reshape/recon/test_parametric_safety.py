@@ -8,6 +8,7 @@ from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCC.Core.Exception import ClassNotWrappedError
 from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCC.Core.ShapeBuild import ShapeBuild_Edge
 
 import reshape.recon.parametric as P
 import reshape.recon.parametric_base as base
@@ -48,6 +49,36 @@ def test_with_nothing_wrong_it_is_an_extrusion_with_two_holes(drilled):
     h = P.build_history(drilled, tolerance_mm=TOL).history
     assert kinds(h) == ["extrude", "hole", "hole"]
     assert "out_of_time" not in h.verification
+
+
+def test_the_replay_is_compared_with_the_solid_as_it_was(drilled, monkeypatch):
+    """After the search a chamfer of an exact part was 0.027 mm beside itself, by the measure of
+    points on it."""
+    compared, inner = [], P.judge
+
+    def judge(R, S, tol):
+        compared.append(S)
+        return inner(R, S, tol)
+
+    monkeypatch.setattr(P, "judge", judge)
+    P.build_history(drilled, tolerance_mm=TOL)
+    assert compared
+    assert not any(S.shape.IsPartner(drilled.shape) for S in compared)
+
+
+def test_an_edge_without_its_curve_on_a_face_is_described():
+    """A boolean had left such an edge in a file. Asking for that curve ended the process."""
+    pin = ShapeHandle.from_shape(BRepPrimAPI_MakeCylinder(5.0, 20.0).Shape(), "pin")
+    F, E = describe_solid(pin)
+    (wall,) = [f for f in F if f.kind == "cylinder"]
+    rim = next(e for e in E if len(e.faces) == 2 and not e.seam)
+    index = pin.index
+    edge, face = index.edge(index.edges[rim.index]), index.face(index.faces[wall.index])
+    ShapeBuild_Edge().RemovePCurve(edge, face)
+    _, E = describe_solid(pin)
+    normals = dict(zip(E[rim.index].faces, E[rim.index].normals, strict=True))
+    assert normals[wall.index] is None
+    assert normals[next(f for f in rim.faces if f != wall.index)] is not None
 
 
 def test_faces_that_the_kernel_does_not_come_back_from_stay(drilled):

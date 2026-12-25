@@ -86,8 +86,8 @@ def size_problem(history: Mapping[str, Any]) -> str:
 def _step(f: Mapping[str, Any], forms: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """One feature as the journal reads it: everything it may ask for is there."""
     p, sketch = dict(f["params"]), f.get("sketch") or {}
-    step = {"margin": 0.0, "through": False, "through_all": False, **p, **sketch,
-            "kind": f["kind"]}  # fmt: skip
+    step = {"margin": 0.0, "beyond": p.get("margin", 0.0), "through": False, "through_all": False,
+            **p, **sketch, "kind": f["kind"]}  # fmt: skip
     if f["kind"] in ("extrude", "revolve"):
         step.setdefault("operation", "new")
     elif f["kind"] == "pocket":  # its sketch is on the floor: the cut opens ``depth`` above it
@@ -111,7 +111,7 @@ def _alike(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     between = [q - p for p, q in zip(a["entries"][0], b["entries"][0], strict=True)]
     level = sum(d * n for d, n in zip(between, a["direction"], strict=True))
     return (all(a[k] == b[k] for k in ("through", "through_all"))
-            and all(abs(a[k] - b[k]) <= SAME_MM for k in ("diameter", "depth", "margin"))
+            and all(abs(a[k] - b[k]) <= SAME_MM for k in ("diameter", "depth", "margin", "beyond"))
             and math.dist(a["direction"], b["direction"]) <= 1e-9
             and abs(level) <= SAME_MM)  # fmt: skip
 
@@ -194,7 +194,9 @@ def _said(record: Mapping[str, Any], found: str, why: str) -> str:
         n, tried, refused = (edits["numbers"], edits["tried"], len(edits["refused"]))
         said += f"; {n} named dimensions, {tried} of them changed as a test"
         said += f", NX refused {refused} of these changes" if refused else ""
-        said += f"; {', '.join(edits['idle'])}: no effect" if edits.get("idle") else ""
+        if idle := edits.get("idle"):
+            which = ", ".join(idle) if len(idle) <= 3 else f"{len(idle)} of them"
+            said += f"; {which}: no effect now (a side of a profile in the open or in the body)"
     elif edits.get("error"):
         said += f"; the test of editing them did not finish ({edits['error']})"
     return f"{said}; {found}"

@@ -1,9 +1,11 @@
 """Does a feature history give its solid? The full comparison decides what is ``verified``
-(``judge``: the distance both ways at about 4000 points and the volume); ``deviation`` is a quick
-look between the steps of the recognition, where a wrong step costs time but no truth."""
+(``judge``: the distance both ways at about 4000 points and the volume); ``deviation`` and
+``quick_distance`` are a quick look between the steps of the recognition, where a wrong step costs
+time but no truth."""
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from ..ir.history import FeatureHistory, HistoryFeature
@@ -46,13 +48,26 @@ def volume_differs(R: ShapeHandle, S: ShapeHandle, tol: float) -> str:
     return f"the volume deviates {dv:.3g} mm3 (limit {lim:.3g})" if dv > lim else ""
 
 
+def quick_distance(R: ShapeHandle, S: ShapeHandle, tol: float) -> float:
+    """How far ``R`` is from ``S`` at a quick look, infinite where the volume differs. That comes
+    first: it takes a few milliseconds."""
+    if volume_differs(R, S, tol):
+        return math.inf
+    return float(compare_solids(R, S, max_points=QUICK_POINTS)["distance_mm"])
+
+
 def deviation(R: ShapeHandle, S: ShapeHandle, tol: float) -> str:
-    """Why ``R`` is not ``S`` at a quick look, or nothing. The volume comes first: it takes a few
-    milliseconds."""
-    if why := volume_differs(R, S, tol):
-        return why
-    distance = compare_solids(R, S, max_points=QUICK_POINTS)["distance_mm"]
-    return "" if distance <= tol else f"deviates {distance:.3g} mm (limit {tol:.3g})"
+    """Why ``R`` is not ``S`` at a quick look, or nothing."""
+    if (distance := quick_distance(R, S, tol)) <= tol:
+        return ""
+    return volume_differs(R, S, tol) or f"deviates {distance:.3g} mm (limit {tol:.3g})"
 
 
-__all__ = ["deviation", "edge_tolerance", "judge", "rebuilt", "volume_differs"]
+__all__ = [
+    "deviation",
+    "edge_tolerance",
+    "judge",
+    "quick_distance",
+    "rebuilt",
+    "volume_differs",
+]

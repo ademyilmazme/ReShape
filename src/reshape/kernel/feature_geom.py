@@ -99,6 +99,8 @@ def _edge_points(edge, n: int) -> np.ndarray:
 
 def _edge_normals(edge, face) -> np.ndarray | None:
     """Outward normals of ``face`` at 20, 50 and 80 % of ``edge`` (``None`` if undefined)."""
+    if BRep_Tool.CurveOnSurface(edge, face)[0] is None:  # damaged; to go on would end the process
+        return None
     c = BRepAdaptor_Curve2d(edge, face)
     surf = BRepAdaptor_Surface(face)
     rev = face.Orientation() == TopAbs_REVERSED

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import pytest
 from OCC.Core.BRep import BRep_Builder
-from OCC.Core.TopAbs import TopAbs_FACE
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Fuse
+from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from OCC.Core.TopoDS import TopoDS_Shell, TopoDS_Solid
 
 from reshape.ir.history import FeatureHistory, HistoryFeature, Segment, Sketch, SketchPlane
 from reshape.kernel import history_build
+from reshape.kernel.booleans import boolean
 from reshape.kernel.history_build import ReplayError, replay
 from reshape.kernel.queries import volume
 
@@ -149,3 +152,46 @@ def test_joined_faces_are_used_only_if_the_shape_is_valid(open_, used, monkeypat
     monkeypatch.setattr(history_build, "ShapeUpgrade_UnifySameDomain", Joined)
     got = history_build._merged(solid.shape)
     assert got.IsSame(solid.shape) is not used
+
+
+def test_joining_faces_leaves_what_it_was_given_alone():
+    """It writes curves on to edges. A shaft whose pieces had been joined, and that has these edges
+    too, had 0.8 % less volume than before, and nothing was found in it any more."""
+    block = (rectangle(50, 80),)
+    halves = [extrude("F1", plane(), block, 1, 20.0),
+              extrude("F2", plane(20.0), block, 1, 5.0, operation="add")]  # fmt: skip
+    given = replayed(halves[0])[0].shape
+    second = replace(halves[1], params=halves[1].params | {"operation": "new"})
+    other = replayed(second)[0].shape
+    both = boolean(BRepAlgoAPI_Fuse, given, other)
+    joined = history_build._merged(both)
+    count = [len(history_build._parts(s, TopAbs_FACE)) for s in (both, joined)]
+    assert count == [10, 6]
+    theirs, ours = (history_build._parts(s, TopAbs_EDGE) for s in (both, joined))
+    assert not any(a.IsPartner(b) for a in theirs for b in ours)
+
+
+def test_a_cut_that_silently_did_nothing_is_made_again():
+    """The slot of a woodruff key in a taper, its profile as wide as the material: the ends of the
+    arc lie on the cone but for a hair. OpenCascade gave the shaft back as it was."""
+    foot, tip = (20, 40), (12.000000000000103, 90)
+    corners = [(0, 110), (0, 0), (20, 0), foot, (17, 40), tip, (8, 90), (8, 110)]
+    ends = [*corners[1:], corners[0]]
+    outline = tuple(Segment("line", a, b) for a, b in zip(corners, ends, strict=True))
+    axis = SketchPlane((0.0, 0.0, 0.0), (0.0, -1.0, 0.0), (1.0, 0.0, 0.0))
+    turn = {"axis_point": [0, 0, 0], "axis_direction": [0, 0, 1], "angle_deg": 360.0}
+    shaft = HistoryFeature("F1", "revolve", turn, Sketch(axis, (outline,)))
+    a, m, b = (15.572889245854938, -54.27110754145082), (7.05459090769015, -63.905459090768716), \
+              (13.496417684838217, -75.0358231516185)
+    across = SketchPlane((0.0, -2.500000100000035, 0.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0))
+    size = {"direction": [0.0, 1.0, 0.0], "distance": 5.00000020000007}
+    how = {"operation": "cut", "margin": 0.0, "through": False, "through_all": False}
+    slot = Sketch(across, ((Segment("arc", a, b, mid=m), Segment("line", b, a)),))
+    _, volumes = replayed(shaft, HistoryFeature("F2", "extrude", size | how, slot))
+    assert volumes["F1"] - volumes["F2"] == pytest.approx(566.27, abs=0.01)
+
+
+def test_a_cut_where_nothing_is_leaves_the_body():
+    beside = extrude("F2", plane(30.0), (rectangle(30, 16),), 1, 5.0, operation="cut", margin=0.5)
+    _, volumes = replayed(PLATE, beside)
+    assert volumes["F2"] == pytest.approx(volumes["F1"], rel=1e-12)

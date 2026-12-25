@@ -6,7 +6,8 @@
 - either of them as ``add`` or ``cut``: united with the body or cut from it, faces that then lie
   on one surface merged;
 - ``imported_body``: the solid given by the caller;
-- ``hole``: a cylinder from ``entry - margin * direction`` cut with ``BRepAlgoAPI_Cut``;
+- ``hole``: a cylinder from ``entry - margin * direction``, if it goes through to ``beyond`` past
+  its exit, cut with ``BRepAlgoAPI_Cut``;
 - ``pattern_circular``: the seed's tool rotated ``count - 1`` times and cut;
 - ``fillet``: the edges found geometrically (distance of the recorded mid point and end points
   to the body's edges) and rounded by ``BRepFilletAPI_MakeFillet``;
@@ -27,6 +28,7 @@ from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse, BRepAlgoAPI_Splitter
 from OCC.Core.BRepBuilderAPI import (
+    BRepBuilderAPI_Copy,
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakeVertex,
@@ -59,8 +61,11 @@ from .edit_chains import bspline_curve
 from .facepoints import solid_points
 from .guard import occ_guard
 from .pinch import filleted
-from .queries import BRepDistance, area, bounding_box, volume
+from .queries import BRepDistance, area, bounding_box, quick_size, volume
 from .shapes import ShapeHandle
+
+NEAR_MM = (0.0, 1e-6, 1e-5, 1e-4)  # what is as near as this touches, tried in this order
+NO_CHANGE = 1e-6  # of the volume of a tool
 
 
 class ReplayError(Exception):
@@ -130,18 +135,39 @@ def _one_solid(shape, fid: str):
     return topods.Solid(solids[0])
 
 
+def _combined(kind, body, tool, fid: str):
+    """The body without the tool, or united with it. Where an edge of one lies on a face of the
+    other but for a hair, OpenCascade now and then changes nothing or gives pieces, and no error:
+    it is asked again with such edges and faces as touching. A tool that then changes nothing
+    either does lie where there is nothing to change."""
+    before, size = (quick_size(s)[0] for s in (body, tool))
+    unchanged, wrong = None, ""
+    for near in NEAR_MM:
+        out = boolean(kind, body, tool, near)
+        solids = [] if out is None else _parts(out, TopAbs_SOLID)
+        if len(solids) != 1:
+            wrong = wrong or f"{len(solids)} solids instead of one"
+        elif abs(quick_size(solids[0])[0] - before) > NO_CHANGE * size:
+            return topods.Solid(solids[0])
+        else:
+            unchanged = unchanged or topods.Solid(solids[0])
+    if unchanged is None:
+        raise ReplayError(fid, wrong)
+    return unchanged
+
+
 def _cut(body, tool, fid: str):
-    left = boolean(BRepAlgoAPI_Cut, body, tool)
-    if left is None:
-        raise ReplayError(fid, "boolean cut failed")
-    return _one_solid(left, fid)
+    return _combined(BRepAlgoAPI_Cut, body, tool, fid)
 
 
 def _merged(shape):
     """``shape`` with the faces on one surface joined; as it is where that fails. Joined faces have
-    come out with edges that have no curve on them, and whoever reads such an edge is ended."""
+    come out with edges that have no curve on them, and whoever reads such an edge is ended. The
+    joining writes new curves on to the edges that it is given, also with its safe mode on, and
+    a solid that shares them lost 0.8 % of its volume; so it is given a copy."""
     try:
-        joining = ShapeUpgrade_UnifySameDomain(shape, True, True, False)
+        own = BRepBuilderAPI_Copy(shape).Shape()
+        joining = ShapeUpgrade_UnifySameDomain(own, True, True, False)
         joining.Build()
         joined = joining.Shape()
         return joined if BRepCheck_Analyzer(joined, True, False).IsValid() else shape
@@ -161,8 +187,13 @@ def _swept(f: HistoryFeature):
         back = gp_Trsf()
         back.SetTranslation(gp_Vec(*map(float, -m * d)))
         face = BRepBuilderAPI_Transform(face, back, True).Shape()
-        length += 2.0 * m if p.get("through") else m
+        length += m + _past_the_exit(p)
     return BRepPrimAPI_MakePrism(face, gp_Vec(*map(float, length * d))).Shape()
+
+
+def _past_the_exit(p: dict[str, Any]) -> float:
+    """How far a cut goes on where it is open at its end."""
+    return float(p.get("beyond", p["margin"])) if p.get("through") else 0.0
 
 
 def _extended(body, f: HistoryFeature):
@@ -174,10 +205,8 @@ def _extended(body, f: HistoryFeature):
         raise ReplayError(f.id, "no base body before this feature")
     if operation not in ("add", "cut"):
         raise ReplayError(f.id, f"unknown operation {operation!r}")
-    out = boolean(BRepAlgoAPI_Fuse if operation == "add" else BRepAlgoAPI_Cut, body, tool)
-    if out is None:
-        raise ReplayError(f.id, f"boolean {operation} failed")
-    return _one_solid(_merged(out), f.id)
+    kind = BRepAlgoAPI_Fuse if operation == "add" else BRepAlgoAPI_Cut
+    return _one_solid(_merged(_combined(kind, body, tool, f.id)), f.id)
 
 
 def hole_tool(p: dict[str, Any]):
@@ -185,7 +214,7 @@ def hole_tool(p: dict[str, Any]):
     d = np.asarray(p["direction"], float)
     m = float(p["margin"])
     start = np.asarray(p["entry"], float) - m * d
-    length = float(p["depth"]) + m + (m if p["through"] else 0.0)
+    length = float(p["depth"]) + m + _past_the_exit(p)
     return BRepPrimAPI_MakeCylinder(
         gp_Ax2(_pnt(start), _dir(d)), 0.5 * float(p["diameter"]), length
     ).Shape()

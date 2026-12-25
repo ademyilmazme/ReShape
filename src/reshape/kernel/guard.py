@@ -129,6 +129,14 @@ def announced(name: str, call: Callable[[], Any]) -> bool:
     return True
 
 
+def by_name(name: str, call: Callable[[], Any]) -> Any:
+    """The result of an ``announced`` call; it is an error if it was not made."""
+    out: list[Any] = []
+    if not announced(name, lambda: out.append(call())):
+        raise RuntimeError(f"{name}: {LOST}")
+    return out[0]
+
+
 def check_done(
     builder: Any, operation: str, *, entities: Collection[str] = (), stage: str = "kernel"
 ) -> None:

@@ -175,7 +175,7 @@ def finish(builder, name):
 
 def extrude(part, step, account, on_face=True):
     """A cut goes through everything when it may (``through_all``); one that is open at its end but
-    must not, ends ``margin`` behind it, and its length is no dimension of the part. Where no flat
+    must not, ends ``beyond`` behind it, and its length is no dimension of the part. Where no flat
     face says that it opens at its sketch, it begins ``margin`` before that."""
     sketch, cut = profile(part, step, account, on_face), step["operation"] == "cut"
     b = part.Features.CreateExtrudeBuilder(NXOpen.Features.Feature.Null)
@@ -187,7 +187,7 @@ def extrude(part, step, account, on_face=True):
     if cut and step["through_all"]:
         end.TrimType = NXOpen.GeometricUtilities.Extend.ExtendType.ThroughAll
     else:
-        end.Value.RightHandSide = numeral(step["distance"] + step["margin"] * step["through"])
+        end.Value.RightHandSide = numeral(step["distance"] + step["beyond"] * step["through"])
         if not step["through"]:
             names["Depth" if cut else "Height"] = end.Value
     combine(part, b, step["operation"])
@@ -217,8 +217,21 @@ def entry_plane(step):
     return {"origin": [high * c for c in normal], "normal": normal, "x_dir": [c / size for c in x]}
 
 
+def begun_outside(part, step):
+    """A hole that goes through and enters a round wall begins ``margin`` before that: a shaft
+    that gets thicker would keep a cap on it. On a flat face it begins there and follows it."""
+    if not step["through"] or not step["margin"]:
+        return step
+    if face_in(the_body(part), entry_plane(step), step["entries"]) is not None:
+        return step
+    back = [step["margin"] * c for c in step["direction"]]
+    return {**step, "depth": step["depth"] + step["margin"],
+            "entries": [[p - b for p, b in zip(e, back, strict=True)] for e in step["entries"]]}
+
+
 def holes(part, step, account):
     """The Hole feature: one diameter for all ``entries``, whose places have dimensions."""
+    step = begun_outside(part, step)
     plane = entry_plane(step)
     loops = [[{"kind": "point", "start": in_plane(plane, p)}] for p in step["entries"]]
     sketch = profile(part, {**step, "plane": plane, "loops": loops}, account, True)
@@ -233,7 +246,7 @@ def holes(part, step, account):
     else:
         b.HoleDepthLimitOption = kinds.HoleDepthLimitOptions.Value
         depth = b.GeneralSimpleHoleDepth
-        depth.RightHandSide = numeral(step["depth"] + step["margin"] * step["through"])
+        depth.RightHandSide = numeral(step["depth"] + step["beyond"] * step["through"])
         b.GeneralTipAngle.RightHandSide = "0"
         if not step["through"]:
             names["Depth"] = depth

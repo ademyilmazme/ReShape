@@ -124,6 +124,23 @@ def test_a_rounded_end_is_no_fillet():
     assert sum("rounded end" in r["reason"] for r in h.rejected) == 2
 
 
+def test_a_strip_of_a_shaft_between_two_facets_is_no_fillet():
+    """A mesh leaves such strips: tangent to a plane on either side, and round by six degrees."""
+    slope = 60.0 * math.tan(math.radians(6.6))
+    outline = BRepBuilderAPI_MakePolygon()
+    for x, z in ((-60, -40), (60, -40), (60, -slope), (0, 0), (-60, 0)):
+        outline.Add(gp_Pnt(x, 0, z))
+    outline.Close()
+    side = BRepBuilderAPI_MakeFace(outline.Wire()).Face()
+    bar = BRepPrimAPI_MakePrism(side, gp_Vec(0, 30, 0)).Shape()
+    strip = rounded(bar, 17.5, lambda x, y, z: abs(x) < 1e-9 and abs(z) < 1e-9)
+    F, E = describe_solid(ShapeHandle.from_shape(strip, "strip"))
+    assert [f.kind for f in F].count("cylinder") == 1
+    fillets, others = find_fillets(F, E, TOL, TOL)
+    assert fillets == []
+    assert "turns by 6.6 degrees: there is no edge to round" in others[0]["reason"]
+
+
 def test_equal_corners_of_a_window_are_all_fillets_or_all_arcs():
     corners = [(10.0, 8.0), (34.0, 8.0), (10.0, 28.0)]
     outline = BRepBuilderAPI_MakePolygon()

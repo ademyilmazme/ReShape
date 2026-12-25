@@ -197,6 +197,22 @@ STEP = {"name": "Freeform_1", "kind": "replace_face", "file": "history/s.step",
         "point": [1.0, 2.0, 10.0], "normal": [0.0, 0.0, 1.0]}  # fmt: skip
 
 
+def test_a_hole_through_a_round_wall_begins_before_it(journal):
+    """It would leave a cap on a shaft that gets thicker. On a flat face it follows the face, and
+    a blind hole keeps its depth."""
+    hole = {"direction": [0.0, 0.0, -1.0], "entries": [[4.0, 5.0, 10.0], [8.0, 5.0, 10.0]],
+            "depth": 20.0, "margin": 1.5, "through": True}  # fmt: skip
+    journal["the_body"] = lambda part: None
+    journal["face_in"] = lambda *args: None
+    begin = journal["begun_outside"]
+    begun = begin(None, hole)
+    assert begun["entries"] == [[4.0, 5.0, 11.5], [8.0, 5.0, 11.5]]
+    assert begun["depth"] == 21.5  # it ends where it ended
+    assert begin(None, hole | {"through": False})["depth"] == 20.0
+    journal["face_in"] = lambda *args: "the flat face"
+    assert begin(None, hole) == hole
+
+
 def _body(name="", solid=False):
     body = types.SimpleNamespace(Name=name, IsSolidBody=solid, GetFaces=lambda: ["wave"])
     body.SetName = lambda new: setattr(body, "Name", new)

@@ -11,19 +11,15 @@ import math
 
 import numpy as np
 from OCC.Core.Bnd import Bnd_Box
-from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCC.Core.BRepBndLib import brepbndlib
 from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCC.Core.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
-from OCC.Core.TopAbs import TopAbs_SOLID
-from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopLoc import TopLoc_Location
 
 from ..ir.history import Sketch
-from .booleans import boolean
 from .guard import occ_guard
 from .history_build import sketch_face
-from .queries import area, volume
+from .leftover import shared
 from .shapes import ShapeHandle
 
 
@@ -43,23 +39,18 @@ def span_along(body: ShapeHandle, direction) -> tuple[float, float]:
         return _span(body.shape, np.asarray(direction, float))
 
 
-def _found(body, face, d: np.ndarray, start: float, end: float, thin: float) -> list:
+def _found(
+    body: ShapeHandle, face, d: np.ndarray, start: float, end: float, thin: float
+) -> list[tuple[float, float]]:
     """The spans of the body's pieces in the prism of ``face`` from ``start`` to ``end``, without
-    wafers thinner than ``thin``."""
+    wafers thinner than ``thin``. The walls of the prism are the body's own but for the error of
+    their fit, with which a plain intersection finds nothing now and then (``leftover``)."""
     there = gp_Trsf()
     there.SetTranslation(gp_Vec(*map(float, start * d)))
     begin = face.Moved(TopLoc_Location(there))
     prism = BRepPrimAPI_MakePrism(begin, gp_Vec(*map(float, (end - start) * d))).Shape()
-    inside = boolean(BRepAlgoAPI_Common, body, prism)
-    if inside is None:
-        raise RuntimeError("the material inside a profile could not be found")
-    exp, spans = TopExp_Explorer(inside, TopAbs_SOLID), []
-    while exp.More():
-        piece = ShapeHandle.from_shape(exp.Current(), "piece")
-        exp.Next()
-        if 2.0 * volume(piece) > thin * area(piece):
-            spans.append(_span(piece.shape, d))
-    return spans
+    inside = shared(ShapeHandle.from_shape(prism, "profile"), body, thin)
+    return [_span(piece.shape, d) for piece in inside]
 
 
 def gaps(
@@ -81,9 +72,9 @@ def gaps(
             on = high - distance + 1.0 if high > distance + thin else 0.0
         if back or on:
             face = sketch_face(sketch)
-            for _, top in _found(body.shape, face, d, -back, 0.0, thin) if back else ():
+            for _, top in _found(body, face, d, -back, 0.0, thin) if back else ():
                 before = min(before, max(zero - top, 0.0))
-            for low, _ in _found(body.shape, face, d, distance, distance + on, thin) if on else ():
+            for low, _ in _found(body, face, d, distance, distance + on, thin) if on else ():
                 beyond = min(beyond, max(low - zero - distance, 0.0))
     return before, beyond
 

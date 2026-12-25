@@ -78,8 +78,11 @@ def test_a_keyway_in_a_chamfered_shaft():
     assert (base.kind, base.params["angle_deg"]) == ("revolve", 360.0)
     assert len(base.sketch.loops[0]) == 6  # the axis, two ends, two chamfers and the shell
     assert key.params["operation"] == "cut"
-    assert key.params["distance"] == pytest.approx(17.0)
-    assert (key.params["margin"], key.params["through"]) == (0.0, False)  # closed at both ends
+    assert key.params["direction"] == pytest.approx([-1, 0, 0])
+    assert key.params["distance"] == pytest.approx(4.0)  # from the top of the shaft to its floor
+    assert key.params["margin"] > 0.2  # along the shaft it would be closed at both ends
+    sides = np.array([s.start for s in key.sketch.loops[0]])
+    assert sorted(np.ptp(sides, axis=0)) == pytest.approx([6.0, 17.0])
 
 
 def test_a_slot_through_the_edge_of_a_link_is_cut_from_outside():

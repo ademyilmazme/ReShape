@@ -66,6 +66,14 @@ def _stays_on_three(pipe, request, order):
     pipe.send(("history", _calls(pipe, order, "ABCD", "ABC", stay)))
 
 
+def _stays_at_last(pipe, request, order):
+    """Of the calls that have come back one does not when it is made again."""
+    stays = "" if order.known is None else "A"
+    made = _calls(pipe, order, "AB", stays, lambda: time.sleep(60.0))
+    _calls(pipe, order, "C", "C")
+    pipe.send(("history", (order.left_out, made)))
+
+
 def _slow_but_known(pipe, request, order):
     """The first call takes long and comes back; the second does not."""
     pipe.send(("at", A))
@@ -87,8 +95,24 @@ def _ends_elsewhere(pipe, request, order):
     os._exit(ACCESS_VIOLATION)
 
 
+def _ends_elsewhere_once(pipe, request, order):
+    began = request[3] / "began"
+    if began.exists():
+        pipe.send(("history", _calls(pipe, order, (A, B), ())))
+        return
+    began.touch()
+    os._exit(7)
+
+
 def _never_answers(pipe, request, order):
     time.sleep(60.0)
+
+
+class _EndsAsItIsRead:
+    """The process ends while it is told what to do, before it has opened its end of the pipe."""
+
+    def __reduce__(self):
+        return os._exit, (ACCESS_VIOLATION,)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -153,11 +177,34 @@ def test_when_time_gets_short_what_was_found_is_kept(block, monkeypatch):
     assert 2.0 < budget <= 3.0  # half of the 6 s that were kept for it
 
 
+def test_a_call_that_came_back_and_then_stays_is_left_out(block, monkeypatch):
+    """A larger part lost all its holes so when the machine had much to do."""
+    monkeypatch.setattr(H, "_work", _stays_at_last)
+    monkeypatch.setattr(H, "LOST_CALLS", 1)
+    monkeypatch.setattr(H, "CALL_S", 1.0)
+    assert H.recognise_apart(block, COARSE, None, None) == (("C", "A"), ["B"])
+
+
 def test_an_end_that_no_call_explains_is_an_error(block, monkeypatch):
     monkeypatch.setattr(H, "_work", _ends_elsewhere)
-    with pytest.raises(KernelError, match="ended the process") as caught:
+    with pytest.raises(KernelError, match="ended the process.*exit code") as caught:
         H.recognise_apart(block, COARSE, None, None)
     assert caught.value.code == "KERNEL.CRASH"
+
+
+def test_after_the_first_such_end_it_is_tried_once_more(block, monkeypatch, tmp_path):
+    """A yoke ended so once, and not in ten more runs."""
+    monkeypatch.setattr(H, "_work", _ends_elsewhere_once)
+    assert H.recognise_apart(block, COARSE, None, tmp_path) == [A, B]
+
+
+def test_an_end_before_the_pipe_is_open_is_noticed(block, monkeypatch):
+    """Its end of the pipe then stays open in this process, and says nothing."""
+    monkeypatch.setattr(H, "_work", _EndsAsItIsRead())
+    began = time.monotonic()
+    with pytest.raises(KernelError, match="ended the process"):
+        H.recognise_apart(block, COARSE, None, None, timeout_s=60.0)
+    assert time.monotonic() - began < 20.0
 
 
 def test_time_and_the_request_to_stop_are_kept(block, monkeypatch):

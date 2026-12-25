@@ -118,8 +118,8 @@ class FeatureHistory:
       lies where the extrusion begins. ``operation``: ``new`` (when absent: the base), ``add``
       (united with the body; the sketch lies on the face it stands on) or ``cut``: the sketch lies
       where the cut opens, ``direction`` points into the material; ``through`` (open at its end
-      too), ``through_all`` (nothing of the body lies further on, so everything may be cut) and
-      ``margin`` as of a hole (0: closed at both ends).
+      too), ``through_all`` (nothing of the body lies further on, so everything may be cut),
+      ``margin`` (0: closed at both ends) and ``beyond`` as of a hole.
     - ``revolve``: ``axis_point``, ``axis_direction``, ``angle_deg``; sketch in a plane through
       the axis (u = radius along ``x_dir``, v = position along the axis); ``operation`` as above.
     - ``imported_body``: ``file`` (STEP next to the history), ``volume_mm3``, ``area_mm2``,
@@ -128,8 +128,9 @@ class FeatureHistory:
       from the floor to ``margin`` above the open side.
     - ``hole``: ``diameter``, ``depth`` (entry to bottom), ``through``, ``entry`` (axis point
       where the hole meets the body), ``direction`` (into the material), ``margin`` (the cutting
-      tool starts ``margin`` before the entry and, for a through hole, ends ``margin`` past the
-      exit), ``through_all`` (as of a cut); flat bottom.
+      tool starts ``margin`` before the entry and, for a through hole, ends ``beyond`` past the
+      exit, or as far as ``margin`` where that is absent), ``through_all`` (as of a cut); flat
+      bottom.
     - ``pattern_circular``: ``seed`` (a hole id), ``count`` (with the seed),
       ``angle_step_deg`` (right-handed about the axis), ``axis_point``, ``axis_direction``.
     - ``fillet``: ``radius`` and ``edges`` (each ``mid``, ``start``, ``end``: points of the

@@ -6,6 +6,7 @@ equal holes next to each other, so that a CAD system can make one feature of the
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -86,7 +87,93 @@ def _boundary(group: set[int], F: list[FaceGeom], E: list[EdgeGeom]) -> list[tup
     return out
 
 
-def find_holes(F, E, tol: float) -> tuple[list[Hole], list[dict]]:
+def _as_hole(g: list[int], F, E) -> Hole | dict | None:
+    """The faces of one cylinder as a hole, or what speaks against it; ``None`` if they are the
+    wall of none."""
+    fr = F[g[0]].frame
+    o, a, r = np.asarray(fr["O"], float), _unit(fr["z"]), float(fr["R"])
+    concave = []
+    for f in g:
+        q = F[f].point - o
+        concave.append(float(F[f].normal @ (q - (q @ a) * a)) < 0)
+    if not all(concave):
+        return None
+    pts = np.vstack([E[e].points for f in g for e in F[f].edges if not E[e].degenerate])
+    q = pts - o
+    ang = np.sort(np.arctan2(q @ _perp(a)[1], q @ _perp(a)[0]))
+    gaps = np.diff(np.concatenate([ang, ang[:1] + 2 * math.pi]))
+    if gaps.max() > math.radians(60):
+        return None  # a partial cylinder (slot end, fillet), not a hole
+    bnd = _boundary(set(g), F, E)
+    t = {e: (E[e].points - o) @ a for e, _ in bnd}
+    if not t:
+        return None
+    t0 = min(v.min() for v in t.values())
+    t1 = max(v.max() for v in t.values())
+    state = {0: set(), 1: set()}
+    bottoms: set[int] = set()
+    for e, h in bnd:
+        end = 0 if abs(t[e].mean() - t0) <= abs(t[e].mean() - t1) else 1
+        u = a if end == 0 else -a  # into the hole from this end
+        k = E[e].faces.index(h)
+        nrm = E[e].normals[k]
+        if nrm is None:
+            state[end].add("unknown")
+            continue
+        c = float((nrm @ u).min()), float((nrm @ u).max())
+        if F[h].kind == "plane" and c[0] > PARALLEL:
+            state[end].add("flat")
+            bottoms.add(h)
+        elif c[1] <= 0.05:
+            state[end].add("open")
+        else:
+            state[end].add("other")
+    s0, s1 = (next(iter(state[k])) if len(state[k]) == 1 else "mixed" for k in (0, 1))
+    if {s0, s1} == {"open"}:
+        through, entry_end = True, (1 if a @ np.ones(3) > 0 else 0)
+    elif {s0, s1} == {"open", "flat"}:
+        through, entry_end = False, (0 if s0 == "open" else 1)
+    else:
+        return {"kind": "hole", "faces": sorted(g), "diameter": 2 * r, "ends": [s0, s1],
+                "reason": "hole ends are not open/flat-bottom"}  # fmt: skip
+    d = a if entry_end == 0 else -a
+    entry = o + (t0 if entry_end == 0 else t1) * a
+    return Hole(
+        tuple(sorted(g)), tuple(sorted(bottoms)), 2 * r, entry, d, float(t1 - t0), through
+    )
+
+
+def _walls(g: list[int], F) -> list[list[int]]:
+    """The faces of one cylinder, those together that touch each other."""
+    left, out = set(g), []
+    while left:
+        wall, new = set(), {min(left)}
+        while new:
+            wall |= new
+            edges = {e for f in new for e in F[f].edges}
+            new = {f for f in left - wall if not edges.isdisjoint(F[f].edges)}
+        out.append(sorted(wall))
+        left -= wall
+    return out
+
+
+def _in_line(holes: list[Hole], empty: Callable[[Hole], bool]) -> list[Hole]:
+    """Equal holes in one line, like those of a pin through both walls of a tube or both lugs of a
+    clevis: one hole if they are open at both ends and it is ``empty`` between them."""
+    first = holes[0]
+    a, at = first.direction, float(first.entry @ first.direction)
+    ends = [float(h.entry @ a) + x * float(h.direction @ a) for h in holes for x in (0.0, h.depth)]
+    low, high = min(ends), max(ends)
+    faces = tuple(sorted(f for h in holes for f in h.faces))
+    one = Hole(faces, (), first.diameter, first.entry + (low - at) * a, a, high - low, True)
+    return [one] if all(h.through for h in holes) and empty(one) else holes
+
+
+def find_holes(
+    F, E, tol: float, empty: Callable[[Hole], bool] = lambda _: False
+) -> tuple[list[Hole], list[dict]]:
+    """The holes among the cylinders, and those that are none; ``empty``: has the solid nothing
+    inside of a hole that is asked about?"""
     groups: list[list[int]] = []
     for f in F:
         if f.kind != "cylinder":
@@ -99,58 +186,16 @@ def find_holes(F, E, tol: float) -> tuple[list[Hole], list[dict]]:
             groups.append([f.index])
     holes, rejected = [], []
     for g in groups:
-        fr = F[g[0]].frame
-        o, a, r = np.asarray(fr["O"], float), _unit(fr["z"]), float(fr["R"])
-        concave = []
-        for f in g:
-            q = F[f].point - o
-            concave.append(float(F[f].normal @ (q - (q @ a) * a)) < 0)
-        if not all(concave):
-            continue
-        pts = np.vstack([E[e].points for f in g for e in F[f].edges if not E[e].degenerate])
-        q = pts - o
-        ang = np.sort(np.arctan2(q @ _perp(a)[1], q @ _perp(a)[0]))
-        gaps = np.diff(np.concatenate([ang, ang[:1] + 2 * math.pi]))
-        if gaps.max() > math.radians(60):
-            continue  # a partial cylinder (slot end, fillet), not a hole
-        bnd = _boundary(set(g), F, E)
-        t = {e: (E[e].points - o) @ a for e, _ in bnd}
-        if not t:
-            continue
-        t0 = min(v.min() for v in t.values())
-        t1 = max(v.max() for v in t.values())
-        state = {0: set(), 1: set()}
-        bottoms: set[int] = set()
-        for e, h in bnd:
-            end = 0 if abs(t[e].mean() - t0) <= abs(t[e].mean() - t1) else 1
-            u = a if end == 0 else -a  # into the hole from this end
-            k = E[e].faces.index(h)
-            nrm = E[e].normals[k]
-            if nrm is None:
-                state[end].add("unknown")
+        if len(walls := _walls(g, F)) > 1:
+            alone = [_as_hole(w, F, E) for w in walls]
+            if all(isinstance(h, Hole) for h in alone):
+                holes += _in_line(alone, empty)
                 continue
-            c = float((nrm @ u).min()), float((nrm @ u).max())
-            if F[h].kind == "plane" and c[0] > PARALLEL:
-                state[end].add("flat")
-                bottoms.add(h)
-            elif c[1] <= 0.05:
-                state[end].add("open")
-            else:
-                state[end].add("other")
-        s0, s1 = (next(iter(state[k])) if len(state[k]) == 1 else "mixed" for k in (0, 1))
-        rec = {"kind": "hole", "faces": sorted(g), "diameter": 2 * r, "ends": [s0, s1]}
-        if {s0, s1} == {"open"}:
-            through, entry_end = True, (1 if a @ np.ones(3) > 0 else 0)
-        elif {s0, s1} == {"open", "flat"}:
-            through, entry_end = False, (0 if s0 == "open" else 1)
-        else:
-            rejected.append({**rec, "reason": "hole ends are not open/flat-bottom"})
-            continue
-        d = a if entry_end == 0 else -a
-        entry = o + (t0 if entry_end == 0 else t1) * a
-        holes.append(
-            Hole(tuple(sorted(g)), tuple(sorted(bottoms)), 2 * r, entry, d, float(t1 - t0), through)
-        )
+        found = _as_hole(g, F, E)
+        if isinstance(found, Hole):
+            holes.append(found)
+        elif found is not None:
+            rejected.append(found)
     return holes, rejected
 
 

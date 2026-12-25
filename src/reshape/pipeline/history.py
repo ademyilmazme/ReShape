@@ -10,8 +10,10 @@ or stays on it for ``CALL_S``, another one begins anew and leaves that call out.
 
 On the part from which the kernel does not come back, every set of faces with two certain ones in it
 is such a call, and the search goes through one set after the other. So the patience with a new call
-becomes less with every lost one, and after a few of them, or when time gets short, the last process
-makes only calls that have come back before: what was found until then is the result.
+becomes less with every lost one, and after a few of them, or when time gets short, only calls are
+made that have come back before: what was found until then is the result. One of these may yet stay
+where the machine has more to do; it is left out like any other. And where the process ends on none
+of them, as it did once on a part with which it did not in ten more runs, one more is started.
 
 As with every job in a worker process, a script that asks for it needs the line
 ``if __name__ == "__main__":`` on Windows.
@@ -38,8 +40,8 @@ from ._jobobject import KillOnCloseJob
 
 TIMEOUT_S = 300.0  # for all attempts together
 CALL_S = 30.0  # what takes longer does not come back; for a new call after n lost ones / (n + 1)
-LOST_CALLS = 6  # after so many the last attempt follows
-LAST_SHARE = 0.4  # of the time, kept for the last attempt
+LOST_CALLS = 6  # after so many nothing new is tried
+LAST_SHARE = 0.4  # of the time, kept for what has come back
 POLL_S = 0.1
 STAGE = "feature_history"
 
@@ -68,7 +70,7 @@ class _Order:
     """What a process leaves out, and when it looks for nothing new."""
 
     left_out: tuple[str, ...]
-    known: frozenset[str] | None  # in the last one: the only calls that are made
+    known: frozenset[str] | None  # at last: the only calls that are made
     budget_s: float
 
 
@@ -104,8 +106,9 @@ def _attempt(
     cancelled: Callable[[], bool],
     back: set[str],
 ) -> tuple[str, Any]:
-    """What one process said last: its answer, or the call on which it ended or stayed; "late"
-    when ``end`` came first. The calls that came back are added to ``back``."""
+    """What one process said last: its answer, or the call on which it ended or stayed; "ended" if
+    it was on none, and "late" when ``end`` came first. The calls that came back are added to
+    ``back``."""
     mp = multiprocessing.get_context("spawn")
     here, there = mp.Pipe(duplex=False)
     process = mp.Process(target=_work, args=(there, request, order), name="reshape-history")
@@ -130,6 +133,8 @@ def _attempt(
                     if here.poll(POLL_S):
                         call, said, since = said[1], here.recv(), time.monotonic()
                         back |= {call} - {""}
+                    elif not process.is_alive() and not here.poll():
+                        break  # so early that it had not opened its end: nothing else tells
                 except EOFError, OSError:  # it has ended
                     break
     finally:
@@ -138,7 +143,7 @@ def _attempt(
         process.join(5.0)
         here.close()
         held.close()
-    return said
+    return said if said != ("at", "") else ("ended", f"exit code {process.exitcode}")
 
 
 def recognise_apart(
@@ -160,7 +165,7 @@ def recognise_apart(
         return recognise(step, tolerance, graph, folder, min(BUDGET_S, 0.5 * timeout_s))
     lost: list[str] = []
     back: set[str] = set()
-    end, last = time.monotonic() + timeout_s, False
+    end, last, ended = time.monotonic() + timeout_s, False, False
     while True:
         until = end if last else end - LAST_SHARE * timeout_s
         budget = min(BUDGET_S, 0.5 * max(until - time.monotonic(), 0.0))
@@ -173,12 +178,14 @@ def recognise_apart(
         if kind == "late" and last:
             raise _problem("RESOURCE.TIME_BUDGET", ResourceExceeded,
                            "the features could not be recognised in time")  # fmt: skip
-        if last or not (kind == "late" or (kind == "at" and what)):
-            text = what if kind == "failed" else "the geometry kernel ended the process that did it"
-            raise _problem("KERNEL.CRASH", KernelError, text)
+        if kind == "failed" or (kind == "ended" and ended):
+            text = f"the geometry kernel ended the process that did it ({what})"
+            raise _problem("KERNEL.CRASH", KernelError, what if kind == "failed" else text)
+        ended = ended or kind == "ended"
         if kind == "at":
             lost.append(what)
-        last = kind == "late" or len(lost) >= LOST_CALLS
+            back.discard(what)
+        last = last or kind == "late" or len(lost) >= LOST_CALLS
 
 
 __all__ = ["recognise", "recognise_apart"]

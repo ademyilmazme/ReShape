@@ -10,15 +10,17 @@ from __future__ import annotations
 from OCC.Core.TopTools import TopTools_ListOfShape
 
 
-def boolean(kind, a, b):
+def boolean(kind, a, b, near: float = 0.0):
     """The ``kind`` (``BRepAlgoAPI_Cut``, ``_Fuse`` or ``_Common``) of ``a`` and ``b``, or nothing
-    where it fails."""
+    where it fails; what is no farther apart than ``near`` counts as touching."""
     op = kind()
     for shape, take in ((a, op.SetArguments), (b, op.SetTools)):
         only = TopTools_ListOfShape()
         only.Append(shape)
         take(only)
     op.SetNonDestructive(True)
+    if near:
+        op.SetFuzzyValue(near)
     op.Build()
     return op.Shape() if op.IsDone() and not op.HasErrors() else None
 

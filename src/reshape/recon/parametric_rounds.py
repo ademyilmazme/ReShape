@@ -13,16 +13,20 @@ of the first round at the end.
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+import numpy as np
 
 from ..ir.history import HistoryFeature
 from ..kernel import ShapeHandle
 from ..kernel.feature_geom import defeature, describe_solid
 from ..kernel.guard import tried
 from ..kernel.history_build import ReplayError
+from ..kernel.soundings import met_along
 from . import parametric_profile as PP
 from .parametric_check import deviation, rebuilt
 from .parametric_cuts import cut_margin
@@ -38,11 +42,14 @@ from .parametric_features import (
     same_surface,
 )
 from .parametric_fillets import WAITS, fillet_edges, find_fillets
-from .parametric_frame import clean_direction, clean_point
+from .parametric_frame import across, clean_direction, clean_point
 from .parametric_sizes import middle, one_size_mm
 
 MAX_ROUNDS = 6
 TRIES = 2  # a feature that could not be removed gets another chance on another body
+AROUND = 8  # lines along a hole
+NEAR_WALL = 0.45  # of its diameter: so far they are from its axis
+SLIGHT = 1e-6  # of its length: they begin and end so far inside
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,11 +117,21 @@ def _key(u: Unit, look: _Look) -> tuple:
     return (u.kind, round(size, 3), *(round(float(x), 2) + 0.0 for x in at))
 
 
+def _is_empty(body: ShapeHandle, h: Hole) -> bool:
+    """Do no lines along a hole, in its middle and all around, meet anything of the body?"""
+    x = across(h.direction)
+    y, off = np.cross(h.direction, x), NEAR_WALL * h.diameter
+    turns = np.linspace(0.0, 2.0 * math.pi, AROUND, endpoint=False)
+    around = [h.entry + off * (math.cos(w) * x + math.sin(w) * y) for w in turns]
+    slight = SLIGHT * h.depth
+    return not met_along(body, [h.entry, *around], h.direction, slight, h.depth - slight)
+
+
 def _look(body: ShapeHandle, tol: float, refused: _Refused, same: float | None) -> _Look:
     """``same``: as the whole part told it; ``None``: this is the whole part."""
     F, E = describe_solid(body)
     same = one_size_mm(F, tol) if same is None else same
-    holes, others = find_holes(F, E, tol)
+    holes, others = find_holes(F, E, tol, lambda h: _is_empty(body, h))
     pockets = find_pockets(F, E, holes, tol)
     skip = {f for h in holes for f in h.faces}
     skip |= {f for pk in pockets for f in (pk.floor, *pk.walls)}

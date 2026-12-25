@@ -18,6 +18,7 @@ from .parametric_features import PARALLEL, SMOOTH_DEG, Fillet, same_surface
 from .parametric_sizes import middle
 
 FULL_ROUND_DEG = 150.0  # a fillet that turns further has its sharp edge far away or nowhere
+NO_EDGE_DEG = 10.0  # one that turns less rounds no edge: a strip of a shaft between two facets
 WAITS = "a smaller fillet runs along it"
 
 
@@ -87,6 +88,8 @@ def _rails(chain: list[int], F, E, tol: float) -> list[tuple[int, int, int]] | s
         turn = math.degrees(math.acos(float(np.clip(normals[0][1] @ normals[1][1], -1.0, 1.0))))
         if F[f].kind == "cylinder" and turn > FULL_ROUND_DEG:
             return f"fillet face {f} turns by {turn:.0f} degrees: a rounded end, not an edge"
+        if F[f].kind == "cylinder" and turn < NO_EDGE_DEG:
+            return f"fillet face {f} turns by {turn:.1f} degrees: there is no edge to round"
         rails.append((f, *beside))
     return rails or "only vertex blends"
 

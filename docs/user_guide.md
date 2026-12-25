@@ -378,7 +378,7 @@ the solid, checks that rebuilding them gives the solid within the tolerance (`--
 | in the solid | in NX | what you can change |
 |---|---|---|
 | extruded or turned base; walls that follow a curve are splines of its sketch | `Base`: Sketch + Extrude or Revolve | height, angle, the dimensions of the sketch |
-| what stands on the base, and steps, slots and other cuts in it, in any direction | `Boss_1`, `Cut_1`: Sketch + Extrude or Revolve | height or depth, the dimensions of the sketch |
+| what stands on the base, and steps, slots and other cuts in it, in any direction; also where it ends at a round wall: keyways, flats and splines of a shaft, ribs on a hub, pipe branches | `Boss_1`, `Cut_1`: Sketch + Extrude or Revolve | height or depth, the dimensions of the sketch |
 | a base that is none of these | `Body`: the imported solid without the features below | with Move Face and the like |
 | pocket | `Pocket_1`: Sketch on the face + Extrude | depth, the dimensions of the sketch |
 | hole | `Hole_1`: Hole (equal holes on one plane are one feature) | diameter, depth, places |
@@ -387,7 +387,12 @@ the solid, checks that rebuilding them gives the solid within the tolerance (`--
 | a freeform face that closes the base | `Freeform_1`: Replace Face | the base's sketch; its height has no effect, the surface decides where the body ends |
 
 - **Where to change it.** Every number has a name (`Base_Height`, `Hole_1_Diameter`, `Base_Width`): *Tools >
-  Expressions*, or a double click on the feature or sketch.
+  Expressions*, or a double click on the feature or sketch. In a sketch, `D1` and `R1` are diameters and radii;
+  `Width` and `Length` go between its outermost lines, `X0` and `Y0` say where the first of them lies, `X1` or `Y1`
+  how far another one is from it, `C1_X` and `C1_Y` where a centre is.
+- **Profiles reach beyond the part** where that changes nothing: a slot out into the open, a rib into its hub, a pipe
+  branch to the axis of the main pipe. So they still fit when another number changes. The dimensions of such a side
+  have no effect for now, and the message says which or how many these are.
 - **What was tested.** The body is measured after every feature, and the finished part like an imported solid.
   Then the saved part is opened again and its numbers are changed by about 1 %, up and down, for at most half a
   minute; the message says how many. If NX refuses a change, the message names it. In every sketch the
@@ -396,13 +401,15 @@ the solid, checks that rebuilding them gives the solid within the tolerance (`--
   the profile.
 - **If it does not work out.** When no features are recognised, or NX cannot build one, the part holds the
   solid without features, checked in the same way. The GUI shows that in amber with the reason; the command
-  line ends with exit code 3. The features are recognised in a process of its own, which may take one to two
-  minutes on a part with hundreds of faces; whatever happens to it, the solid is still exported. If NX itself
-  crashes or hangs on the features, it is started a second time for the solid alone.
+  line ends with exit code 3. The features are recognised in a process of its own: 5 to 30 s on most parts, up to five
+  minutes on one with hundreds of faces. After 90 s nothing new is looked for, so such a part may get fewer features
+  on a slow or busy computer. Whatever happens to that process, the solid is still exported. If NX itself crashes or
+  hangs on the features, it is started a second time for the solid alone.
 - **Beside the part**, in `<name>_nx`: `feature_history.json` with its STEP files, a description of the
   features without anything of NX in it, and `nx_record.json`, what NX built and measured.
-- **Limits.** Holes have a flat bottom and no countersink or thread; patterns are circular; blends have a
-  constant radius. Chamfers and drafts are lines of the base's sketch or part of the imported body.
+- **Limits.** Holes have a flat bottom and no thread; a countersink is a turned cut; patterns are circular ones of
+  holes; blends have a constant radius. Chamfers and drafts are lines of a sketch, cuts along the edge, or part of the
+  imported body. Bent pipes, turbine vanes and castings have no features here and stay imported solids.
 - **Parts from a noisy scan** have the numbers of the scan (6.5694 mm rather than 6.5). Only what is off by no
   more than the noise is made regular, if the solid then still agrees within the tolerance: a line that is almost
   horizontal or vertical becomes so, lines that almost meet end to end lie on one line, radii that are almost equal are equal.

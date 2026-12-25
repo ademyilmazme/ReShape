@@ -39,6 +39,18 @@ desktop GUI (`ReShape.exe` on Windows, `run.bat` or `reshape-gui` from source):
   because OpenCascade cannot mesh a full-turn cone face of the result. The solid is kept as
   `unverified_result.brep`.
 
+**Siemens NX** ([report 40](docs/architecture/40_nx_export.md)). `reshape-adapters nx`, or *Export to NX* in the GUI,
+writes a native part with NX 2506 in batch. Before you get it, the part is measured inside NX against ReShape's
+solid, saved, opened again and measured the other way round.
+
+- Without `--features` it holds the exact solid. With `--features` it holds sketches, Extrude, Revolve, Hole, Edge
+  Blend, Pattern Feature and Replace Face with named dimensions, which are tried out by changing them one at a time.
+- If NX cannot build a feature, the part holds the verified solid instead, and the message says which feature and why.
+- All 296 test parts are verified in NX. The 96 machine parts among them (shafts, hubs, brackets, housings, pipes) are
+  native from the base on, and so are 55 of the 56 that went from an STL through Mode 1. Of 108 solids of the Mode 1
+  benchmark 79 have a native base, 3 native features on an imported body, 26 none; of 36 unseen CAD models 25, 6 and 5.
+- Turbine vanes, castings, bent pipes and other bodies without extruded or turned parts stay imported solids.
+
 1.4: Mode 3 follows Gaun et al. (2014) B-spline morphing (edge curves first, then faces with
 their shared boundaries as constraints; accuracy by Gaun's Eq. 21), the default target is
 0.10 mm in all modes, and valid results with local deviations are delivered with warnings
@@ -327,7 +339,7 @@ thermal or structural analysis. Phases 6–11 were approved in advance (2026-12-
 | 7 | Mode 1 As-Is (valid B-Rep, analytic recovery) | done (report 22) |
 | 8 | Mode 1 Design Intent (constraints, features) | done (report 22) |
 | 9 | GUI (PySide6 + OpenCascade viewer) | done (`python -m reshape_gui`, report 22) |
-| 10 | Siemens NX and CATIA adapters | done (NX verified; CATIA untested, report 22) |
+| 10 | Siemens NX and CATIA adapters | done (NX: report 40; CATIA untested, report 22) |
 | 11 | release hardening (packaging, user guide, end-to-end tests) | done (v1.0.0) |
 | 1.1 | exact S4 hull test, Mode 1 freeform faces, Mode 2 coarse meshes, NX feature tree, GUI redesign, Windows executable | done (report 24) |
 

@@ -42,7 +42,7 @@ def from_the_other_end(f: HistoryFeature) -> HistoryFeature:
     return replace(f, sketch=Sketch(behind, loops), params=back)
 
 
-def _size(sketch: Sketch) -> float:
+def profile_size(sketch: Sketch) -> float:
     """The shorter side of the box around a profile; of a circle its diameter."""
     if (first := sketch.loops[0][0]).kind == "circle":
         return 2.0 * first.radius
@@ -88,7 +88,7 @@ def as_cut(f: HistoryFeature, before: float, beyond: float) -> HistoryFeature:
     if before == 0.0 < beyond:
         f, before, beyond = from_the_other_end(f), beyond, before
     through = beyond > 0.0
-    margin = cut_margin(_size(f.sketch), min(before, beyond) if through else before)
+    margin = cut_margin(profile_size(f.sketch), min(before, beyond) if through else before)
     how = {"margin": margin, "through": through, "through_all": False}
     (first, *more), *inner = f.sketch.loops
     if inner or more or first.kind != "circle" or margin == 0.0:

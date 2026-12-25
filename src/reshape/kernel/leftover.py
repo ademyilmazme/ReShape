@@ -1,8 +1,8 @@
-"""What one solid has that another has not, as solids of their own."""
+"""What one solid has that another has not, or has too, as solids of their own."""
 
 from __future__ import annotations
 
-from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut
 from OCC.Core.TopAbs import TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.TopoDS import topods
@@ -14,11 +14,9 @@ from .queries import area, volume
 from .shapes import ShapeHandle
 
 
-def leftover(a: ShapeHandle, b: ShapeHandle, thin: float) -> list[ShapeHandle]:
-    """The solids of ``a`` without ``b``, the largest first, faces on one surface merged; wafers
-    (twice the volume by the area) thinner than ``thin`` are none."""
+def _solids(kind, a: ShapeHandle, b: ShapeHandle, thin: float) -> list[ShapeHandle]:
     with occ_guard("leftover"):
-        left = boolean(BRepAlgoAPI_Cut, a.shape, b.shape)
+        left = boolean(kind, a.shape, b.shape)
         if left is None:
             raise RuntimeError("the difference of two solids failed")
         exp, out = TopExp_Explorer(_merged(left), TopAbs_SOLID), []
@@ -30,4 +28,15 @@ def leftover(a: ShapeHandle, b: ShapeHandle, thin: float) -> list[ShapeHandle]:
     return [piece for _, _, piece in sorted(out, key=lambda q: (-q[0], q[1]))]
 
 
-__all__ = ["leftover"]
+def leftover(a: ShapeHandle, b: ShapeHandle, thin: float) -> list[ShapeHandle]:
+    """The solids of ``a`` without ``b``, the largest first, faces on one surface merged; wafers
+    (twice the volume by the area) thinner than ``thin`` are none."""
+    return _solids(BRepAlgoAPI_Cut, a, b, thin)
+
+
+def shared(a: ShapeHandle, b: ShapeHandle, thin: float) -> list[ShapeHandle]:
+    """The solids that ``a`` and ``b`` have in common, in the same way."""
+    return _solids(BRepAlgoAPI_Common, a, b, thin)
+
+
+__all__ = ["leftover", "shared"]

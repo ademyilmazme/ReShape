@@ -103,12 +103,12 @@ def test_faces_that_no_prism_has():
 
 
 # -- the parts it is made of -------------------------------------------------------------------
-def test_a_turned_cone_that_a_flat_goes_through_is_refused_before_any_search():
-    """The piece cut off has the face of the cone; what is made of prisms has not."""
+def test_a_turned_cone_that_a_flat_goes_through():
+    """The piece cut off has the face of the cone, and no prism has: it is cut from outside."""
     shaft = solid(cylinder(0, 0, 0, 10, 40), cone(40, 10, 8, 2)).shape
-    flat = solid(shaft, box(6, -20, 30, 20, 40, 20), kind=BRepAlgoAPI_Cut)
-    F, E = describe_solid(flat)
-    assert [f.kind for f in no_prism(flat, F, E, TOL)] == ["cone"]
+    base, flat = features(solid(shaft, box(6, -20, 30, 20, 40, 20), kind=BRepAlgoAPI_Cut))
+    assert base.kind == "revolve"
+    assert flat.params["distance"] == pytest.approx(12.0)
 
 
 def test_a_cone_in_two_halves_is_not_cut_through():

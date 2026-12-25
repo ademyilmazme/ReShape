@@ -1,42 +1,44 @@
-"""A solid of prisms in several directions.
+"""A solid of prisms in several directions, or a turned one with something on it or cut from it.
 
-A prism in one direction is the base: a section of the solid over its own height or over the whole
-of it. What the solid has more than the base and what it has less are solids themselves. Each is
-taken as prisms along a direction of its own (``parametric_slabs``) or as a body of revolution,
-or, where it is neither, split in the same way once more: ``DEPTH`` levels. The former are added,
-the latter cut.
+The base is the blank that the solid was turned from, if it was (``parametric_turned``), or a prism
+in one direction: a section of the solid over its own height or over the whole of it. What the
+solid has more than the base and what it has less are solids themselves, the former added and the
+latter cut. Each is taken as prisms along a direction of its own (``parametric_slabs``), as a body
+of revolution, or as the prism that holds it, where it ends at a round wall
+(``parametric_reach``). A piece that is none of these is split in the same way, and here it does not
+matter where a base goes beyond the piece as long as it does no harm to the whole solid.
 
-Of the bases that fit the volume best those are followed up that leave the fewest pieces; the
-history with the fewest features is the result. One base more is the solid as it was turned: its
-largest section by a half plane through the axis that most of its surface is about, once around.
+All bases are tried without such a split, the turned ones before the others and these by the number
+of pieces that they leave, and only where that gives nothing with one, ``DEPTH`` levels in all. Of
+the histories that one level gives the one with the fewest features is the result, once it has been
+built and compared.
 
 Not every solid is made of these: ``no_prism`` names the faces that belong to none, a blend or a
-freeform wall that runs along no planar face's normal, or a turned cone that a flat goes through,
-before any time is spent on it.
+freeform wall that runs along no planar face's normal, before any time is spent on it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from ..ir.history import HistoryFeature, Sketch
+from ..ir.history import HistoryFeature
 from ..kernel import ShapeHandle
 from ..kernel.cut_reach import span_along
 from ..kernel.feature_geom import describe_solid
 from ..kernel.guard import tried
-from ..kernel.leftover import leftover
-from ..kernel.queries import volume
-from ..kernel.sections import half_section, leaning, outlines, section
+from ..kernel.leftover import leftover, shared
+from ..kernel.queries import area, volume
+from ..kernel.sections import leaning, section
 from . import parametric_profile as PP
-from .parametric_check import rebuilt, volume_differs
+from .parametric_check import deviation, rebuilt, volume_differs
 from .parametric_cuts import placed
 from .parametric_features import PARALLEL, same_surface
-from .parametric_frame import Frame, across, clean_point, unit
-from .parametric_loops import loop_of
+from .parametric_frame import unit
 from .parametric_profile import ACROSS
+from .parametric_reach import holding_prisms
 from .parametric_slabs import (
     WIDTH_MM,
     WIDTH_SHARE,
@@ -46,6 +48,7 @@ from .parametric_slabs import (
     normals,
     prism_of,
 )
+from .parametric_turned import turned_guesses, turning_axis
 from .workclock import Deadline
 
 DEPTH = 2
@@ -54,10 +57,7 @@ MOST = 12  # features: a longer history is no better than the imported body
 MAX_FACES = 150  # booleans of larger solids take seconds
 MAX_HEIGHTS = 9  # a direction with more steps than this is no base's
 GUESSES = 14  # bases whose differences from the solid are computed
-FOLLOWED = 5  # ... and of these, how many are followed up
-TURNED_SHARE = 0.3  # of the surface about one axis: the solid may have been turned
-HALVES = np.radians(np.arange(7.0, 367.0, 30.0))  # where a flat or a slot may be in the way
-SMOOTH_DEG = 0.1  # between two faces that go on in each other
+FOLLOWED = 5  # ... and of these, how many are followed up, beside those that were turned
 
 Features = tuple[HistoryFeature, ...]
 
@@ -75,36 +75,47 @@ class _Start:
         return len(pieces), sum(volume(p) for p in pieces)
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _Search:
+    """The solid, until when it is searched, and what is known of its pieces by now: several bases
+    leave the same ones."""
+
+    S: ShapeHandle
+    tol: float
+    over: Callable[[], bool]
+    ways: dict[tuple, list[Features]] = field(default_factory=dict)
+    splits: dict[tuple, tuple[int, Features | None]] = field(default_factory=dict)
+
+    @property
+    def thin(self) -> float:
+        return max(WIDTH_SHARE * self.tol, WIDTH_MM)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Piece:
+    """What is added to give the solid, or ``cut``."""
+
+    solid: ShapeHandle
+    cut: bool
+    F: list
+    E: list
+    key: tuple  # the same for the same piece
+
+    @classmethod
+    def of(cls, solid: ShapeHandle, cut: bool) -> _Piece:
+        F, E = describe_solid(solid)
+        ends = {tuple((np.round(p, 5) + 0.0).tolist()) for e in E for p in e.points[[0, -1]]}
+        size = tuple(float(f"{x:.7g}") for x in (volume(solid), area(solid)))
+        return cls(solid, cut, F, E, (cut, size, tuple(sorted(ends))))
+
+
 # -- which solids ----------------------------------------------------------------------------
-def _turning_axis(F: list, tol: float) -> tuple[np.ndarray, np.ndarray] | None:
-    """A point and the direction of the axis that most of the surface is about, if it is much."""
-    best, most = None, TURNED_SHARE * sum(f.area for f in F)
-    for o, a in PP.axes_of(F, tol):
-        about = sum(f.area for f in F if f.kind != "plane" and PP.turns_about(f, o, a, tol))
-        if about > most:
-            best, most = (clean_point(o - (o @ a) * a), a), about
-    return best
-
-
 def _goes_around(f, E: list) -> bool:
     """Is every edge of a face a whole circle (or its seam)?"""
     return all(
         E[e].seam or E[e].degenerate or np.linalg.norm(E[e].points[0] - E[e].points[-1]) < 1e-6
         for e in f.edges
     )
-
-
-def _cut_through(f, E: list, a: np.ndarray, tol: float) -> bool:
-    """Is a cone, a ball or a ring about the axis ``a`` cut by something that was not turned? What
-    is missing there has the same round face, so that it is neither a prism nor turned itself: in
-    a part with 31 faces the search for it took 27 s."""
-    if f.kind not in ("cone", "sphere", "torus"):
-        return False
-    for e in (E[k] for k in f.edges):
-        whole = e.seam or e.degenerate or np.linalg.norm(e.points[0] - e.points[-1]) < 1e-6
-        if not whole and not e.normal_angle_deg < SMOOTH_DEG and np.ptp(e.points @ a) > tol:
-            return True
-    return False
 
 
 def _runs(f, d: np.ndarray) -> bool:
@@ -131,11 +142,11 @@ def _prism_ways(F: list) -> list[np.ndarray]:
 def no_prism(S: ShapeHandle, F: list, E: list, tol: float) -> list:
     """The faces that belong to no prism, nor to the solid as it was turned or a turned piece of
     it."""
-    ways, axis = _prism_ways(F), _turning_axis(F, tol)
+    ways, axis = _prism_ways(F), turning_axis(F, tol)
     out = []
     for f in F:
         if axis is not None and PP.turns_about(f, *axis, tol):
-            fine = not _cut_through(f, E, axis[1], tol)
+            fine = True
         elif f.kind == "other":
             fine = any(leaning(S, f.index, d) < ACROSS for d in ways)
         else:
@@ -146,29 +157,8 @@ def no_prism(S: ShapeHandle, F: list, E: list, tol: float) -> list:
 
 
 # -- bases -----------------------------------------------------------------------------------
-def _turned_guess(S: ShapeHandle, F: list, tol: float) -> HistoryFeature | None:
-    """The solid as it was turned."""
-    axis = _turning_axis(F, tol)
-    if axis is None:
-        return None
-    foot, z = axis
-    x0, cuts = across(z), []
-    for angle in HALVES:
-        x = np.cos(angle) * x0 + np.sin(angle) * np.cross(z, x0)
-        half = half_section(S, foot, z, x)
-        if len(half.faces) == 1:
-            cuts.append((round(half.area, 6), -len(cuts), half, x))
-    if not cuts:
-        return None
-    _, _, half, x = max(cuts, key=lambda q: q[:2])
-    frame = Frame.through(foot, np.cross(x, z), x)
-    loops = tuple(loop_of(run, frame, tol) for run in outlines(half))
-    params = {"axis_point": foot.tolist(), "axis_direction": z.tolist(), "angle_deg": 360.0}
-    return HistoryFeature("", "revolve", params, Sketch(frame.plane(), loops))
-
-
 def _guesses(S: ShapeHandle, F: list, tol: float) -> list[Callable[[], HistoryFeature]]:
-    """Bases from the sections between the planar faces, those of the solid's volume first. A
+    """Prisms from the sections between the planar faces, those of the solid's volume first. A
     section is tried with and without the holes in it."""
     whole, found = volume(S), []
     for d in normals(F):
@@ -189,33 +179,50 @@ def _guesses(S: ShapeHandle, F: list, tol: float) -> list[Callable[[], HistoryFe
                     off = abs(profile.area * (end - start) - whole)
                     found.append((off, len(found), (profile, d, start, end, tol)))
     prisms = [lambda how=how: prism_of(*how) for _, _, how in sorted(found, key=lambda q: q[:2])]
-    return [lambda: _turned_guess(S, F, tol), *prisms[:GUESSES]]
+    return prisms[:GUESSES]
 
 
-def _starts(S: ShapeHandle, F: list, tol: float, thin: float, over) -> list[_Start]:
-    out = []
-    for make in _guesses(S, F, tol):
-        if over():
+def _starts(q: _Search, T: ShapeHandle, F: list, cut: bool) -> list[_Start]:
+    """Bases for ``T``, the solid or a piece of it (or of what is ``cut`` from it), those that
+    were turned first. It does not matter where one goes beyond the piece, as long as it adds
+    nothing that the solid has not (or takes nothing that it has)."""
+    blanks, out = None, []
+    if T is q.S:
+        blanks, _ = tried("history_directions", turned_guesses, T, F, q.tol)
+    for make in [*(lambda blank=b: blank for b in blanks or ()), *_guesses(T, F, q.tol)]:
+        if q.over():
             break
 
-        def start(make=make) -> _Start | None:
-            guess = make()
-            if guess is None:
-                return None
-            base = replace(guess, id="B1")
-            B = rebuilt((base,), None, tol)
-            return _Start(base, leftover(S, B, thin), leftover(B, S, thin))
+        def start(make=make) -> _Start:
+            base = replace(make(), id="B1")
+            B = rebuilt((base,), None, q.tol)
+            wrong = shared(B, q.S, q.thin) if cut else leftover(B, q.S, q.thin)
+            return _Start(base, leftover(T, B, q.thin), wrong)
 
         got, _ = tried("history_directions", start)
-        if got is not None and got.cost()[0] < MOST:
-            out.append(got)
-    return sorted(out, key=_Start.cost)[:FOLLOWED]
+        if got is not None and got.cost()[0] < MOST and not (cut and got.less):
+            out.append(got)  # what a cut takes wrongly nothing brings back
+    out.sort(key=_Start.cost)
+    kinds = [[s for s in out if (s.base.kind == "revolve") is turned] for turned in (True, False)]
+    return [*kinds[0], *kinds[1][:FOLLOWED]]
 
 
 def _gives(features: Features, S: ShapeHandle, tol: float) -> bool:
     """Do the features build ``S``, as far as its volume tells?"""
     got, _ = tried("history_directions", rebuilt, named(list(features)), None, tol)
     return got is not None and not volume_differs(got, S, tol)
+
+
+def _fits(q: _Search, features: Features, T: ShapeHandle) -> bool:
+    """Do the features build the solid? A piece of it may be made with more than it is; whether
+    that was right the whole tells."""
+    if T is not q.S:
+        return True
+
+    def differs() -> str:
+        return deviation(rebuilt(named(list(features)), None, q.tol), T, q.tol)
+
+    return tried("history_directions", differs)[0] == ""
 
 
 def _directly(S: ShapeHandle, F: list, E: list, tol: float, over) -> list[Features]:
@@ -232,52 +239,76 @@ def _is_cut(f: HistoryFeature) -> bool:
     return f.kind == "hole" or f.params.get("operation") == "cut"
 
 
-def _part(
-    piece: ShapeHandle, S: ShapeHandle, cut: bool, tol: float, depth: int, room: int, over
-) -> Features | None:
-    """What makes a ``piece`` that is added to give ``S``, or ``cut`` from it. Of several ways
-    the one with the fewest cuts that are open nowhere: a slot is cut from outside."""
-    F, E = describe_solid(piece)
-    ways = _directly(piece, F, E, tol, over)
-    if not ways and depth > 0:
-        split = _composed(piece, F, tol, depth, room, over)
-        ways = [] if split is None else [split]
-    if cut:  # what is cut from a cut would stay
-        ways = [w for w in ways if not any(map(_is_cut, w))]
-    thin, found = _thin(tol), []
+def _ways(q: _Search, piece: _Piece) -> list[Features]:
+    """What makes a piece without a split, every way."""
+    if piece.key not in q.ways:
+        ways = _directly(piece.solid, piece.F, piece.E, q.tol, q.over)
+        if piece.cut:  # what is cut from a cut would stay
+            ways = [w for w in ways if not any(map(_is_cut, w))]
+        q.ways[piece.key] = ways or holding_prisms(
+            piece.solid, q.S, piece.F, piece.E, piece.cut, q.tol, q.thin, q.over
+        )
+    return q.ways[piece.key]
+
+
+def _split(q: _Search, piece: _Piece, depth: int, room: int) -> list[Features]:
+    """A piece as a base of its own and what that leaves."""
+    tried_with, found = q.splits.get((piece.key, depth), (-1, None))
+    if found is None and room > tried_with:
+        found = _composed(q, piece.solid, piece.F, piece.cut, depth, room)
+        q.splits[piece.key, depth] = room, found
+    return [] if found is None else [found]
+
+
+def _chosen(q: _Search, ways: list[Features], cut: bool, room: int) -> Features:
+    """Of the ways to make a piece the one with the fewest cuts that are open nowhere: a slot is
+    cut from outside; or none, if there is no ``room`` for its features."""
+    found = []
     for way in ways:
-        made = [f if f.kind == "hole" else placed(f, S, cut or _is_cut(f), thin) for f in way]
+        made = [f if f.kind == "hole" else placed(f, q.S, cut or _is_cut(f), q.thin) for f in way]
         closed = sum(f.params.get("margin") == 0.0 for f in made)
         found.append((closed, len(found), tuple(made)))
     if not found or len(found[0][2]) > room:
-        return None
-    return min(found, key=lambda q: q[:2])[2]
+        return ()
+    return min(found, key=lambda c: c[:2])[2]
 
 
-def _thin(tol: float) -> float:
-    return max(WIDTH_SHARE * tol, WIDTH_MM)
+def _with_pieces(q: _Search, start: _Start, cut: bool, deep: int, most: int) -> Features | None:
+    """A base and at most ``most`` features in all that make what it leaves."""
+    features: Features = (start.base,)
+    pieces = [(p, cut) for p in start.more] + [(p, True) for p in start.less]
+    for done, (solid, away) in enumerate(pieces):
+        room = most - len(features)
+        if room < len(pieces) - done or q.over():
+            return None
+        piece = _Piece.of(solid, away)
+        ways = _ways(q, piece)
+        if not ways and deep:
+            ways = _split(q, piece, deep, room)
+        part = _chosen(q, ways, away, room)
+        if not part:
+            return None
+        features += part
+    return features
 
 
 def _composed(
-    S: ShapeHandle, F: list, tol: float, depth: int, most: int, over: Callable[[], bool]
+    q: _Search, T: ShapeHandle, F: list, cut: bool, depth: int, most: int
 ) -> Features | None:
-    """A history of at most ``most`` features for ``S``: a base and what is added and cut."""
+    """At most ``most`` features that make ``T``, the solid or a piece of it (or of what is
+    ``cut`` from it): a base and what is added and cut. Without a split of any piece, or where
+    that gives nothing with up to ``depth`` levels of them."""
     best: Features | None = None
     if len(F) > MAX_FACES:
         return None
-    for start in _starts(S, F, tol, _thin(tol), over):
-        features: Features | None = (start.base,)
-        for piece, cut in [(p, False) for p in start.more] + [(p, True) for p in start.less]:
-            room = (most if best is None else len(best) - 1) - len(features)
-            part = None
-            if room > 0 and not over():
-                part = _part(piece, S, cut, tol, depth - 1, room, over)
-            if part is None:
-                features = None
-                break
-            features += part
-        if features is not None and _gives(features, S, tol):
-            best = features
+    starts = _starts(q, T, F, cut)
+    for deep in range(depth):
+        for start in starts:
+            found = _with_pieces(q, start, cut, deep, most if best is None else len(best) - 1)
+            if found is not None and _fits(q, found, T):
+                best = found
+        if best is not None:
+            break
     return best
 
 
@@ -289,7 +320,7 @@ def in_directions(
     if no_prism(S, F, E, tol):
         return ()
     clock = Deadline.after(SECONDS)
-    found = _composed(S, F, tol, DEPTH, MOST, lambda: clock.over() or over())
+    found = _composed(_Search(S, tol, lambda: clock.over() or over()), S, F, False, DEPTH, MOST)
     return () if found is None else named(list(found))
 
 

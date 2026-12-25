@@ -2,8 +2,8 @@
 
 Parts: an extruded plate (corner fillets, a circular pattern of through holes, a blind hole),
 a revolved stepped shaft with a shoulder fillet, a revolved flange with a bore and a bolt
-circle, and a block with a boss and crossing holes: two extrusions, or neither where the boss is a
-cone (imported base).
+circle, and a block with a boss and crossing holes: two extrusions, or neither where the boss is
+round below and oval above (imported base).
 """
 
 from __future__ import annotations
@@ -14,8 +14,14 @@ import math
 import pytest
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
-from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+from OCC.Core.BRepBuilderAPI import (
+    BRepBuilderAPI_MakeEdge,
+    BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_MakePolygon,
+    BRepBuilderAPI_MakeWire,
+)
 from OCC.Core.BRepFilletAPI import BRepFilletAPI_MakeFillet
+from OCC.Core.BRepOffsetAPI import BRepOffsetAPI_ThruSections
 from OCC.Core.BRepPrimAPI import (
     BRepPrimAPI_MakeBox,
     BRepPrimAPI_MakeCone,
@@ -24,7 +30,7 @@ from OCC.Core.BRepPrimAPI import (
     BRepPrimAPI_MakeWedge,
 )
 from OCC.Core.GeomAbs import GeomAbs_Circle, GeomAbs_Line
-from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt
+from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Elips, gp_Pnt
 from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer
@@ -120,9 +126,19 @@ def flange() -> ShapeHandle:
 
 def boss_block(boss: str = "cylinder") -> ShapeHandle:
     """Block with a boss, a vertical hole through boss and block and a horizontal cross hole. With a
-    pyramid for a boss it is made neither of extrusions nor of revolutions."""
+    boss that is round below and oval above it is made neither of extrusions nor of revolutions."""
+
+    def oval() -> object:
+        loft = BRepOffsetAPI_ThruSections(True)
+        for z, long, short in ((20.0, 8.0, 8.0), (30.0, 7.5, 6.0)):
+            at = gp_Ax2(gp_Pnt(20, 15, z), gp_Dir(0, 0, 1))
+            edge = BRepBuilderAPI_MakeEdge(gp_Elips(at, long, short)).Edge()
+            loft.AddWire(BRepBuilderAPI_MakeWire(edge).Wire())
+        return loft.Shape()
+
     s = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 40.0, 30.0, 20.0).Shape()
     on_top = {
+        "oval": oval,
         "cylinder": lambda: _cyl(20, 15, 20, 8.0, 10),
         "cone": lambda: BRepPrimAPI_MakeCone(
             gp_Ax2(gp_Pnt(20, 15, 20), gp_Dir(0, 0, 1)), 8.0, 6.0, 10.0
@@ -250,8 +266,17 @@ def test_a_boss_that_was_turned_is_a_revolution_of_its_own():
     assert h.features[1].params["operation"] == "add"
 
 
+def test_a_block_with_a_pyramid_is_three_prisms_with_their_holes():
+    """One has two sides of the pyramid in its outline; the other two are cut."""
+    h = build_history(boss_block("pyramid"), tolerance_mm=TOL).history
+    assert h.verified
+    assert _kinds(h) == ["extrude", "extrude", "extrude", "hole", "hole"]
+    assert [f.params.get("operation", "new") for f in h.features[:3]] == ["new", "cut", "cut"]
+    assert h.verification["distance_mm"] < 1e-9
+
+
 def test_a_part_that_is_neither_gets_an_imported_base_with_hole_features():
-    S = boss_block("pyramid")
+    S = boss_block("oval")
     res = build_history(S, tolerance_mm=TOL)
     h = res.history
     assert h.verified

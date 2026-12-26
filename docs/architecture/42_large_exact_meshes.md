@@ -340,7 +340,8 @@ tests of its own on constructed geometry.
 
 **Bodies made at random.** The rules for seams were also tried on pins, cones and oval bars with slots, laps, holes and
 pockets at random places, with surfaces that are up to 0.02 mm off or lean a little. All of about 2560 bodies are made with
-the final code but five, in which two neighbouring faces lie in one plane. In a mesh ReShape finds these as one face.
+the final code but five, in which two neighbouring faces lie in one plane. In a mesh ReShape finds these as one face. Of
+148 more cones with a hole five fail, all with a surface that leans by 0.03 mm or more, as they did before.
 
 **Reviews.** The change was reviewed independently three times. In the last two reviews a second reviewer tried to refute
 each finding. The first found ten defects, the second ten more, all in the corrections made after the second run. The third
@@ -389,9 +390,10 @@ and the final check accepts it:
 - Two million triangles still take the greater part of an hour. The stages of the blade add up to about 50 minutes: 20
   until the regions are found and sorted, 15 for the assembly in three attempts, the rest for the checks, the STEP file
   and the distances.
-- NX does not accept the blade's solid yet. In the solid of an earlier rehearsal it named 18 faces. On 17 of them the edges
-  were compared with each other, on the surface: they do not cross in ReShape's solid, but for one crossing of 0.0008 mm.
-  So the crossings arise when NX reads the file. Why is open.
+- NX does not accept the blade's solid yet, and the corrections of the last rehearsal did not help: it finds 64 faces and
+  edges that cross themselves, after 62 in the solid of an earlier one. In that one it named 18 faces. On 17 of them the
+  edges were compared with each other, on the surface: they do not cross in ReShape's solid, but for one crossing of
+  0.0008 mm. So the crossings arise when NX reads the file. Why is open.
 - An edge along the mesh's own lines is a polyline. It is as close to the part as the mesh is, but not smooth.
 - Where two tangent surfaces, those of a pin and its fillet, miss each other by 0.02 mm or more, most constructed bodies
   get no solid, before and now. Surfaces that ReShape fitted itself are nearly always closer, but one body fails with

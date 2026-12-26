@@ -158,6 +158,8 @@ reference before Mode 3 (4), a choice that weighs the number of faces (5), and t
 ## 9. Limits
 
 - About 40 small true planes of the blade (up to 2.4 mm^2, mostly in slots) lie inside freeform walls that miss them by 0.01 to 0.05 mm.
+- One hardly curved side of the platform is divided into a plane and a spline, with a jagged border between them. Both are within the
+  tolerance, and NX accepts them, but it is one face of the part.
 - 81 true creases, ledges 0.02 to 0.055 mm deep at the mouths of film holes, are held within the tolerance and not split off.
 - Sides of slots with only 8 to 12 facets stay divided into 3 or 4 exact planes or cylinders. These are the faces with 4 pieces, apart from the shank's wall.
 - One true plane of the coarse mesh `nasa:lpt_vane5` (91.5 mm^2) is a freeform face, because the vertices at its border lie 0.02 mm off it.

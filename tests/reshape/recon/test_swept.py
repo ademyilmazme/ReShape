@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from scipy.interpolate import make_interp_spline
 from scipy.spatial import Delaunay
 
+from reshape.recon import profiles
 from reshape.recon.meshlimit import evident
 from reshape.recon.swept import fit_swept
 
@@ -198,6 +200,55 @@ def test_noise_shows_no_profile(off_mm):
     P = _extruded(_wave(np.linspace(0, 6, 19)), np.linspace(0, 9, 4))
     P += np.random.default_rng(1).normal(0, off_mm, P.shape)
     assert fit_swept(_placed(P), _grid(19, 4), TOL) is None
+
+
+def _nearly_extruded(off_mm: float, n: int = 80, m: int = 4):
+    """Every seventh row of vertices is up to ``off_mm`` beside the wall, below on one side and
+    above on the other. And no row is a straight line: its vertices are 0.001 mm apart along the
+    profile."""
+    x = np.linspace(0, 6, n)[:, None] + np.random.default_rng(1).uniform(-1e-3, 1e-3, (n, m))
+    x[[0, -1]] = [[0.0], [6.0]]
+    x, z = x.ravel(), np.linspace(0, 9, m)
+    t = _wave(x + 1e-6) - _wave(x - 1e-6)
+    t /= np.linalg.norm(t, axis=1)[:, None]
+    off = off_mm * np.tile(2.0 * z / 9.0 - 1.0, n) * np.repeat(np.arange(n) % 7 == 0, m)
+    return np.c_[_wave(x) + off[:, None] * np.c_[-t[:, 1], t[:, 0]], np.tile(z, n)]
+
+
+def test_the_profile_of_a_nearly_extruded_wall_has_no_loops(monkeypatch):
+    """Held to its vertices within 0.001 mm it had 300 knots and turned back by 145 degrees at
+    their rows (three walls of a turbine blade: 325 000 triangles for one of 1400)."""
+    P, tri = _placed(_nearly_extruded(0.0011)), _grid(80, 4)
+    wall = _extruded(_wave(np.linspace(0.05, 5.95, 700)), np.array([4.5]))
+    res = fit_swept(P, tri, TOL)
+    assert res.surface.method == "extruded"
+    assert res.surface.shape[0] < 30
+    assert res.max_resid < 5e-3
+    assert _off(res, wall) < 5e-3
+    monkeypatch.setattr(profiles, "wavy", lambda *_a: False)
+    res = fit_swept(P, tri, TOL)  # when this fails, the rule may be needed no more
+    assert res.surface.shape[0] > 200
+    assert _off(res, wall) > 0.01
+    monkeypatch.setattr(profiles, "wavy", lambda *_a: True)
+    assert fit_swept(P, tri, TOL) is None
+
+
+@pytest.mark.parametrize(("at", "wavy"), [(None, False), (5.0, True), (0.0, True)])
+def test_a_loop_is_no_turn(at, wavy):
+    """A corner rounded with 0.05 mm turns by 90 degrees within 0.08 mm; a loop goes back."""
+    a = np.linspace(0.0, 0.5 * np.pi, 9)
+    X = np.concatenate([
+        np.c_[np.linspace(0, 4.9, 50), np.zeros(50)],
+        np.c_[4.95 + 0.05 * np.sin(a), 0.05 - 0.05 * np.cos(a)],
+        np.c_[np.full(50, 5.0), np.linspace(0.1, 5, 50)],
+    ])  # fmt: skip
+    s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(X, axis=0), axis=1))]
+    if at is not None:
+        k = int(np.searchsorted(s, at)) + 1
+        X = np.insert(X, k, X[k - 1] + [[0.001, 0.001], [0.0005, -0.001]], axis=0)
+        s = np.insert(s, k, s[k - 1] + [0.0014, 0.0035])
+    curve = make_interp_spline(s, X, k=3)
+    assert profiles.wavy(curve, float(s[-1]), False, 0.01) is wavy
 
 
 def test_a_surface_that_changes_along_the_way_is_none():

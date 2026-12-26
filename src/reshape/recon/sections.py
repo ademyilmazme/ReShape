@@ -18,8 +18,8 @@ meets a cut that is not straight; here the parameters follow from the sections t
 4. **Refit** (``_refit``): the section points lie on the facets, up to their sag inside the
    surface; the vertices lie on it. Least squares of the vertices (at their closest points on
    the loft) and the section points (as facet points) on stations, refined until the
-   vertices are within the target; on a c0 surface the anchors hold the seam. A fit that
-   folds between its data (``_folds``) is no fit.
+   vertices are within the target; on a c0 surface the anchors hold the seam. Pleats of the
+   surface are ironed out (``pleats``). A fit that folds between its data (``_folds``) is no fit.
 
 A region of many vertices is fitted to some of them (``thinned``: ``MOST_DATA``, evenly over it)
 and to those of the others that are then beyond the target; judged is always the whole region. (The
@@ -40,6 +40,7 @@ from . import workclock
 from .anchors import arc, at
 from .bsurface import C0, DEGREE, PERIODIC
 from .freeform import FACET_WEIGHT, MARGIN, MAX_POLES, MIN_POINTS, FreeformResult, _solve
+from .pleats import ironed, sampled
 from .slicing import Section, cut_sections, tube_body
 from .tube import BINS, TRUST, _full, _layout, _n_poles
 
@@ -50,6 +51,7 @@ MOST_DATA = 20_000  # vertices that a fit starts from
 GUESSED = 1e-2  # weight of a bridge's points: they hold the surface only where nothing else does
 CLOSEST = 4.0  # times the target of a fit: two stations are no closer (between closer ones the
 # facets' noise is steeper than the wall, and the surface folds)
+SAME_MM = 1e-6  # two distances of one vertex, from two searches, differ by less
 
 
 def thinned(P: np.ndarray, tri: np.ndarray, most: int = MOST_DATA) -> np.ndarray:
@@ -188,6 +190,7 @@ def _fitted(tb, P, tri, tol, accept, folded, target, max_poles, deadline):
                      max_poles, deadline)  # fmt: skip
         if res is None:
             continue
+        res = _without_pleats(res, P, tri, target, vmap(h0), vmap(h1))
         if len(at := _folds(res.surface, vmap(h0), vmap(h1))):
             if folded is not None:
                 folded(res, at)
@@ -275,21 +278,29 @@ def _refit(tb, outward, P, tri, some, secs, loft_surf, su, prof, vmap, ext, targ
     return best
 
 
-def _folds(surf, v0: float, v1: float, per_span: int = 8) -> np.ndarray:
-    """The points where the surface folds over the region (v in ``[v0, v1]``): sampled
-    ``per_span`` times per knot span, the u or v tangent turns back to the next sample. A fit
-    that holds its vertices and facets may still loop between them, and the face built on it then
-    leaves the mesh."""
+def _without_pleats(res: FreeformResult, P: np.ndarray, tri: np.ndarray, target: float,
+                    v0: float, v1: float) -> FreeformResult:  # fmt: skip
+    """``res`` with the pleats of its surface ironed out, unless a vertex would then be farther
+    from it than before and than ``target``."""
+    surf = ironed(res.surface, v0, v1)
+    if surf is None:
+        return res
+    was = np.abs(res.surface.distance(P, accept=target))
+    near, d = surf.closest(P, accept=target)
+    d = np.abs(d)
+    if (d > np.maximum(was, target) + SAME_MM).any():
+        return res
+    return replace(res, surface=surf, max_resid=max(res.max_resid, float(d.max())),
+                   rms=float(np.sqrt(np.mean(d * d))), tri_uv=near[tri].mean(axis=1),
+                   median_resid=float(np.median(d)))  # fmt: skip
 
-    def grid(knots, lo, hi):
-        k = np.unique(np.clip(knots, lo, hi))
-        t = (np.arange(per_span) + 0.5) / per_span
-        return (k[:-1, None] + np.diff(k)[:, None] * t[None, :]).ravel()
 
-    u, v = grid(surf.uknots, 0.0, 1.0), grid(surf.vknots, v0, v1)
-    U, V = np.meshgrid(u, v, indexing="ij")
-    S, Su, Sv = (x.reshape(len(u), len(v), 3) for x in surf.derivatives(U.ravel(), V.ravel(), 1))
-    back = np.zeros(U.shape, bool)
+def _folds(surf, v0: float, v1: float) -> np.ndarray:
+    """The points where the surface folds over the region (v in ``[v0, v1]``): the u or v tangent
+    turns back from one sample (``pleats.sampled``) to the next. A fit that holds its vertices and
+    facets may still loop between them, and the face built on it then leaves the mesh."""
+    _, _, S, Su, Sv = sampled(surf, v0, v1)
+    back = np.zeros(S.shape[:2], bool)
     back[1:] = (Su[1:] * Su[:-1]).sum(axis=2) <= 0.0
     back[:, 1:] |= (Sv[:, 1:] * Sv[:, :-1]).sum(axis=2) <= 0.0
     return S[back]

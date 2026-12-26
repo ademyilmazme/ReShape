@@ -7,15 +7,16 @@ from __future__ import annotations
 
 import numpy as np
 from OCC.Core.Bnd import Bnd_Box
+from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepBndLib import brepbndlib
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace
-from OCC.Core.BRepCheck import BRepCheck_Wire
 from OCC.Core.BRepGProp import brepgprop
 from OCC.Core.GProp import GProp_GProps
+from OCC.Core.ShapeAnalysis import ShapeAnalysis_Edge
 from OCC.Core.ShapeFix import ShapeFix_Face
-from OCC.Core.TopAbs import TopAbs_WIRE
-from OCC.Core.TopExp import TopExp_Explorer
-from OCC.Core.TopoDS import TopoDS_Edge, topods
+from OCC.Core.TopAbs import TopAbs_EDGE
+from OCC.Core.TopExp import TopExp_Explorer, topexp
+from OCC.Core.TopoDS import topods
 
 from . import splines
 from .checks import face_status
@@ -63,8 +64,6 @@ def _same_range(face) -> None:
     """The seam ``ShapeFix_Face`` adds to a face bounded by two loops round a closed surface
     has its 3D and parameter ranges unequal (BRepCheck ``InvalidSameRangeFlag``): set them."""
     from OCC.Core.BRepLib import breplib
-    from OCC.Core.TopAbs import TopAbs_EDGE
-    from OCC.Core.TopExp import TopExp_Explorer
 
     ex = TopExp_Explorer(face, TopAbs_EDGE)
     while ex.More():
@@ -114,8 +113,6 @@ def _wire_uv(surface, wire, n: int = 24) -> np.ndarray:
     """(u, v) of points sampled along the edges of a wire, projected on ``surface``."""
     from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
     from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
-    from OCC.Core.TopAbs import TopAbs_EDGE
-    from OCC.Core.TopExp import TopExp_Explorer
 
     out = []
     exp = TopExp_Explorer(wire, TopAbs_EDGE)
@@ -295,18 +292,36 @@ def _well_oriented(face) -> bool:
         return False
 
 
-def crossed(face) -> list | None:
-    """The edges where the wires of the face cross themselves in the surface's parameters, as far as
-    the kernel names them; ``None`` when no wire does."""
-    if "UnorientableShape" not in face_status(face):
-        return None
-    out, ex = [], TopExp_Explorer(face, TopAbs_WIRE)
+N_GAP = (23, 257)  # points of an edge: those of the kernel's check, and what may lie between them
+
+
+def state_gaps(face, most_mm: float) -> None:
+    """Let every edge of the face state how far its curve in space and its trimming curve are apart
+    (its tolerance), up to ``most_mm`` or twice what it states now.
+
+    The kernel measures that at 23 points of an edge. Where the seam of a face or sewing cuts the
+    edge, the parts keep what was measured on the whole; the kernel's check then finds more at 23
+    points of a part, and calls the face unorientable. So it refused twelve film holes of a turbine
+    blade for 0.00003 mm."""
+    look, build, ex = ShapeAnalysis_Edge(), BRep_Builder(), TopExp_Explorer(face, TopAbs_EDGE)
     while ex.More():
-        pair = TopoDS_Edge(), TopoDS_Edge()
-        if BRepCheck_Wire(topods.Wire(ex.Current())).SelfIntersect(face, *pair):
-            out += [e for e in pair if not e.IsNull()]
+        edge = topods.Edge(ex.Current())
         ex.Next()
-    return out
+        if BRep_Tool.Degenerated(edge):
+            continue
+        said = BRep_Tool.Tolerance(edge)
+        gap = max(float(look.CheckSameParameter(edge, face, n)[1]) for n in N_GAP)
+        if said < gap <= max(most_mm, 2.0 * said):
+            build.UpdateEdge(edge, gap)
+            for v in (topexp.FirstVertex(edge), topexp.LastVertex(edge)):
+                build.UpdateVertex(v, gap)
+
+
+def settle_gaps(faces: list, most_mm: float) -> None:
+    """``state_gaps`` for those of the faces that the kernel's check does not accept."""
+    for f in faces:
+        if face_status(f):
+            state_gaps(f, most_mm)
 
 
 def _kind(face) -> int:
@@ -378,14 +393,17 @@ def _centroid(face) -> np.ndarray:
 
 
 def invalid_faces(before: list, after: list) -> list[int]:
-    """Indices in ``before`` of the faces that are not valid (BRepCheck) in the solid, ``after``.
-    Sewing and the solid's fix keep neither the faces' order nor their identity, so each is
-    matched by its centroid."""
-    bad = [f for f in after if face_status(f)]
-    if not bad:
+    """Indices in ``before`` of the faces that are not valid (BRepCheck) in the solid, ``after``."""
+    return same_faces(before, [f for f in after if face_status(f)])
+
+
+def same_faces(before: list, some: list) -> list[int]:
+    """Indices in ``before`` of ``some`` faces of the solid made of them. Sewing and the solid's fix
+    keep neither the faces' order nor their identity, so each is matched by its centroid."""
+    if not some:
         return []
     C = np.array([_centroid(f) for f in before])
-    return sorted({int(np.linalg.norm(C - _centroid(f), axis=1).argmin()) for f in bad})
+    return sorted({int(np.linalg.norm(C - _centroid(f), axis=1).argmin()) for f in some})
 
 
 LIFT_SEGMENTS = 4  # each triangle edge cut in four: 16 sub-triangles
@@ -509,6 +527,9 @@ __all__ = [
     "region_points",
     "rim_area",
     "same_area",
+    "same_faces",
+    "settle_gaps",
+    "state_gaps",
     "rim_axis",
     "triangle_area",
 ]

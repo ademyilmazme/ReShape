@@ -21,8 +21,8 @@ No triangle loses a surface by it. Sound regions only grow, and a mesh whose noi
 below the tolerance is left alone.
 
 On every mesh a wall that was taken for a curved face together with the strips beside it is a wall
-again (``bands``). On a large one a strip without a width goes to the surface beside it
-(``narrow``).
+again (``bands``). On a large one a strip without a width goes to the surface beside it, and so do
+single triangles that are left over (``narrow``).
 
 On every mesh a freeform region gets a new surface when its border jumps from one end of an open
 one to the other (``torn``): a strip round a tube, but for two triangles, has an open surface; the
@@ -51,7 +51,7 @@ from .gaps import WALL
 from .meshctx import MeshCtx
 from .meshgraph import members
 from .misfit import OUTLIER, PARAMETERS, SOUND_MM, Misfit, misfit
-from .narrow import without_width
+from .narrow import without_crumbs, without_width
 
 BSPLINE = "bspline"
 NOISE_SHARE = 0.5  # of the tolerance: the accuracy of sound surfaces has to be below it
@@ -207,9 +207,15 @@ def sort_out(
     mesh = _Mesh(table, sharp, cap_mm)
     labels, fits, info = _sorted(mesh, np.asarray(labels, np.int64), fits, tau_mm, join)
     labels, fits, info["walls"] = ends_given(mesh, labels, fits, tau_mm)
-    if cap_mm is not None and len(T) > LARGE_MESH:
+    many = cap_mm is not None and len(T) > LARGE_MESH
+    if many:
         labels, info["strips"] = without_width(table, labels, fits, tau_mm, cap_mm, sew_mm)
+    cut_off = int(labels.max()) + 1
     labels, fits = one_piece(mesh, labels, fits)
+    if many:
+        labels, info["crumbs"] = without_crumbs(table, labels, fits, tau_mm, cap_mm, sew_mm,
+                                                cut_off)  # fmt: skip
+        fits = {r: fits[r] for r in np.unique(labels).tolist() if r in fits}
     info["closed"] = []  # regions with another surface because they go round
     tris_of = members(labels)
     for r in sorted(r for r, (k, _g) in fits.items() if k == BSPLINE):

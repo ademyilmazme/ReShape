@@ -141,5 +141,7 @@ def test_a_wall_with_a_wedge_across_it_is_built(monkeypatch):
     assert len(solid.index.edges) == 21
     assert volume(solid) == pytest.approx(8 * 2.0 + 1.0, abs=0.1)
     monkeypatch.setattr(build, "folded", lambda *_a: set())
-    solid, _info, _moved = built()
-    assert len(closure_report(solid).free_edges) == 3
+    solid, info, _moved = built()
+    assert solid is None
+    assert "the shell is open at 3 edges" in info["failed"]
+    assert WALL in info["failed_regions"]

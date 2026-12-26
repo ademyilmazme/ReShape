@@ -17,7 +17,7 @@ from OCC.Core.BRep import BRep_Tool
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
 from OCC.Core.gp import gp_Pnt
-from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_REVERSED
+from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
 from OCC.Core.TopExp import topexp
 from OCC.Core.TopLoc import TopLoc_Location
 from OCC.Core.TopoDS import TopoDS_Shape, topods
@@ -56,6 +56,7 @@ ANGULAR_FALLBACKS_RAD = (0.35, 0.5, 1.0)
 #: degrees in its parameter plane is meshed at 0.05 mm and at 0.01 mm, but not at 0.02 mm (report
 #: 39: SimJEB 205, where a valid face was given up for facets).
 LINEAR_FALLBACKS = (0.5, 0.25, 0.125)
+NONE = "no triangulation"  # what the error for such a face says
 
 
 def tessellate(
@@ -72,34 +73,49 @@ def tessellate(
     """
     if not linear_deflection_mm > 0:
         raise ValueError("linear_deflection_mm must be positive")
-    first_error: KernelError | None = None
-    for k, ang in enumerate((angular_deflection_rad, *ANGULAR_FALLBACKS_RAD)):
-        if k and ang <= angular_deflection_rad:
+    lin, ang = linear_deflection_mm, angular_deflection_rad
+    try:
+        return replace(_tessellate_once(shape, lin, ang, parallel), requested_angular_rad=ang)
+    except KernelError as exc:
+        if NONE not in str(exc):
+            raise
+        failed = exc
+    missing = tuple(int(e.rpartition("F")[2]) - 1 for e in failed.issue.entities)
+    # (it costs little to ask the faces themselves first, and the smallest of them the least: all of
+    # a large solid takes minutes, and a face whose outline crosses itself gets no triangles at all)
+    alone = sorted(_faces(shape, missing), key=_n_edges)
+    if not all(any(not _faces_missing(f, *x) for x in _fallbacks(lin, ang)) for f in alone):
+        raise failed
+    for x in _fallbacks(lin, ang):
+        if x[0] < lin and any(_faces_missing(f, *x) for f in alone):
             continue
         try:
-            mesh = _tessellate_once(shape, linear_deflection_mm, ang, parallel)
+            mesh = _tessellate_once(shape, *x, parallel)
         except KernelError as exc:
-            if "no triangulation" not in str(exc):
+            if NONE not in str(exc):
                 raise
-            first_error = first_error or exc
             continue
-        if k == 0:
-            return replace(mesh, requested_angular_rad=angular_deflection_rad)
-        missing = _faces_missing(shape, linear_deflection_mm, angular_deflection_rad)
-        return replace(mesh, requested_angular_rad=angular_deflection_rad, fallback_faces=missing)
-    assert first_error is not None
-    missing = _faces_missing(shape, linear_deflection_mm, angular_deflection_rad)
-    alone = _faces(shape, missing)
-    for part in LINEAR_FALLBACKS:
-        lin = part * linear_deflection_mm
-        if any(_faces_missing(f, lin, angular_deflection_rad) for f in alone):
-            continue  # (it costs little to ask the faces themselves first)
-        try:
-            mesh = _tessellate_once(shape, lin, angular_deflection_rad, parallel)
-        except KernelError:
-            continue
-        return replace(mesh, requested_angular_rad=angular_deflection_rad, fallback_faces=missing)
-    raise first_error
+        return replace(mesh, requested_angular_rad=ang, fallback_faces=missing)
+    raise failed
+
+
+def _fallbacks(lin: float, ang: float) -> list[tuple[float, float]]:
+    """The settings tried after ``(lin, ang)``, in their order."""
+    larger = [(lin, a) for a in ANGULAR_FALLBACKS_RAD if a > ang]
+    return larger + [(part * lin, ang) for part in LINEAR_FALLBACKS]
+
+
+def triangulable(face: TopoDS_Shape, linear_deflection_mm: float,
+                 angular_deflection_rad: float) -> bool:  # fmt: skip
+    """Whether ``tessellate`` finds triangles for a face, at these settings or at another."""
+    lin, ang = linear_deflection_mm, angular_deflection_rad
+    return any(not _faces_missing(face, *x) for x in [(lin, ang), *_fallbacks(lin, ang)])
+
+
+def _n_edges(face: TopoDS_Shape) -> int:
+    fmap = TopTools_IndexedMapOfShape()
+    topexp.MapShapes(face, TopAbs_EDGE, fmap)
+    return int(fmap.Size())
 
 
 def _faces(shape, which: tuple[int, ...]) -> list[TopoDS_Shape]:
@@ -116,10 +132,15 @@ def _faces_missing(shape, lin: float, ang: float) -> tuple[int, ...]:
         BRepMesh_IncrementalMesh(work, float(lin), False, float(ang), False)
         fmap = TopTools_IndexedMapOfShape()
         topexp.MapShapes(work, TopAbs_FACE, fmap)
-        return tuple(
-            i for i in range(fmap.Size())
-            if BRep_Tool.Triangulation(topods.Face(fmap.FindKey(i + 1)), TopLoc_Location()) is None
-        )  # fmt: skip
+        return _untold(fmap)
+
+
+def _untold(faces: TopTools_IndexedMapOfShape) -> tuple[int, ...]:
+    """The 0-based faces without a triangulation."""
+    return tuple(
+        i for i in range(faces.Size())
+        if BRep_Tool.Triangulation(topods.Face(faces.FindKey(i + 1)), TopLoc_Location()) is None
+    )  # fmt: skip
 
 
 def _tessellate_once(
@@ -143,16 +164,16 @@ def _tessellate_once(
         owner: list[np.ndarray] = []
         params: list[np.ndarray] = []
         offset = 0
+        if missing := _untold(fmap):
+            raise KernelError.create(
+                "KERNEL.TESSELLATION_FAILED",
+                f"tessellate: face {missing[0] + 1} has {NONE}",
+                entities=tuple(f"ref:F{i + 1}" for i in missing),
+            )
         for fi in range(fmap.Size()):
             face = topods.Face(fmap.FindKey(fi + 1))
             location = TopLoc_Location()
             tri = BRep_Tool.Triangulation(face, location)
-            if tri is None:
-                raise KernelError.create(
-                    "KERNEL.TESSELLATION_FAILED",
-                    f"tessellate: face {fi + 1} has no triangulation",
-                    entities=(f"ref:F{fi + 1}",),
-                )
             nodes = np.array(tri.MapNodeArray().to_numpy_array(), float).reshape(-1, 3)
             if not location.IsIdentity():
                 trsf = location.Transformation()

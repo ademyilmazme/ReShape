@@ -276,7 +276,8 @@ class Moved:
     a one starts (``rims.seam_vertices``). ``points``: of the vertex chains those that their curves
     go through (``edgecurve.through``). ``passed``: the vertices of borders that no edge goes to
     (``folds.folded``). ``lines``: the vertex chains whose edges are the mesh's own lines, for a
-    region that could not be made with ``plain`` ones either (``ask``; ``kernel.lines``).
+    region that could not be made with ``plain`` ones either (``ask``; ``kernel.lines``). ``stay``:
+    corners that stay at their mesh vertices since two edges crossed beside them (``uncross``).
 
     ``sagitta_mm``: how far the chords leave the part, set where the vertices of the mesh lie on its
     own faces. There surfaces that move the vertices by more than three times what they are off them
@@ -307,6 +308,8 @@ class Moved:
         self.passed: set[int] = set()
         self.lines: set[tuple[int, ...]] = set()
         self._asked: set[tuple[int, ...]] = set()
+        self.stay: set[int] = set()
+        self._here: tuple[set[int], set[int]] = set(), set()
 
     def network(self, fits: dict[int, tuple[str, dict]]) -> None:
         """The regions' surfaces of the attempt that begins."""
@@ -356,14 +359,37 @@ class Moved:
         self._asked |= new
         return bool(new)
 
+    def uncross(self, r: int, pairs: list[list[tuple[int, ...]]], fixed) -> bool:
+        """Two edges of region ``r`` cross (``pairs`` of their vertex chains, as far as they have
+        any). Is there another way to make these alone? First their corner stays at its mesh vertex
+        (not one of ``fixed``), then both become lines. (Noted for ``make_plain``.)"""
+        corners: set[int] = set()
+        chains: set[tuple[int, ...]] = set()
+        for pair in pairs:
+            ends = [{c[0], c[-1]} - set(fixed) for c in pair]
+            beside = ends[0] & ends[1] if len(set(pair)) == 2 else set()
+            if beside := beside - self.stay - self.held:
+                corners |= beside
+            else:
+                chains |= {c for c in pair if not {c[0], c[-1]} & set(fixed)}
+        chains -= self.lines
+        self._asked |= chains
+        if corners or chains:
+            self._here[0].add(r)
+            self._here[1].update(corners)
+        return bool(corners or chains)
+
     def make_plain(self, regions) -> bool:
         """The next way to make the edges of ``regions``: from their vertices alone, then as lines
-        those that were asked for. ``False``: there is none."""
-        new = {self._name[r] for r in regions} - self._plain
+        those that were asked for; of one where two edges cross these alone (``uncross``).
+        ``False``: there is none."""
+        (here, corners), self._here = self._here, (set(), set())
+        new = {self._name[r] for r in set(regions) - here} - self._plain
         lines, self._asked = self._asked - self.lines, set()
         self._plain |= new
         self.lines |= lines
-        return bool(new or lines)
+        self.stay |= corners
+        return bool(new or lines or corners)
 
     def face(self, r: int, loops: list, corner: dict[int, np.ndarray]) -> int:
         """What the face of region ``r`` is made from, as a number: its surface, and of its

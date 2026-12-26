@@ -12,8 +12,12 @@ and the search is only repeated where a foot is farther than theirs.
 Where an edge is farther from the surface than this is bent, the nearest foot jumps as well: on a
 coarse mesh whose long triangles left a wavy surface 0.05 to 0.17 mm off its edges, by 0.1 mm. The
 kernel's own curve was then up to 7.3 mm from the edge, stated as 0.22 mm, and ran through a hole
-of the face (ABC 2562). There the feet of the first points are joined, unless the way between two is
-a detour (as it is round the end of a plate) or leads farther from the edge than they are."""
+of the face (ABC 2562). There the feet of the first points are joined, unless the way between two
+leads farther from the edge than they are, or round the end of a plate: an edge through the part
+has no curve on its surface. In a small fold, whose sides are closer to each other than the surface
+is to the edge elsewhere, the way is looked at closely: on a freeform face of a turbine blade the
+joined curve was 0.08 mm from its edge, and the kernel's own 0.27 mm. A smooth curve can swing out
+at such a step, then the feet are joined by lines."""
 
 from __future__ import annotations
 
@@ -24,13 +28,15 @@ from OCC.Core.TopLoc import TopLoc_Location
 
 from ..geometry.bcurve import Curve
 from ..surfnet.skeleton import interpolate
+from .lines import polyline
 from .realize import trim_to_geom
 
 TRIM_MM = 1e-5  # the trimming curve follows the feet of the edge to this distance
 N_FIRST = 257  # points that tell the way round a closed surface
 FARTHER, FARTHER_MM = 1.5, 1e-3  # a foot this much farther than its neighbours' may not be nearest
 JOINED = 0.1  # of the largest gap: how closely a curve follows the joined feet
-DETOUR = 1.4  # times the distance of two feet: the longest way between them on the surface
+DETOUR = 1.4  # times the distance of two feet: a longer way between them on the surface is a detour
+CLOSELY = 33  # points of a detour
 
 
 def trim_curve(fs, curve) -> Curve | None:
@@ -78,11 +84,16 @@ def trim_curve(fs, curve) -> Curve | None:
     Y = on(joined(t))
     way_mm = np.linalg.norm(np.diff(Y, axis=0), axis=1).reshape(-1, 4).sum(axis=1)
     feet_mm = np.linalg.norm(np.diff(Y[::4], axis=0), axis=1)
-    if (way_mm > DETOUR * feet_mm + JOINED * gap_mm).any():
+    k = np.flatnonzero(way_mm > DETOUR * feet_mm + JOINED * gap_mm)
+    if (feet_mm[k] > gap_mm).any():  # (inside a plate it is twice that from side to side)
         return None
-    trim, off = interpolate(joined, a, b, length, JOINED * gap_mm, apart)
-    off = np.linalg.norm(on(trim.evaluate(t)) - points(t), axis=1)
-    return trim if off.max() <= FARTHER * gap_mm else None
+    t = np.union1d(t, np.linspace(first[k], first[k + 1], CLOSELY))
+    smooth = interpolate(joined, a, b, length, JOINED * gap_mm, apart)[0]
+    for trim in (smooth, polyline(joined(first), first)):
+        off = np.linalg.norm(on(trim.evaluate(t)) - points(t), axis=1)
+        if off.max() <= FARTHER * gap_mm:
+            return trim
+    return None
 
 
 def add_trim(edge, surface, trim: Curve | None, begin: float | None = None) -> None:

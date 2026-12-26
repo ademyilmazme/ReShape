@@ -20,6 +20,7 @@ curves that jumped by 10 mm, kept the kernel's mesher busy without an end (SimJE
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,6 +32,7 @@ from ..kernel.certify import EdgeUse, boundary_spans
 from ..kernel.checks import tolerance_report
 from ..kernel.sampling import triangle_points
 from ..mesh import TriangleIndex
+from .exactsplit import LARGE_MESH
 from .meshgraph import members
 
 DEVIATION_SAMPLES = 20_000  # points per side, about
@@ -38,7 +40,9 @@ MOST_SAMPLES = 60_000  # and never more of the mesh (a large one: every so many)
 DEVIATION_SHARE = 0.1  # the sample tessellation's deflection, share of the bound
 ANGULAR_RAD = 0.2
 EXACT_SAMPLES = 2_000  # points measured on the solid's own faces
-SPAN_PIECES = 60_000  # polynomial pieces of edges examined
+SPAN_PIECES = 60_000  # polynomial pieces of edges examined, per ``LARGE_MESH`` triangles of a
+# larger mesh: its solid has more edges and more pieces in each (of a turbine blade's 3400 edges the
+# last two thirds had not been looked at, and with them a gap of 0.27 mm)
 #: A distance from the facets is their own chord error where it is no larger than that error's
 #: estimate, with this much allowed for the points it was sampled at.
 EXPLAINED = 1.05
@@ -57,6 +61,13 @@ class Finding:
     loose: dict[tuple[str, str], float] = field(default_factory=dict)
     spans: tuple[list[EdgeUse], int] | None = None
     at: np.ndarray | None = None
+
+
+def edge_spans(handle: ShapeHandle, T: np.ndarray) -> tuple[list[EdgeUse], int]:
+    """How far the edges of a solid of the mesh ``T`` are proven to be from their faces
+    (``certify.boundary_spans``), and the number that was left out."""
+    most = int(SPAN_PIECES * max(1.0, len(T) / LARGE_MESH))
+    return boundary_spans(handle, max_pieces=most)
 
 
 def off_the_mesh(seen: Finding) -> float:
@@ -119,11 +130,11 @@ def beyond_chords(V: np.ndarray, T: np.ndarray, seen: Finding, bound: np.ndarray
 
 def _both_ways(
     handle: ShapeHandle, shape, V: np.ndarray, T: np.ndarray, bound: np.ndarray, defl: float
-) -> tuple[list[tuple[float, float, float]], np.ndarray, np.ndarray]:
+) -> tuple[list[tuple[float, float, float]], tuple[np.ndarray, np.ndarray], np.ndarray]:
     """The solid from the mesh, and the mesh from the solid: the largest distance (mm, from above),
     and the distance and the limit where the limit of ``bound`` (per triangle) is exceeded most;
-    the triangles of the mesh farther than that from the solid, and per triangle the largest
-    distance measured at it."""
+    the points of the mesh farther than that from the solid with the triangles they are on, and per
+    triangle the largest distance measured at it."""
     step, mesh = _spacing(V, T), TriangleIndex(V, T)
     P = triangle_points(shape.vertices, shape.triangles, step)[0]
     X, of = triangle_points(V, T, step)
@@ -157,7 +168,8 @@ def _both_ways(
         np.maximum.at(most, tri, d)
         i = int(np.argmax(d - bound[tri])) if len(d) else 0
         out.append((float(d.max()), float(d[i]), float(bound[tri[i]])) if len(d) else (0.0,) * 3)
-    return out, np.unique(of[back > bound[of]]), most
+    far = back > bound[of]
+    return out, (X[far], of[far]), most
 
 
 def _loose(uses: list[EdgeUse], limit: float) -> dict[tuple[str, str], float]:
@@ -169,9 +181,13 @@ def _loose(uses: list[EdgeUse], limit: float) -> dict[tuple[str, str], float]:
 def examine(
     handle: ShapeHandle, V: np.ndarray, T: np.ndarray, bound: float | np.ndarray,
     gap_mm: float | None = None,
+    skin: Callable[..., tuple[np.ndarray, list[dict[str, Any]]]] | None = None,
 ) -> Finding:  # fmt: skip
     """Whether a built solid is the meshed part within ``bound`` (mm; one for all or per triangle
-    of the mesh), and which of its edges are farther than ``gap_mm`` from their faces."""
+    of the mesh), and which of its edges are farther than ``gap_mm`` from their faces. ``skin``:
+    which of the points of the mesh that the solid does not reach (and the triangles they are on)
+    are on a skin that no face can have, and what the report says of that (``skins``). The solid is
+    not refused for them; the distances are what they are."""
     bound = np.broadcast_to(np.asarray(bound, float), len(T))
     if not analyzer_report(handle).valid:
         return Finding({}, "the analytic solid is not valid (BRepCheck)")
@@ -180,9 +196,10 @@ def examine(
     so = solid_report(handle)
     if not (so.n_solids == 1 and all(so.shells_closed) and so.far_point_outside) or so.n_loose:
         return Finding({}, "the analytic solid is not one closed solid with its outside out")
-    wide = float(bound.max())
+    wide, spans = float(bound.max()), None
     if tolerance_report(handle).edge_max > wide:  # as the kernel measured it; is it so?
-        loose = _loose(boundary_spans(handle, max_pieces=SPAN_PIECES)[0], wide)
+        spans = edge_spans(handle, T)
+        loose = _loose(spans[0], wide)
         if loose:
             gap = max(loose.values())
             return Finding({"edge_gap_mm": gap}, f"an edge lies {gap:.3g} mm from its face (at "
@@ -193,12 +210,15 @@ def examine(
     except ReShapeError as exc:  # a face without a tessellation is no usable face
         return Finding({"mesh_distance_mm": float("inf")},
                        f"the solid cannot be tessellated: {exc.issue.message}")  # fmt: skip
-    ((dev, d, most), (back, b, least)), missed, at = _both_ways(handle, shape, V, T, bound, defl)
+    ((dev, d, most), (back, b, least)), (X, of), at = _both_ways(handle, shape, V, T, bound, defl)
     out: dict[str, Any] = {"mesh_distance_mm": dev, "distance_of_mesh_mm": back}
     if d > most:  # a face extends past what its region's points hold
         return Finding(out, f"the analytic solid is {d:.3g} mm from the mesh (at most "
                             f"{most:.3g} mm)", at=at)  # fmt: skip
-    if len(missed):
+    if len(of) and skin is not None:
+        thin, out["skins"] = skin(X, of)
+        of = of[~thin]
+    if len(missed := np.unique(of)):
         return Finding(out, f"the mesh is {b:.3g} mm from the analytic solid (at most "
                             f"{least:.3g} mm)", missed, at=at)  # fmt: skip
     # and the two hold the same: the volumes differ by no more than the mesh's area times the
@@ -208,12 +228,12 @@ def examine(
     if dv > (allow := float(_areas(V, T) @ bound)):
         return Finding(out, f"the analytic solid's volume differs from the mesh's by {dv:.4g} mm^3 "
                             f"(at most {allow:.4g})", at=at)  # fmt: skip
-    spans = boundary_spans(handle, max_pieces=SPAN_PIECES)
+    spans = spans or edge_spans(handle, T)
     loose = {} if gap_mm is None else _loose(spans[0], gap_mm)
     out["edge_gap_mm"] = max((float(u.bound.lower_mm) for u in spans[0]
                               if np.isfinite(u.bound.lower_mm)), default=0.0)  # fmt: skip
     return Finding(out, None, missed, loose, spans, at)
 
 
-__all__ = ["EXPLAINED", "Finding", "beyond_chords", "chord_room", "examine", "mesh_area",
-           "mesh_distance", "mesh_volume", "off_the_mesh"]  # fmt: skip
+__all__ = ["EXPLAINED", "Finding", "beyond_chords", "chord_room", "edge_spans", "examine",
+           "mesh_area", "mesh_distance", "mesh_volume", "off_the_mesh"]  # fmt: skip

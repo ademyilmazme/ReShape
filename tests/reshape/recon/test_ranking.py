@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from reshape.recon import ranking
 from reshape.recon import reconstruct as R
 from reshape.recon.ranking import rank
 
@@ -50,6 +51,16 @@ def test_the_second_network_is_tried_for_a_complete_solid_with_a_gap(monkeypatch
 def test_a_complete_solid_without_a_gap_is_taken_at_once(monkeypatch):
     good = ("analytic", 1.0, 0.03)  # within the target of 0.10
     assert _delivered(monkeypatch, good, MIXED) == (good, 1)
+
+
+def test_a_large_mesh_is_not_assembled_twice_for_a_few_facets(monkeypatch):
+    """Its assembly takes many minutes. One that lacks more, or has a gap, is tried again."""
+    nearly = ("mixed", 0.9995, 0.03)
+    assert _delivered(monkeypatch, nearly, MIXED) == (nearly, 2)
+    monkeypatch.setattr(ranking, "MOST_FACETS", 0)
+    assert _delivered(monkeypatch, nearly, MIXED) == (nearly, 1)
+    assert _delivered(monkeypatch, ("mixed", 0.99, 0.03), nearly) == (nearly, 2)
+    assert _delivered(monkeypatch, ("mixed", 0.9995, 0.2), MIXED) == (MIXED, 2)
 
 
 def test_the_more_complete_of_two_without_a_gap_is_taken(monkeypatch):

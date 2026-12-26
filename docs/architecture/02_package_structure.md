@@ -85,11 +85,11 @@ shared code moves to the package that owns the concept.
 | mesh context, edges, creases | `meshgraph`, `meshctx`, `edges`, `creases` |
 | exact faces before any grouping, accuracy of the mesh | `exactsplit`, `slices`, `precision` |
 | groups, growth and splitting, merging | `segment`, `absorb`, `partition`, `groupspline`; groups of more than 40 000 triangles: `gaps`, `walls` |
-| fits | `fits`, `identify`; freeform: `freeform`, `bsurface`, `tube`, `sections` (`slicing`, `anchors`), `seamhold` |
+| fits | `fits`, `identify`; freeform: `freeform`, `bsurface`, `tube`, `sections` (`slicing`, `anchors`, `pleats`), `seamhold` |
 | boundary evidence, selected network | `evidence`, `selection` |
 | regions and their network of curves | `regions`, `network`, `topology`, `boundary` |
 | regions that are no faces | `sortout`, `misfit`, `bands`, `narrow` |
-| assembly with feedback | `reconstruct`, `repair`; in `kernel`: `arrangement`, `build`, `fitsurface`, `buildface`, `edgecurve`, `seam`, `rims`, `borders`, `folds`, `wires`, `lines`, `tangency` |
+| assembly with feedback | `reconstruct`, `accept`, `blame`, `skins`, `repair`; in `kernel`: `arrangement`, `build`, `fitsurface`, `buildface`, `edgecurve`, `trims`, `splitline`, `seam`, `rims`, `pieces`, `borders`, `folds`, `wires`, `lines`, `crossing`, `tangency` |
 
 **S4, `validation`:** one engine, the subdivision of Bezier cells in `hullsep`. Only its exact
 steps can clear a face or a pair; samples look for a contact in what they leave open.

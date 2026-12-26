@@ -13,6 +13,8 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from OCC.Core.Geom import Geom_Plane
+from OCC.Core.gp import gp_Dir, gp_Pnt
 
 POLE_CLEAR_DEG = 20.0  # z is kept while its poles are this far from the region
 POLE_NEAR_DEG = 5.0  # below this no axis clears the region: the pole goes to its middle
@@ -81,6 +83,21 @@ def surface_axis(kind: str, g: dict, P=None) -> tuple[np.ndarray, np.ndarray] | 
     return None
 
 
+def turns(kind: str, g: dict, P: np.ndarray) -> np.ndarray:
+    """Where the points ``P`` are round the axis of a surface (``surface_axis``), in turns, 0 to 1
+    (NaN on the axis)."""
+    return (_angles(*surface_axis(kind, g), P) / (2.0 * np.pi)) % 1.0
+
+
+def half_plane(kind: str, g: dict, at: float) -> Geom_Plane:
+    """The plane through the axis of a surface and the place ``at`` round it (``turns``)."""
+    origin, axis = surface_axis(kind, g)
+    e1, e2 = _frame(axis)
+    t = 2.0 * np.pi * at
+    return Geom_Plane(gp_Pnt(*origin.tolist()),
+                      gp_Dir(*(np.cos(t) * e2 - np.sin(t) * e1).tolist()))  # fmt: skip
+
+
 def _frame(axis: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     a = axis / np.linalg.norm(axis)
     h = np.array([1.0, 0, 0]) if abs(a[0]) < 0.9 else np.array([0, 1.0, 0])
@@ -134,4 +151,4 @@ def open_seam(origin: np.ndarray, axis: np.ndarray, V: np.ndarray, tris: np.ndar
     return np.cos(mid) * e1 + np.sin(mid) * e2
 
 
-__all__ = ["open_seam", "seam_direction", "surface_axis"]
+__all__ = ["half_plane", "open_seam", "seam_direction", "surface_axis", "turns"]

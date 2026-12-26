@@ -153,6 +153,31 @@ def test_tessellation_still_fails_when_no_angle_works(monkeypatch, part_handle):
         tessellate(part_handle, 0.1, 0.2)
 
 
+def test_a_face_that_nothing_helps_ends_the_tessellation_at_once(monkeypatch, part_handle):
+    """The whole of a turbine blade takes three minutes, each of 15 faces whose outline crosses
+    itself nothing: it was triangulated eight times for the same answer."""
+    whole, alone, index = [], [], part_handle.index
+    lost = [index.face(index.faces[k]) for k in (2, 4)]
+
+    def broken(_shape, lin, ang, _parallel):
+        whole.append((lin, ang))
+        raise KernelError.create("KERNEL.TESSELLATION_FAILED", "face 3 has no triangulation",
+                                 entities=("ref:F3", "ref:F5"))  # fmt: skip
+
+    def missing(shape, lin, ang):
+        assert any(shape.IsSame(f) for f in lost)
+        alone.append((lin, ang))
+        return (0,)
+
+    monkeypatch.setattr(tess_mod, "_tessellate_once", broken)
+    monkeypatch.setattr(tess_mod, "_faces_missing", missing)
+    with pytest.raises(KernelError, match="face 3 has no triangulation") as failed:
+        tessellate(part_handle, 0.1, 0.2)
+    assert failed.value.issue.entities == ("ref:F3", "ref:F5")
+    assert whole == [(0.1, 0.2)]
+    assert alone == [(0.1, 0.35), (0.1, 0.5), (0.1, 1.0), (0.05, 0.2), (0.025, 0.2), (0.0125, 0.2)]
+
+
 def test_the_nodal_check_reports_the_tessellation_fallback(monkeypatch, part_step, part_nodes):
     from reshape.api import check_nodal_file
 

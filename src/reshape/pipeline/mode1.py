@@ -302,6 +302,10 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             if status is Status.SUCCESS:  # the faces hold the mesh; it cannot tell what they are
                 status = Status.SUCCESS_WITH_WARNINGS
                 verdicts["result_class"] = "strips_may_be_round"
+        if info["level"] != "faceted" and (thin := info["analytic_build"].get("skins")):
+            ctx.diagnostics.add(_skins_left_out(thin, tc.surface_budget_mm))
+            if status is Status.SUCCESS:
+                status = Status.SUCCESS_WITH_WARNINGS
         if layout is not None and graph is not None:
             fg = layout.outputs / "feature_graph.json"
             fg.write_text(graph.to_json(), encoding="utf-8")
@@ -344,6 +348,16 @@ def _too_many_flat_faces(why: str, count: int) -> Issue:
                  f"no solid: {why}; it would have {count} flat faces, and no more than "
                  f"{MOST_FACETS} are built", measured=float(count),
                  limit=float(MOST_FACETS))  # fmt: skip
+
+
+def _skins_left_out(thin: list[dict[str, Any]], limit_mm: float) -> Issue:
+    most, large = max(s["thickest_mm"] for s in thin), max(thin, key=lambda s: s["area_mm2"])
+    at = ", ".join(f"{x:.4g}" for x in large["at"])
+    return Issue("BREP.SKIN_LEFT_OUT", Severity.WARNING, "reconstruct",
+                 f"the solid is open where the mesh has a skin of {large['area_mm2']:.3g} mm^2 at "
+                 f"({at})" + (f" and {len(thin) - 1} smaller" if len(thin) > 1 else "")
+                 + f"; it is at most {most:.2g} mm thick", measured=most,
+                 limit=limit_mm, unit="mm")  # fmt: skip
 
 
 def _feature_history(

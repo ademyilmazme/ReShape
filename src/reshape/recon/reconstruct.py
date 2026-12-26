@@ -12,15 +12,14 @@ of the surfaces when every region is analytic, else or when that is rejected by 
 assembly ``kernel.build.analytic_solid``): level ``analytic`` (analytic
 faces only) or ``analytic_freeform`` (some B-spline faces, counted in ``freeform_faces``).
 When a region has no fit at all or the assembly fails, the faceted solid with coplanar faces
-merged is the result (R1 only), labelled as such. The solid checks of Mode 1 (no reference
-CAD): BRepCheck, closure, one solid, and the self-interference rule restricted to a time cap
-(three-valued).
+merged is the result (R1 only), labelled as such.
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from functools import partial
 from itertools import count
 from typing import Any
 
@@ -31,17 +30,16 @@ from ..core.tolerance import TIERS_MM
 from ..kernel import BRepDistance, ShapeHandle, analyzer_report
 from ..kernel.arrangement import arrangement_solid
 from ..kernel.build import faceted_solid
-from ..kernel.certify import boundary_spans
 from ..kernel.facets import MOST_FACETS
 from ..kernel.sampling import area_samples
 from ..kernel.stated import stated
 from ..kernel.tangency import Moved
 from .accept import (
     DEVIATION_SHARE,
-    SPAN_PIECES,
     Finding,
     beyond_chords,
     chord_room,
+    edge_spans,
     examine,
     mesh_distance,
     off_the_mesh,
@@ -57,10 +55,11 @@ from .intent import infer_intent, sharp_shares, to_graph
 from .meshgraph import members
 from .meshlimit import evident, mesh_limit
 from .misfit import misfit
-from .ranking import COMPLETE, rank
+from .ranking import rank, settled
 from .regions import find_regions, region_surfaces
 from .repair import Repair
 from .segment import BSPLINE
+from .skins import skins
 from .sortout import sort_out
 
 
@@ -81,9 +80,9 @@ def reconstruct(
     shares) for Design Intent. ``freeform=False``: no B-spline fits (Phase 7 behaviour).
 
     Two networks of regions may be assembled (report 36, priority 7): the segmentation's, and,
-    when that does not become a complete solid without an edge gap proven above ``target_mm``,
-    the one of least description length made from it (``selection``); the better one is kept
-    (``ranking``). ``select=False``: only the first.
+    when that does not become a complete solid without an edge gap proven above ``target_mm``
+    (``ranking.settled``), the one of least description length made from it (``selection``); the
+    better one is kept (``rank``). ``select=False``: only the first.
 
     ``info["mesh_limit"]``: the estimated chord error of the mesh (``meshlimit``), over all of it
     and over the facets the solid follows without a surface their vertices vouch for;
@@ -109,7 +108,7 @@ def reconstruct(
 
     first, (handle, info, model) = network()
     mine = rank(info, target_mm)
-    if select and freeform and mine[:2] < (True, COMPLETE) and "flat_faces" not in info:
+    if select and freeform and not settled(mine, len(T)) and "flat_faces" not in info:
         cancel()
         second, note = network(first)[1], {"used": "segmentation"}
         if second is not None:
@@ -365,6 +364,11 @@ def checked_solid(
         return handle, {**ainfo.get("labels", {}), "method": ainfo.get("method"),
                         "arrangement_rejected": ainfo.get("arrangement_rejected")}  # fmt: skip
 
+    def looked(handle: ShapeHandle) -> Finding:
+        """Is it the part? (Of a large mesh, but for the skins that no face can have.)"""
+        skin = [partial(skins, V, T, labels, fits, fit_tol_mm)] if len(T) > MOST_FACETS else []
+        return examine(handle, V, T, limit, 2.0 * fit_tol_mm, *skin)
+
     def followed(handle: ShapeHandle, binfo: dict[str, Any], seen: Finding):
         """The solid on the same corners and edges with freeform faces that follow these, if it
         is the part as well and its edges are closer to their faces; else the one given. One
@@ -389,7 +393,7 @@ def checked_solid(
                 if frame is None:
                     note["refused"] = ginfo.get("failed")
                     continue
-                uses = boundary_spans(frame, max_pieces=SPAN_PIECES)[0]
+                uses = edge_spans(frame, T)[0]
             new, note["surfaces"] = follow(
                 frame, uses, V, T, labels, fits, tol_mm=fit_tol_mm, chord_mm=facet_cap_mm or 0.0,
                 exact=exact)  # fmt: skip
@@ -402,7 +406,7 @@ def checked_solid(
             if got is None:
                 note["refused"] = ginfo.get("failed")
                 continue
-            check = examine(got, V, T, limit, 2.0 * fit_tol_mm)
+            check = looked(got)
             if check.failed is not None:
                 note["refused"] = check.failed
             elif (check.measured["edge_gap_mm"] > gap
@@ -436,7 +440,7 @@ def checked_solid(
         failing = dict(sorted(failing.items(), key=lambda x: int((labels == x[0]).sum())))
         few = handle is None and moved.many and np.isin(labels, [*failing]).sum() <= FEW * len(T)
         if handle is not None:  # built: is it the part?
-            seen = examine(handle, V, T, limit, 2.0 * fit_tol_mm)
+            seen = looked(handle)
             binfo.update(seen.measured)
             if seen.failed is None:
                 handle, binfo, seen = followed(handle, binfo, seen)

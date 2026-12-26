@@ -129,6 +129,35 @@ def test_the_faces_that_are_not_valid_get_plain_edges_and_only_once(monkeypatch)
     assert "invalid_regions" not in info
 
 
+def test_a_large_network_with_a_gap_is_no_solid_and_names_the_faces_beside_it(monkeypatch):
+    """One side of the cube reaches 0.05 mm too far at one of its four edges: the faces are all
+    there and in one shell, which is open."""
+    from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+
+    V, T, labels, fits = _cube()
+    up = next(r for r, (_k, g) in fits.items() if g["n"][2] > 0.5)
+    right = next(r for r, (_k, g) in fits.items() if g["n"][0] > 0.5)
+    real = build.pick_face
+
+    def pick(surface, wires, inward, area, inside=None, region=None):
+        if not np.allclose(V[region[1]][..., 2], 5.0):
+            return real(surface, wires, inward, area, inside=inside, region=region)
+        ring = BRepBuilderAPI_MakePolygon()
+        for x, y in ((-5, -5), (5.05, -5), (5.05, 5), (-5, 5)):
+            ring.Add(gp_Pnt(x, y, 5.0))
+        ring.Close()
+        return BRepBuilderAPI_MakeFace(ring.Wire()).Face()
+
+    monkeypatch.setattr(build, "pick_face", pick)
+    monkeypatch.setattr(build, "MANY", 0)
+    moved = tangency.Moved()
+    moved.sagitta_mm = 1e-3
+    solid, info = analytic_solid(V, T, labels, fits, sew_tolerance_mm=1e-3, moved=moved)
+    assert solid is None
+    assert "the shell is open" in info["failed"]
+    assert {up, right} <= set(info["failed_regions"]) < set(fits)
+
+
 def test_neighbour_regions():
     _V, T, labels, fits = _cube()
     beside = neighbour_regions(T, labels)

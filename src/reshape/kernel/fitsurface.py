@@ -57,7 +57,8 @@ def bspline_surface(fs, u_range: tuple[float, float] | None = None, begin: float
     if begin is not None:
         surf.InsertUKnot(float(begin), 1, 1e-9, False)  # (one that is there stays as it is)
         knots = np.array([surf.UKnot(i) for i in range(1, surf.NbUKnots())])
-        surf.SetUOrigin(int(np.abs(knots - begin).argmin()) + 1)
+        off = np.abs((knots - begin + 0.5) % 1.0 - 0.5)  # (its end is its beginning)
+        surf.SetUOrigin(int(off.argmin()) + 1)
         own = TColStd_Array1OfReal(1, surf.NbUKnots())
         for i in range(1, surf.NbUKnots() + 1):
             own.SetValue(i, surf.UKnot(i) - surf.UKnot(1))

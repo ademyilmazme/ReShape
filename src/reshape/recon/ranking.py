@@ -5,7 +5,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..kernel.facets import MOST_FACETS
+
 COMPLETE = 2.0  # how complete a solid is whose every face is a fitted surface
+LITTLE = 1e-3  # of the area: a large mesh is not assembled twice for this much without a surface
 
 
 def rank(info: dict[str, Any], target_mm: float) -> tuple[bool, float, float]:
@@ -24,4 +27,13 @@ def rank(info: dict[str, Any], target_mm: float) -> tuple[bool, float, float]:
     return share > 0.0 and gap <= target_mm, share, -gap
 
 
-__all__ = ["COMPLETE", "rank"]
+def settled(first: tuple[bool, float, float], n_triangles: int) -> bool:
+    """Is a solid of this rank taken without assembling the other network? A complete one without
+    such an edge is. Of a mesh with more than ``MOST_FACETS`` triangles, whose assembly takes many
+    minutes, one is as well that lacks a surface for no more than ``LITTLE`` of the area (a turbine
+    blade of 1.9 million triangles: for a few dozen of them)."""
+    enough = COMPLETE if n_triangles <= MOST_FACETS else 1.0 - LITTLE
+    return first[:2] >= (True, enough)
+
+
+__all__ = ["COMPLETE", "rank", "settled"]

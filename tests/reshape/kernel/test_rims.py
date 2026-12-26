@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from scipy.interpolate import make_interp_spline
 
+from reshape.kernel.borders import region_borders
 from reshape.kernel.build import analytic_solid, bspline_surface, make_surface
+from reshape.kernel.checks import analyzer_report, closure_report
 from reshape.kernel.queries import volume
 from reshape.kernel.rims import from_point, from_sharpest, rim_starts, seam_vertices
 from reshape.kernel.shapes import ShapeHandle
@@ -95,7 +99,7 @@ def test_the_seam_goes_past_the_holes_of_a_side(wide):
         assert beside.max() < 1e-3
 
 
-@pytest.mark.parametrize("begin", [0.0, 0.25, 0.31234])
+@pytest.mark.parametrize("begin", [0.0, 0.25, 0.31234, 1.0])
 def test_a_closed_surface_that_begins_elsewhere_is_the_same_surface(begin):
     fs = _side()
     surf = bspline_surface(fs, begin=begin)
@@ -234,6 +238,124 @@ def test_a_side_whose_seam_would_cross_a_pocket_is_built_with_it_elsewhere(cuts,
     assert len(moved.seams) == 1
     assert len(solid.index.faces) == planes + 1
     assert len(solid.index.edges) == edges  # (the borders of pockets and of the ends are whole)
+    assert volume(solid) == pytest.approx(
+        float(np.einsum("ij,ij->i", V[T[:, 0]], np.cross(V[T[:, 1]], V[T[:, 2]])).sum() / 6.0),
+        rel=2e-3)  # fmt: skip
+
+
+def _tube_into_a_side() -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+    """The same bar with a blind hole from its side: an elliptic one of 3 x 1 mm whose floor is a
+    roof, so that its wall has two corners there. ``(V, T, labels, fits)``: region 0 is the side of
+    the bar, region 1 the wall of the hole."""
+    from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCC.Core.BRepBuilderAPI import (
+        BRepBuilderAPI_MakeEdge,
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_MakePolygon,
+        BRepBuilderAPI_MakeWire,
+    )
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakePrism
+    from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Elips, gp_Pnt, gp_Vec
+
+    def rod(axes, a: float, b: float, way):
+        ring = BRepBuilderAPI_MakeEdge(gp_Elips(axes, a, b)).Edge()
+        face = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(ring).Wire()).Face()
+        return BRepPrimAPI_MakePrism(face, gp_Vec(*way)).Shape()
+
+    bar = rod(gp_Ax2(gp_Pnt(), gp_Dir(0, 0, 1)), 8.0, 4.0, (0, 0, HIGH))
+    across = gp_Ax2(gp_Pnt(2, 1, 6), gp_Dir(0, 1, 0), gp_Dir(1, 0, 0))
+    roof = BRepBuilderAPI_MakePolygon(gp_Pnt(-1, 1, 5), gp_Pnt(5, 1, 5), gp_Pnt(2, 2, 5), True)
+    roof = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(roof.Wire()).Face(), gp_Vec(0, 0, 2))
+    hole = BRepAlgoAPI_Cut(rod(across, 1.5, 0.5, (0, 6, 0)), roof.Shape()).Shape()
+    handle = ShapeHandle.from_shape(BRepAlgoAPI_Cut(bar, hole).Shape(), "drilled")
+    m = tessellate(handle, 0.01, 0.1)
+    V, T, faces = np.asarray(m.vertices), np.asarray(m.triangles), np.asarray(m.face_index)
+    t = V[T]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    shape, turn = np.array([1.5 / 8.0, 0.5 / 4.0, 0.5]), np.array([[1, 0, 0], [0, 0, 1], [0, 1, 0]])
+    side = _side()  # (the hole's wall is the bar's side, smaller and turned)
+    wall = replace(side, poles=side.poles * shape @ turn + [2, 0, 6],
+                   seed_xyz=side.seed_xyz * shape @ turn + [2, 0, 6], cache={})  # fmt: skip
+    fits, labels, flat = {}, np.zeros(len(T), int), 2
+    for f in np.unique(faces).tolist():
+        own = faces == f
+        way = n[own].sum(axis=0) / np.linalg.norm(n[own].sum(axis=0))
+        if np.abs(n[own] / np.linalg.norm(n[own], axis=1)[:, None] - way).max() < 1e-6:
+            fits[flat], labels[own] = ("plane", {"n": way, "d": float(way @ t[own][0, 0])}), flat
+            flat += 1
+        else:
+            labels[own] = np.ptp(t[own][..., 2]) < 2.0
+    fits |= {0: ("bspline", {"surface": side}), 1: ("bspline", {"surface": wall})}
+    return V, T, labels, fits
+
+
+def test_a_tube_that_opens_into_a_side_does_not_say_where_the_seam_of_it_goes():
+    """The wall of the hole has its seam at a corner of its floor. The bar's seam was put on the
+    line of that point, across the hole."""
+    V, T, labels, fits = _tube_into_a_side()
+    assert sorted(k for k, _g in fits.values()) == ["bspline"] * 2 + ["plane"] * 4
+    solid, info = analytic_solid(V, T, labels, fits, sew_tolerance_mm=0.01)
+    assert solid is not None, info
+    assert len(solid.index.faces) == 6
+    # two ends of the bar, the rim of the hole, its floor of two arcs and a ridge, and two seams
+    assert len(solid.index.edges) == 8
+    assert volume(solid) == pytest.approx(
+        float(np.einsum("ij,ij->i", V[T[:, 0]], np.cross(V[T[:, 1]], V[T[:, 2]])).sum() / 6.0),
+        rel=2e-3)  # fmt: skip
+
+
+def _notched(kind: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+    """A round bar, or the elliptic one, with a notch in its side that comes down from the top and
+    ends in one point of the lower rim. ``(V, T, labels, fits)``: region 0 is the side."""
+    from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCC.Core.BRepBuilderAPI import (
+        BRepBuilderAPI_MakeEdge,
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_MakePolygon,
+        BRepBuilderAPI_MakeWire,
+    )
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakePrism
+    from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Elips, gp_Pnt, gp_Vec
+
+    a, b = (8.0, 4.0) if kind == "bspline" else (5.0, 5.0)
+    ring = BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(gp_Pnt(), gp_Dir(0, 0, 1)), a, b)).Edge()
+    face = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(ring).Wire()).Face()
+    bar = BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, HIGH)).Shape()
+    ends = [(a + 1, 0, -3), (a + 9, 5, -3), (a + 9, -5, -3)]  # a sharp edge through (a, 0, 0)
+    wedge = BRepBuilderAPI_MakePolygon(*(gp_Pnt(*p) for p in ends), True)
+    wedge = BRepBuilderAPI_MakeFace(wedge.Wire()).Face()
+    wedge = BRepPrimAPI_MakePrism(wedge, gp_Vec(-8, 0, 24)).Shape()
+    handle = ShapeHandle.from_shape(BRepAlgoAPI_Cut(bar, wedge).Shape(), "notched")
+    m = tessellate(handle, 0.01, 0.1)
+    V, T, faces = np.asarray(m.vertices), np.asarray(m.triangles), np.asarray(m.face_index)
+    t = V[T]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    fits, labels = {}, np.zeros(len(T), int)
+    for f in np.unique(faces).tolist():
+        own = faces == f
+        way = n[own].sum(axis=0) / np.linalg.norm(n[own].sum(axis=0))
+        if np.abs(n[own] / np.linalg.norm(n[own], axis=1)[:, None] - way).max() < 1e-6:
+            labels[own] = len(fits) + 1
+            fits[len(fits) + 1] = ("plane", {"n": way, "d": float(way @ t[own][0, 0])})
+    round_ = {"p0": np.zeros(3), "a": np.array([0.0, 0.0, 1.0]), "R": a}
+    fits[0] = (kind, {"surface": _side()} if kind == "bspline" else round_)
+    return V, T, labels, fits
+
+
+@pytest.mark.parametrize("kind", ["cylinder", "bspline"])
+def test_a_wall_whose_ends_touch_in_a_point_is_built_without_a_seam(kind):
+    """One border: down one side of the notch, round the lower rim, and up the other side of it."""
+    V, T, labels, fits = _notched(kind)
+    assert len(fits) == 5
+    borders = region_borders(T, labels)[0][0]
+    a, b = ({h[0] for h in loop} for loop in borders)
+    assert len(a & b) == 1
+    solid, info = analytic_solid(V, T, labels, fits, sew_tolerance_mm=0.01)
+    assert solid is not None, info
+    assert analyzer_report(solid).valid
+    assert closure_report(solid).free_edges == ()
+    assert len(solid.index.faces) == 5
+    assert len(solid.index.edges) == 7
     assert volume(solid) == pytest.approx(
         float(np.einsum("ij,ij->i", V[T[:, 0]], np.cross(V[T[:, 1]], V[T[:, 2]])).sum() / 6.0),
         rel=2e-3)  # fmt: skip

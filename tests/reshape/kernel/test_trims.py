@@ -124,6 +124,37 @@ def test_where_the_nearest_point_jumps_from_wave_to_wave_the_way_goes_on():
     assert np.diff(uv[:, 0]).min() > -1e-3  # it goes on, never back to another wave
 
 
+@pytest.mark.parametrize(("deep", "found"), [(0.06, True), (0.2, False)])
+def test_a_small_fold_beside_the_edge_is_followed(deep, found):
+    """The nearest point jumps from one side of the fold to the other. The way along its bottom is
+    three times as long, but no farther from the edge than the surface is elsewhere; that of a deep
+    one is. (On a face of a turbine blade the kernel's own curve got stuck in such a fold.)"""
+    x = np.linspace(0.0, 4.0, 1601)
+    X = np.stack([np.c_[x, np.full(1601, y), -deep * np.exp(-(((x - 2.0) / 0.008) ** 2))]
+                  for y in (0.0, 1.0, 2.0, 3.0)], axis=1)  # fmt: skip
+    su = make_interp_spline(x / 4.0, X, k=3)
+    fs = _seeds((su.c, su.t, np.r_[np.zeros(4), np.ones(4)], "pca", ""), _grid(1600, 4))
+    c = _curve(np.c_[np.linspace(0.3, 3.7, 200), np.linspace(1.4, 1.6, 200), np.full(200, -0.045)])
+    trim = trim_curve(fs, c)
+    assert (trim is not None) == found
+    if found:
+        off, uv = _off(fs, c, trim)
+        assert off < 1.05 * 0.045
+        assert np.diff(uv[:, 0]).min() > -1e-3
+
+
+@pytest.mark.parametrize("away", [0.21, 0.24, 0.6])
+def test_an_edge_through_a_plate_gets_none_however_near_its_end_is(away):
+    """It comes from one side of a plate 0.4 mm thick to the other, ``away`` mm from its end. The
+    way round that may be about as near as the sides are, but it is no curve of this edge."""
+    fs = _plate(0.4)
+    P = fs.evaluate(np.arange(4000) / 4000, np.full(4000, 0.5))
+    x = float(P[:, 0].max()) - away
+    s = np.linspace(-1.0, 1.0, 400)
+    c = _curve(np.c_[np.full(400, x), 0.1 * s, P[0, 2] + 0.5 * s])
+    assert trim_curve(fs, c) is None
+
+
 def test_the_edge_gets_it_on_the_kernels_form_of_the_surface():
     fs = _hill()
     surface = bspline_surface(fs)

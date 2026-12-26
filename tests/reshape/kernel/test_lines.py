@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from OCC.Core.BRep import BRep_Tool
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
 from OCC.Core.Geom import (
     Geom_BSplineCurve,
     Geom_ConicalSurface,
     Geom_CylindricalSurface,
     Geom_ToroidalSurface,
 )
-from OCC.Core.gp import gp_Ax3
+from OCC.Core.gp import gp_Ax3, gp_Pnt
 
 from reshape.geometry.bcurve import Curve
 from reshape.kernel import build
@@ -83,6 +85,28 @@ def test_the_trimming_line_follows_a_long_line_across_a_cone():
     assert _on(cone, straight, curve) > max(foot) + 0.2
 
 
+def test_the_trimming_line_stays_on_its_half_of_a_cone():
+    """An edge passes the apex of a flat cone at 0.37 mm, and there it is up to 0.05 mm off: nearer
+    to the half beyond the apex."""
+    flat = np.radians(85.5)
+    cone, apex = Geom_ConicalSurface(gp_Ax3(), flat, 3.0), -3.0 / np.tan(flat)
+    x = np.linspace(-3.0, 3.0, 13)
+    high = np.hypot(x, 0.37) / np.tan(flat)
+    off = 0.05 * np.maximum(1.0 - np.abs(x), 0.0)
+    assert (high < off).sum() == 1
+    curve = line_curve(np.c_[x, np.full(13, 0.37), apex + high - off])
+    trim = line_trim("cone", {}, cone, curve)
+    v = trim.evaluate(np.linspace(curve.FirstParameter(), curve.LastParameter(), 9999))[:, 1]
+    assert 3.0 + v.min() * np.sin(flat) == pytest.approx(0.37, abs=0.01)
+    assert _on(cone, trim, curve) < 0.0505
+
+
+def test_a_point_that_has_no_foot_on_that_half_ends_the_line():
+    cone = Geom_ConicalSurface(gp_Ax3(), 0.5, 0.0)
+    with pytest.raises(ValueError, match="without a foot"):
+        line_trim("cone", {}, cone, line_curve(np.array([[-1.0, 0, 2], [0.1, 0, -5], [1, 0, 2]])))
+
+
 def test_the_trimming_line_goes_over_the_start_of_a_closed_spline():
     t = np.linspace(0.0, 1.0, 65)[:-1]
     knots = np.r_[-3:68] / 64.0
@@ -101,13 +125,15 @@ def test_the_trimming_line_goes_over_the_start_of_a_closed_spline():
 
 
 def test_only_the_borders_that_cross_become_lines_else_all_of_a_small_region():
-    class Edge:
-        def IsSame(self, other) -> bool:
-            return self is other
+    def edge(a: float, b: float, y: float = 0.0):
+        return BRepBuilderAPI_MakeEdge(gp_Pnt(a, y, 0.0), gp_Pnt(b, y, 0.0)).Edge()
 
     keys = [(i, i + 1) for i in range(MOST + 1)]
-    edges = {k: Edge() for k in keys}
-    assert lined_keys(keys, edges, [edges[keys[3]], Edge()]) == [keys[3]]
+    edges = {k: edge(*k) for k in keys}
+    assert lined_keys(keys, edges, [edges[keys[3]], edge(3.0, 4.0, 1.0)]) == [keys[3]]
+    curve, first, last = BRep_Tool.Curve(edges[keys[5]])  # (a part of it: the kernel cut it)
+    part = BRepBuilderAPI_MakeEdge(curve, first, 0.5 * (first + last)).Edge()
+    assert lined_keys(keys, edges, [part, edges[keys[3]]]) == [keys[3], keys[5]]
     assert lined_keys(keys, edges, []) == []
     assert lined_keys(keys[:5], edges, []) == keys[:5]
 
@@ -179,8 +205,8 @@ def test_a_face_whose_border_crosses_itself_is_told_with_the_edges(monkeypatch):
     told = []
     look = build.crossed
 
-    def seen(face):
-        told.append(look(face))
+    def seen(*args):
+        told.append(look(*args))
         return told[-1]
 
     monkeypatch.setattr(build, "crossed", seen)

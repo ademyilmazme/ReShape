@@ -8,6 +8,11 @@ re-tested on its whole region (vertices within the tolerance, facets consistent 
 faceting error), and a region that fails gets the simplest type that passes or none (freeform).
 The inspection view and the solid are built from the same ``Regions``.
 
+What the split of a group leaves over between its surfaces has not been tried as a whole. For an
+ordinary mesh a second network is made then (``ranking``). One of more than ``MOST_FACETS``
+triangles gets none for so little, and there each such piece is tried here: the 13 of the turbine
+blade of report 42 (2 to 16 facets each) are a plane or a torus within the tolerance.
+
 A strip of facets between two arcs shows one curvature only. A sphere goes through its vertices
 whatever it was cut from, and has fewer parameters than the cone, so the two sides of a V-groove
 were spheres, as were the 45 degree chamfers of a disk with noise in its vertices (radius 119). A
@@ -23,6 +28,7 @@ from typing import Any
 
 import numpy as np
 
+from ..kernel.facets import MOST_FACETS
 from . import fits as F
 from . import workclock
 from .absorb import reunite
@@ -36,6 +42,7 @@ from .misfit import PARAMETERS
 from .segment import (
     BSPLINE,
     FREEFORM,
+    WORK_BUDGET,
     Groups,
     SegParams,
     _Ctx,
@@ -91,18 +98,20 @@ def _shown(ctx, f, tris: np.ndarray, tol: float):
 def _accepted(seg_fits: dict, types: dict, table: EdgeTable, labels: np.ndarray, tol: float,
               cap: float | None):  # fmt: skip
     ctx, tris_of = _Ctx(table, cap), members(labels)
+    until = workclock.now() + (WORK_BUDGET if len(labels) > MOST_FACETS else 0.0)  # (left over)
     fits: dict[int, tuple[str, dict]] = {}
     free: list[int] = []
     errors: dict[int, tuple[float, float]] = {}
     for r, kind in types.items():
-        f = seg_fits.get(r)
-        if kind == FREEFORM or f is None:
+        f = None if kind == FREEFORM else seg_fits.get(r)
+        if f is None and workclock.now() >= until:
             free.append(r)
             continue
         tris = tris_of[r]
         # (each triangle of a large wall was tested when the wall took it: ``walls``, ``merge``)
-        told = kind == BSPLINE and len(tris) > WALL and not f.params["surface"].swept
-        if not told and not ctx.holds(f, tris, tol):
+        told = (f is not None and f.kind == BSPLINE and len(tris) > WALL
+                and not f.params["surface"].swept)  # fmt: skip
+        if f is None or not (told or ctx.holds(f, tris, tol)):
             _, P, FN, TC, VN = ctx.region_data(tris)
             W = ctx.weights(tris)
 

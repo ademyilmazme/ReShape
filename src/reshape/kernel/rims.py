@@ -11,22 +11,38 @@ and the seam runs from vertex to vertex. A side with a crease along its seam (a 
 has it there and nowhere else; on a smooth one the line goes through a corner that is there already
 (where the side has more than one neighbour at an end), else through the sharpest turn of its
 edges, and past the holes of the side: a seam through one cut its edge in three, on this face alone
-(ABC 2562: the solid stayed open, and a face of 2483 facets was given up).
+(ABC 2562: the solid stayed open, and a face of 2483 facets was given up). The line of a tube that
+opens into the side says nothing about that of the side: the skin of a turbine blade had its seam on
+the line of such a hole, and with it across nine others, of which one to three stayed open.
 
 Where both ends have several edges each, the kernel takes the corner nearest to the line u = 0,
 whatever else is on its line. On a passage wall of a turbine blade seven of thirteen slots were, and
 its face had 0.03 mm^2 of 827. And where one end has corners, all of them may be on the lines of
 holes: the blade's skin has ten slots along its trailing edge, and its end lay on it in 64 pieces.
-The surface then begins somewhere else (``seam_vertices``)."""
+The surface then begins somewhere else (``seam_vertices``).
+
+Two ends that touch in a vertex are one border (``touching_ends``). The kernel puts no seam between
+borders with a common vertex: it made a face inside each of them, for two walls of film holes of
+that blade, and 9500 facets were left there.
+
+A wall round an axis, a drilled hole say, has its seam where one of its ends begins. If the other
+begins elsewhere it is cut there, and both parts are inexact in small ways (``pieces``,
+``buildface.state_gaps``); begun 0.00001 mm beside the line it left a splinter that the kernel took
+for the whole rim. Between freeform walls the two ends therefore begin on one line of the hole
+(``tube_lines``), as 194 holes and pins of that blade do."""
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import numpy as np
 
 from .foot import project_point
+from .seam import half_plane, turns
 from .tangency import on_surfaces
 
 Chain = tuple[int, ...]
@@ -35,6 +51,7 @@ AT_POINT = 0.3  # a start closer to a point of the chain than this share of a st
 ON_MM = 1e-6  # a point of a parameter line this close to the other surface is on it
 CLEAR = 1e-3  # of the way round: how far a line passes a hole
 ONE_LINE = 1e-6  # of the way round: corners of the two ends so close are on one line
+TURNED = ("cylinder", "cone", "torus")  # surfaces that go round an axis, and have no pole there
 
 
 def iso_point(fs, u: float, others: list, p0: np.ndarray) -> np.ndarray:
@@ -125,13 +142,14 @@ def _closed_sides(fits: dict[int, tuple[str, dict]]) -> dict[int, Any]:
             if k == "bspline" and g["surface"].closed and g.get("u_range") is None}  # fmt: skip
 
 
-def _ends_and_holes(V: np.ndarray, loops: list, fs, feet: dict) -> tuple[list, list]:
+def _ends_and_holes(V: np.ndarray, loops: list, around: Callable) -> tuple[list, list]:
     """The borders of a side that go round it, ``(loop, points, their parameters)``, and the ranges
-    ``(first, length)`` that the others take of the way round."""
+    ``(first, length)`` that the others take of the way round. ``around``: the parameters of points
+    round the side."""
     ends, holes = [], []
     for loop in loops:
         P = V[[v for chain, _ in loop for v in chain[:-1]]]
-        u = _around(fs, P, feet)
+        u = around(P)
         if len(P) > 3 and abs(_round(u).sum()) > 0.5:
             ends.append((loop, P, u))
         else:
@@ -165,6 +183,44 @@ def _room(u: np.ndarray, ranges: list[tuple[float, float]]) -> np.ndarray:
     return out
 
 
+def touching_ends(
+    V: np.ndarray,
+    loops: dict[int, list[list[tuple[list[int], int]]]],
+    fits: dict[int, tuple[str, dict]],
+    feet: dict[tuple[int, bytes], np.ndarray],
+) -> dict[int, tuple[int, float]]:
+    """The walls that go round a closed surface (a freeform one, a cylinder, a cone or a torus) and
+    whose two ends touch in a vertex: ``{region: (vertex, its parameter)}``. Round the one end from
+    there and back along the other is one border (``one_border``), and where the surface begins at
+    the vertex as well, the face has no seam. ``loops`` and ``feet``: as for ``rim_starts``."""
+    out, sides = {}, _closed_sides(fits)
+    for r, (kind, g) in fits.items():
+        n = Counter(v for loop in loops[r] for chain, _nb in loop for v in chain[:-1])
+        if len(loops[r]) < 2 or max(n.values()) < 2 or r not in sides and kind not in TURNED:
+            continue
+        around = partial(_around, sides[r], feet=feet) if r in sides else partial(turns, kind, g)
+        ends, _holes = _ends_and_holes(V, loops[r], around)
+        if len(ends) == 2:
+            a, b = ([v for chain, _nb in loop for v in chain[:-1]] for loop, _P, _u in ends)
+            if len(both := set(a) & set(b)) == 1:
+                v = both.pop()
+                out[r] = v, float(ends[0][2][a.index(v)])
+    return out
+
+
+def one_border(loops: list[list[tuple[list[int], int]]], v: int) -> list:
+    """The two borders of ``loops`` that pass the vertex ``v``, where chains of both begin, as one
+    from there, then the others."""
+    out, others = [], []
+    for loop in loops:
+        at = next((i for i, (chain, _nb) in enumerate(loop) if chain[0] == v), None)
+        if at is None:
+            others.append(loop)
+        else:
+            out += loop[at:] + loop[:at]
+    return [out, *others]
+
+
 def seam_vertices(
     V: np.ndarray,
     loops: dict[int, list[list[tuple[list[int], int]]]],
@@ -184,7 +240,7 @@ def seam_vertices(
     for r, fs in _closed_sides(fits).items():
         if fs.closure != "periodic" or all(len(loop) == 1 for loop in loops[r]):
             continue
-        ends, holes = _ends_and_holes(V, loops[r], fs, feet)
+        ends, holes = _ends_and_holes(V, loops[r], partial(_around, fs, feet=feet))
         whole = [len(loop) == 1 for loop, _P, _u in ends]  # (one edge: no corner of its own)
         if len(ends) != 2 or all(whole):
             continue
@@ -218,6 +274,65 @@ def seam_vertices(
     return out
 
 
+@dataclass(frozen=True, slots=True)
+class TubeLine:
+    """A line along a wall round an axis: ``at`` is its place round it (``seam.turns``)."""
+
+    kind: str
+    g: dict
+    at: float
+
+    def start(self, q: np.ndarray, place: list) -> np.ndarray | None:
+        """Where the closed chain of points ``q`` crosses the line, on the surfaces ``place`` that
+        the chain's own points were moved to; ``None`` where it does not cross it once."""
+        d = (turns(self.kind, self.g, q) - self.at + 0.5) % 1.0 - 0.5
+        ahead = np.roll(d, -1)
+        over = np.flatnonzero((d <= 0.0) != (ahead <= 0.0))
+        over = over[np.abs(d - ahead)[over] < 0.5]  # (not on the other side of the axis)
+        if len(over) != 1:
+            return None
+        i, j = int(over[0]), (int(over[0]) + 1) % len(q)
+        y = q[i] + d[i] / (d[i] - d[j]) * (q[j] - q[i])
+        x = on_surfaces([*place, half_plane(self.kind, self.g, self.at)], y)
+        return x if np.linalg.norm(x - y) <= np.linalg.norm(q[j] - q[i]) else None
+
+
+def tube_lines(
+    V: np.ndarray,
+    loops: dict[int, list[list[tuple[list[int], int]]]],
+    fits: dict[int, tuple[str, dict]],
+    corner: dict[int, np.ndarray],
+    starts: dict[Chain, np.ndarray],
+) -> dict[Chain, TubeLine]:
+    """For the walls round an axis that end in one closed edge on both sides: the line on which an
+    end at a freeform wall begins. It is that of the other end where this has its start already (one
+    of ``starts``; between two other surfaces its first vertex, at ``corner``), else the one through
+    the sharpest turn of both ends that passes the holes of the wall."""
+    out: dict[Chain, TubeLine] = {}
+    for r, (kind, g) in fits.items():
+        if kind not in TURNED or len(loops[r]) < 2:
+            continue
+        ends, holes = _ends_and_holes(V, loops[r], partial(turns, kind, g))
+        if len(ends) != 2 or any(len(loop) > 1 or loop[0][1] not in fits for loop, _P, _u in ends):
+            continue
+        free, given, sharp = [], [], []
+        for loop, P, u in ends:
+            chain, nb = loop[0]
+            key = min(tuple(chain), tuple(reversed(chain)))
+            begun = starts.get(key) if fits[nb][0] == "bspline" else corner[key[0]]
+            if begun is not None:
+                given.append(float(turns(kind, g, begun[None])[0]))
+                continue
+            free.append(key)
+            turn, past = _turns(P), _clear(u, holes)
+            i = int(np.argmin(np.where(past, turn, 2.0) if past.any() else turn))
+            sharp.append((float(turn[i]), float(u[i])))
+        at = given[0] if given else min(sharp)[1]
+        if len(given) < 2 and np.isfinite(at):
+            out |= {key: TubeLine(kind, g, at) for key in free}
+    return out
+
+
 def rim_starts(
     V: np.ndarray,
     loops: dict[int, list[list[tuple[list[int], int]]]],
@@ -238,7 +353,7 @@ def rim_starts(
     seeds: list[tuple[float, Chain, np.ndarray]] = []  # (sharpness, edge, start)
     line = {r: 0.0 for r, fs in sides.items() if fs.closure == "c0"}
     for r, fs in sides.items():
-        ends, holes = _ends_and_holes(V, loops[r], fs, feet)
+        ends, holes = _ends_and_holes(V, loops[r], partial(_around, fs, feet=feet))
         sharp = None
         for loop, P, u in ends:
             (chain, nb), *more = loop
@@ -258,7 +373,8 @@ def rim_starts(
     starts: dict[Chain, np.ndarray] = {}
 
     def along(r: int) -> None:
-        """Start the edges of side ``r`` on its line, and go on across them."""
+        """Start the edges of side ``r`` on its line, and go on across them to the sides that end
+        there too."""
         todo = [r]
         while todo:
             r = todo.pop()
@@ -274,7 +390,7 @@ def rim_starts(
                         or np.linalg.norm(project_point(surf[nb], x)[0] - x) > ON_MM):  # fmt: skip
                     continue  # the line does not meet the edge here: it starts by itself
                 starts[key] = x
-                if nb in sides and nb not in line:
+                if nb in sides and nb not in line and key in of[nb]:
                     line[nb] = _u(sides[nb], x)
                     todo.append(nb)
 
@@ -285,10 +401,11 @@ def rim_starts(
             continue
         starts[key] = moved(surf, rims[key], p)
         for r in rims[key]:
-            if r in sides and r not in line:
+            if r in sides and r not in line and key in of[r]:
                 line[r] = _u(sides[r], starts[key])
                 along(r)
     return starts
 
 
-__all__ = ["from_point", "from_sharpest", "iso_point", "rim_starts", "seam_vertices"]
+__all__ = ["TubeLine", "from_point", "from_sharpest", "iso_point", "one_border", "rim_starts",
+           "seam_vertices", "touching_ends", "tube_lines"]  # fmt: skip

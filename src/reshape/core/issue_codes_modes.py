@@ -49,6 +49,12 @@ _register(
     "regions are not. It is not a complete CAD model: check the faceted share in the report.",
 )
 _register(
+    "BREP.SKIN_LEFT_OUT",
+    "a skin of next to no thickness is left out: the solid is open there",
+    "It is thinner than the fit tolerance, usually what a cut left over that stops just before the "
+    "other side of a wall. Look at the place: an opening is probably what was meant.",
+)
+_register(
     "VALIDATION.STRIPS_MAY_BE_ROUND",
     "neighbouring flat strips may be the mesh of one round face",
     "Two or more narrow faces beside each other turn the same way. A round face meshed with as "

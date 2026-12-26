@@ -38,7 +38,6 @@ from OCC.Core.BRepBuilderAPI import (
 )
 from OCC.Core.BRepCheck import BRepCheck_Analyzer
 from OCC.Core.GC import GC_MakeSegment
-from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnCurve
 from OCC.Core.ShapeFix import ShapeFix_Shape
 from OCC.Core.TopAbs import TopAbs_FACE
 from OCC.Core.TopExp import TopExp_Explorer
@@ -55,15 +54,17 @@ from .borders import (
 from .buildface import (
     _closed_bspline,
     changed_face,
-    crossed,
     invalid_faces,
     lost_faces,
     pick_face,
     region_points,
     rim_axis,
     same_area,
+    same_faces,
+    settle_gaps,
 )
-from .checks import analyzer_report
+from .checks import analyzer_report, closure_report
+from .crossing import crossed, crossings, past_apex, whose
 from .edgecurve import edge_curve, measured_curve, through
 from .facearea import triangle_area
 from .facets import Facets, faceted_solid
@@ -72,11 +73,23 @@ from .folds import folded
 from .foot import project_point as _project
 from .guard import occ_guard
 from .lines import line_curve, line_trim, lined_keys
-from .rims import from_point, from_sharpest, iso_point, rim_starts, seam_vertices
+from .pieces import own_pieces
+from .rims import (
+    from_point,
+    from_sharpest,
+    iso_point,
+    one_border,
+    rim_starts,
+    seam_vertices,
+    touching_ends,
+    tube_lines,
+)
 from .seam import open_seam, seam_direction, surface_axis
 from .shapes import ShapeHandle
 from .shells import joined_shell, largest_shells, mesh_shells
+from .splitline import clip_at_iso, iso_edge, split_chains
 from .tangency import Moved, on_surfaces, ordered_points
+from .tessellate import triangulable
 from .trims import add_trim, trim_curve
 from .wires import closed_wire
 
@@ -89,9 +102,13 @@ def _faces_of(shape) -> list:
     return out
 
 
-def _solid_from_shell_shape(sewn, fitted: list | None = None) -> Any:
+def _solid_from_shell_shape(sewn, fitted: list | None = None, gaps_mm: float = 0.0) -> Any:
     """The solid of sewn faces: of all where they are the ``fitted`` ones of a mesh, for an
-    imported part without its stray faces (``joined_shell``)."""
+    imported part without its stray faces (``joined_shell``). ``gaps_mm``: in a large network the
+    gaps that edges may state (``buildface.settle_gaps``), before and after the kernel's repair.
+    An edge that the kernel cut gets the curve of its part (``pieces``)."""
+    if gaps_mm:
+        settle_gaps(_faces_of(sewn), gaps_mm)
     shell = joined_shell(sewn, whole=fitted is not None)
     if shell is None:
         return None
@@ -111,10 +128,15 @@ def _solid_from_shell_shape(sewn, fitted: list | None = None) -> Any:
         fix.Perform()
         solid = fix.Shape()
         valid = BRepCheck_Analyzer(solid).IsValid()
+        if gaps_mm and not valid:
+            settle_gaps(_faces_of(solid), gaps_mm)
+            valid = BRepCheck_Analyzer(solid).IsValid()
         if valid and changed_face(fitted or [], _faces_of(solid)) is None:
-            return solid
+            out = (solid, valid)
+            break
         if out is None or not out[1]:
             out = (solid, valid)
+    own_pieces(out[0])
     return out[0]
 
 
@@ -126,81 +148,12 @@ def _rim_axis(g: dict, V: np.ndarray, loops) -> np.ndarray | None:
     return rim_axis(np.asarray(g["c"], float), [V[loop[0][0][:-1]] for loop in loops])
 
 
-def _split_chains(V, loops, fits):
-    """Chains on the split line of wrapped freeform regions (two regions on one surface):
-    ``{chain key: (FreeformSurface, u)}`` and their end vertices ``{v: (surface, u, pair)}``.
-    A chain between the two twins is on the split line when its points lie at the line's
-    parameter (the other chain between them is the crease the region was cut open at)."""
-    chains: dict[tuple, Any] = {}
-    corner: dict[int, Any] = {}
-    for r, ls in loops.items():
-        k, g = fits[r]
-        if k != "bspline" or "split" not in g:
-            continue
-        sp_ = g["split"]
-        for loop in ls:
-            for chain, nb in loop:
-                if nb != sp_["twin"]:
-                    continue
-                fs = g["surface"]
-                uv, _d = fs.closest(V[chain])
-                if np.median(np.abs(uv[:, 0] - sp_["u"])) > ISO_CHAIN_DU:
-                    continue  # the crease
-                key = min(tuple(chain), tuple(reversed(chain)))
-                chains[key] = (fs, sp_["u"])
-                for v in (chain[0], chain[-1]):
-                    corner[v] = (fs, sp_["u"], (r, nb))
-    return chains, corner
-
-
-ISO_CHAIN_DU = 0.02  # median parameter distance of a split-line chain from the line
-
-
 def _feet(fits: dict, surf: dict, r: int, P: np.ndarray) -> np.ndarray:
     """The points of the surface of region ``r`` closest to ``P``."""
     if fits[r][0] == "bspline":
         fs = fits[r][1]["surface"]
         return fs.evaluate(*fs.closest(P)[0].T)
     return np.array([_project(surf[r], p)[0] for p in P])
-
-
-def _iso_curve(fs, u: float):
-    return bspline_surface(fs).UIso(float(u))
-
-
-def _iso_edge(chain_fs, p0, p1, v0, v1):
-    """Edge on the split line of a wrapped freeform region, from ``p0`` to ``p1``."""
-    fs, u = chain_fs
-    crv = _iso_curve(fs, u)
-    t0, t1 = (GeomAPI_ProjectPointOnCurve(_pnt(p), crv).LowerDistanceParameter() for p in (p0, p1))
-    if t0 < t1:
-        return BRepBuilderAPI_MakeEdge(crv, v0, v1, t0, t1).Edge()
-    return BRepBuilderAPI_MakeEdge(crv, v1, v0, t1, t0).Edge().Reversed()
-
-
-def _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos):
-    """Drop interior chain points beyond (or crowding) a split-line corner of the chain: the
-    mesh boundary steps around the split line, its exact corner may lie before a mesh point."""
-    if key[0] not in iso_corner and key[-1] not in iso_corner:
-        return pts
-    keep = np.ones(len(pts), bool)
-    step = np.linalg.norm(np.diff(pts, axis=0), axis=1)
-    near = 0.3 * float(np.median(step)) if len(step) else 0.0
-    along = np.r_[0.0, np.cumsum(step)]
-    for end in (0, len(pts) - 1):
-        v = key[end]
-        if v not in iso_corner:
-            continue
-        fs, u_s, pair = iso_corner[v]
-        r = a if a in pair else b
-        side = fits[r][1]["split"]["side"]  # -1: u below the line, +1: above
-        u = fs.closest(pts)[0][:, 0]
-        window = np.abs(along - along[end]) <= 5.0 * float(np.median(step))
-        bad = window & ((u - u_s) * side <= 0)
-        bad |= np.linalg.norm(pts - vpos[v], axis=1) < near
-        bad[0] = bad[-1] = False
-        keep &= ~bad
-    return pts[keep]
 
 
 def _densified(X: np.ndarray) -> np.ndarray:
@@ -227,6 +180,7 @@ def _as_step(handle: ShapeHandle, origin: str) -> ShapeHandle:
     return ShapeHandle.from_shape(back.shape, origin)
 
 
+ANGLE_RAD = 0.2  # of the triangulation that a face whose edges cross has to have
 MANY = 100_000  # vertices of all borders (counted from both sides). The mesh of a larger network is
 # far finer than the fits are close: its edges go through the vertices that they need to stay on it,
 # within its own chords (``edgecurve.through``), and it holds what the surfaces would tear
@@ -285,16 +239,22 @@ def _solid(
             turns = sharp_corners(V, borders, free, sides) - cut
             cut |= turns
 
+        touch: dict[int, tuple[int, float]] = {}
+
         def segments() -> dict[int, list]:
-            return {r: [border_segments(x, cut) for x in borders.get(r, [])] for r in fits}
+            out = {r: [border_segments(x, cut) for x in borders.get(r, [])] for r in fits}
+            return out | {r: one_border(out[r], v) for r, (v, _u) in touch.items()}
 
         loops = segments()
+        if found := touching_ends(V, loops, fits, moved.feet):
+            touch |= found
+            loops = segments()
         if seams := seam_vertices(V, loops, fits, moved.feet, moved.seams):
             cut |= {v for v, _u in seams.values()}
             turns -= {v for v, _u in seams.values()}
             loops = segments()
-            fits = fits | {r: (k, {**g, "begin": seams[r][1]})
-                           for r, (k, g) in fits.items() if r in seams}  # fmt: skip
+        fits = fits | {r: ("bspline", {**fits[r][1], "begin": u}) for r, (_v, u)
+                       in (touch | seams).items() if fits[r][0] == "bspline"}  # fmt: skip
         fits = {r: (k, {**g, "axis": _rim_axis(g, V, loops[r])}) if k == "sphere" else (k, g)
                 for r, (k, g) in fits.items()}  # fmt: skip
         surf = {}
@@ -322,7 +282,7 @@ def _solid(
                 for chain, nb in loop:
                     for v in (chain[0], chain[-1]):
                         corner_regions.setdefault(v, set()).update({r, nb})
-        iso_chains, iso_corner = _split_chains(V, loops, fits)
+        iso_chains, iso_corner = split_chains(V, loops, fits)
         vtx: dict[int, Any] = {}
         vpos: dict[int, np.ndarray] = {}
         facets = Facets(V)
@@ -342,8 +302,8 @@ def _solid(
             vpos[v] = p
         if many and not moved.kept_edges:
             moved.held = held_corners(V, loops, vpos, iso_corner) | {
-                v for v, regs in corner_regions.items()
-                if v not in iso_corner and moved.plain(regs & fits.keys())}  # fmt: skip
+                v for v, regs in corner_regions.items() if v not in iso_corner
+                and (v in moved.stay or moved.plain(regs & fits.keys()))}  # fmt: skip
             vpos |= {v: V[v] for v in moved.held}
         for v, p in vpos.items():
             moved.corners[v] = p
@@ -363,13 +323,16 @@ def _solid(
                 continue
             xdir = open_seam(ax[0], ax[1], V, T[tris_of[r]])
             pts = [vpos[v] for v in corners_of[r]]
-            if xdir is None and pts:
+            if r in touch:
+                xdir = vpos[touch[r][0]] - ax[0]
+            elif xdir is None and pts:
                 xdir = seam_direction(ax[0], ax[1], pts)
             if xdir is not None:
                 surf[r] = make_surface(k, g, pts_of[r], xdir)
         edges: dict[tuple, Any] = {}
         starts = {} if moved.kept_edges else rim_starts(V, loops, fits, surf, vpos, moved,
                                                         moved.feet)  # fmt: skip
+        tubes = {} if moved.kept_edges else tube_lines(V, loops, fits, vpos, starts)
 
         def made(key: tuple[int, ...], a: int, b: int, c, v0, v1) -> bool:
             """The edge of a chain between regions ``a`` and ``b`` on its curve ``c``, with its
@@ -394,7 +357,7 @@ def _solid(
             rev = tuple(reversed(chain))
             key = min(fwd, rev)
             if key not in edges and key in iso_chains:
-                edges[key] = _iso_edge(iso_chains[key], vpos[key[0]], vpos[key[-1]],
+                edges[key] = iso_edge(iso_chains[key], vpos[key[0]], vpos[key[-1]],
                                        vtx[key[0]], vtx[key[-1]])  # fmt: skip
             if key not in edges and (c := moved.kept_edges.get(key)):
                 v0, v1, start = vtx[key[0]], vtx[key[-1]], c.Value(c.FirstParameter())
@@ -419,13 +382,15 @@ def _solid(
                 raws.insert(0, _densified(raws[0]))  # and the vertices alone if that fails
             while key not in edges:
                 pts = np.array([moved(surf, place, p) if place else p for p in raws.pop(0)])
-                pts = _clip_at_iso(pts, key, iso_corner, fits, a, b, vpos)
+                pts = clip_at_iso(pts, key, iso_corner, fits, a, b, vpos)
                 v0, v1 = vtx[key[0]], vtx[key[-1]]
                 closed = key[0] == key[-1] and key[0] not in cut  # (else from that corner)
                 pts[0], pts[-1] = vpos[key[0]], vpos[key[-1]]  # corners (on all surfaces there)
                 if closed and free and len(pts) > 4:  # C0 where it starts: at a corner, not round
                     q = pts[:-1]  # it (periodic, it loops at a thin trailing edge)
-                    q = from_point(q, starts[key]) if key in starts else from_sharpest(q)
+                    x = (starts[key] if key in starts else tubes[key].start(
+                         q, [surf[r] for r in place]) if key in tubes else None)  # fmt: skip
+                    q = from_sharpest(q) if x is None else from_point(q, x)
                     pts = np.r_[q, q[:1]]
                     v0 = v1 = BRepBuilderAPI_MakeVertex(_pnt(q[0])).Vertex()
                 pts = ordered_points(pts, closed)
@@ -496,16 +461,30 @@ def _solid(
                 face, bad[r] = None, f"face of region {r}: {type(exc).__name__}: {exc}"
             if face is None:
                 bad.setdefault(r, f"face of region {r}: area is not the region's")
-            elif many and (at := crossed(face)) is not None:
-                across[r] = at
+            elif past_apex(face):
+                bad[r] = f"face of region {r}: its border goes past the apex of its cone"
+            elif many and (at := crossed(face, sew_tolerance_mm)) is not None:
+                across[r] = at + [e for pair in crossings(face, sew_tolerance_mm) for e in pair]
                 if moved.ask(r, chains(r)):
                     bad[r] = f"face of region {r}: its border crosses itself"
+            elif many and not moved.kept_edges and what[r] not in moved.built:
+                own = [k for k in keys(r) if k in edges]
+                pairs = [[k for e in pair for k in whose(e, own, edges)]
+                         for pair in crossings(face, sew_tolerance_mm)]  # fmt: skip
+                if moved.uncross(r, pairs, iso_corner):
+                    bad[r] = f"face of region {r}: two of its edges cross beside their corner"
+                elif pairs and not triangulable(face, sew_tolerance_mm, ANGLE_RAD):
+                    bad[r] = f"face of region {r}: two of its edges cross, it has no triangles"
             made_faces[r] = face
 
-        def chains(r: int) -> list[tuple[int, ...]]:
-            """Those of region ``r`` that may become lines (``kernel.lines``)."""
+        def keys(r: int) -> list[tuple[int, ...]]:
+            """The vertex chains of region ``r`` beside other fitted ones, as ``edges`` has them."""
             own = [tuple(c) for loop in loops[r] for c, nb in loop if nb in fits]
-            return lined_keys([min(c, c[::-1]) for c in own], edges, across.get(r, []))
+            return [min(c, c[::-1]) for c in own]
+
+        def chains(r: int) -> list[tuple[int, ...]]:
+            """Those of them that may become lines (``kernel.lines``)."""
+            return lined_keys(keys(r), edges, across.get(r, []))
 
         # the faces that no attempt has made yet first: while one of them fails, the others wait
         made_faces: dict[int, Any] = {}
@@ -536,7 +515,8 @@ def _solid(
         for f in faces:
             sew.Add(f)
         sew.Perform()
-        solid = _solid_from_shell_shape(sew.SewedShape(), faces[:n_fitted])
+        solid = _solid_from_shell_shape(sew.SewedShape(), faces[:n_fitted],
+                                        sew_tolerance_mm if many else 0.0)  # fmt: skip
         if solid is None:
             return None, {**info, "failed": "no closed shell after sewing"}
         built = ShapeHandle.from_shape(solid, origin)
@@ -561,6 +541,14 @@ def _solid(
         if off := same_area(faces, [built.index.face(e) for e in built.index.faces]):
             why = f"solid area {off[1]:.6g} is not its faces' {off[0]:.6g}"
             return None, {**info, "failed": why}
+        if many and (gaps := closure_report(built).free_edges):
+            why = f"the shell is open at {len(gaps)} edges"
+            at = {f for e in gaps for f in built.index.adjacent_faces(e)}
+            of = same_faces(faces, [built.index.face(f) for f in sorted(at)])
+            for r in (beside := [sorted(fits)[i] for i in of if i < n_fitted]):
+                moved.ask(r, chains(r))
+            return None, {**info, "failed": why, "failed_regions": {
+                r: f"{why}, one of them of region {r}" for r in beside}}  # fmt: skip
         info.update(n_faces=len(faces), n_edges=len(edges), n_vertices=len(vtx),
                     facet_faces=len(faces) - n_fitted, corner_move_max_mm=max(
                         (float(np.linalg.norm(p - V[v])) for v, p in moved.corners.items()),

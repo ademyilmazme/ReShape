@@ -118,11 +118,11 @@ def test_what_is_no_closed_solid_is_refused_before_it_is_measured():
     assert seen.measured == {}
 
 
-def _bent_edge(bulge: float) -> ShapeHandle:
+def _bent_edge(bulge: float, which: int = 0) -> ShapeHandle:
     """A box one of whose edges has a parabola for its curve, ``bulge`` off the two faces beside it
     in the middle, and a tolerance that says so."""
     h = _handle(BRepPrimAPI_MakeBox(20.0, 10.0, 5.0).Shape()).copy_for_update()
-    edge = h.index.edge(h.index.edges[0])
+    edge = h.index.edge(h.index.edges[which])
     c, a, b = BRep_Tool.Curve(edge)
     p, q = (np.array(c.Value(t).Coord()) for t in (a, b))
     out = 0.5 * (p + q) - [10.0, 5.0, 2.5]  # away from both faces alike
@@ -153,6 +153,20 @@ def test_an_edge_off_its_face_is_a_finding_of_its_own():
     assert len(seen.loose) == 2
     assert not examine(h, V, T, 0.2, 0.2).loose
     assert not examine(h, V, T, 0.2).loose  # no limit given
+
+
+@pytest.mark.parametrize("gap", [0.08, 0.3])
+def test_the_edges_of_a_large_mesh_get_more_work(gap, monkeypatch):
+    """The last edge is the one off its faces; it is reached when the work goes with the mesh."""
+    V, T = _mesh(BRepPrimAPI_MakeBox(20.0, 10.0, 5.0).Shape())
+    monkeypatch.setattr(accept, "SPAN_PIECES", 4)
+    seen = examine(_bent_edge(gap, -1), V, T, 0.2, 0.05)
+    assert not seen.loose
+    assert seen.spans is None or seen.spans[1] > 0  # (it says that some were left out)
+    monkeypatch.setattr(accept, "LARGE_MESH", 1)
+    seen = examine(_bent_edge(gap, -1), V, T, 0.2, 0.05)
+    assert len(seen.loose) == 2
+    assert (seen.failed is None) == (gap < 0.2)
 
 
 def test_large_meshes_are_measured_at_so_many_points(monkeypatch):

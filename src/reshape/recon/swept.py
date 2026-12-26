@@ -23,7 +23,10 @@ curve, as closely as they are on any face of the part. Then only the profile is 
    1e-6 of its radius: a bicubic B-spline as any other here, exact along its rulings.
 
 It is taken only where the vertices are on it within ``BAND`` of the tolerance and there are more of
-them than it needs (``SPARE``): on a mesh with noise none is found, and the free fit stands."""
+them than it needs (``SPARE``): on a mesh with noise none is found, and the free fit stands. A wall
+that misses a swept one by about as much gives a profile with loops (``profiles.wavy``; three walls
+of a turbine blade, one of them with 300 knots); it is fitted ``LOOSER`` once, and that profile is
+taken if it has none (report 42)."""
 
 from __future__ import annotations
 
@@ -40,7 +43,9 @@ from .bsurface import C0, DEGREE, EXTRUDED, PERIODIC, TURNED, FreeformSurface
 from .freeform import MARGIN, FreeformResult
 from .meshctx import middles
 
-BAND = 0.02  # of the fit tolerance: how close the vertices of a swept face are to it
+BAND = 0.02  # of the fit tolerance: how close the vertices of a swept face are to it,
+LOOSER = 5.0  # and how many times that where the profile is wavy,
+WAVE = 10.0  # over this many times that
 SPARE = 8  # vertices more than the profile and its axis need
 SLACK = 0.2  # a normal may be this far (sine, or share of the region's size) from fitting in,
 MOST = 0.9  # and this share of them (by area) must fit
@@ -404,9 +409,13 @@ def fit_swept(P: np.ndarray, tri: np.ndarray, tol: float, *,
     if len(P) < SPARE + DEGREE + 3 or len(tri) < 6:
         return None
     workclock.spend(UNITS)
-    band = BAND * tol
     for sweep in _candidates(P, tri):  # (a narrow strip is both: extruded is the simpler one)
-        got = _fitted(sweep, P, tri, band, steady)
+        for band in (BAND * tol, LOOSER * BAND * tol):
+            got = _fitted(sweep, P, tri, band, steady)
+            if got is None or not profiles.wavy(got[1], got[2], got[4] == PERIODIC,
+                                                WAVE * BAND * tol):  # fmt: skip
+                break
+            got = None
         if got is None:
             continue
         sweep, curve, long, t, closure = got

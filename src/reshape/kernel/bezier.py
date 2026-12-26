@@ -197,17 +197,18 @@ def _polynomial(ctrl: np.ndarray) -> np.ndarray:
 
 
 def _reach(bounds, trim: np.ndarray, sag: np.ndarray) -> tuple[float, float, float, float]:
-    """``bounds`` as far as the outline goes: ``UVBounds`` cuts some curves off at the surface's
-    range."""
+    """The range of the outline (``bounds``: without one). ``UVBounds`` cuts some curves off at the
+    surface's range, and goes as far as the poles of others: a border of degree 11 has them up to 12
+    beyond its own range (a hole of a turbine blade, which so went round its cylinder 3 times)."""
     if not len(trim):
         return tuple(float(x) for x in bounds)
     lo, hi = (trim - sag[:, None, None]).min((0, 1)), (trim + sag[:, None, None]).max((0, 1))
     out = list(bounds)
     for c in (0, 1):
         room = splines.ROUND_REL * (bounds[2 * c + 1] - bounds[2 * c])
-        if lo[c] < bounds[2 * c] - room:
+        if abs(lo[c] - bounds[2 * c]) > room:
             out[2 * c] = lo[c]
-        if hi[c] > bounds[2 * c + 1] + room:
+        if abs(hi[c] - bounds[2 * c + 1]) > room:
             out[2 * c + 1] = hi[c]
     return tuple(float(x) for x in out)
 

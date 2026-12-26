@@ -1,4 +1,5 @@
-"""A strip whose two borders are one line goes to the surface beside it; a narrow face stays."""
+"""A strip whose two borders are one line goes to the surface beside it; a narrow face stays. So
+do the single triangles that are left over inside a wall."""
 
 from __future__ import annotations
 
@@ -6,7 +7,7 @@ import numpy as np
 import pytest
 
 from reshape.recon.meshgraph import build_edge_table
-from reshape.recon.narrow import without_width
+from reshape.recon.narrow import without_crumbs, without_width
 
 TAU, SEW = 0.05, 0.01
 WALL, CUT, FRONT, TOP, OTHER, STRIP = range(6)
@@ -124,6 +125,74 @@ def test_a_strip_that_is_cut_off_from_its_new_region_goes_on():
     out, _n = _run(V, T, labels, fits)
     assert set(out[step].tolist()) == {WALL}
     assert (out == CUT).sum() == 5
+
+
+def _in_a_wall(top: float, right: int = WALL):
+    """A square of the wall, ``top`` of its height a triangle of another region along its middle."""
+    a, b, c = (0, 0, 0), (1, 0, 0), (0.5, top, 0)
+    return _mesh([
+        (WALL, [a, (0, -1, 0), (1, -1, 0), b]),
+        (STRIP, [a, b, c]),
+        (WALL, [c, (0.5, 1, 0), (0, 1, 0), a]),
+        (right, [c, b, (1, 1, 0), (0.5, 1, 0)]),
+    ])  # fmt: skip
+
+
+def _flat(tilt: float):
+    return "plane", {"n": np.array([0.0, tilt, 1.0]) / np.hypot(tilt, 1.0), "d": 0.0}
+
+
+@pytest.mark.parametrize(
+    ("top", "right", "cut_off", "goes"),
+    [
+        (1e-4, WALL, 9, True),  # a sliver
+        (0.3, WALL, 9, False),  # a small face of its own
+        (0.3, WALL, STRIP, True),  # a piece cut off another region
+        (1e-4, OTHER, STRIP, True),  # (the wall has all of its corners there too)
+    ],
+)
+def test_a_triangle_left_over_in_a_wall_is_the_walls(top, right, cut_off, goes):
+    V, T, labels = _in_a_wall(top, right)
+    fits = {WALL: _flat(0.0), OTHER: _flat(0.0), STRIP: _flat(0.1)}
+    out, n = without_crumbs(build_edge_table(V, T), labels, fits, TAU, None, SEW, cut_off)
+    assert n == int(goes)
+    assert np.array_equal(out, np.where(goes & (labels == STRIP), WALL, labels))
+
+
+def test_what_no_surface_beside_it_has_whole_stays():
+    """A triangle with a corner that is no neighbour's own, and one across the inside of a tube."""
+    V, T, labels = _in_a_wall(0.3, OTHER)
+    labels[-2:] = OTHER
+    labels[:2] = TOP  # so three regions are round it, each of them at two corners or three
+    fits = {r: _flat(0.0) for r in (WALL, OTHER, TOP, STRIP)}
+    fits[WALL] = _flat(0.3)  # the only one with all three corners does not hold them
+    table = build_edge_table(V, T)
+    assert without_crumbs(table, labels, fits, TAU, None, SEW, STRIP)[1] == 0
+    r = [(np.cos(a), np.sin(a)) for a in np.radians([0, 120, 240])]
+    low, high = ([(x, y, z) for x, y in r] for z in (0.0, 1.0))
+    V, T, labels = _mesh([
+        *((WALL, [low[i], low[(i + 1) % 3], high[(i + 1) % 3], high[i]]) for i in range(3)),
+        (STRIP, low[::-1]),
+        (TOP, high),
+    ])  # fmt: skip
+    fits = {WALL: ("cylinder", {"p0": np.zeros(3), "a": np.array([0.0, 0, 1]), "R": 1.0}),
+            STRIP: _flat(0.0), TOP: ("plane", {"n": np.array([0.0, 0, 1]), "d": 1.0})}  # fmt: skip
+    assert without_crumbs(build_edge_table(V, T), labels, fits, TAU, None, SEW, STRIP)[1] == 0
+
+
+def test_crumbs_beside_each_other_all_go():
+    a, b, c, d = (0, 0, 0), (1, 0, 0), (0.5, 0.3, 0), (0.5, 0, 0)
+    V, T, labels = _mesh([
+        (WALL, [d, a, (0, -1, 0), (1, -1, 0), b]),
+        (STRIP, [a, d, c]),
+        (STRIP + 1, [d, b, c]),
+        (WALL, [c, (0.5, 1, 0), (0, 1, 0), a]),
+        (WALL, [c, b, (1, 1, 0), (0.5, 1, 0)]),
+    ])  # fmt: skip
+    fits = {r: _flat(0.0) for r in (WALL, STRIP, STRIP + 1)}
+    out, n = without_crumbs(build_edge_table(V, T), labels, fits, TAU, None, SEW, STRIP)
+    assert n == 2
+    assert set(out.tolist()) == {WALL}
 
 
 def test_what_the_surface_beside_a_strip_does_not_hold_stays():

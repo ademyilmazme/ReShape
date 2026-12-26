@@ -7,7 +7,8 @@ import math
 
 import numpy as np
 import pytest
-from OCC.Core.BRep import BRep_Builder
+from OCC.Core.BRep import BRep_Builder, BRep_Tool
+from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
 from OCC.Core.BRepLib import breplib
 from OCC.Core.Geom import (
@@ -15,11 +16,14 @@ from OCC.Core.Geom import (
     Geom_Plane,
     Geom_RectangularTrimmedSurface,
 )
-from OCC.Core.Geom2d import Geom2d_Line
+from OCC.Core.Geom2d import Geom2d_BSplineCurve, Geom2d_Line
 from OCC.Core.GeomConvert import geomconvert
 from OCC.Core.gp import gp_Ax3, gp_Dir, gp_Dir2d, gp_Pln, gp_Pnt, gp_Pnt2d
-from OCC.Core.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED
-from OCC.Core.TopoDS import TopoDS_Edge, TopoDS_Face, TopoDS_Vertex, TopoDS_Wire
+from OCC.Core.TColgp import TColgp_Array1OfPnt2d
+from OCC.Core.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
+from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FORWARD, TopAbs_REVERSED
+from OCC.Core.TopExp import TopExp_Explorer
+from OCC.Core.TopoDS import TopoDS_Edge, TopoDS_Face, TopoDS_Vertex, TopoDS_Wire, topods
 
 from reshape.kernel import ShapeHandle
 from reshape.kernel.bezier import face_patches
@@ -104,6 +108,30 @@ def window(half: float, lean: float = 0.0, surface=None) -> TopoDS_Face:
         *zip(left[:-1], left[1:], strict=True), ~0])  # fmt: skip
 
 
+def swinging(face: TopoDS_Face, n: int = 11, size: float = 5e-3) -> TopoDS_Face:
+    """The same face; the straight curve of its upper border as one of degree ``n`` with the same
+    ends that sways by twice ``size`` along itself (a Chebyshev polynomial), its poles by 1 400
+    times that."""
+    exp = TopExp_Explorer(face, TopAbs_EDGE)
+    while exp.More():
+        edge = topods.Edge(exp.Current())
+        exp.Next()
+        curve, first, last = BRep_Tool.CurveOnSurface(edge, face)
+        (a, v), (b, w) = curve.Value(first).Coord(), curve.Value(last).Coord()
+        if v == w == HIGH:
+            break
+    poles, knots, mults = (TColgp_Array1OfPnt2d(1, n + 1), TColStd_Array1OfReal(1, 2),
+                           TColStd_Array1OfInteger(1, 2))  # fmt: skip
+    for i in range(n + 1):
+        wave = (-1) ** (n - i) * math.comb(2 * n, 2 * i) / math.comb(n, i) - (2.0 * i / n - 1.0)
+        poles.SetValue(i + 1, gp_Pnt2d(a + (b - a) * i / n + size * wave, HIGH))
+    for i, t in enumerate((first, last)):
+        knots.SetValue(i + 1, t)
+        mults.SetValue(i + 1, n + 1)
+    B.UpdateEdge(edge, Geom2d_BSplineCurve(poles, knots, mults, n), face, 6.0 * size)
+    return face
+
+
 def strip(long: float) -> TopoDS_Face:
     """A strip round the cylinder that rises by more than its width in a turn: no seam."""
     c = [(0.0, 0.0), (long, 5.0), (long, 6.0), (0.0, 1.0)]
@@ -144,6 +172,20 @@ def _handle(face) -> ShapeHandle:
 
 def _alone(face) -> dict:
     return settle(_handle(face), [0], [], SIParams(), lambda: None)
+
+
+@pytest.mark.parametrize("spline", [False, True])
+@pytest.mark.parametrize("lean", [0.0, 0.05])
+def test_a_border_with_poles_far_out_does_not_make_a_wall_longer(lean, spline):
+    """The range of a face by the kernel holds the poles of its borders: a hole of a turbine blade,
+    once round, seemed to go round three times, and stayed undecided."""
+    face = swinging(closed_wall(lean, _surface(spline)))
+    first, last = BRepAdaptor_Surface(face, True).FirstUParameter(), TURN + lean
+    assert first < -1.0
+    patches = face_patches(_handle(face), 0)
+    assert patches.bounds[:2] == pytest.approx((0.0, last), abs=1e-3)
+    assert patches.surplus[0] == pytest.approx(lean, abs=1e-3)
+    assert _alone(face)["verdict"] == "clear"
 
 
 @pytest.mark.parametrize("spline", [False, True])

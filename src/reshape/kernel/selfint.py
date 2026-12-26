@@ -224,17 +224,21 @@ class SIGeometry:
 
     def _once(self, k: int, d: int) -> bool:
         """Does face ``k`` go round its surface at most once in the direction ``d`` (0: u, 1: v)? By
-        its range; or, where that is longer than a turn, by its seams (``seams.surplus``)."""
-        ad, own = self.ad[k], self.bounds(k)[2 * d : 2 * d + 2]
+        its range, that of the poles of its borders, then its outline's; or, where that is longer
+        than a turn too, by its seams (``seams.surplus``)."""
+        ad = self.ad[k]
         if not (ad.IsVPeriodic if d else ad.IsUPeriodic)():
             return True
-        turn = float((ad.VPeriod if d else ad.UPeriod)())
-        if own[1] - own[0] <= (1.0 + TURN_REL) * turn:
+        most = (1.0 + TURN_REL) * float((ad.VPeriod if d else ad.UPeriod)())
+        first, last = self.bounds(k)[2 * d : 2 * d + 2]
+        if last - first <= most:
             return True
         try:
-            return not math.isnan(face_patches(self.h, k).surplus[d])
+            fp = face_patches(self.h, k)
         except KernelError:
             return False
+        first, last = fp.bounds[2 * d : 2 * d + 2]
+        return last - first <= most or not math.isnan(fp.surplus[d])
 
     def _closed(self, k: int, d: int) -> bool:
         u0, u1, v0, v1 = self.bounds(k)

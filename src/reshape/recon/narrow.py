@@ -11,7 +11,13 @@ the tolerance ends it.
 ``without_width`` gives a strip to a surface beside it that holds it like its own triangles: a step
 to the one that all of its corners are on and that it stands across, and a strip narrower than the
 sewing tolerance, within which two edges are one, to any. All borders together get shorter by it. A
-narrow face between two others stays."""
+narrow face between two others stays.
+
+What is left over in single triangles is no face either: slivers of 1e-7 mm^2 inside a wall, and the
+pieces that are cut off a region when its neighbours have taken what was between. All their corners
+are the wall's, whose surface holds them; a face made of one has edges that lie on each other or
+cross, and the kernel finds no triangles for it. ``without_crumbs`` gives them to that wall. A
+region of its own that is as small stays, and so does one with a corner between other faces."""
 
 from __future__ import annotations
 
@@ -164,4 +170,55 @@ def without_width(table: Any, labels: np.ndarray, fits: dict[int, tuple[str, dic
             return labels, n
 
 
-__all__ = ["without_width"]
+def _crumbs(table: Any, labels: np.ndarray, fits: dict, tau: float, cap: float | None,
+            wide: float, cut_off: int) -> list[tuple[float, int, int]]:  # fmt: skip
+    """``(how far off, crumb, the region beside it that holds it)``, the closest first."""
+    V, T, pairs = table.vertices, table.triangles, table.tri
+    n = int(labels.max()) + 1
+    a, b = labels[pairs].T
+    a, b, edges = a[a != b], b[a != b], table.edges[a != b]
+    edge = np.zeros(len(V), bool)
+    edge[edges] = True
+    size = np.bincount(labels, minlength=n)
+    bare = np.bincount(labels, edge[T].all(axis=1), n) == size  # no corner of its own
+    tris = np.flatnonzero(bare[labels])
+    few = [tris[at] for r, at in members(labels[tris]).items()
+           if (r >= cut_off or 2.0 * table.tri_area[tris[at]].sum() <= wide * np.linalg.norm(
+               np.ptp(V[T[tris[at]]].reshape(-1, 3), axis=0)))
+           and not (r in fits and "split" in fits[r][1])]  # fmt: skip
+    if not few:
+        return []
+    t, q = _beside(T, labels, edge, np.concatenate(few), np.zeros(len(T), bool))
+    ok = np.isin(labels[t] * n + q, np.r_[a * n + b, b * n + a])  # (across an edge)
+    ok &= np.isin(q, [r for r, (_kind, g) in fits.items() if "split" not in g])
+    t, q = t[ok], q[ok]
+    off = _narrow(V, T, t, q, fits, tau, cap, np.full(len(T), np.inf))[:, 3]
+    held = np.isfinite(off)
+    key, at, count = np.unique(labels[t[held]] * n + q[held], return_inverse=True,
+                               return_counts=True)  # fmt: skip
+    far = np.zeros(len(key))
+    np.maximum.at(far, at.reshape(-1), off[held])
+    whole = count == size[key // n]
+    return sorted(zip(far[whole].tolist(), (key[whole] // n).tolist(),
+                      (key[whole] % n).tolist(), strict=True))  # fmt: skip
+
+
+def without_crumbs(table: Any, labels: np.ndarray, fits: dict[int, tuple[str, dict]],
+                   tau_mm: float, cap_mm: float | None, sew_mm: float, cut_off: int
+                   ) -> tuple[np.ndarray, int]:  # fmt: skip
+    """``labels`` with the crumbs of the module notes given to the regions beside them, and how
+    many. ``cut_off``: the regions from this number on are pieces cut off others; the other
+    arguments as for ``without_width``."""
+    labels, count = labels.copy(), 0
+    while found := _crumbs(table, labels, fits, tau_mm, cap_mm, sew_mm, cut_off):
+        given, larger = set(), set()
+        for _off, r, q in found:  # (one that has just changed is looked at again)
+            if r not in given | larger and q not in given:
+                labels[labels == r] = q
+                given.add(r)
+                larger.add(q)
+        count += len(given)
+    return labels, count
+
+
+__all__ = ["without_crumbs", "without_width"]

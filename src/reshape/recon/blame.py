@@ -93,13 +93,21 @@ def suspects(
     worst first. The evidence is taken in the order of its strength, and weaker evidence only
     when there is none of the stronger: the faces the kernel's check names or that cannot be
     tessellated; those with points beyond ``bound_mm`` (``accept.examine``) from the mesh (a facet
-    of a mixed solid there has a corner on a fitted region, which answers for it); the regions of
-    the triangles ``missed`` that the solid does not reach; those whose area is not the region's.
-    For a solid that is refused only for the edges ``loose`` (``accept.Finding``), the faces these
-    leave."""
+    of a mixed solid there has a corner on a fitted region, which answers for it); those whose area
+    is not the region's. For a solid that is refused only for the edges ``loose``
+    (``accept.Finding``), the faces these leave. ``missed``: the triangles that the solid does not
+    reach. It is valid then and nowhere too far from the mesh, which ``accept.examine`` asks first,
+    and the regions of these triangles answer for it. (The faces were asked all the same, for two
+    minutes, with an allowance added to their distances: a wall of 470 000 triangles was given up
+    for being 0.216 mm from the mesh where 0.2 and its chords are allowed.)"""
+    if missed is not None and len(missed):
+        lost = sorted(((int((labels[missed] == r).sum()), -r) for r in regions), reverse=True)
+        found = {-r: f"the solid does not reach {n} of its triangles" for n, r in lost if n}
+        if found:
+            return dict(list(found.items())[:MAX_SUSPECTS])
     face_of = faces_of_regions(handle, V, T, labels, regions)
     region_of = {k: r for r, (k, _) in face_of.items()}
-    found: dict[int, str] = {}
+    found = {}
     if loose:
         for (edge, face), gap in sorted(loose.items(), key=lambda x: -x[1]):
             r = region_of.get(_number(face) - 1)
@@ -124,10 +132,6 @@ def suspects(
         near = TriangleIndex(V, T).nearest(points)
         found = _far(points, owner, region_of, V, T, labels, regions, near.distance + off_mm,
                      bound[near.triangle])  # fmt: skip
-    if not found and missed is not None and len(missed):
-        lost = [int((labels[missed] == r).sum()) for r in regions]
-        most = sorted((i for i in range(len(regions)) if lost[i]), key=lambda i: -lost[i])
-        found = {regions[i]: f"the solid does not reach {lost[i]} of its triangles" for i in most}
     if not found:
         odd = sorted(((off, r) for r, (_, off) in face_of.items() if off > AREA_OFF), reverse=True)
         found = {r: f"the area of its face differs by {100 * off:.3g} %" for off, r in odd}

@@ -12,6 +12,10 @@ than the turns of its polygon explain, or has a corner, is no smooth profile (``
 wall beside the face adds only one point, and the kink before it looks like one more turn of the
 curve, which then bulges over the wall, far more than over any facet of its own (``alike``).
 
+Vertices close to each other on a wall that is only nearly swept are scattered across the profile
+as far as it may be off, and a spline that is held to that follows them in loops, 0.001 mm large.
+They are on the profile, but its direction is any there (``wavy``, report 42).
+
 A closed profile is cut open where it turns most as long as its plane is not good enough to say
 whether that is a corner (``sharpest``, ``corner``): round a thin end the nearest point of a rough
 curve is on either side."""
@@ -37,6 +41,7 @@ POINTS = 8  # of a profile that show it smooth,
 STEADY = 0.4  # by how close they are to the cubics through those beside them, times how close to
 NEARLY_ALL = 0.9  # the lines (corners of a polygon: about as close; a line and an arc: 0.33)
 STEPS = 8  # of the search for a foot
+WAVY_DEG = 20.0  # a profile's direction at a place may be so far from the way past it
 
 
 def _shown(Y: np.ndarray, closed: bool, near_mm: float) -> tuple[np.ndarray, np.ndarray]:
@@ -230,6 +235,19 @@ def alike(curve: BSpline, y: np.ndarray, s: np.ndarray, tri: np.ndarray, round_:
     p, q = np.take_along_axis(tri, o, axis=1).T
     off = np.sort(_bulges(curve, a, b, y[p], y[q], round_))
     return bool((off[1:] <= GAP * np.maximum(off[:-1], tol_mm)).all())
+
+
+def wavy(curve: BSpline, long: float, closed: bool, near_mm: float) -> bool:
+    """Whether the profile turns back and forth: whether its direction is anywhere farther than
+    ``WAVY_DEG`` from the way that it goes there, from ``near_mm`` before to ``near_mm`` behind (at
+    an end from there or to there: the surface goes on beyond it in that direction)."""
+    k = np.unique(np.clip(curve.t, 0.0, long))
+    s = np.r_[k, (k[:-1, None] + np.diff(k)[:, None] * np.array(SHARES)).ravel()]
+    ends = np.stack([s - near_mm, s + near_mm])
+    a, b = np.mod(ends, long) if closed else np.clip(ends, 0.0, long)
+    way, d = curve(b) - curve(a), curve.derivative(1)(s)
+    size = np.linalg.norm(way, axis=1) * np.linalg.norm(d, axis=1)
+    return bool(((way * d).sum(axis=1) < np.cos(np.radians(WAVY_DEG)) * size).any())
 
 
 def feet(curve: BSpline, long: float, y: np.ndarray, t: np.ndarray, closed: bool) -> np.ndarray:

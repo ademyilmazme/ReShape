@@ -17,7 +17,7 @@ import numpy as np
 from . import fits as F
 from . import workclock
 from .meshctx import MeshCtx
-from .meshgraph import EdgeTable
+from .meshgraph import EdgeTable, members
 from .misfit import PARAMETERS
 from .partition import GAIN
 
@@ -26,6 +26,7 @@ BSPLINE = "bspline"  # freeform region fitted as a B-spline surface
 TOLD = 3  # spare vertices that tell an exact face from facets that happen to lie on a surface
 MERGE_CAP = 60.0 * np.pi / 180.0  # across a sharper crease only the larger region's own type
 MERGE_PASSES = 40  # at most: a face takes the exact pieces of itself in ring by ring
+SOME = 8  # vertices of a region that are measured first: one off the surface is enough
 
 
 def merge_regions(ctx, regions, params, deadline):
@@ -64,8 +65,52 @@ def merge_regions(ctx, regions, params, deadline):
     return regions
 
 
+class _Off:
+    """How far analytic regions are from the freeform surface beside them; all that are beside one
+    are measured at once: a wall has hundreds, and a search costs as much for one."""
+
+    def __init__(self, ctx: MeshCtx, types: dict, fits: dict, pairs: np.ndarray, tris_of: dict,
+                 tau: float) -> None:  # fmt: skip
+        self.ctx, self.tau = ctx, tau
+        self.fits = {r: fits[r].params["surface"] for r, k in types.items() if k == BSPLINE}
+        self.near: dict[int, list[np.ndarray]] = {}
+        for a, b in pairs.tolist():
+            for r, q in ((a, b), (b, a)):
+                if (r in self.fits and types[q] in F.TYPE_ORDER
+                        and len(tris_of[q]) <= len(tris_of[r])):  # fmt: skip
+                    self.near.setdefault(r, []).append(tris_of[q])
+        self.seen: dict[int, tuple[np.ndarray, np.ndarray]] = {}  # vertices, their distances
+
+    def far(self, r: int, v: np.ndarray) -> np.ndarray:
+        return np.abs(self.fits[r].distance(self.ctx.V[v], accept=self.tau))
+
+    def _measured(self, r: int, tris: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """All vertices of the regions beside ``r`` that a few of theirs do not show to be off."""
+        own = [np.unique(self.ctx.T[t]) for t in self.near.get(r, [tris])]
+        few = [v[:: max(len(v) // SOME, 1)] for v in own]
+        d = np.split(self.far(r, np.concatenate(few)), np.cumsum([len(v) for v in few])[:-1])
+        v = np.concatenate([a if (x <= self.tau).all() else b
+                            for a, b, x in zip(own, few, d, strict=True)])  # fmt: skip
+        v = np.unique(v)
+        return v, self.far(r, v)
+
+    def __call__(self, r: int, tris: np.ndarray) -> float:
+        """Largest distance of the vertices of ``tris`` from the surface of region ``r``, or one
+        that is above the tolerance."""
+        if r not in self.seen:
+            self.seen[r] = self._measured(r, tris)
+        v, d = self.seen[r]
+        own = np.unique(self.ctx.T[tris])
+        at = np.minimum(np.searchsorted(v, own), len(v) - 1)
+        known = v[at] == own
+        most = float(d[at[known]].max(initial=0.0))
+        if most <= self.tau and not known.all():
+            most = max(most, float(self.far(r, own[~known]).max()))
+        return most
+
+
 def merge_across(ctx: MeshCtx, table: EdgeTable, labels, types, fits, params: Any,
-                  deadline: float, tried: set):  # fmt: skip
+                  deadline: float, tried: dict):  # fmt: skip
     """Merge adjacent analytic regions that lie on one surface: a joint fit, of the larger
     region's type or else of the smaller one's, within tau and facet-consistent. Edges
     classified tangent or sharp inside one surface must not split a face: at the seam of the
@@ -92,8 +137,9 @@ def merge_across(ctx: MeshCtx, table: EdgeTable, labels, types, fits, params: An
 
     types = dict(types)
     size = np.bincount(labels, minlength=len(types))
-    members = {r: np.flatnonzero(labels == r) for r in types}
+    tris_of = members(labels)
     cur = dict(fits)
+    off = _Off(ctx, types, fits, pairs, tris_of, params.tau_mm)
     n = 0
     order = np.argsort(size[pairs].sum(axis=1), kind="stable")
 
@@ -101,7 +147,7 @@ def merge_across(ctx: MeshCtx, table: EdgeTable, labels, types, fits, params: An
         """Is no other neighbour of the few triangles of ``r`` much closer to them than ``q``? A
         needle at the border of a freeform face, cut off it by the turn of its normal, is also
         within tau of the plane that face is tangent to."""
-        tris = members[r]
+        tris = tris_of[r]
         P = ctx.V[np.unique(ctx.T[tris])]
         if len(P) >= PARAMETERS[types[r]] + TOLD or np.isfinite(ctx.exact_mm[tris]).all():
             return True
@@ -127,33 +173,38 @@ def merge_across(ctx: MeshCtx, table: EdgeTable, labels, types, fits, params: An
             # and facets lie on that surface: else its corners with the surface and the next
             # face are ill-conditioned (a 0.29 mm overshoot on the benchmark)
             ri, rj = (ri, rj) if types[ri] == BSPLINE else (rj, ri)
-            if types[rj] not in F.TYPE_ORDER or len(members[rj]) > len(members[ri]):
+            if types[rj] not in F.TYPE_ORDER or len(tris_of[rj]) > len(tris_of[ri]):
                 continue
-            g = cur[ri].params
-            P = ctx.V[np.unique(ctx.T[members[rj]])]
-            if np.abs(F.residuals(BSPLINE, g, P)).max() > params.tau_mm or (
+            # (what the surface does not hold it does not hold in a later pass either; it is kept,
+            # so that no other surface gets its address)
+            surface = cur[ri].params["surface"]
+            key = id(surface), hash(np.sort(tris_of[rj]).tobytes())
+            if key in tried:
+                continue
+            if off(ri, tris_of[rj]) > params.tau_mm or (
                 params.facet_check
-                and not ctx.facet_ok(BSPLINE, g, members[rj], params.tau_mm).all()
+                and not ctx.facet_ok(BSPLINE, cur[ri].params, tris_of[rj], params.tau_mm).all()
             ):  # fmt: skip
+                tried[key] = surface
                 continue
             parent[rj] = ri
-            members[ri] = np.concatenate([members[ri], members[rj]])
+            tris_of[ri] = np.concatenate([tris_of[ri], tris_of[rj]])
             n += 1
             continue
         if types[ri] not in F.TYPE_ORDER or types[rj] not in F.TYPE_ORDER:
             continue
         creased = c > MERGE_CAP
-        if len(members[rj]) > len(members[ri]):
+        if len(tris_of[rj]) > len(tris_of[ri]):
             ri, rj = rj, ri
         if not nearest(rj, ri):
             continue
         # the regions by their triangles (ids change between passes): an unchanged pair that
         # failed in an earlier pass fails again
-        key = (int(members[ri].min()), len(members[ri]), int(members[rj].min()), len(members[rj]))
+        key = (int(tris_of[ri].min()), len(tris_of[ri]), int(tris_of[rj].min()), len(tris_of[rj]))
         if key in tried:
             continue
-        tried.add(key)
-        tris = np.concatenate([members[ri], members[rj]])
+        tried[key] = None
+        tris = np.concatenate([tris_of[ri], tris_of[rj]])
         _, P, FN, TC, VN = ctx.region_data(tris)
 
         def accepted(f, tris=tris) -> bool:
@@ -180,7 +231,7 @@ def merge_across(ctx: MeshCtx, table: EdgeTable, labels, types, fits, params: An
             if not ok:
                 continue
         parent[rj] = ri
-        members[ri] = tris
+        tris_of[ri] = tris
         cur[ri] = f
         types[ri] = f.kind
         n += 1

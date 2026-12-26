@@ -32,6 +32,7 @@ from ..kernel import BRepDistance, ShapeHandle, analyzer_report
 from ..kernel.arrangement import arrangement_solid
 from ..kernel.build import faceted_solid
 from ..kernel.certify import boundary_spans
+from ..kernel.facets import MOST_FACETS
 from ..kernel.sampling import area_samples
 from ..kernel.stated import stated
 from ..kernel.tangency import Moved
@@ -46,19 +47,20 @@ from .accept import (
     off_the_mesh,
 )
 from .blame import failure_class, off_triangles, suspects
-from .boundary import network_curves
+from .boundary import neighbour_regions, network_curves
 from .checks import solid_checks
 from .edges import INTERIOR, SHARP
-from .fits import residuals
 from .follow import excess, follow, strays
+from .gaps import WALL
 from .harmonize import harmonize
 from .intent import infer_intent, sharp_shares, to_graph
+from .meshgraph import members
 from .meshlimit import evident, mesh_limit
 from .misfit import misfit
 from .ranking import COMPLETE, rank
-from .regions import find_regions
+from .regions import find_regions, region_surfaces
 from .repair import Repair
-from .segment import BSPLINE, FREEFORM
+from .segment import BSPLINE
 from .sortout import sort_out
 
 
@@ -86,7 +88,11 @@ def reconstruct(
     ``info["mesh_limit"]``: the estimated chord error of the mesh (``meshlimit``), over all of it
     and over the facets the solid follows without a surface their vertices vouch for;
     ``target_mm`` (default: twice the fit tolerance) is what its shares refer to; and the share of
-    the area where the chords of the facets do not explain a distance from them above it."""
+    the area where the chords of the facets do not explain a distance from them above it.
+
+    No solid is assembled of more than ``MOST_FACETS`` flat faces, the facets without a surface:
+    that of a turbine blade of 1.9 million triangles, 750 000 of them without one, had no end. The
+    solid is then ``None`` and ``info["flat_faces"]`` how many it would take."""
     cancel, target_mm = cancel_check or (lambda: None), target_mm or 2.0 * fit_tol_mm
     t0 = time.perf_counter()
 
@@ -103,7 +109,7 @@ def reconstruct(
 
     first, (handle, info, model) = network()
     mine = rank(info, target_mm)
-    if select and freeform and mine[:2] < (True, COMPLETE):
+    if select and freeform and mine[:2] < (True, COMPLETE) and "flat_faces" not in info:
         cancel()
         second, note = network(first)[1], {"used": "segmentation"}
         if second is not None:
@@ -112,7 +118,9 @@ def reconstruct(
             if other > mine:
                 (handle, info, model), note["used"] = second, "selection"
         info["alternative_network"] = note
-    if handle is None:
+    if handle is None and len(T) > MOST_FACETS:
+        info.setdefault("flat_faces", len(T))
+    elif handle is None:
         handle = faceted_solid(V, T, origin="mode1")
     info["seconds"] = time.perf_counter() - t0
     return handle, info, model
@@ -126,13 +134,15 @@ def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_
     repair = Repair(table, edge_label == SHARP, fit_tol_mm, facet_cap_mm, freeform)
     labels, fits, sorted_out = sort_out(V, T, table, edge_label == SHARP, reg.labels, reg.fits,
                                         tau_mm=fit_tol_mm, cap_mm=facet_cap_mm,
-                                        join=repair.surface)  # fmt: skip
+                                        sew_mm=sew_tol_mm, join=repair.surface)  # fmt: skip
     free = [int(r) for r in np.unique(labels) if r not in fits]
     info: dict[str, Any] = {
         "n_sharp_edges": int(cut.sum()), "segmentation": seg, "sorted_out": sorted_out,
         "fit_tolerance_mm": fit_tol_mm, "without_surface": free,
         **region_surfaces(V, T, labels, fits),
     }  # fmt: skip
+
+    flat = int(np.isin(labels, free).sum())
 
     def chord_error(labels, fits, faces) -> dict[str, Any]:  # ``faces``: the solid's own
         kept = ~np.isin(labels, list(faces))
@@ -141,7 +151,9 @@ def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_
         return {name: limit.summary(target_mm, TIERS_MM, facets) for name, facets in of.items()
                 } | {"strips_as_chamfers": limit.chamfers if faces else 0}  # fmt: skip
 
-    if fits:  # regions without a fit stay faceted: a mixed solid
+    if flat > MOST_FACETS:
+        info["flat_faces"] = flat
+    elif fits:  # regions without a fit stay faceted: a mixed solid
         fits, info["joint_adjustment"] = harmonize(V, T, labels, fits, tau_mm=fit_tol_mm)
         handle, binfo, fits, free = checked_solid(V, T, labels, fits, free,
                                                   fit_tol_mm=fit_tol_mm, sew_tol_mm=sew_tol_mm,
@@ -149,6 +161,8 @@ def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_
                                                   repair=repair)  # fmt: skip
         labels = labels if repair.labels is None else repair.labels
         info["analytic_build"] = binfo
+        if handle is None and "flat_faces" in binfo:  # (regions given up on the way)
+            info["flat_faces"] = binfo["flat_faces"]
         if handle is not None:  # (its regions, not those the assembly started from)
             info.update(region_surfaces(V, T, labels, fits))
             info["mesh_limit"] = {**chord_error(labels, fits, fits),
@@ -172,32 +186,12 @@ def _assembled(V: np.ndarray, T: np.ndarray, reg, *, fit_tol_mm: float, sew_tol_
     failed = info.get("analytic_build", {}).get("failed", "analytic solid invalid")
     if not fits:
         failed = f"{len(free)} region(s), none with a surface fit"
+    elif "flat_faces" in info:
+        failed = f"{len(free)} region(s) without a surface, of {info['flat_faces']} triangles"
     elif free:
         failed = f"{len(free)} region(s) without a surface fit; the mixed solid: {failed}"
     info["fallback_reason"] = failed
     return None, info, None
-
-
-def region_surfaces(V: np.ndarray, T: np.ndarray, labels: np.ndarray,
-                    fits: dict) -> dict[str, Any]:  # fmt: skip
-    """What a network's regions are, and per type how far their vertices are from the surfaces."""
-    counts: dict[str, int] = {}
-    worst: dict[str, float] = {}
-    regions = np.unique(labels).tolist()
-    for r in regions:
-        k = fits[r][0] if r in fits else FREEFORM
-        counts[k] = counts.get(k, 0) + 1
-        if r in fits:
-            d = np.abs(residuals(*fits[r], V[np.unique(T[labels == r])]))
-            worst[k] = max(worst.get(k, 0.0), float(d.max()))
-    return {
-        "region_types": counts,
-        "freeform_regions": sum(r not in fits for r in regions),
-        "freeform_faces": sum(k == BSPLINE for k, _g in fits.values()),
-        "freeform_surfaces": [{"region": r, **g["surface"].to_dict()}
-                              for r, (k, g) in sorted(fits.items()) if k == BSPLINE],
-        "fit_max_residual_mm": worst,
-    }  # fmt: skip
 
 
 def checked_solid(
@@ -239,7 +233,9 @@ def checked_solid(
     the defect are changed in the same way and the rest is assembled again. The attempts are
     counted against the size of the mesh (``ATTEMPT_WORK``: the same on every machine); the last
     ones demote what fails without trying other surfaces, and a solid still missing then is a
-    stop of the computation, not a proof that there is none (``info["stopped"]``).
+    stop of the computation, not a proof that there is none (``info["stopped"]``). In a large
+    network an attempt makes only what has changed, so one that fails for a ``FEW`` triangles is
+    not counted (the assembly of a turbine blade ended with one triangle missing).
 
     A solid with nothing against it is built once more with its freeform faces corrected to follow
     their edges (``follow``), and the one with the smaller gap is taken (``info["followed"]``). One
@@ -280,13 +276,17 @@ def checked_solid(
                          "action": "kept"})  # fmt: skip
         return feedback[-1]
 
+    def large(r: int) -> bool:  # a wall with the surface its group was given
+        return r in fits and fits[r][0] == BSPLINE and np.count_nonzero(labels == r) > WALL
+
     def change(r: int, why: str, others, demote: bool, tried: bool) -> bool:
         """Dissolve region ``r``, else a B-spline with failing neighbours (``others``), of its
         own or with any neighbour but a plane (unless that was ``tried``), else (``demote``)
         demote it. Was it changed?"""
         nonlocal labels, free
         kind, note = fits[r][0], noted(r, why)
-        late = tried or repair is None or attempts > last - LATE
+        # (a wall is on no neighbour's surface, and a new one of its own takes minutes)
+        late = tried or repair is None or attempts > last - LATE or large(r)
         new = None if late else repair.dissolve(V, T, labels, fits, r)
         if new is not None:
             note["action"] = f"dissolved into {np.unique(new[labels == r]).tolist()}"
@@ -316,7 +316,8 @@ def checked_solid(
     def bound() -> float:
         return DEVIATION_TOLS * fit_tol_mm + (0.0 if free else (facet_cap_mm or 0.0))
 
-    off: dict[int, tuple] = {}  # per region: its fit, its size, ``off_triangles``, ``evident``
+    # per region: its fit and triangles, ``off_triangles`` of them, ``evident``
+    off: dict[int, tuple] = {}
 
     def limits() -> np.ndarray:
         """Per triangle, how far the solid may be from it. A surface that leaves its own
@@ -324,12 +325,18 @@ def checked_solid(
         anything is built with it. One that its vertices vouch for is the part's, and what the
         facets cut off it comes on top (``accept.chord_room``)."""
         nonlocal free, most
-        room = {}
+        room, tris_of, near = {}, members(labels, fits), DEVIATION_TOLS * fit_tol_mm
         for r in sorted(fits):
-            tris, was = T[labels == r], off.get(r)
-            if was is None or was[0] is not fits[r] or was[1] != len(tris):
-                off[r] = (fits[r], len(tris), off_triangles(V, tris, fits[r]),
-                          evident(*fits[r], V[np.unique(tris)], fit_tol_mm))  # fmt: skip
+            tris, was = tris_of[r], off.get(r)
+            if was is None or was[0] is not fits[r] or not np.array_equal(was[1], tris):
+                sure = evident(*fits[r], V[np.unique(T[tris])], fit_tol_mm)  # (its chord counts)
+                gap, new = 0.0, tris
+                if (len(tris) > WALL and not sure and was is not None and was[0] is fits[r]
+                        and was[2] <= near):  # fmt: skip
+                    gap, new = was[2], np.setdiff1d(tris, was[1])  # (the others are near)
+                if len(new):
+                    gap = max(gap, off_triangles(V, T[new], fits[r], None if sure else near))
+                off[r] = (fits[r], tris, gap, sure)
             gap, sure = off[r][2:]
             if sure:
                 room[r] = gap
@@ -343,7 +350,7 @@ def checked_solid(
                 free = [*free, r]
                 del fits[r]
                 most += 1  # known before anything was tried
-        return np.maximum(bound(), DEVIATION_TOLS * fit_tol_mm + chord_room(T, labels, room))
+        return np.maximum(bound(), near + chord_room(T, labels, room))
 
     def build(surfaces: dict[int, tuple[str, dict]]):
         try:
@@ -362,9 +369,11 @@ def checked_solid(
         """The solid on the same corners and edges with freeform faces that follow these, if it
         is the part as well and its edges are closer to their faces; else the one given. One
         without a gap is not given up for one farther from the mesh (as ``examine`` measured
-        both, within the deflection it samples them at)."""
+        both, within the deflection it samples them at). A large network is built twice more only
+        for a gap: that takes as long as all its attempts."""
         nonlocal fits
-        if not strays(handle, seen.spans[0], V, T, labels, fits, fit_tol_mm):
+        if (moved.many and not seen.loose
+                or not strays(handle, seen.spans[0], V, T, labels, fits, fit_tol_mm)):  # fmt: skip
             return handle, binfo, seen
         gap, over = seen.measured["edge_gap_mm"], excess(seen.spans[0], fit_tol_mm)
         off = off_the_mesh(seen) + DEVIATION_SHARE * float(limit.min())
@@ -414,12 +423,18 @@ def checked_solid(
     seen = Finding({})
     for now in count():  # the regions whose faces cannot be built are changed, then all is retried
         limit = limits()
+        flat = len(T) - np.count_nonzero(np.isin(labels, list(fits)))
+        if flat > MOST_FACETS:
+            handle, failing = None, {}
+            binfo = {"failed": f"{flat} triangles without a surface", "flat_faces": flat}
+            break
         handle, binfo = build(fits)
         failing = dict(binfo.get("failed_regions") or {})
         if handle is None and not failing and binfo.get("failed_region") is not None:
             failing = {int(binfo["failed_region"]): binfo.get("failed", "")}
         # (two regions fail for one edge between them: the smaller one is changed for it)
         failing = dict(sorted(failing.items(), key=lambda x: int((labels == x[0]).sum())))
+        few = handle is None and moved.many and np.isin(labels, [*failing]).sum() <= FEW * len(T)
         if handle is not None:  # built: is it the part?
             seen = examine(handle, V, T, limit, 2.0 * fit_tol_mm)
             binfo.update(seen.measured)
@@ -444,16 +459,18 @@ def checked_solid(
             handle = None
         if not failing or len(demoted) >= most or len(fits) < 2:
             break
-        attempts += 1
-        if attempts >= last:
-            binfo["stopped"] = f"work budget: {attempts} attempts on {len(T)} triangles"
+        attempts += not (binfo.get("no_surface") or few)  # (these take little time)
+        if attempts >= last or now + 1 >= ATTEMPTS[1]:
+            binfo["stopped"] = f"work budget: {now + 1} attempts on {len(T)} triangles"
             break
+        # (a wall last: what failed beside it, or far from it, may be why)
+        failing = dict(sorted(failing.items(), key=lambda x: large(x[0])))
         beside, whole = neighbour_regions(T, labels), best is not None and not free
         settled: set[int] = set()  # the regions a change of this attempt touched
         for demote in (False, True) if whole else (True,):  # (a complete solid: last of all)
             for q, why in failing.items() if not settled else ():
-                if (q in settled or q not in fits
-                        or len(demoted) >= most or len(fits) < 2):  # fmt: skip
+                if (q in settled or q not in fits or len(demoted) >= most or len(fits) < 2
+                        or (settled and large(q))):  # fmt: skip
                     continue
                 if change(q, str(why), set(failing) - {q}, demote, tried=demote and whole):
                     settled |= {q} | beside.get(q, set())
@@ -476,20 +493,6 @@ def checked_solid(
     return handle, binfo, fits, free
 
 
-def neighbour_regions(T: np.ndarray, labels: np.ndarray) -> dict[int, set[int]]:
-    """The regions across the edges of each region."""
-    e = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
-    lab = np.tile(labels, 3)
-    order = np.lexsort(e.T)
-    e, lab = e[order], lab[order]
-    same = (e[1:] == e[:-1]).all(axis=1) & (lab[1:] != lab[:-1])
-    out: dict[int, set[int]] = {}
-    for a, b in np.unique(np.column_stack([lab[1:][same], lab[:-1][same]]), axis=0).tolist():
-        out.setdefault(a, set()).add(b)
-        out.setdefault(b, set()).add(a)
-    return out
-
-
 def chord_cap(sagitta_mm: float) -> float:
     """Mode 1's bound of the chord error of a mesh's facets (``fits.facet_ok``'s ``cap``) from
     its sagitta estimate (``mesh.stl``: ``StlMesh.sagitta_mm``, ``mesh_sagitta``)."""
@@ -502,6 +505,7 @@ MAX_DEMOTED, DEMOTED_SHARE = 8, 0.35
 # attempts to assemble one part: this many triangles built in all (300 000 are some minutes), within
 # these limits; the last ``LATE`` changes only demote
 ATTEMPT_WORK, ATTEMPTS, LATE = 300_000, (5, 14), 2
+FEW = 1e-3  # of the triangles: an attempt of a large network that fails for them is not counted
 DEVIATION_TOLS = 4.0  # the analytic solid within this many fit tolerances (+ the facet cap)
 
 
@@ -588,4 +592,4 @@ def solid_distance(a: ShapeHandle, b: ShapeHandle, spacing_mm: float) -> float:
 
 
 __all__ = ["checked_solid", "chord_cap", "design_intent", "mesh_distance", "reconstruct",
-           "region_surfaces", "solid_checks", "solid_distance"]
+           "solid_checks", "solid_distance"]

@@ -6,11 +6,16 @@ surface, is far larger)."""
 from __future__ import annotations
 
 import numpy as np
+from OCC.Core.Bnd import Bnd_Box
+from OCC.Core.BRepBndLib import brepbndlib
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+from OCC.Core.BRepCheck import BRepCheck_Wire
 from OCC.Core.BRepGProp import brepgprop
 from OCC.Core.GProp import GProp_GProps
 from OCC.Core.ShapeFix import ShapeFix_Face
-from OCC.Core.TopoDS import topods
+from OCC.Core.TopAbs import TopAbs_WIRE
+from OCC.Core.TopExp import TopExp_Explorer
+from OCC.Core.TopoDS import TopoDS_Edge, topods
 
 from . import splines
 from .checks import face_status
@@ -209,8 +214,9 @@ def pick_face(surface, wires: list, inward: bool, mesh_area: float, inside=None,
     """The face of a region: of the two sides of its wires (``inward`` first), one whose area
     is the region's, preferring one BRepCheck finds correctly oriented. With the seam outside
     a sphere band both sides integrate to the band's area, and only one has its wires the
-    right way round (the other ShapeFix later 'repairs' into the complement); a planar face
-    with holes may have neither until the solid is fixed, and then the first is taken.
+    right way round (the other ShapeFix later 'repairs' into the complement). A planar face whose
+    first wire is a hole has neither (the kernel turns that wire round), and is made again from
+    the wire round the others. Is there still none, the first side is taken, for the solid's fix.
     ``None`` when no side has the region's area.
 
     ``region`` ``(V, triangles)``: when no side has the area of the triangles, the side that
@@ -229,6 +235,9 @@ def pick_face(surface, wires: list, inward: bool, mesh_area: float, inside=None,
         # two rims bound two bands of a torus. The kernel turned the first rim round, whichever way
         # it ran, and made the other band each time (SimJEB 205: 2025 mm^2 for a fillet of 457)
         variants += [(side, ws, False) for side, ws, _ in variants]
+    if len(wires) > 1 and surface.DynamicType().Name() == "Geom_Plane":
+        k = _outermost(wires)
+        variants += [(inward, [wires[k], *wires[:k], *wires[k + 1 :]], True)] if k else []
     # of the two directions of the wires, one bounds the region and the other everything else:
     # a face on the wrong side integrates to minus the region's area, with no BRepCheck fault,
     # until the solid's fix makes it the complement it is (ABC 920: 4.2 mm^2 of a sphere became
@@ -269,11 +278,35 @@ def pick_face(surface, wires: list, inward: bool, mesh_area: float, inside=None,
     return first
 
 
+def _outermost(wires: list) -> int:
+    """Which of the wires of a planar face goes round the others: that of the largest extent."""
+    extent = []
+    for w in wires:
+        box = Bnd_Box()
+        brepbndlib.Add(w, box)
+        extent.append(box.SquareExtent())
+    return int(np.argmax(extent))
+
+
 def _well_oriented(face) -> bool:
     try:
         return not ORIENTATION_FAULTS.intersection(face_status(face))
     except Exception:  # noqa: BLE001 - BRepCheck could not analyse it: not preferred
         return False
+
+
+def crossed(face) -> list | None:
+    """The edges where the wires of the face cross themselves in the surface's parameters, as far as
+    the kernel names them; ``None`` when no wire does."""
+    if "UnorientableShape" not in face_status(face):
+        return None
+    out, ex = [], TopExp_Explorer(face, TopAbs_WIRE)
+    while ex.More():
+        pair = TopoDS_Edge(), TopoDS_Edge()
+        if BRepCheck_Wire(topods.Wire(ex.Current())).SelfIntersect(face, *pair):
+            out += [e for e in pair if not e.IsNull()]
+        ex.Next()
+    return out
 
 
 def _kind(face) -> int:
@@ -310,10 +343,11 @@ def changed_face(before: list, after: list) -> int | None:
 
 
 def lost_faces(before: list, after: list) -> list[int]:
-    """Indices in ``before`` of the faces that are not in ``after`` as they were: ShapeFix cuts a
-    face whose wires cross into several (the leading edge of a coarse airfoil). Those that were
-    not valid, else those whose area no face of ``after`` has in their place (no farther than the
-    face is large; the nearest pairs first: a part has many faces of one size)."""
+    """Indices in ``before`` (as they are after sewing: it settles the flags of single edges) of
+    the faces that are not in ``after`` as they were: ShapeFix cuts a face whose wires cross into
+    several (the leading edge of a coarse airfoil). Those that were not valid, else those whose
+    area no face of ``after`` has in their place (no farther than the face is large; the nearest
+    pairs first: a part has many faces of one size)."""
     bad = [i for i, f in enumerate(before) if face_status(f)]
     if bad:
         return bad

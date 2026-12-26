@@ -11,6 +11,8 @@ HalfEdge = tuple[int, int, int]  # vertex, next vertex, neighbour label (-1: no 
 CORNER_DEG = 45.0  # a border that turns by this at a vertex, and by three times what it turns at
 CORNER_TURNS = 3.0  # the two beside it, has a corner there,
 SQUARE_DEG = 75.0  # ... beside a B-spline any that turns by this: no curve is sampled so coarsely
+TORN = 0.6  # of its length: the two ends of a piece of a border move apart by no more
+ROOM = 0.05  # of its size: a border of which some points are left out changes by no more
 
 
 def region_borders(
@@ -66,6 +68,68 @@ def region_borders(
     twice = {v for ls in loops.values()
              for v, k in Counter(h[0] for loop in ls for h in loop).items() if k > 1}  # fmt: skip
     return loops, twice
+
+
+def held_corners(V: np.ndarray, loops: dict, placed: dict[int, np.ndarray],
+                 firm=frozenset()) -> set[int]:  # fmt: skip
+    """The corners that stay at their mesh vertices, on a mesh whose vertices are the part's own
+    points. ``loops``: per region its borders as ``(chain, neighbour)`` segments; ``placed``: the
+    corners on their surfaces; ``firm``: those that are not to be changed.
+
+    Where surfaces that only stand in for a part's faces meet, their common point is some 0.1 mm
+    beside the vertex, and a fine mesh has borders of 0.005 mm there: their ends changed places or
+    fell on one another, and the face had no outline (a turbine blade: 58 of 145 faces that failed,
+    four of its walls among them). The vertex is as near to all the surfaces as the fits are. So no
+    move may change such a piece by more than ``TORN`` of its length, or turn it by more than about
+    thirty degrees."""
+    ends = np.array(sorted({(min(c[0], c[-1]), max(c[0], c[-1])) for ls in loops.values()
+                            for loop in ls for c, _nb in loop if c[0] != c[-1]}),
+                    dtype=np.int64).reshape(-1, 2)  # fmt: skip
+    names = np.array(sorted(placed))
+    move = np.array([placed[v] - V[v] for v in names.tolist()]).reshape(-1, 3)
+    i, j = np.searchsorted(names, ends).T
+    long = np.linalg.norm(V[ends[:, 1]] - V[ends[:, 0]], axis=1)
+    still, fixed = np.zeros(len(names), bool), np.isin(names, list(firm))
+    while True:  # (a corner that goes back may tear the next piece)
+        torn = np.linalg.norm(move[j] - move[i], axis=1) > TORN * long
+        torn &= ~(still | fixed)[i] | ~(still | fixed)[j]
+        if not torn.any():
+            return set(names[still].tolist())
+        still[np.r_[i[torn], j[torn]]] = True
+        still &= ~fixed
+        move[still] = 0.0
+
+
+def region_triangles(labels: np.ndarray, regions) -> dict[int, np.ndarray]:
+    """The triangles of each of ``regions``, ascending (``labels``: per triangle its region)."""
+    order = np.argsort(labels, kind="stable")
+    at = np.asarray(labels)[order]
+    return {r: order[np.searchsorted(at, r) : np.searchsorted(at, r, side="right")]
+            for r in regions}  # fmt: skip
+
+
+def needed(X: np.ndarray, room: float) -> np.ndarray:
+    """Which points of the chain ``X`` its shape needs: the ends (of a closed one the point
+    farthest from them too) and those without which it would be off by more than ``room``, which
+    is no more than ``ROOM`` of its size."""
+    last, room = len(X) - 1, min(room, ROOM * float(np.ptp(X, axis=0).max()))
+    if room <= 0.0 or last < 2:
+        return np.ones(len(X), bool)
+    far = int(np.linalg.norm(X - X[0], axis=1).argmax()) if np.array_equal(X[0], X[-1]) else last
+    keep, todo = np.zeros(len(X), bool), [(0, far), (far, last)]
+    keep[[0, far, last]] = True
+    while todo:
+        a, b = todo.pop()
+        if b - a < 2:
+            continue
+        way, q = X[b] - X[a], X[a + 1 : b] - X[a]
+        at = np.clip(q @ way / max(float(way @ way), 1e-300), 0.0, 1.0)
+        off = np.linalg.norm(q - at[:, None] * way, axis=1)
+        k = a + 1 + int(off.argmax())
+        if off[k - a - 1] > room:
+            keep[k] = True
+            todo += [(a, k), (k, b)]
+    return keep
 
 
 def _simple(run: list[HalfEdge]) -> list[list[HalfEdge]]:
@@ -154,4 +218,5 @@ def border_segments(loop: list[HalfEdge], corners=frozenset()) -> list[tuple[lis
     return segs
 
 
-__all__ = ["border_segments", "region_borders", "sharp_corners", "start_key"]
+__all__ = ["border_segments", "held_corners", "needed", "region_borders", "region_triangles",
+           "sharp_corners", "start_key"]  # fmt: skip

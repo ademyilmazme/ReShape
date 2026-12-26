@@ -39,7 +39,7 @@ from ..core.tolerance import (
     judge,
 )
 from ..kernel import write_brep
-from ..kernel.facets import faceted_solid
+from ..kernel.facets import MOST_FACETS, faceted_solid
 from ..mesh import TriangleIndex
 from ..mesh.stl import read_stl, unit_issues
 from ..recon.reconstruct import chord_cap, design_intent, reconstruct, solid_checks
@@ -152,6 +152,9 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
             )  # fmt: skip
             sections["reconstruction"] = info
             sections["network_consistency"] = _network(info, tc)
+        if result is None:
+            ctx.diagnostics.add(_too_many_flat_faces(info["fallback_reason"], info["flat_faces"]))
+            raise _Stop
         if job.design_intent:
             cancel.check("design_intent")
             ctx.report("design_intent", 0.5, "relations, features, replay")
@@ -246,10 +249,14 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
         checks, rt, dev, step, brep = check(result)
         failed = any(c["status"] == "fail" for c in checks) or not rt.passed
         acc = accuracy_outcome(dev.verdict, dev.over_fraction)
-        if info["level"] == "mixed" and (failed or acc == "fail"):
+        why = "accuracy" if not failed else "solid checks / round trip"
+        refused = info["level"] == "mixed" and (failed or acc == "fail")
+        if refused and len(stl.triangles) > MOST_FACETS:  # it stays the result of a failed run
+            ctx.diagnostics.add(_too_many_flat_faces(f"the mixed solid failed its {why}",
+                                                     len(stl.triangles)))  # fmt: skip
+        elif refused:
             # a partial solid that fails a check or the accuracy is not delivered: the faceted
             # solid (the mesh itself) is, validated in its turn
-            why = "accuracy" if not failed else "solid checks / round trip"
             info.update(level="faceted", mixed_rejected=why,
                         fallback_reason=f"the mixed solid failed its {why}")  # fmt: skip
             result, model = faceted_solid(stl.vertices, stl.triangles, origin="mode1"), None
@@ -330,6 +337,13 @@ def run_mode1(job: Job, ctx: RunContext) -> RunResult:
     if ended:
         ctx.report("done", 1.0, "finished")
     return result
+
+
+def _too_many_flat_faces(why: str, count: int) -> Issue:
+    return Issue("BREP.TOO_MANY_FLAT_FACES", Severity.ERROR, "reconstruct",
+                 f"no solid: {why}; it would have {count} flat faces, and no more than "
+                 f"{MOST_FACETS} are built", measured=float(count),
+                 limit=float(MOST_FACETS))  # fmt: skip
 
 
 def _feature_history(

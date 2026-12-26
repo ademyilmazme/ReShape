@@ -6,9 +6,12 @@ import numpy as np
 import pytest
 from scipy.interpolate import make_interp_spline
 
-from reshape.kernel.build import make_surface
-from reshape.kernel.rims import from_point, from_sharpest, rim_starts
-from reshape.kernel.tangency import on_surfaces
+from reshape.kernel.build import analytic_solid, bspline_surface, make_surface
+from reshape.kernel.queries import volume
+from reshape.kernel.rims import from_point, from_sharpest, rim_starts, seam_vertices
+from reshape.kernel.shapes import ShapeHandle
+from reshape.kernel.tangency import Moved, on_surfaces
+from reshape.kernel.tessellate import tessellate
 from reshape.recon.bsurface import PERIODIC, FreeformSurface
 
 
@@ -90,3 +93,147 @@ def test_the_seam_goes_past_the_holes_of_a_side(wide):
         assert beside.max() < wide + 1.5 / N_RIM
     else:
         assert beside.max() < 1e-3
+
+
+@pytest.mark.parametrize("begin", [0.0, 0.25, 0.31234])
+def test_a_closed_surface_that_begins_elsewhere_is_the_same_surface(begin):
+    fs = _side()
+    surf = bspline_surface(fs, begin=begin)
+    assert surf.IsUPeriodic()
+    assert surf.Bounds()[:2] == pytest.approx((0.0, 1.0))
+    u, v = np.random.default_rng(2).uniform(0.0, 1.0, (2, 60))
+    got = np.array([surf.Value(float(a), float(b)).Coord() for a, b in zip(u, v, strict=True)])
+    assert np.abs(got - fs.evaluate(np.mod(u + begin, 1.0), v)).max() < 1e-9
+
+
+def _between(way, hole: float) -> tuple[FreeformSurface, np.ndarray, dict]:
+    """A side between two ends with four corners each, the lower one at the parameters ``way``, and
+    a hole of the half width ``hole`` over the line u = 0."""
+    fs, u = _side(), np.arange(N_RIM) / N_RIM
+    a = 2.0 * np.pi * np.arange(16) / 16
+    V = np.concatenate([
+        fs.evaluate(np.mod(way, 1.0), np.full(len(way), 1.0 / 14.0)),
+        fs.evaluate(u, np.full(N_RIM, 13.0 / 14.0)),
+        fs.evaluate(np.mod(hole * np.cos(a), 1.0), 0.5 + 0.15 * np.sin(a))])  # fmt: skip
+    loops = []
+    for first, n, corners in ((0, len(way), (0, 12, 24, 36)), (len(way), N_RIM, (6, 18, 30, 42))):
+        ends = [*corners, corners[0] + n]
+        loops.append([([first + i % n for i in range(p, q + 1)], 1 + k % 2)
+                      for k, (p, q) in enumerate(zip(ends[:-1], ends[1:], strict=True))])
+    first = len(way) + N_RIM
+    loops.append([([*range(first, first + 16), first], 3)])
+    return fs, V, {0: loops}
+
+
+def _fits(fs: FreeformSurface) -> dict[int, tuple[str, dict]]:
+    return {0: ("bspline", {"surface": fs}), **{r: ("plane", {}) for r in (1, 2, 3)}}
+
+
+def test_the_seam_between_ends_with_corners_goes_past_the_holes():
+    """The kernel takes the corner nearest to u = 0: with a hole on its line, another one."""
+    way = np.arange(N_RIM) / N_RIM
+    fs, V, loops = _between(way + 0.01, 0.005)
+    assert seam_vertices(V, loops, _fits(fs), {}, {}) == {}
+    fs, V, loops = _between(way + 0.01, 0.06)
+    earlier = {}
+    (v, u), = seam_vertices(V, loops, _fits(fs), {}, earlier).values()
+    assert fs.closest(V[[v]])[0][0, 0] == pytest.approx(u)
+    corners = np.r_[0.01 + 0.25 * np.arange(4), 0.125 + 0.25 * np.arange(4)]
+    apart = np.abs((u - np.r_[0.0, corners] + 0.5) % 1.0 - 0.5)
+    assert apart[0] > 0.06
+    assert np.sort(apart)[1 if apart.min() < 1e-9 else 0] > 0.05  # (or it is one of the corners)
+    # it stays there while the other corners change, and no longer than its line is free
+    loops[0][1] = [([*loops[0][1][-1][0][:-1], *loops[0][1][0][0]], 1), *loops[0][1][1:-1]]
+    assert seam_vertices(V, loops, _fits(fs), {}, earlier) == {0: (v, u)}
+    earlier = {0: int(loops[0][0][0][0][0])}
+    assert seam_vertices(V, loops, _fits(fs), {}, earlier)[0][0] != loops[0][0][0][0][0]
+
+
+def test_the_seam_between_ends_with_corners_meets_each_of_them_once():
+    """The lower end goes back by a tenth of the way round over the corner nearest to u = 0."""
+    way = np.arange(N_RIM) / N_RIM + 0.01
+    way[:6] = [0.01, 0.04, 0.0, -0.04, 0.0, 0.05]
+    way[-1] = 0.93
+    fs, V, loops = _between(way, 0.001)
+    (_v, u), = seam_vertices(V, loops, _fits(fs), {}, {}).values()
+    assert 0.05 < u < 0.92
+
+
+def _one_whole_end(lines) -> tuple[FreeformSurface, np.ndarray, dict]:
+    """A side between an end with four corners, a quarter of the way round apart, and one that is a
+    single closed edge, with a hole over each of the parameters ``lines``."""
+    fs, u = _side(), np.arange(N_RIM) / N_RIM
+    a = 2.0 * np.pi * np.arange(16) / 16
+    V = np.concatenate([fs.evaluate(u, np.full(N_RIM, 1.0 / 14.0)),
+                        fs.evaluate(u, np.full(N_RIM, 13.0 / 14.0)),
+                        *(fs.evaluate(np.mod(at + 0.01 * np.cos(a), 1.0), 0.5 + 0.15 * np.sin(a))
+                          for at in lines)])  # fmt: skip
+    lower = [([i % N_RIM for i in range(12 * k, 12 * k + 13)], 1 + k % 2) for k in range(4)]
+    whole = [([*range(N_RIM, 2 * N_RIM), N_RIM], 2)]
+    first = [2 * N_RIM + 16 * k for k in range(len(lines))]
+    return fs, V, {0: [lower, whole, *([([*range(i, i + 16), i], 3)] for i in first)]}
+
+
+def test_the_seam_from_an_end_with_corners_to_a_whole_one_goes_past_the_holes():
+    """The closed edge of the other end goes to the line of a corner. Where each of them is on that
+    of a hole, the seam starts between two of them."""
+    lines = 0.25 * np.arange(4)
+    fs, V, loops = _one_whole_end(lines[1:])
+    assert seam_vertices(V, loops, _fits(fs), {}, {}) == {}
+    fs, V, loops = _one_whole_end(lines)
+    (v, u), = seam_vertices(V, loops, _fits(fs), {}, {}).values()
+    assert v < N_RIM  # (of the end that has corners)
+    assert fs.closest(V[[v]])[0][0, 0] == pytest.approx(u)
+    assert np.abs((u - lines + 0.5) % 1.0 - 0.5).min() > 0.1
+
+
+BOTH_ENDS = (((7.9, -5, 11), (9, 5, 13)), ((-9, -5, -1), (-2, 5, 1)), ((6, -1, 4), (9, 1, 7)))
+ONE_END = (((-9, -5, -1), (-2, 5, 1)), ((-3, 3, 4), (-1, 5, 7)), ((-3, -5, 4), (-1, -3, 7)))
+
+
+def _slotted(cuts=BOTH_ENDS) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+    """An elliptic bar without the boxes ``cuts``: with a step at both ends and a pocket under one
+    of the steps, or with a step at one end and a pocket over each of its two sides. ``(V, T,
+    labels, fits)``, its side one surface that is closed at the pocket."""
+    from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
+    from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCC.Core.BRepBuilderAPI import (
+        BRepBuilderAPI_MakeEdge,
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_MakeWire,
+    )
+    from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakePrism
+    from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Elips, gp_Pnt, gp_Vec
+
+    ring = BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(gp_Pnt(), gp_Dir(0, 0, 1)), 8.0, 4.0)).Edge()
+    face = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(ring).Wire()).Face()
+    shape = BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, HIGH)).Shape()
+    for a, b in cuts:
+        shape = BRepAlgoAPI_Cut(shape, BRepPrimAPI_MakeBox(gp_Pnt(*a), gp_Pnt(*b)).Shape()).Shape()
+    handle = ShapeHandle.from_shape(shape, "slotted")
+    m = tessellate(handle, 0.01, 0.1)
+    V, T, labels = np.asarray(m.vertices), np.asarray(m.triangles), np.asarray(m.face_index)
+    t = V[T]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    fits = {}
+    for r in np.unique(labels).tolist():
+        way = n[labels == r].sum(axis=0) / np.linalg.norm(n[labels == r].sum(axis=0))
+        flat = BRepAdaptor_Surface(handle.index.face(handle.index.faces[r])).GetType() == 0
+        fits[r] = (("plane", {"n": way, "d": float(way @ t[labels == r][0, 0])}) if flat
+                   else ("bspline", {"surface": _side()}))  # fmt: skip
+    return V, T, labels, fits
+
+
+@pytest.mark.parametrize(("cuts", "planes", "edges"), [(BOTH_ENDS, 11, 27), (ONE_END, 14, 33)])
+def test_a_side_whose_seam_would_cross_a_pocket_is_built_with_it_elsewhere(cuts, planes, edges):
+    V, T, labels, fits = _slotted(cuts)
+    assert sorted(k for k, _g in fits.values()) == ["bspline"] + ["plane"] * planes
+    moved = Moved()
+    solid, info = analytic_solid(V, T, labels, fits, sew_tolerance_mm=0.01, moved=moved)
+    assert solid is not None, info
+    assert len(moved.seams) == 1
+    assert len(solid.index.faces) == planes + 1
+    assert len(solid.index.edges) == edges  # (the borders of pockets and of the ends are whole)
+    assert volume(solid) == pytest.approx(
+        float(np.einsum("ij,ij->i", V[T[:, 0]], np.cross(V[T[:, 1]], V[T[:, 2]])).sum() / 6.0),
+        rel=2e-3)  # fmt: skip

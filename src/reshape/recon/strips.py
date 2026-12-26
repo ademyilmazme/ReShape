@@ -41,7 +41,7 @@ from scipy.sparse.csgraph import connected_components
 from . import fits as F
 from .edges import SHARP
 from .meshctx import COPLANAR_RAD
-from .meshgraph import EdgeTable
+from .meshgraph import EdgeTable, members
 
 #: From here on two strips meet at a corner. A hexagon's sides turn by 60 degrees, but in a drawing
 #: or a mesh seldom exactly; the strips of a pin of seven by 51.
@@ -88,6 +88,7 @@ class _Regions:
     def __init__(self, table: EdgeTable, labels: np.ndarray, fits: dict[int, tuple[str, dict]],
                  tol_mm: float) -> None:  # fmt: skip
         self.table, self.labels, self.fits, self.tol_mm = table, labels, fits, tol_mm
+        self.tris = members(labels)
         self.points: dict[int, np.ndarray] = {}
         self.normal: dict[int, np.ndarray] = {}
         self.near: dict[int, float] = {}
@@ -99,7 +100,7 @@ class _Regions:
         """The vertices of a region; also its normal, and how close to a line they are on it: as
         close as they are to its surface, which is exact or within the tolerance."""
         if r not in self.points:
-            t = np.flatnonzero(self.labels == r)
+            t = self.tris[r]
             P = self.table.vertices[np.unique(self.table.triangles[t])]
             n = self.table.tri_area[t] @ self.table.tri_normal[t]
             exact = F.EXACT_FRACTION * self.tol_mm

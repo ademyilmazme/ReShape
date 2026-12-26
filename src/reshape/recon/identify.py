@@ -37,6 +37,53 @@ MIN_PER_DOF = 4  # vertices per parameter in each training set, else no predicti
 PARALLEL_SIN = math.sin(math.radians(5.0))  # two planes closer than this to parallel: no blend
 COAXIAL_COS = math.cos(math.radians(1.0))  # a plane this close to normal to a cylinder axis
 DOF = {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}
+QUADRIC_POINTS = 12  # vertices of a patch that are tested against all quadrics at once
+QUADRIC_BANDS = 5.0  # bands of leeway of that first-order test
+
+
+def on_quadric(P: np.ndarray, tau: float) -> bool:
+    """May the points lie within about ``tau`` of one quadric (a plane, sphere, cylinder or cone
+    is one)? Ten coefficients: the quadric of least algebraic residual, its distance from the
+    points to first order. ``True`` for fewer than ``QUADRIC_POINTS`` points, which one always
+    nearly holds. Microseconds, where fitting the four types to a freeform patch takes 70 ms."""
+    if len(P) < QUADRIC_POINTS:
+        return True
+    c = P.mean(axis=0)
+    size = float(np.abs(P - c).max())
+    if size <= 0.0:
+        return True
+    x, y, z = ((P - c) / size).T
+    D = np.column_stack([x * x, y * y, z * z, x * y, y * z, z * x, x, y, z, np.ones(len(P))])
+    q = np.linalg.svd(D, full_matrices=False)[2][-1]
+    g = np.column_stack([2 * q[0] * x + q[3] * y + q[5] * z + q[6],
+                         2 * q[1] * y + q[3] * x + q[4] * z + q[7],
+                         2 * q[2] * z + q[4] * y + q[5] * x + q[8]])  # fmt: skip
+    slope = np.linalg.norm(g, axis=1)
+    if slope.min() <= 1e-6 * max(float(slope.max()), 1e-300):
+        return True  # a singular quadric (two planes, a cone's apex): no verdict
+    return float((np.abs(D @ q) / slope).max()) * size <= QUADRIC_BANDS * tau
+
+
+def flattened(ctx, faces: list, band: float) -> list:
+    """``faces`` ``(triangles, kind, fit)`` with the curved ones made planes that a plane holds as
+    well: within ``band`` every vertex that the curved surface holds so, and every other as nearly
+    as that. A patch as flat as the mesh is exact is a cone of half angle 90 degrees as well, which
+    follows the rounding of its vertices; with the apex in the patch it has no face (a turbine blade
+    had seven). (Three points say nothing: a triangle left of a face stays on its surface.)"""
+    out = []
+    for tris, kind, fit in faces:
+        if kind != "plane":
+            P = ctx.V[np.unique(ctx.T[tris])]
+            off = np.abs(F.residuals(kind, fit.params, P))
+            held = off <= band
+            plane = F.fit_plane(P[held]) if held.sum() > DOF["plane"] else None
+            if plane is not None and plane.max_resid <= band:
+                r = np.abs(F.residuals("plane", plane.params, P))
+                if r.max() <= max(band, float(off.max())):  # (two lines are always on a plane)
+                    kind = "plane"
+                    fit = F.Fit(kind, plane.params, float(r.max()), float(np.sqrt((r * r).mean())))
+        out.append((tris, kind, fit))
+    return out
 
 
 def held_out_error(kind: str, fit, P, FN, TC, VN) -> float | None:
@@ -143,4 +190,4 @@ def rolling_ball(P, neighbours: list[tuple[str, dict]]):
     return sorted((f for f in out if math.isfinite(f.max_resid)), key=lambda f: f.max_resid)
 
 
-__all__ = ["held_out_error", "rolling_ball"]
+__all__ = ["flattened", "held_out_error", "on_quadric", "rolling_ball"]

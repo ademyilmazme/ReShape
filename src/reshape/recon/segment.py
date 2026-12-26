@@ -23,17 +23,18 @@ from __future__ import annotations
 
 import math
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
 from . import workclock
 from .absorb import absorb_parts, absorb_regions, leftover_splines, planar_faces
-from .exactsplit import exact_faces
+from .exactsplit import LARGE_MESH, exact_faces
+from .gaps import WALL, smooth_groups
 from .groupspline import freeform_fit as _freeform
 from .groupspline import freeform_regions as _freeform_regions
 from .groupspline import tube_fit as _tube
@@ -45,8 +46,10 @@ from .misfit import PARAMETERS
 from .partition import compact
 from .partition import refine as refine_partition
 from .sweptjoin import join_swept
+from .walls import folds, wall
 
-WORK_BUDGET = 15000.0  # segmentation work per mesh (``workclock`` units; ~55-100 per second)
+WORK_BUDGET = 15000.0  # segmentation work (``workclock`` units; ~55-100 per second) per mesh, or
+# per ``LARGE_MESH`` triangles of a larger one: it has more faces
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,10 +143,10 @@ def _grow(ctx, seed_tris, group_mask, assigned, fit, tau, params):
     """Grow a region from ``seed_tris`` while triangles fit; refit the same type; repeat."""
     region = np.zeros(ctx.m, bool)
     region[seed_tris] = True
+    tris = np.unique(seed_tris)
     last_size = -1
     for _ in range(params.refit_rounds + 1):
         while True:
-            tris = np.nonzero(region)[0]
             cand = ctx.neighbors(tris)
             cand = cand[group_mask[cand] & ~assigned[cand] & ~region[cand]]
             if len(cand) == 0:
@@ -152,7 +155,7 @@ def _grow(ctx, seed_tris, group_mask, assigned, fit, tau, params):
             if not ok.any():
                 break
             region[cand[ok]] = True
-        tris = np.nonzero(region)[0]
+            tris = np.sort(np.r_[tris, cand[ok]], kind="stable")
         if len(tris) == last_size:
             break
         last_size = len(tris)
@@ -163,7 +166,7 @@ def _grow(ctx, seed_tris, group_mask, assigned, fit, tau, params):
         if params.facet_check and not ctx.facet_ok(nf.kind, nf.params, tris, tau).all():
             break
         fit = nf
-    return np.nonzero(region)[0], fit
+    return tris, fit
 
 
 def _seed_patch(ctx, seed, group_mask, assigned, n_min):
@@ -314,8 +317,9 @@ def group_regions(table: EdgeTable, cut: np.ndarray, params: SegParams, seed: in
     edge, it separates two groups). ``sharp`` (per edge, default ``cut``) marks the creases along
     which a wrapped region is cut open."""
     t0 = time.perf_counter()
-    deadline = workclock.now() + params.work_budget
     ctx = _Ctx(table, params.facet_cap_mm)
+    budget = params.work_budget * max(1.0, ctx.m / LARGE_MESH)
+    deadline = workclock.now() + budget
     rng = np.random.default_rng(seed)
     labels = np.full(ctx.m, -1, dtype=np.int64)
     # the exact analytic faces of the whole mesh first; the groups are of what they leave
@@ -324,10 +328,8 @@ def group_regions(table: EdgeTable, cut: np.ndarray, params: SegParams, seed: in
     for k, (reg, kind, _fit) in enumerate(known):
         labels[reg] = k
         chance[reg] = len(np.unique(ctx.T[reg])) - PARAMETERS[kind] < TOLD
-    keep = ~cut & (labels[table.tri] < 0).all(axis=1)
-    tri = table.tri[keep]
-    g = sp.coo_matrix((np.ones(len(tri)), (tri[:, 0], tri[:, 1])), shape=(ctx.m, ctx.m))
-    n_groups, glab = connected_components(g, directed=False)
+    glab = smooth_groups(table, cut, labels < 0, ctx.facet_cap, ctx.pairs_of)
+    n_groups = int(glab.max()) + 1
     types: dict[int, str] = {}
     fits: dict[int, Any] = {}  # the fit each region was accepted with (None: freeform)
     for k, (_reg, kind, fit) in enumerate(known):
@@ -340,31 +342,46 @@ def group_regions(table: EdgeTable, cut: np.ndarray, params: SegParams, seed: in
     order = np.argsort(np.bincount(glab, minlength=n_groups))[::-1]
     members = np.argsort(glab, kind="stable")
     bounds = np.concatenate([[0], np.cumsum(np.bincount(glab, minlength=n_groups))])
-    for gi in order:
-        tris = members[bounds[gi] : bounds[gi + 1]]
-        if labels[tris[0]] >= 0:  # on an exact face
+    order = order[labels[members[bounds[order]]] < 0]  # (the others are on an exact face)
+    # which groups are one simple surface, before the work on any that is not, and with a budget of
+    # its own: a few large ones must not use up what thousands of planes need, nor these what the
+    # large ones do. A large wall is one closed surface, and what that leaves of it are more groups
+    todo, groups = deque(members[bounds[gi] : bounds[gi + 1]] for gi in order), []
+    across = ~folds(table, sharp)
+    start = workclock.now()
+    until = start + budget
+    while todo:
+        tris = todo.popleft()
+        fit, ok = (None, False) if workclock.now() > until else _simplest(ctx, tris, params)
+        got = None
+        if not ok and params.freeform_fit and len(tris) > WALL and workclock.now() <= until:
+            got = wall(ctx, tris, params, across, until)
+        if got is None:
+            groups.append((tris, fit if ok else None))
             continue
-        if workclock.now() > deadline:
-            timed_out = True
+        labels[got[0]] = nxt
+        types[nxt], fits[nxt] = BSPLINE, got[1]
+        nxt += 1
+        n_freeform_groups += 1
+        rest = np.setdiff1d(tris, got[0])
+        piece = ctx.pieces(rest, across)
+        glab[rest] = n_groups + piece
+        todo.extend(rest[piece == k] for k in range(int(piece.max(initial=-1)) + 1))
+        n_groups = int(glab.max()) + 1
+    deadline += workclock.now() - start
+    for tris, fit in groups:
+        if fit is not None or workclock.now() > deadline:
+            timed_out |= fit is None
             labels[tris] = nxt
-            types[nxt] = FREEFORM
-            fits[nxt] = None
-            nxt += 1
-            continue
-        fit, ok = _simplest(ctx, tris, params)
-        if ok:
-            labels[tris] = nxt
-            types[nxt] = fit.kind
+            types[nxt] = FREEFORM if fit is None else fit.kind
             fits[nxt] = fit
             nxt += 1
             continue
         n_split += 1
         ff = tube = None
         if params.freeform_fit:
-            ing = np.zeros(ctx.m, bool)
-            ing[tris] = True
-            ce = np.flatnonzero(sharp & ing[table.tri[:, 0]] & ing[table.tri[:, 1]])
-            ff = _freeform(ctx, table, tris, ce, params)
+            inner = ctx.inner_edges(tris)
+            ff = _freeform(ctx, table, tris, inner[sharp[inner]], params)
             if ff is None:  # a tube that no crease opens: one surface closed round it
                 tube = _tube(ctx, table, tris, params, deadline)
         if tube is not None:
@@ -440,7 +457,7 @@ def join_groups(groups: Groups, table: EdgeTable, params: SegParams, sharp: np.n
         labels, types, fits, ginfo = select_network(ctx, table, labels, types, fits, params,
                                                     sharp, until)  # fmt: skip
     n_merged = n_moved = 0
-    tried: set = set()
+    tried: dict = {}
     for rnd in range(2 if params.merge_across_groups else 0):
         # merge, then give the boundary triangles to the surfaces they lie on (``partition``):
         # tilted fits that kept two halves of one face apart are then exact, and merge

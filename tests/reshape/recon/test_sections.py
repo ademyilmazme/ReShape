@@ -9,14 +9,16 @@ import pytest
 from rsbench import occ_utils as ou
 from rsbench.synth.naca import section_points
 
+from reshape.recon.anchors import chord_turning
 from reshape.recon.bsurface import C0, PERIODIC
-from reshape.recon.sections import (
-    chord_turning,
+from reshape.recon.sections import fit_sections
+from reshape.recon.slicing import (
     cut_sections,
     edge_table,
-    fit_sections,
+    ruled_axis,
     slice_loop,
     span_axis,
+    tube_body,
 )
 from reshape.recon.tube import tube_topology
 
@@ -135,10 +137,8 @@ def test_a_corner_turns_by_its_angle_and_a_circle_by_its_curvature():
 
 
 def test_the_sections_of_a_blade_are_anchored_at_its_sharp_trailing_edge():
-    from reshape.recon.sections import _tube
-
     P, lt, topo = _lateral(_airfoil(), 0.01, 0.2)
-    tb = _tube(P, lt, *topo)
+    tb = tube_body(P, lt, *topo)
     heights = np.linspace(tb.lo + 1e-3, tb.hi - 1e-3, 9)
     secs, outward = cut_sections(tb, heights, 0.01)
     assert outward  # the facets of a solid face away from the axis
@@ -204,6 +204,67 @@ def test_a_smooth_duct_is_one_periodic_surface():
     assert res is not None
     assert res.surface.closure == PERIODIC
     assert res.max_resid <= tol
+
+
+def _band(outline: np.ndarray, rows: int, at):
+    """The wall of the closed ``outline`` (n, 2) in ``rows`` rows, its points by ``at(x, y, s)``:
+    ``(P, triangles, topology)``."""
+    n, k = len(outline), np.arange(len(outline))
+    P = np.concatenate([at(*outline.T, s) for s in np.linspace(0.0, 1.0, rows + 1)])
+    tri = [np.c_[j * n + k, j * n + (k + 1) % n, (j + 1) * n + (k + 1) % n] for j in range(rows)]
+    tri += [np.c_[j * n + k, (j + 1) * n + (k + 1) % n, (j + 1) * n + k] for j in range(rows)]
+    tri = np.concatenate(tri)
+    return P, tri, tube_topology(P, tri)
+
+
+def test_a_wall_too_low_for_more_sections_gets_more_spans_round_it():
+    """A drafted wall half a millimetre high round a box with rounded corners."""
+    a = np.linspace(0.0, 2.0 * np.pi, 240, endpoint=False)
+    c, s = np.cos(a), np.sin(a)
+    r = (np.abs(c / 10.0) ** 8 + np.abs(s / 6.0) ** 8) ** -0.125
+    P, tri, topo = _band(np.c_[r * c, r * s], 3, lambda x, y, h: np.c_[
+        x * (1.0 - 0.01 * h), y * (1.0 - 0.017 * h), np.full(len(x), 0.5 * h)])  # fmt: skip
+    res = fit_sections(P, tri, *topo, 0.05)
+    assert res is not None
+    assert res.max_resid <= 0.025
+
+
+def test_a_short_duct_between_slanted_ends_is_cut_along_its_span_axis():
+    """The ends are far enough apart along their own normal, and overlap along the duct."""
+    a = np.linspace(0.0, 2.0 * np.pi, 96, endpoint=False)
+    up = np.tan(np.radians([45.0, 30.0]))
+    P, tri, topo = _band(np.c_[5.0 * np.cos(a), 4.0 * np.sin(a)], 12, lambda x, y, h: np.c_[
+        x, y * (1.0 + 0.1 * h), (1.0 - h) * up[0] * x + h * (6.0 + up[1] * x)])  # fmt: skip
+    assert (P[topo[0]][:, 2]).max() > (P[topo[1]][:, 2]).min()
+    assert ruled_axis(P, tri, *topo[:2]) is None
+    assert tube_body(P, tri, *topo) is not None
+    assert tube_body(P, tri, *topo, ruled=True) is None
+    res = fit_sections(P, tri, *topo, 0.05)
+    assert res is not None
+    assert res.max_resid <= 0.05
+
+
+@pytest.mark.parametrize(("wide", "draft"), [(0.5, 0.0), (0.2, 0.02)])
+def test_a_wall_with_a_deep_window_at_one_end_is_cut_along_its_rulings(wide, draft):
+    """No plane across its span axis lies between the two ends, or those that do are all far from
+    the rim that is left."""
+    n, rows, k = 120, 16, np.arange(120)
+    c, s = np.cos(2.0 * np.pi * k / n), np.sin(2.0 * np.pi * k / n)
+    r = ((c / 10.0) ** 6 + (s / 6.0) ** 6) ** (-1.0 / 6.0)
+    P = np.concatenate([np.c_[(r + draft * h) * c, (r + draft * h) * s, np.full(n, h)]
+                        for h in np.linspace(0.0, 12.0, rows + 1)])  # fmt: skip
+    top = np.where(np.abs(k - n // 2) < 0.5 * wide * n, 3, rows)
+    j, i = np.nonzero(np.arange(rows)[:, None] < top)
+    a, b = j * n + i, j * n + (i + 1) % n
+    vi, inv = np.unique(np.r_[np.c_[a, b, b + n], np.c_[a, b + n, a + n]], return_inverse=True)
+    P, tri = P[vi], inv.reshape(-1, 3)
+    topo = tube_topology(P, tri)
+    assert abs(ruled_axis(P, tri, *topo[:2])[2]) > 0.999
+    assert (tube_body(P, tri, *topo) is None) == (wide > 0.4)
+    assert tube_body(P, tri, *topo, ruled=True) is not None
+    res = fit_sections(P, tri, *topo, 0.05)
+    assert res is not None
+    assert res.max_resid <= 0.025
 
 
 def test_ends_that_no_plane_across_separates_have_no_span_axis():

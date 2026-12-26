@@ -25,16 +25,17 @@ from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakeSolid,
     BRepBuilderAPI_MakeVertex,
-    BRepBuilderAPI_MakeWire,
 )
-from OCC.Core.gp import gp_Pnt
+from OCC.Core.gp import gp_Dir, gp_Pln, gp_Pnt
 from OCC.Core.ShapeFix import ShapeFix_Shape
 from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCC.Core.TopoDS import TopoDS_Shell, topods
 
 from .guard import occ_guard
 from .shapes import ShapeHandle
+from .wires import closed_wire
 
+MOST_FACETS = 200_000  # flat faces of a solid: 0.7 ms and 8 KB each to build, more to check
 MAX_BEND = 16  # pieces of one mesh edge along a fitted face
 FLAT_MM = 1e-7  # a triangle no higher than this has no area for the kernel (its own confusion)
 
@@ -192,14 +193,14 @@ class Facets:
     def face(self, a: int, b: int, c: int):
         """The planar face of triangle (a, b, c), or None if it is degenerate."""
         p = np.array([self._at(v) for v in (a, b, c)])
-        if len({a, b, c}) < 3 or np.linalg.norm(np.cross(p[1] - p[0], p[2] - p[0])) < 1e-12:
+        n = np.cross(p[1] - p[0], p[2] - p[0])
+        if len({a, b, c}) < 3 or np.linalg.norm(n) < 1e-12:
             return None
-        mw = BRepBuilderAPI_MakeWire()
-        for x, y in ((a, b), (b, c), (c, a)):
-            mw.Add(topods.Edge(self.edge(int(x), int(y))))
-        if not mw.IsDone():
+        wire = closed_wire([topods.Edge(self.edge(int(x), int(y)))
+                            for x, y in ((a, b), (b, c), (c, a))])  # fmt: skip
+        if wire is None:
             return None
-        mf = BRepBuilderAPI_MakeFace(mw.Wire(), True)
+        mf = BRepBuilderAPI_MakeFace(gp_Pln(_pnt(p[0]), gp_Dir(*n.tolist())), wire, False)
         return mf.Face() if mf.IsDone() else None
 
 

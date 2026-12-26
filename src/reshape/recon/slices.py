@@ -24,6 +24,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .meshgraph import edges_of
+
 CHAIN = 5  # rows about one axis that follow each other
 SMOOTH = math.radians(15.0)  # between the facets across an arc, and between the axes
 COAXIAL = math.radians(0.1)
@@ -57,23 +59,29 @@ def torus_circles(params: dict, P: np.ndarray, tol: float) -> int:
     return max(len(steps), 1)
 
 
-def arcs(table, inside: np.ndarray, a: np.ndarray) -> np.ndarray:
-    """The rim edges of the triangles ``inside`` that run across the axis ``a``."""
-    i, j = table.tri.T
-    return np.flatnonzero((inside[i] != inside[j]) & (np.abs(table.direction @ a) < ACROSS))
+def arcs(table, tris: np.ndarray, inside: np.ndarray, a: np.ndarray, pairs_of) -> np.ndarray:
+    """The rim edges of the triangles ``tris`` (``inside``) that run across the axis ``a``;
+    ``pairs_of(triangles)``: their edges (``MeshCtx``)."""
+    e = pairs_of(tris)
+    i, j = table.tri[e].T
+    e = e[inside[i] != inside[j]]
+    return np.sort(e[np.abs(table.direction[e] @ a) < ACROSS])
 
 
-def next_row(table, inside: np.ndarray, rim: np.ndarray, allowed: np.ndarray) -> np.ndarray:
+def next_row(table, inside: np.ndarray, rim: np.ndarray, allowed: np.ndarray,
+             pairs_of) -> np.ndarray:  # fmt: skip
     """The row of facets beyond the arcs ``rim`` of the triangles ``inside``, of the ``allowed``
     ones: those with an edge on the arcs, and those between two of them."""
-    m = len(inside)
-    i, j = table.tri.T
-    first = np.unique(np.where(inside[i[rim]], j[rim], i[rim]))
-    near = _marked(m, first[allowed[first]])
-    e = (table.alpha < SMOOTH) & (near[i] != near[j])
+    i, j = table.tri[rim].T
+    first = np.unique(np.where(inside[i], j, i))
+    first = first[allowed[first]]
+    near = _marked(len(inside), first)
+    e = pairs_of(first)
+    i, j = table.tri[e].T
+    e = (table.alpha[e] < SMOOTH) & (near[i] != near[j])
     other, n = np.unique(np.where(near[i[e]], j[e], i[e]), return_counts=True)
     other = other[(n > 1) & ~inside[other]]
-    return np.unique(np.r_[np.flatnonzero(near), other[allowed[other]]])
+    return np.unique(np.r_[first, other[allowed[other]]])
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,8 +95,9 @@ class _End:
 class _Rows:
     """The rows of a mesh: the found ones, and those beside them that no face holds."""
 
-    def __init__(self, V, T, table, rows: dict, free: np.ndarray, axis_of) -> None:
+    def __init__(self, V, T, table, rows: dict, free: np.ndarray, axis_of, pairs_of) -> None:
         self.V, self.T, self.table, self.axis_of = V, T, table, axis_of
+        self.pairs_of = pairs_of
         self.free = free.copy()
         self.owner = np.full(len(T), -1)
         self.tris: dict[int, np.ndarray] = {}
@@ -107,7 +116,7 @@ class _Rows:
         """``None``: the row ``k`` ends there (module notes)."""
         a, length, table = self.axis[k], self.span[k], self.table
         inside = _marked(len(self.T), self.tris[k])
-        rim = arcs(table, inside, a)
+        rim = arcs(table, self.tris[k], inside, a, self.pairs_of)
         c = self.V[np.unique(self.T[self.tris[k]])] @ a
         mid = table.midpoint[rim] @ a - 0.5 * (c.min() + c.max())
         rim = rim[side * mid > 0.25 * length]
@@ -120,7 +129,7 @@ class _Rows:
         if n < 0:
             if np.mean(self.free[beyond]) <= 0.5:
                 return None  # a face of another kind
-            row = next_row(table, inside, rim, self.free)
+            row = next_row(table, inside, rim, self.free, self.pairs_of)
             b = self.axis_of(row)
             if b is not None and abs(a @ b) >= math.cos(COAXIAL):
                 n = max(self.tris) + 1
@@ -137,13 +146,15 @@ class _Rows:
 
 
 def swept_rows(V, T, table, rows: dict[int, tuple[np.ndarray, np.ndarray]], free: np.ndarray,
-               axis_of) -> set[int]:  # fmt: skip
+               axis_of, pairs_of=None) -> set[int]:  # fmt: skip
     """The ``rows`` (``{face: (triangles, axis)}``: cylinders and cones of one row, tori of two)
     that are slices of a swept surface. ``free``: the triangles on no face;
-    ``axis_of(triangles)``: the axis of the cylinder or cone through them, or ``None``."""
+    ``axis_of(triangles)``: the axis of the cylinder or cone through them, or ``None``;
+    ``pairs_of(triangles)``: their edges (default: ``meshgraph.edges_of`` the table)."""
     if not rows:
         return set()
-    every = _Rows(V, T, table, rows, free, axis_of)
+    pairs_of = pairs_of or edges_of(table.tri, len(T))
+    every = _Rows(V, T, table, rows, free, axis_of, pairs_of)
     ends: dict[int, tuple[_End | None, _End | None]] = {}
     for _ in range(CHAIN):  # so many rows outwards from the found ones
         for k in [k for k in every.tris if k not in ends]:

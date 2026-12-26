@@ -3,7 +3,14 @@
 import numpy as np
 import pytest
 
-from reshape.kernel.borders import border_segments, region_borders, sharp_corners
+from reshape.kernel.borders import (
+    border_segments,
+    held_corners,
+    needed,
+    region_borders,
+    region_triangles,
+    sharp_corners,
+)
 
 
 def _grid(n: int):
@@ -159,3 +166,71 @@ def test_the_end_of_a_closed_side_stays_one_edge():
     V, loops = _loop([[0.0, 0.0], [4.0, 0.0], [4.0, 1.0], [0.0, 1.0]], 1)
     assert sharp_corners(V, loops, free={1}) == {0, 1, 2, 3}
     assert sharp_corners(V, loops, free={1}, sides={1}) == set()
+
+
+def test_the_triangles_of_each_region_in_order():
+    labels = np.array([4, 2, 4, 9, 2, 4])
+    got = region_triangles(labels, [4, 9, 7])
+    assert {r: t.tolist() for r, t in got.items()} == {4: [0, 2, 5], 9: [3], 7: []}
+
+
+def _length(X):
+    return np.linalg.norm(np.diff(X, axis=0), axis=1).sum()
+
+
+def test_a_long_edge_keeps_the_points_its_shape_needs():
+    a = np.radians(np.linspace(0.0, 90.0, 901))
+    arc = np.c_[10.0 * np.cos(a), 10.0 * np.sin(a), np.zeros(901)]
+    line = np.c_[np.zeros(200), np.linspace(10.0, 30.0, 201)[1:], np.zeros(200)]
+    X = np.r_[arc, line]
+    got = X[needed(X, 1e-3)]
+    assert np.array_equal(got[[0, -1]], X[[0, -1]])
+    assert 57 <= len(got) < 100  # (90 degrees within 0.001 mm: 56 chords of 1.6 degrees at least)
+    step = got[1:] - got[:-1]
+    s = np.clip(((X[:, None] - got[:-1]) * step).sum(2) / (step * step).sum(1), 0.0, 1.0)
+    assert np.linalg.norm(X[:, None] - got[:-1] - s[..., None] * step, axis=2).min(1).max() <= 1e-3
+    assert needed(X, 0.0).all()  # nothing is left out where nothing is allowed
+
+
+@pytest.mark.parametrize("radius", [1.0, 0.001])
+def test_a_closed_edge_keeps_its_shape_round_its_whole_way(radius):
+    """Also where it is as small as what is allowed."""
+    a = np.linspace(0.0, 2.0 * np.pi, 721)
+    X = radius * np.c_[np.cos(a), np.sin(a), np.zeros(721)]
+    X[-1] = X[0]
+    got = X[needed(X, 1e-3)]
+    assert np.array_equal(got[0], got[-1])
+    assert 6 <= len(got) < 200
+    assert _length(got) == pytest.approx(2.0 * np.pi * radius, rel=2e-3 / radius**0.5)
+
+
+def test_a_corner_that_would_turn_a_short_border_round_stays_on_the_mesh():
+    """Three corners 10 mm and 0.01 mm apart, each moved by some 0.05 mm by its surfaces."""
+    V = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.01, 0.0, 0.0], [20.0, 0.0, 0.0]])
+    move = np.array([[0.05, 0.0, 0.0], [0.05, 0.0, 0.0], [-0.02, 0.0, 0.0], [0.0, 0.05, 0.0]])
+    placed = {v: V[v] + move[v] for v in range(4)}
+    loops = {0: [[([0, 1], 1), ([1, 2], 2), ([2, 3], 3)]], 1: [[([1, 0], 0)]]}
+    assert held_corners(V, loops, placed) == {1, 2}
+    assert held_corners(V, loops, placed, {2}) == {1}  # (where a corner is given, the other one)
+    placed[2] = V[2] + move[1]  # both ends the same way: the border between them is as it was
+    assert held_corners(V, loops, placed) == set()
+    assert held_corners(V, {0: []}, placed) == set()
+
+
+def test_a_short_border_whose_ends_move_across_it_is_not_torn():
+    """It is 0.02 mm long, and keeps three quarters of that."""
+    V = np.array([[0.0, 0.0, 0.0], [0.02, 0.0, 0.0]])
+    loops = {0: [[([0, 1], 1), ([1, 0], 2)]]}
+    placed = {0: V[0] + [0.0025, 0.0045, 0.0], 1: V[1] + [-0.0025, -0.0045, 0.0]}
+    assert np.linalg.norm((placed[1] - V[1]) - (placed[0] - V[0])) > 0.01
+    assert held_corners(V, loops, placed) == set()
+    placed[1] = V[1] - [0.009, 0.0, 0.0]
+    assert held_corners(V, loops, placed) == {0, 1}
+
+
+def test_a_corner_that_goes_back_may_hold_the_next_one():
+    V = np.array([[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.02, 0.0, 0.0], [5.0, 0.0, 0.0]])
+    placed = {0: V[0] - [0.05, 0.0, 0.0], 1: V[1] + [0.04, 0.0, 0.0], 2: V[2] + [0.04, 0.0, 0.0],
+              3: V[3]}  # fmt: skip
+    loops = {0: [[([0, 1], 1), ([1, 2], 2), ([2, 3], 3)]]}
+    assert held_corners(V, loops, placed) == {0, 1, 2}

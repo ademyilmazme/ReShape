@@ -21,6 +21,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import fits as F
+from .meshgraph import members
 
 PARAMETERS = {"plane": 3, "sphere": 4, "cylinder": 5, "cone": 6, "torus": 7}
 MIN_FREE = 3  # vertices beyond the parameters: with fewer a misfit says little about the noise
@@ -71,10 +72,11 @@ def misfit(V: np.ndarray, T: np.ndarray, labels: np.ndarray, fits: dict, tau: fl
     """The misfits of the regions ``labels`` with the surfaces ``fits`` (``{region: (kind,
     params)}``); B-splines, which approximate, are left out."""
     points, worst, square, spread, free = {}, {}, {}, {}, {}
+    tris_of = members(labels, fits)
     for r, (kind, g) in fits.items():
         if kind not in PARAMETERS:
             continue
-        P = V[np.unique(T[labels == r])]
+        P = V[np.unique(T[tris_of[r]])]
         d = np.abs(F.residuals(kind, g, P))
         on = d <= INLIER_TOLS * tau
         if not on.any():

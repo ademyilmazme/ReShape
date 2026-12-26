@@ -37,7 +37,18 @@ edge is the interpolation. Between two analytic surfaces that runs midway betwee
 (``_Between``): as near to both as it can be, and no point of it moves along them. The same is
 done where the vertices are kept but a point between them would go more than a quarter of the
 way to the next one: a cylinder and a torus of one radius, parallel to 0.02 degrees, are on one
-line anywhere, and where their edge turned a corner the curve had been left 0.043 mm off both."""
+line anywhere, and where their edge turned a corner the curve had been left 0.043 mm off both.
+
+An analytic surface that only stands in for a face of the part does not hold the vertices either.
+The curve through them went to that surface between any two and came back, 0.04 mm each way over
+steps of 0.1 mm, and crossed itself (two of three edges of a plane for a piece of a blade's shank).
+So it keeps the distance from a firm surface that the vertices have (``_Beside``).
+
+A large mesh has more vertices on its borders than an edge has use for. A cubic through those that
+the shape of the chain needs (``borders.needed``) is not the chain: from a dense row of them to a
+long straight piece, or round a corner, it swings out, by 0.33 mm on that blade, and a face 0.4 mm
+wide between two such edges had not the area of its region. So points of the chain are put back
+where the cubic leaves it (``through``)."""
 
 from __future__ import annotations
 
@@ -45,10 +56,11 @@ from collections.abc import Callable
 
 import numpy as np
 from OCC.Core.GeomAPI import GeomAPI_Interpolate
-from OCC.Core.gp import gp_Pnt
+from OCC.Core.gp import gp_Pnt, gp_Vec
 from OCC.Core.TColgp import TColgp_HArray1OfPnt
 from OCC.Core.TColStd import TColStd_HArray1OfReal
 
+from .borders import needed
 from .foot import project_point
 
 EDGE_FIT_MM = 1e-4  # a fifth of the narrowest band beside an edge (``sharedband.TIGHT_MM``)
@@ -82,6 +94,41 @@ def _interpolated(q: np.ndarray, periodic: bool):
         return (itp.Curve(), t) if itp.IsDone() else None
     except (RuntimeError, IndexError):  # Standard_OutOfRange is an IndexError
         return None
+
+
+def through(X: np.ndarray, room: float) -> np.ndarray:
+    """Points of the chain ``X`` through which the interpolation stays within twice ``room`` of the
+    chain (``room``: how far its own segments leave the edge): those that its shape needs, and where
+    that is not enough more of them, or points of its long segments (module notes)."""
+    if room <= 0.0 or len(X) < 3:
+        return X
+    s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(X, axis=0), axis=1))]
+
+    def chain(x: np.ndarray) -> np.ndarray:
+        return np.column_stack([np.interp(x, s, c) for c in X.T])
+
+    at, p, d = s[needed(X, room)], gp_Pnt(), gp_Vec()
+    for _ in range(2 * ROUNDS):
+        found = _interpolated(chain(at), False)
+        if found is None:
+            return X
+        (c, t), step = found, np.diff(at)
+        told = np.unique(np.r_[s, (at[:-1, None] + step[:, None] * AT).ravel()])
+        k = np.minimum(np.searchsorted(at, told, side="right") - 1, len(step) - 1)
+        off = np.empty(len(told))
+        for i, (u, x) in enumerate(zip((t[k] + (told - at[k]) / step[k] * np.diff(t)[k]).tolist(),
+                                       chain(told), strict=True)):  # fmt: skip
+            c.D1(u, p, d)
+            by, way = np.array(p.Coord()) - x, np.array(d.Coord())
+            off[i] = np.linalg.norm(by - (by @ way) / max(float(way @ way), 1e-300) * way)
+        off[step[k] <= 2.0 * MIN_STEP_MM] = 0.0
+        first = np.lexsort((-off, k))  # (of each segment the point that is farthest off)
+        first = first[np.diff(k[first], prepend=-1) > 0]
+        more = told[first[off[first] > 2.0 * room]]
+        if not len(more):
+            break
+        at = np.union1d(at, more)
+    return chain(at)
 
 
 def _off(surfs, p: np.ndarray) -> float:
@@ -123,6 +170,22 @@ class _Between:
                 break
             p = p - (off - want) / (across @ across) * across
         return p
+
+
+class _Beside:
+    """The points as far from one surface as the points ``q`` of an edge are, which may not be on
+    it: ``at(p, x)`` is that near ``p``, at the station ``x`` (``q[i]`` is at ``i``)."""
+
+    def __init__(self, surf, q: np.ndarray) -> None:
+        self.surf = surf
+        feet = [project_point(surf, p) for p in q]
+        off = np.array([(p - f) @ n for p, (f, n) in zip(q, feet, strict=True)])
+        self.beside = np.where(np.abs(off) > EDGE_FIT_MM, off, 0.0)
+
+    def at(self, p: np.ndarray, x: float) -> np.ndarray:
+        i = min(int(x), len(self.beside) - 2)
+        foot, n = project_point(self.surf, p)
+        return foot + ((i + 1 - x) * self.beside[i] + (x - i) * self.beside[i + 1]) * n
 
 
 def edge_curve(
@@ -216,7 +279,8 @@ def measured_curve(
 ):
     """The curve through ``q``, points of the part's own edge between two surfaces that do not
     both say where it is (``tangency.Moved.placing``). ``moved(p)``: ``p`` moved onto both;
-    ``firm``: the analytic ones, if there are any: the curve stays on them. ``sagitta_mm``: how far
+    ``firm``: the analytic ones, if there are any: the curve stays on them, or as far from them as
+    ``q`` is. ``sagitta_mm``: how far
     the chords of the mesh leave its surface; ``alone``: segments of ``q`` where the surfaces have
     no curve (module notes). ``None`` when ``q`` cannot be interpolated."""
     q = first = np.asarray(q, float)
@@ -228,12 +292,10 @@ def measured_curve(
     miss = q - np.array([moved(p) for p in q])
     doubt, station = _doubt(q, sagitta_mm), np.arange(n, dtype=float)
     cross, limit = np.zeros(n - 1, bool), 2.0 * sagitta_mm
-    between = _Between(firm, q) if len(firm) > 1 else None
+    beside = _Between(firm, q) if len(firm) > 1 else _Beside(firm[0], q) if firm else None
 
     def on_firm(p: np.ndarray, x: float) -> np.ndarray:
-        if between:
-            return between.at(p, x)
-        return project_point(firm[0], p)[0] if firm else p
+        return beside.at(p, x) if beside else p
 
     for round_ in range(ROUNDS):
         c, t = found
@@ -281,4 +343,4 @@ def measured_curve(
     return best
 
 
-__all__ = ["EDGE_FIT_MM", "edge_curve", "measured_curve"]
+__all__ = ["EDGE_FIT_MM", "edge_curve", "measured_curve", "through"]

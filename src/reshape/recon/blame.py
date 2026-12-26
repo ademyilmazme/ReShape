@@ -39,16 +39,22 @@ def region_measures(
     return A, C / np.maximum(A, 1e-300)[:, None]
 
 
-def off_triangles(V: np.ndarray, tris: np.ndarray, fit: tuple[str, dict]) -> float:
+def off_triangles(V: np.ndarray, tris: np.ndarray, fit: tuple[str, dict],
+                  accept_mm: float | None = None) -> float:  # fmt: skip
     """How far a region's surface is from the region's own triangles: the largest distance of
     their edge midpoints and centroids from it. The vertices are within the fit tolerance; between
     them a surface can leave long triangles by any amount (0.94 mm over the 52 mm of a strip of
-    ABC 302), and no way of trimming it brings its face back onto the mesh."""
+    ABC 302), and no way of trimming it brings its face back onto the mesh. ``accept_mm``: the
+    caller only asks whether a freeform surface is farther away than this, so a point within it
+    is not searched further (``closest``; half a minute for a wall of 450 000 triangles)."""
     if fit[0] == "plane":
         return 0.0
     t = V[tris]
     P = np.concatenate([0.5 * (t + np.roll(t, -1, axis=1)).reshape(-1, 3), t.mean(axis=1)])
-    return float(np.abs(residuals(*fit, np.unique(P, axis=0))).max())
+    P = np.unique(P, axis=0)
+    if fit[0] == "bspline" and accept_mm is not None:
+        return float(np.abs(fit[1]["surface"].distance(P, accept=accept_mm)).max())
+    return float(np.abs(residuals(*fit, P)).max())
 
 
 def faces_of_regions(

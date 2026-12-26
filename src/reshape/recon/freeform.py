@@ -147,7 +147,7 @@ def cut_open(tri: np.ndarray, crease: np.ndarray) -> tuple[np.ndarray, np.ndarra
     r, c = np.concatenate(rows), np.concatenate(cols)
     g = sp.coo_matrix((np.ones(len(r)), (r, c)), shape=(3 * m, 3 * m))
     _, lab = connected_components(g, directed=False)
-    new_tri = lab.reshape(m, 3)
+    new_tri = lab.reshape(m, 3).astype(np.int64)  # (callers number pairs of them: a * n + b)
     orig = np.empty(int(lab.max()) + 1, np.int64)
     orig[lab] = tri.ravel()
     return new_tri, orig
@@ -436,6 +436,7 @@ def fit_freeform(
     max_poles: int = MAX_POLES,
     facet_weight: float = 0.0,
     mdl_sigma0: float | None = None,
+    maps: dict[bool, Parametrisation | None] | None = None,
 ) -> FreeformResult | None:
     """B-spline fit of a region: ``P`` its vertices, ``tri`` its triangles (indices into
     ``P``), ``crease`` vertex pairs of sharp edges inside the region (it is cut open there).
@@ -446,16 +447,19 @@ def fit_freeform(
     ``mdl_sigma0`` (mm, the data's quantisation): refine on past the target while the
     description length ``2 N ln(rms / sigma0) + 3 n_poles ln N`` falls, and return the accepted
     fit of least description length (the complexity the data supports, not the first within
-    the tolerance)."""
+    the tolerance). ``maps``: the parameters found so far, by whether the region was cut open,
+    for several calls with one region and one ``crease``."""
     if len(P) < MIN_POINTS or len(tri) < 4:
         return None
     workclock.spend(workclock.FREEFORM_UNITS)
     if mdl_sigma0 is not None:  # complexity is charged by its effective degrees of freedom:
         smooth = min(smooth, MDL_SMOOTH)  # the penalty only keeps the system regular
-    par = parametrise(P, tri, crease)
-    if par is None:
+    cut, maps = crease is not None and len(crease) > 0, {} if maps is None else maps
+    if cut not in maps:
+        maps[cut] = parametrise(P, tri, crease)
+    if (par := maps[cut]) is None:
         return None
-    wrap = _wrap_axis(par) if crease is not None and len(crease) else None
+    wrap = _wrap_axis(par) if cut else None
     uv0, ext = _normalise(par.uv, None if wrap is None else wrap[0])
     split_u = None
     if wrap is not None:

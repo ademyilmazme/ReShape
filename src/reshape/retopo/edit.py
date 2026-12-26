@@ -30,7 +30,6 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
-from ..core.tolerance import ErrorBudget
 from ..mesh.stl import mesh_sagitta
 from ..recon.edges import SHARP
 from ..recon.fits import residuals
@@ -40,6 +39,7 @@ from ..recon.regions import Regions, find_regions
 from ..recon.repair import Repair
 from ..recon.segment import FREEFORM
 from ..recon.sortout import sort_out
+from .fit import tolerances_at
 
 # -- mesh topology (vectorised) ---------------------------------------------------------------
 
@@ -221,16 +221,18 @@ def fit_kind(fit: tuple[str, dict] | None) -> str:
     return kind if kind in KINDS else "auto"
 
 
-def mode1_regions(V, T, tau: float, cap: float,
+def mode1_regions(V, T, tol_mm: float, cap: float,
                   cancel: Callable[[], None] | None = None) -> Regions:  # fmt: skip
-    """The regions a Mode 1 run assembles: its segmentation at the fit tolerance ``tau`` and the
-    facet cap ``cap`` (``recon.regions``) after the step that follows it (``recon.sortout``):
-    regions that are no faces of the part go to the surfaces beside them or become one surface.
-    It is done once, before the user sees the network: a region they draw later is theirs."""
+    """The regions a Mode 1 run assembles at the target ``tol_mm``: its segmentation at the fit
+    tolerance (``fit.tolerances_at``) and the facet cap ``cap`` (``recon.regions``) after the step
+    that follows it (``recon.sortout``): regions that are no faces of the part go to the surfaces
+    beside them or become one surface. It is done once, before the user sees the network: a
+    region they draw later is theirs."""
+    tau, sew = tolerances_at(tol_mm)
     reg = find_regions(V, T, fit_tol_mm=tau, facet_cap_mm=cap, cancel_check=cancel)
     V, T, sharp = reg.table.vertices, reg.table.triangles, reg.edge_label == SHARP
     labels, fits, _ = sort_out(V, T, reg.table, sharp, reg.labels, reg.fits, tau_mm=tau,
-                               cap_mm=cap,
+                               cap_mm=cap, sew_mm=sew,
                                join=Repair(reg.table, sharp, tau, cap).surface)  # fmt: skip
     other = labels != reg.labels
     new = {r for r, f in fits.items() if f is not reg.fits.get(r)}
@@ -268,8 +270,7 @@ def from_segmentation(V, T, tol_mm: float, origin: str = "",
         raise ValueError(f"the tolerance must be positive, got {tol_mm!r}")
     if V.ndim != 2 or V.shape[1] != 3 or T.ndim != 2 or T.shape[1] != 3 or len(T) == 0:
         raise ValueError("need vertices (n, 3) and a non-empty triangle array (m, 3)")
-    tau, cap = ErrorBudget().surface_share * float(tol_mm), chord_cap(mesh_sagitta(V, T))
-    reg = mode1_regions(V, T, tau, cap, cancel)
+    reg = mode1_regions(V, T, float(tol_mm), chord_cap(mesh_sagitta(V, T)), cancel)
     if regions is not None:
         regions.append(reg)
     t = reg.table

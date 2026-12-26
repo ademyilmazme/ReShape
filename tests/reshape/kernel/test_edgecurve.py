@@ -14,7 +14,14 @@ from OCC.Core.Geom import (
 )
 from OCC.Core.gp import gp_Ax3, gp_Dir, gp_Pnt
 
-from reshape.kernel.edgecurve import EDGE_FIT_MM, _interpolated, _off, edge_curve
+from reshape.kernel.edgecurve import (
+    EDGE_FIT_MM,
+    _interpolated,
+    _off,
+    edge_curve,
+    measured_curve,
+    through,
+)
 from reshape.kernel.tangency import on_surfaces
 
 R = 5.0
@@ -110,6 +117,33 @@ def test_a_short_step_the_other_way_does_not_swing_the_curve_out():
     c = edge_curve(q, False, surfs, lambda p: on_surfaces(surfs, p))
     assert far(c) < 0.05
     assert _worst(c, surfs) < 5.0 * EDGE_FIT_MM
+
+
+def _chain_off(q: np.ndarray, X: np.ndarray) -> float:
+    """Largest distance of the interpolation through ``q`` from the chain ``X``."""
+    c, _t = _interpolated(q, False)
+    t = np.linspace(c.FirstParameter(), c.LastParameter(), 8001)
+    p = np.array([c.Value(float(x)).Coord() for x in t])[:, None]
+    a, d = X[:-1], np.diff(X, axis=0)
+    s = np.clip(((p - a) * d).sum(axis=2) / (d * d).sum(axis=1), 0.0, 1.0)
+    return float(np.linalg.norm(p - a - s[..., None] * d, axis=2).min(axis=1).max())
+
+
+def test_the_curve_through_a_chain_does_not_leave_it():
+    """A dense arc that goes on in a straight line of 10 mm, a corner, and steps of which each
+    vertex is needed: a cubic through the vertices alone swings out beside each."""
+    a = np.linspace(0.0, 0.5 * math.pi, 400)
+    arc = np.c_[np.sin(a) - 1.0, 1.0 - np.cos(a), np.zeros(400)]
+    line = [[0.0, 11.0, 0.0], [4.0, 11.0, 0.0]]
+    steps = [[4.0 + 0.3 * k, 11.0 + 0.2 * (k % 2), 0.0] for k in range(1, 8)]
+    for X in (np.r_[arc, line], np.array([*line, *steps]), np.r_[arc, line, steps]):
+        for room in (0.002, 0.01):
+            assert _chain_off(X, X) > 0.03
+            q = through(X, room)
+            assert _chain_off(q, X) < 2.5 * room  # (measured at three points of each piece)
+            assert len(q) < 150
+            assert np.array_equal(q[[0, -1]], X[[0, -1]])
+    assert through(X, 0.0) is X  # nothing is known of the mesh
 
 
 def test_points_that_cannot_be_interpolated_give_no_curve():
@@ -262,3 +296,17 @@ def test_between_two_blends_an_edge_does_not_move_along_them():
     assert min(given) - 2e-4 < min(beside(p) for p in X)
     assert max(beside(p) for p in X) < max(given) + 2e-4
     assert c.NbPoles() < 40
+
+
+def test_an_edge_beside_a_surface_that_does_not_hold_it_stays_beside_it():
+    """The vertices of the mesh lie 0.04 mm above the plane that stands in for the face: the curve
+    went down to it between any two and came back, and crossed itself."""
+    surfs = _surfaces(0.0)
+    t = np.linspace(0.3, 1.1, 41)  # steps of 0.1 mm
+    q = _rim(t, 0.0) + [0.0, 0.0, 0.04]
+    c = measured_curve(q, surfs, lambda p: on_surfaces(surfs, p), surfs[1:], 1e-3)
+    X = np.array([c.Value(float(x)).Coord()
+                  for x in np.linspace(c.FirstParameter(), c.LastParameter(), 2001)])  # fmt: skip
+    assert np.abs(X[:, 2] - 0.04).max() < EDGE_FIT_MM
+    assert np.abs(np.hypot(X[:, 0], X[:, 1]) - R).max() < 1e-3
+    assert (np.diff(np.arctan2(X[:, 1], X[:, 0])) > 0.0).all()  # never back

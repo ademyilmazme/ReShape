@@ -57,7 +57,7 @@ def held(ctx, tris: np.ndarray, res: Any, tau: float) -> Any:
     return replace(res, surface=surface, max_resid=float(d.max()), rms=rms, median_resid=median)
 
 
-def _guarded(fit: Callable) -> Callable:
+def guarded(fit: Callable) -> Callable:
     """``fit``, whose errors leave the group without that surface instead of ending the run; they
     are logged and kept in the context (``fit_errors``)."""
 
@@ -76,21 +76,25 @@ def _guarded(fit: Callable) -> Callable:
     return one
 
 
-@_guarded
+@guarded
 def swept_fit(ctx, tris: np.ndarray, params: Any, steady: bool = False
               ) -> tuple[F.Fit, Any] | None:  # fmt: skip
-    """The turned or extruded surface of the triangles ``tris``, accepted like any other fit."""
+    """The turned or extruded surface of the triangles ``tris``, accepted like any other fit. The
+    context keeps which sets have none: a tube, an open surface and a wall are all asked for it."""
+    key, none = (tris.tobytes(), params.tau_mm, steady), vars(ctx).setdefault("not_swept", set())
+    if hash(key) in none:
+        return None
     vi, inv = np.unique(ctx.T[tris], return_inverse=True)
     res = fit_swept(ctx.V[vi], inv.reshape(-1, 3), params.tau_mm, steady=steady)
-    if res is None:
-        return None
-    g = {"surface": res.surface}
-    if params.facet_check and not ctx.facet_ok(BSPLINE, g, tris, params.tau_mm).all():
+    g = {"surface": None if res is None else res.surface}
+    if res is None or (params.facet_check
+                       and not ctx.facet_ok(BSPLINE, g, tris, params.tau_mm).all()):  # fmt: skip
+        none.add(hash(key))
         return None
     return F.Fit(BSPLINE, g, res.max_resid, res.rms), res
 
 
-@_guarded
+@guarded
 def freeform_fit(ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarray,
               params: Any) -> tuple[F.Fit, Any] | None:  # fmt: skip
     """B-spline fit of the triangles ``tris`` accepted like an analytic fit (vertex distance
@@ -105,14 +109,14 @@ def freeform_fit(ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarr
     # cut open along the creases and not: a real crease (a trailing edge) smoothed over leaves
     # facets off the surface, while a false one (a tightly curved strip of a coarse mesh) cut
     # open makes the surface fold; the accepted fit whose facets lie closest is taken
-    best = None
+    best, maps = None, {}
     variants = [(cr, w) for w in (0.0, FACET_WEIGHT)
                 for cr in ((crease, None) if crease is not None else (None,))]  # fmt: skip
     for cr, w in variants:
         if best is not None and w > 0.0:
             break  # the facets as data only when no fit of the vertices alone holds them
         res = fit_freeform(ctx.V[vi], inv.reshape(-1, 3), params.tau_mm, crease=cr,
-                           facet_weight=w,
+                           facet_weight=w, maps=maps,
                            mdl_sigma0=getattr(params, "mdl_sigma0", None))  # fmt: skip
         if res is None or res.max_resid > params.tau_mm:
             continue
@@ -126,7 +130,22 @@ def freeform_fit(ctx, table: EdgeTable, tris: np.ndarray, crease_edges: np.ndarr
     return None if best is None else best[1:]
 
 
-@_guarded
+def as_tube(ctx, tris: np.ndarray):
+    """The triangles ``tris`` as a region of its own, if that is a tube: ``(vertex numbers, the one
+    of them that each of its points is, points, triangles, tube.tube_topology)``, else ``None``.
+    A vertex where two boundary loops touch (an island at a corner of another) is split, one copy
+    per fan of triangles around it: the loops are then each a simple cycle."""
+    from .freeform import cut_open
+    from .tube import tube_topology
+
+    vi, inv = np.unique(ctx.T[tris], return_inverse=True)
+    lt, un = cut_open(inv.reshape(-1, 3), np.zeros((0, 2), np.int64))
+    P = ctx.V[vi[un]]
+    topo = tube_topology(P, lt)
+    return None if topo is None else (vi, un, P, lt, topo)
+
+
+@guarded
 def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
              deadline: float | None = None) -> tuple[F.Fit, Any] | None:  # fmt: skip
     """B-spline closed in u of a group that is a tube (two ends, holes filled for the
@@ -145,28 +164,25 @@ def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
       fold where the map does (a thin trailing edge beside a crooked cut).
 
     Of the two routes' accepted fits the one with the smaller largest vertex distance is kept
-    (the map's on a tie). ``None`` when the group is no tube or no closed surface holds it."""
-    from .freeform import cut_open
-    from .sections import fit_sections
-    from .tube import tube_topology
+    (the map's on a tie). A group of more than ``sections.MOST_DATA`` vertices is fitted by its
+    sections alone: these are as good with a tenth of the data, the map would take minutes. ``None``
+    when the group is no tube or no closed surface holds it."""
+    from .sections import MOST_DATA, fit_sections
 
     if (got := swept_fit(ctx, tris, params)) is not None:
         return got
-    vi, inv = np.unique(ctx.T[tris], return_inverse=True)
-    # a vertex where two boundary loops touch (an island at a corner of another) is split, one
-    # copy per fan of triangles around it: the loops are then each a simple cycle
-    lt, un = cut_open(inv.reshape(-1, 3), np.zeros((0, 2), np.int64))
-    P = ctx.V[vi[un]]
-    topo = tube_topology(P, lt)
-    if topo is None:
+    if (tube := as_tube(ctx, tris)) is None:
         return None
+    vi, un, P, lt, topo = tube
 
     def accepted(res):
         if res is None or res.max_resid > params.tau_mm:
             return None
         return held(ctx, tris, res, params.tau_mm) if params.facet_check else res
 
-    best = _map_tube(ctx, table, tris, params, deadline, vi, un, P, lt, topo, accepted)
+    best = None
+    if len(P) <= MOST_DATA:
+        best = _map_tube(ctx, table, tris, params, deadline, vi, un, P, lt, topo, accepted)
 
     def better(res) -> bool:
         nonlocal best
@@ -271,8 +287,10 @@ def freeform_regions(tris: np.ndarray, fit: F.Fit, res: Any, first_label: int):
 
 __all__ = [
     "SPLIT_OVERLAP",
+    "as_tube",
     "freeform_fit",
     "freeform_regions",
+    "guarded",
     "held",
     "swept_fit",
     "tube_fit",

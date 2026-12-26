@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -32,6 +33,31 @@ class EdgeTable:
     @property
     def n_edges(self) -> int:
         return len(self.edges)
+
+
+def edges_of(tri: np.ndarray, m: int) -> Callable[[np.ndarray], np.ndarray]:
+    """What tells the edges (rows of ``tri``, an ``EdgeTable``'s) of some of the ``m`` triangles,
+    one between two of them twice: a question about a few triangles need not go through every edge
+    of a large mesh."""
+    owner = tri.T.ravel()
+    order = np.argsort(owner, kind="stable")
+    at = np.searchsorted(owner[order], np.arange(m + 1))
+
+    def of(tris: np.ndarray) -> np.ndarray:
+        first, n = at[tris], at[tris + 1] - at[tris]
+        step = np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n)
+        return order[np.repeat(first, n) + step] % max(len(tri), 1)
+
+    return of
+
+
+def members(labels: np.ndarray, also: Iterable[int] = ()) -> dict[int, np.ndarray]:
+    """The triangles of every region, ascending, and none of those of ``also`` that have none: one
+    sort in the place of one pass over the mesh for each of thousands of regions."""
+    order = np.argsort(labels, kind="stable")
+    regions, first = np.unique(labels[order], return_index=True)
+    out = dict(zip(regions.tolist(), np.split(order, first)[1:], strict=True))
+    return out | {r: order[:0] for r in also if r not in out}
 
 
 def triangle_normals(vertices: np.ndarray, triangles: np.ndarray):

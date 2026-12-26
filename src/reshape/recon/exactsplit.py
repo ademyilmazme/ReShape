@@ -59,7 +59,9 @@ faces, and no curved face takes it over later (``MeshCtx.flat``). The round disc
 rounded pin and the first row of the fillet round it have their vertices on two circles, and those
 are exactly on a sphere; the disc's own are exactly on the fillet as well (ABC 2556). Only on an
 exact mesh: with noise in the vertices three facets of a cone in five hundred are as flat.
-One of as many vertices as a well supported face has (``EXCESS``) is a face whatever is beside it.
+One of as many vertices as a well supported face has (``EXCESS``) is a face whatever is beside it,
+if it has an end (``JUMP``): where a slightly curved wall is finely meshed, round the feet of pins,
+thirty triangles are as flat.
 
 **Planes** come last. The axial strips of a finely meshed cylinder, or of an extruded blade, are
 planar facets too; one is a face of the part when most of its rim is against exact curved faces
@@ -82,9 +84,10 @@ from scipy.sparse.csgraph import connected_components
 from . import fits as F
 from . import workclock
 from .borrowed import between, ears, own_facets, shared_rows
-from .identify import DOF
+from .identify import DOF, flattened, on_quadric
 from .merge import merge_regions
 from .meshctx import DOUBLY_CURVED, INNER, MIN_FACETS
+from .precision import precision
 from .slices import CHAIN, CIRCLES, arcs, next_row, swept_rows, torus_circles
 
 EXCESS = (12, 2)  # vertices beyond a surface's parameters: the well supported faces first
@@ -93,10 +96,7 @@ LEVELS = (0.002, F.EXACT_FRACTION)  # shares of the fit tolerance: an exact mesh
 LOOSE = 0.02  # ... an exact mesh whose vertices are only as near its faces as its edges are,
 LOOSE_EXCESS = 8  # ... and the spare vertices of a face found there
 OUTGROWN = 5.0  # times its residual: a face that grows beyond this grows into its neighbour
-PLANES_JUDGED = 12  # planar facets that tell the mesh's precision
 QUIET = 0.25  # of the band: a face's residual is the mesh's rounding, far below it
-QUADRIC_POINTS = 12  # vertices of a patch that are tested against all quadrics at once
-QUADRIC_BANDS = 5.0  # bands of leeway of that first-order test
 JUMP = 10.0  # bands: how far the facets beyond a face's rim are off its surface
 REGROWN = 6  # times a region is grown on: with a richer type once its residual fills the band,
 # with its better fit (a torus from twelve facets is a thousandth off) until nothing is added
@@ -106,32 +106,11 @@ SEED_SIZES = (12, 4)  # triangles of a seed patch: a well supported face's, a st
 IDLE_ROUNDS = 3  # rounds without a face that end a pass over a large mesh,
 IDLE_SMALL = 15  # ... over one of at most SMALL triangles (a small torus is found only from a
 SMALL = 4000  # seed in its middle, a few of its facets away from every other face)
+LARGE_MESH = 300_000  # triangles: the smooth patches of a larger one get their own seeds; a round
+# over the rest is idle if its faces are smaller than its seeds (slices of a free-form skin)
 PLANE_RIM = 0.6  # share of a planar face's rim against curved faces or creases
 LIKE = 4.0  # areas of two strips of one series, at most
 CREASE_DEG = 15.0  # facets meeting at this or more are not neighbours on a fine strip
-
-
-def on_quadric(P: np.ndarray, tau: float) -> bool:
-    """May the points lie within about ``tau`` of one quadric (a plane, sphere, cylinder or cone
-    is one)? Ten coefficients: the quadric of least algebraic residual, its distance from the
-    points to first order. ``True`` for fewer than ``QUADRIC_POINTS`` points, which one always
-    nearly holds. Microseconds, where fitting the four types to a freeform patch takes 70 ms."""
-    if len(P) < QUADRIC_POINTS:
-        return True
-    c = P.mean(axis=0)
-    size = float(np.abs(P - c).max())
-    if size <= 0.0:
-        return True
-    x, y, z = ((P - c) / size).T
-    D = np.column_stack([x * x, y * y, z * z, x * y, y * z, z * x, x, y, z, np.ones(len(P))])
-    q = np.linalg.svd(D, full_matrices=False)[2][-1]
-    g = np.column_stack([2 * q[0] * x + q[3] * y + q[5] * z + q[6],
-                         2 * q[1] * y + q[3] * x + q[4] * z + q[7],
-                         2 * q[2] * z + q[4] * y + q[5] * x + q[8]])  # fmt: skip
-    slope = np.linalg.norm(g, axis=1)
-    if slope.min() <= 1e-6 * max(float(slope.max()), 1e-300):
-        return True  # a singular quadric (two planes, a cone's apex): no verdict
-    return float((np.abs(D @ q) / slope).max()) * size <= QUADRIC_BANDS * tau
 
 
 class _Search:
@@ -224,9 +203,10 @@ class _Search:
             return reg
         inside = np.zeros(self.ctx.m, bool)
         inside[reg] = True
-        rim = arcs(self.table, inside, np.asarray(fit.params["a"], float))
+        near = self.ctx.pairs_of
+        rim = arcs(self.table, reg, inside, np.asarray(fit.params["a"], float), near)
         rim = rim[self.table.alpha[rim] < math.radians(CREASE_DEG)]
-        return np.r_[reg, next_row(self.table, inside, rim, self.mask & ~self.assigned)]
+        return np.r_[reg, next_row(self.table, inside, rim, self.mask & ~self.assigned, near)]
 
     def torus_of_row(self, reg: np.ndarray, fit, p):
         """One row of a torus is exactly a cylinder: the row with those beside it and the torus
@@ -351,6 +331,7 @@ class _Search:
 
         tried, idle = np.zeros(self.ctx.m, bool), 0
         most = IDLE_SMALL if self.ctx.m <= SMALL and size == SEED_SIZES[0] else IDLE_ROUNDS
+        least = SEEDS * size if self.ctx.m > LARGE_MESH else 1  # triangles on a round's faces
         while idle < most and workclock.now() < deadline:
             free = np.flatnonzero(self.mask & ~self.assigned & ~tried)
             if not len(free):
@@ -368,12 +349,43 @@ class _Search:
                     tried[reg] = True
             for reg, _fit in self.later[n_later:]:
                 tried[reg] = True
-            idle = 0 if found or len(self.later) > n_later else idle + 1
+            n = sum(len(reg) for *_k, reg, _fit in found + self.later[n_later:])
+            idle = 0 if n >= least else idle + 1
             for _n, _k, reg, fit in sorted(found, key=lambda x: x[:2], reverse=True):
                 if not self.assigned[reg].any():
                     self.take(reg, fit)
                 else:
                     tried[reg] = False
+        self.settle(tau)
+
+    def smooth_patches(self, tau: float, deadline) -> None:
+        """One seed after another in each patch of facets that join without a crease, the patch
+        with most triangles first, until one finds nothing (``curved_faces`` goes on from there). A
+        mesh of a million triangles has thousands of faces, and nearly all of its triangles are on a
+        few: of the cylinders of a cooled turbine blade random seeds found one in six, these four in
+        five."""
+        ctx, tri = self.ctx, self.table.tri
+        free = self.mask & ~self.assigned
+        e = (self.table.alpha < math.radians(CREASE_DEG)) & free[tri].all(axis=1)
+        g = sp.coo_matrix((np.ones(int(e.sum())), (tri[e, 0], tri[e, 1])), shape=(ctx.m, ctx.m))
+        n, patch = connected_components(g, directed=False)
+        patch[~free] = -1
+        order = np.argsort(patch, kind="stable")
+        at = np.searchsorted(patch[order], np.arange(n + 1))
+        size = np.diff(at)
+        for k in np.argsort(-size, kind="stable")[: int((size >= MIN_FACETS).sum())]:
+            left, got = order[at[k] : at[k + 1]], True
+            while got is not None and workclock.now() < deadline:
+                left = left[~self.assigned[left]]
+                if (len(np.unique(self.facet[left])) < MIN_FACETS
+                        or len(np.unique(ctx.T[left])) < DOF["cylinder"] + EXCESS[-1]):  # fmt: skip
+                    break
+                seed = int(left[np.argmax(ctx.area[left])])
+                for excess, few in zip(EXCESS, SEED_SIZES, strict=True):
+                    got = self.curved(seed, few, excess, tau)
+                    if got is not None:
+                        self.take(*got)
+                        break
         self.settle(tau)
 
     def give_back_slices(self, tau: float) -> None:
@@ -392,7 +404,8 @@ class _Search:
         rows = {k: (reg, np.asarray(fit.params["a"], float))
                 for k, (reg, kind, fit) in enumerate(self.faces)
                 if self.one_row(reg, kind) or self.undetermined(reg, fit, tau)}  # fmt: skip
-        gone = swept_rows(ctx.V, ctx.T, self.table, rows, self.mask & ~self.assigned, axis_of)
+        gone = swept_rows(ctx.V, ctx.T, self.table, rows, self.mask & ~self.assigned, axis_of,
+                          ctx.pairs_of)  # fmt: skip
         for k in gone:
             self.assigned[self.faces[k][0]] = False
             self.swept[self.faces[k][0]] = True
@@ -469,19 +482,6 @@ class _Search:
             n = len(self.faces)
             self.planes()
 
-    def precision(self) -> float:
-        """How exactly the mesh's vertices lie on its surfaces: the median, over its larger
-        planar facets, of their distance from their plane (0: none to tell, a mesh without
-        three coplanar triangles is judged by the finer band)."""
-        big = np.argsort(-self.facet_size, kind="stable")[:PLANES_JUDGED]
-        out = []
-        for k in big[self.facet_size[big] >= 3]:
-            P = self.ctx.V[np.unique(self.ctx.T[self.facet == k])]
-            f = F.fit_plane(P) if len(P) > DOF["plane"] else None
-            if f is not None:
-                out.append(f.max_resid)
-        return float(np.median(out)) if out else 0.0
-
     def strips(self) -> np.ndarray:
         """The planar facets left whose rim is mostly against curved faces or creases
         (``PLANE_RIM``): planar faces, or the strips of a curved one."""
@@ -544,14 +544,15 @@ class _Search:
         order = np.argsort(self.facet, kind="stable")
         bounds = np.searchsorted(self.facet[order], np.arange(len(self.facet_size) + 1))
         band = QUIET * F.EXACT_FRACTION * self.params.tau_mm
-        sure = self.sure_planes()
-        for k in np.union1d(self.strips(), sure):
+        sure, strips = self.sure_planes(), self.strips()
+        for k in np.union1d(strips, sure):
             reg = np.sort(order[bounds[k] : bounds[k + 1]])
             if (of[k] >= CHAIN and k not in sure) or len(np.unique(ctx.T[reg])) <= DOF["plane"]:
                 continue
             _, P, FN, TC, VN = ctx.region_data(reg)
             f = F.fit_type("plane", P, FN, TC, VN, ctx.weights(reg))
-            if f is not None and f.max_resid <= band:
+            if f is not None and f.max_resid <= band and (
+                    k in strips or self.ends(reg, f, LEVELS[0] * self.params.tau_mm)):  # fmt: skip
                 self.take(reg, f)
 
 
@@ -564,11 +565,13 @@ def exact_faces(ctx, table, tris: np.ndarray, params, deadline):
     s = _Search(ctx, table, tris, params)
     rng = np.random.default_rng(0)
     fine, coarse = (level * params.tau_mm for level in LEVELS)
-    exact = s.precision() <= fine
+    exact = precision(ctx.V, ctx.T, s.facet, s.facet_size) <= fine
     whole = s.mask
     if exact:  # (in the noise of others five vertices are on a plane by chance)
         ctx.find_flats(tris, QUIET * fine)
     s.mask = whole & ~ctx.flat
+    if exact and ctx.m > LARGE_MESH:
+        s.smooth_patches(fine, deadline)
     if exact:
         for excess, size in zip(EXCESS, SEED_SIZES, strict=True):
             s.curved_faces(fine, excess, size, rng, deadline)
@@ -583,7 +586,7 @@ def exact_faces(ctx, table, tris: np.ndarray, params, deadline):
         s.divide_facets(fine)
     s.planes_between_faces(QUIET * (fine if exact else coarse))
     s.cut_ears(fine if exact else coarse)
-    faces = s.faces
+    faces = flattened(ctx, s.faces, QUIET * (fine if exact else coarse))
     if len(faces) > 1:
         faces = merge_regions(ctx, faces, dataclasses.replace(
             params, tau_mm=QUIET * F.EXACT_FRACTION * params.tau_mm), deadline)  # fmt: skip
@@ -594,4 +597,4 @@ def exact_faces(ctx, table, tris: np.ndarray, params, deadline):
     return faces, np.flatnonzero(s.mask & ~s.assigned), band
 
 
-__all__ = ["exact_faces"]
+__all__ = ["LARGE_MESH", "exact_faces"]

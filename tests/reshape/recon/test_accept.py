@@ -216,6 +216,101 @@ def test_of_solids_that_all_have_a_gap_the_complete_one_is_the_result(monkeypatc
     assert [n["action"] for n in notes[1:3]] == ["kept", "demoted"]
 
 
+def _without_faces(monkeypatch, *regions, refused=False):
+    """No solid is built with a surface of ``regions`` (``refused``: it is, and then taken apart,
+    the first of them the worst); the surfaces of each attempt."""
+    build, examine, tried = R.arrangement_solid, R.examine, []
+
+    def left():
+        return {r: "no face" for r in regions if r in tried[-1]}
+
+    def failing(V, T, labels, surfaces, **kw):
+        tried.append(sorted(surfaces))
+        if left() and not refused:
+            return None, {"labels": {"failed": "no face", "failed_regions": left()}}
+        return build(V, T, labels, surfaces, **kw)
+
+    def seen(*a):
+        got = examine(*a)
+        return accept.Finding(got.measured, "it is not the part") if left() else got
+
+    monkeypatch.setattr(R, "arrangement_solid", failing)
+    if refused:
+        monkeypatch.setattr(R, "examine", seen)
+        monkeypatch.setattr(R, "suspects", lambda *_a: left())
+    return tried
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_wall_is_given_up_only_when_nothing_else_can_be_changed(refused, monkeypatch):
+    """Its face may fail for what is wrong beside it, and it is most of the part."""
+    V, T, labels, fits = _box_network()
+    a, b, c = T[0]  # the first face has more triangles than the others
+    V, m = np.vstack([V, V[T[0]].mean(axis=0)]), len(V)
+    T = np.vstack([T[1:], [[a, b, m], [b, c, m], [c, a, m]]])
+    labels = np.r_[labels[1:], [labels[0]] * 3]
+    wall, small = int(labels[-1]), int(labels[0]) + 2
+    monkeypatch.setattr(R, "WALL", 3)
+    monkeypatch.setattr(R, "BSPLINE", "plane")  # (the surfaces of walls here)
+    tried = _without_faces(monkeypatch, wall, small, refused=refused)
+    handle, info, kept, _free = _checked(V, T, labels, fits)
+    assert handle is not None
+    assert info["demoted_regions"] == [small, wall]
+    assert len(tried) == 3  # (one after the other)
+    assert wall in tried[1]
+    assert sorted(kept) == [r for r in range(6) if r not in (small, wall)]
+
+
+def test_no_solid_is_built_when_too_many_regions_had_to_be_given_up(monkeypatch):
+    V, T, labels, fits = _box_network()
+    monkeypatch.setattr(R, "MOST_FACETS", 3)  # (two triangles each)
+    tried = _without_faces(monkeypatch, 0, 1)
+    handle, info, kept, free = _checked(V, T, labels, fits)
+    assert handle is None
+    assert info["flat_faces"] == 4
+    assert info["failed"] == "4 triangles without a surface"
+    assert sorted(free) == info["demoted_regions"] == [0, 1]
+    assert len(tried) == 1  # (they do not touch: both went at once)
+    assert sorted(kept) == [2, 3, 4, 5]
+
+
+def test_a_large_region_on_a_simple_surface_still_gets_a_freeform_one(monkeypatch):
+    """Only the surface of a wall is known to be the best that there is."""
+    V, T, labels, fits = _box_network()
+    monkeypatch.setattr(R, "WALL", 1)
+    asked = []
+
+    class Repair(_NoRepair):
+        def refit(self, _labels, r):
+            asked.append(r)
+            monkeypatch.setattr(R, "arrangement_solid", real)
+            return fits[r]
+
+    real = R.arrangement_solid
+    _without_faces(monkeypatch, 0)
+    handle, info, kept, free = _checked(V, T, labels, fits, repair=Repair())
+    assert handle is not None
+    assert asked == [0]
+    assert free == info["demoted_regions"] == []
+    assert len(kept) == 6
+
+
+def test_a_surface_that_cannot_be_made_does_not_use_up_the_attempts(monkeypatch):
+    """One attempt counts, and there are two in all."""
+    V, T, labels, fits = _box_network()
+    monkeypatch.setattr(R, "ATTEMPT_WORK", 0)
+    monkeypatch.setattr(R, "ATTEMPTS", (1, 2))
+    top = V[T[labels == 0]].reshape(-1, 3).mean(axis=0)
+    out = top - V.mean(axis=0)
+    out /= np.linalg.norm(out)
+    behind = {"apex": top - 9.0 * out, "a": -out, "beta": 0.5}  # (the face is on its other half)
+    handle, info, kept, free = _checked(V, T, labels, {**fits, 0: ("cone", behind)})
+    assert handle is not None
+    assert free == info["demoted_regions"] == [0]
+    assert sorted(kept) == [1, 2, 3, 4, 5]
+    assert "behind the apex" in info["assembly_feedback"][0]["reason"]
+
+
 def test_the_better_of_two_solids_with_a_gap_is_the_result(monkeypatch):
     V, T, labels, fits = _box_network()
     real, gaps = accept.examine, iter([0.3, 0.2, 0.25])

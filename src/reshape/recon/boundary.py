@@ -107,6 +107,14 @@ def no_common_point(a: tuple[str, dict], b: tuple[str, dict], P: np.ndarray, rho
     return regular & (np.abs(fa - s * fb) > 2.0 * delta + reach)
 
 
+def _around(V: np.ndarray, T: np.ndarray, labels: np.ndarray, r: int) -> Network:
+    """The mesh at the vertices of region ``r``: all that the curves round it depend on."""
+    on = np.zeros(len(V), bool)
+    on[T[labels == r]] = True
+    near = on[T].any(axis=1)
+    return Network(V, T[near], labels[near])
+
+
 def network_curves(V: np.ndarray, T: np.ndarray, labels: np.ndarray, fits: dict,
                    *, delta_mm: float, reach_mm: float | None = None,
                    only: int | None = None) -> list[NetworkCurve]:  # fmt: skip
@@ -114,8 +122,8 @@ def network_curves(V: np.ndarray, T: np.ndarray, labels: np.ndarray, fits: dict,
     ``only`` when given;
     ``reach_mm``: how far a trimming curve may lie from the mesh boundary (default 1.5 median
     edges of the boundary, the uncertainty of a region boundary: ``evidence``)."""
-    out = []
-    for c in curves(Network(V, T, np.asarray(labels, np.int64))):
+    out, T, labels = [], np.asarray(T), np.asarray(labels, np.int64)
+    for c in curves(Network(V, T, labels) if only is None else _around(V, T, labels, only)):
         if (c.regions[0] not in fits or c.regions[1] not in fits
                 or (only is not None and only not in c.regions)):  # fmt: skip
             continue
@@ -144,7 +152,7 @@ def undetermined(V: np.ndarray, T: np.ndarray, labels: np.ndarray, fits: dict, r
     the mesh (report 39). A fillet on its plane parts from it by ``rho^2 / 2r``: determined
     unless the mesh is much finer than the tolerance."""
     out: dict[int, float] = {}
-    for c in curves(Network(V, T, np.asarray(labels, np.int64))):
+    for c in curves(_around(V, np.asarray(T), np.asarray(labels, np.int64), r)):
         if r not in c.regions or not set(c.regions) <= set(fits):
             continue
         q = c.regions[0] + c.regions[1] - r
@@ -169,4 +177,19 @@ def undetermined(V: np.ndarray, T: np.ndarray, labels: np.ndarray, fits: dict, r
     return out
 
 
-__all__ = ["NetworkCurve", "network_curves", "no_common_point", "trim_curve", "undetermined"]
+def neighbour_regions(T: np.ndarray, labels: np.ndarray) -> dict[int, set[int]]:
+    """The regions across the edges of each region."""
+    e = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+    lab = np.tile(labels, 3)
+    order = np.lexsort(e.T)
+    e, lab = e[order], lab[order]
+    same = (e[1:] == e[:-1]).all(axis=1) & (lab[1:] != lab[:-1])
+    out: dict[int, set[int]] = {}
+    for a, b in np.unique(np.column_stack([lab[1:][same], lab[:-1][same]]), axis=0).tolist():
+        out.setdefault(a, set()).add(b)
+        out.setdefault(b, set()).add(a)
+    return out
+
+
+__all__ = ["NetworkCurve", "neighbour_regions", "network_curves", "no_common_point", "trim_curve",
+           "undetermined"]  # fmt: skip

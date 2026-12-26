@@ -31,6 +31,7 @@ from ..kernel.certify import EdgeUse, boundary_spans
 from ..kernel.checks import tolerance_report
 from ..kernel.sampling import triangle_points
 from ..mesh import TriangleIndex
+from .meshgraph import members
 
 DEVIATION_SAMPLES = 20_000  # points per side, about
 MOST_SAMPLES = 60_000  # and never more of the mesh (a large one: every so many)
@@ -98,9 +99,9 @@ def chord_room(T: np.ndarray, labels: np.ndarray, off: dict[int, float]) -> np.n
     """Per triangle the largest ``off`` (``{region: mm}``, the distance of its surface from its own
     triangles) of the regions that meet it at a corner: the chords of a hole's rim are edges of
     the plane round it."""
-    at = np.zeros(int(T.max()) + 1)
+    at, tris_of = np.zeros(int(T.max()) + 1), members(labels)
     for r, mm in off.items():
-        v = np.unique(T[labels == r])
+        v = np.unique(T[tris_of[r]])
         at[v] = np.maximum(at[v], mm)
     return at[T].max(axis=1)
 

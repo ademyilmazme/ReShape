@@ -259,11 +259,24 @@ class Moved:
     trimming curves two fifths of that of Fusion 116576). A surface is known by the parameters it
     was made from (``fits``: region -> (kind, parameters); the objects are held,
     so that no other gets their identity). ``plain``: regions whose edges keep the mesh vertices
-    as their only points (``build.analytic_solid``).
+    as their only points (``build.analytic_solid``). In a large network (``many``) whose vertices
+    are the part's own (``sagitta_mm``) these stay at their places: a sliver 0.1 mm wide beside a
+    wall whose surface is 0.03 mm off there had a third more than its area.
 
     ``corners`` and ``edges``: the skeleton of the last attempt, the place of every corner and the
     curve of every vertex chain between two fitted regions. After ``keep`` they are authoritative:
     the next attempts take them as they are, whatever their surfaces have become (report 39).
+
+    ``held``: the corners that stay at their mesh vertices (``borders.held_corners``), and with
+    them the edges that end there.
+
+    ``built``: the faces that could be made (``face``). An attempt looks at the others first, and
+    makes these again when all of them can be. ``feet``: the parameters of the rims of closed
+    freeform surfaces (``rims.rim_starts``). ``seams``: by region the vertex where the seam of such
+    a one starts (``rims.seam_vertices``). ``points``: of the vertex chains those that their curves
+    go through (``edgecurve.through``). ``passed``: the vertices of borders that no edge goes to
+    (``folds.folded``). ``lines``: the vertex chains whose edges are the mesh's own lines, for a
+    region that could not be made with ``plain`` ones either (``ask``; ``kernel.lines``).
 
     ``sagitta_mm``: how far the chords leave the part, set where the vertices of the mesh lie on its
     own faces. There surfaces that move the vertices by more than three times what they are off them
@@ -278,6 +291,7 @@ class Moved:
         self.kept_edges: dict[tuple[int, ...], object] = {}
         self.sagitta_mm: float | None = None
         self.by_mesh = False
+        self.many = False
         self._free: set[int] = set()
         self._plain: set[int] = set()
         self._held: dict[int, object] = {}
@@ -285,10 +299,18 @@ class Moved:
         self._name: dict[int, int] = {}
         self._curves: dict[tuple, object] = {}
         self._trims: dict[tuple[int, int], object] = {}
+        self.held: set[int] = set()
+        self.built: set[int] = set()
+        self.feet: dict[tuple[int, bytes], np.ndarray] = {}
+        self.seams: dict[int, int] = {}
+        self.points: dict[tuple[int, ...], np.ndarray] = {}
+        self.passed: set[int] = set()
+        self.lines: set[tuple[int, ...]] = set()
+        self._asked: set[tuple[int, ...]] = set()
 
     def network(self, fits: dict[int, tuple[str, dict]]) -> None:
         """The regions' surfaces of the attempt that begins."""
-        self.corners, self.edges = {}, {}
+        self.corners, self.edges, self.held = {}, {}, set()
         self._held.update((id(g), g) for _k, g in fits.values())
         self._name = {r: id(g) for r, (_k, g) in fits.items()}
         self._free = {r for r, (k, _g) in fits.items() if k == "bspline"}
@@ -303,6 +325,8 @@ class Moved:
         out = list(regions)
         if self.sagitta_mm is None:
             return out
+        if self.many and self.plain(out):
+            return []
         inner = points[1:-1] if len(points) > 2 else points
 
         def drift(told: list[int]) -> bool:
@@ -323,11 +347,36 @@ class Moved:
     def plain(self, regions) -> bool:
         return any(self._name[r] in self._plain for r in regions)
 
-    def make_plain(self, regions) -> bool:
-        """``False``: they all were already."""
-        new = {self._name[r] for r in regions} - self._plain
-        self._plain |= new
+    def ask(self, r: int, chains: list[tuple[int, ...]]) -> bool:
+        """Region ``r`` fails. Is there another way to make its edges: ``plain``, or lines for some
+        of ``chains``? (They are then noted for ``make_plain``.)"""
+        if not self.plain((r,)):
+            return True
+        new = set(chains) - self.lines
+        self._asked |= new
         return bool(new)
+
+    def make_plain(self, regions) -> bool:
+        """The next way to make the edges of ``regions``: from their vertices alone, then as lines
+        those that were asked for. ``False``: there is none."""
+        new = {self._name[r] for r in regions} - self._plain
+        lines, self._asked = self._asked - self.lines, set()
+        self._plain |= new
+        self.lines |= lines
+        return bool(new or lines)
+
+    def face(self, r: int, loops: list, corner: dict[int, np.ndarray]) -> int:
+        """What the face of region ``r`` is made from, as a number: its surface, and of its
+        borders ``loops`` (``(chain, neighbour)`` segments) the chains, the surfaces beside them
+        and the places of the corners (``corner``)."""
+        def name(q: int):
+            return self._name.get(q), self._name.get(q) in self._plain
+
+        ends = [v for loop in loops for chain, _nb in loop for v in (chain[0], chain[-1])]
+        return hash((name(r), b"".join(corner[v].tobytes() for v in ends), self.by_mesh,
+                     tuple(v in self.held for v in ends),
+                     tuple(tuple((c := tuple(chain), name(nb), min(c, c[::-1]) in self.lines)
+                                 for chain, nb in loop) for loop in loops)))  # fmt: skip
 
     def curve(self, regions, pts: np.ndarray, how: tuple, make: Callable) -> object:
         """``make()``, the curve between two regions through ``pts``: computed once for the same

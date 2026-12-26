@@ -31,6 +31,12 @@ _register(
     "of another) and run them one by one.",
 )
 _register(
+    "BREP.TOO_MANY_FLAT_FACES",
+    "no solid: too much of the mesh would stay flat triangles",
+    "The report says which regions have a surface. A looser target, a coarser mesh or a part of "
+    "the mesh may get one for the others.",
+)
+_register(
     "BREP.FACETED_FALLBACK",
     "no analytic solid; the result is the faceted solid (coplanar facets merged)",
     "Freeform regions or a failed assembly: the solid is valid and follows the mesh, but its "

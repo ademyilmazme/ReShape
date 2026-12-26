@@ -43,7 +43,8 @@ def _fit(kind: str, V, T, tris) -> tuple[str, dict]:
 def _run(V, T, labels, fits, join=lambda _labels, _r: None):
     table = build_edge_table(V, T)
     sharp = np.zeros(len(table.edges), bool)
-    return sort_out(V, T, table, sharp, labels, fits, tau_mm=TAU, cap_mm=0.05, join=join)
+    return sort_out(V, T, table, sharp, labels, fits, tau_mm=TAU, cap_mm=0.05, sew_mm=0.01,
+                    join=join)  # fmt: skip
 
 
 # plane z = 2, a quarter circle of radius 2 in 6 steps, plane x = 2

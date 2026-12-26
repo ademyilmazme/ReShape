@@ -29,9 +29,10 @@ from scipy.sparse.csgraph import connected_components
 from . import fits as F
 from . import workclock
 from .bsurface import TURNED
+from .gaps import WALL
 from .groupspline import BSPLINE, swept_fit
 from .meshctx import COPLANAR_RAD, on_two_lines
-from .meshgraph import EdgeTable
+from .meshgraph import EdgeTable, members
 from .partition import compact
 from .profiles import CORNER_DEG
 
@@ -51,11 +52,7 @@ class _Pieces:
     def __init__(self, ctx, table: EdgeTable, labels: np.ndarray, types: dict, fits: dict,
                  params: Any) -> None:  # fmt: skip
         self.ctx, self.table, self.params, self.fits = ctx, table, params, fits
-        order = np.argsort(labels, kind="stable")
-        ids = sorted(types)
-        at = np.searchsorted(labels[order], ids).tolist()
-        n = np.bincount(labels)[ids].tolist()
-        self.tris = {k: order[a : a + m] for k, a, m in zip(ids, at, n, strict=True)}
+        self.tris = members(labels)
         self.band_mm = F.EXACT_FRACTION * params.tau_mm
         smooth = np.flatnonzero(table.alpha < np.radians(CORNER_DEG))
         beside = np.sort(labels[table.tri[smooth]], axis=1)
@@ -73,6 +70,12 @@ class _Pieces:
         if not self.exact(k) or self.fits[k].kind != "plane":
             return False
         return not on_two_lines(self.ctx.V[np.unique(self.ctx.T[self.tris[k]])], self.band_mm)
+
+    def free(self, k: int) -> bool:
+        """A large wall with a surface that is not swept (``walls``): its own vertices show that."""
+        f = self.fits[k]
+        return (f is not None and f.kind == BSPLINE and not f.params["surface"].swept
+                and len(self.tris[k]) > WALL)  # fmt: skip
 
     def groups(self, among: Any) -> list[list[int]]:
         """The regions of ``among`` beside each other, two or more."""
@@ -123,12 +126,20 @@ class _Pieces:
                     own.append(k)
         return got[0], own
 
+    def ruled(self, k: int) -> bool:
+        """Is there a direction that all facets of region ``k`` may be along? (Then the mean square
+        of what their normals have of it is as small as the largest one.)"""
+        n = self.ctx.fn[self.tris[k]]
+        return bool(np.linalg.eigvalsh(n.T @ n / len(n))[0] <= PARALLEL**2 + 1e-12)
+
     def extruded(self, group: list[int]) -> list[list[int]]:
         """The parts of ``group`` with parallel rulings, the largest first: an edge between two
         facets of an extruded face, each as long as it, has its direction."""
-        inside = np.zeros(self.ctx.m, bool)
-        inside[np.concatenate([self.tris[k] for k in group])] = True
-        e = np.flatnonzero(inside[self.table.tri].all(axis=1) & (self.table.alpha > COPLANAR_RAD))
+        group = [k for part in self.groups([k for k in group if self.ruled(k)]) for k in part]
+        if not group:
+            return []
+        e = self.ctx.inner_edges(np.concatenate([self.tris[k] for k in group]))
+        e = e[self.table.alpha[e] > COPLANAR_RAD]
         d, left, out = self.table.direction[e], np.ones(len(e), bool), []
         for i in np.argsort(-self.table.length[e], kind="stable").tolist():
             if left[i]:
@@ -168,7 +179,7 @@ def join_swept(ctx, table: EdgeTable, labels: np.ndarray, types: dict, fits: dic
     if not params.freeform_fit or not np.isfinite(ctx.exact_mm).any():  # noise shows no profile
         return labels, types, fits, 0
     pieces = _Pieces(ctx, table, labels, types, fits, params)
-    todo = pieces.groups([k for k in types if not pieces.flat(k)])
+    todo = pieces.groups([k for k in types if not (pieces.flat(k) or pieces.free(k))])
     joined: list[tuple[list[int], F.Fit]] = []
     while todo and workclock.now() < deadline:
         group = todo.pop()
@@ -192,7 +203,7 @@ def join_swept(ctx, table: EdgeTable, labels: np.ndarray, types: dict, fits: dic
         return labels, types, fits, 0
     labels, types, fits = labels.copy(), dict(types), dict(fits)
     for regions, fit in joined:
-        labels[np.isin(labels, regions)] = regions[0]
+        labels[np.concatenate([pieces.tris[k] for k in regions])] = regions[0]
         types[regions[0]], fits[regions[0]] = BSPLINE, fit
     return *compact(labels, types, fits), len(joined)
 

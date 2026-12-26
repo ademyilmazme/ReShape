@@ -8,12 +8,13 @@ import pytest
 from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_MakePolygon,
     BRepBuilderAPI_MakeWire,
 )
 from OCC.Core.BRepTopAdaptor import BRepTopAdaptor_FClass2d
 from OCC.Core.Geom import Geom_SphericalSurface
 from OCC.Core.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pnt, gp_Pnt2d
-from OCC.Core.TopAbs import TopAbs_IN, TopAbs_OUT
+from OCC.Core.TopAbs import TopAbs_FORWARD, TopAbs_IN, TopAbs_OUT, TopAbs_REVERSED
 
 from reshape.kernel import buildface
 from reshape.kernel.build import make_surface
@@ -24,12 +25,14 @@ from reshape.kernel.buildface import (
     face_area,
     holds_region,
     lifted_area,
+    pick_face,
     region_face,
     region_side,
     rim_area,
     rim_axis,
     triangle_area,
 )
+from reshape.kernel.checks import face_status
 
 R = 2.0
 
@@ -156,6 +159,29 @@ def _zones(cut: float):
     s = Geom_SphericalSurface(gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), R)
     return [BRepBuilderAPI_MakeFace(s, 0.0, 2.0 * np.pi, a, b, 1e-7).Face()
             for a, b in ((cut, 0.5 * np.pi), (-0.5 * np.pi, cut))]  # fmt: skip
+
+
+@pytest.mark.parametrize("inward", [False, True])
+@pytest.mark.parametrize("first", [0, 1, 2])
+def test_a_plate_is_made_right_whichever_of_its_wires_comes_first(first, inward):
+    """The kernel turns the first wire of a face round when it is a hole; made of the others too,
+    the plate was wrongly oriented until its solid was repaired, and was blamed for whatever was
+    wrong with that."""
+    loops = [np.array([[0, 0], [10, 0], [10, 4], [0, 4]], float),
+             np.array([[2, 1], [2, 3], [4, 3], [4, 1]], float),
+             np.array([[6, 1], [6, 2], [9, 2], [9, 1]], float)]  # fmt: skip
+    wires = []
+    for q in loops[first:] + loops[:first]:
+        p = BRepBuilderAPI_MakePolygon()
+        for x, y in q[::-1] if inward else q:
+            p.Add(gp_Pnt(x, y, 1.0))
+        p.Close()
+        wires.append(p.Wire())
+    plane = make_surface("plane", {"n": np.array([0.0, 0.0, 1.0]), "d": 1.0}, np.eye(3))
+    face = pick_face(plane, wires, inward, 40.0 - 4.0 - 3.0)
+    assert face_status(face) == ()
+    assert face_area(face) == pytest.approx(33.0)
+    assert face.Orientation() == (TopAbs_REVERSED if inward else TopAbs_FORWARD)
 
 
 def test_a_small_face_turned_into_its_complement_is_found():

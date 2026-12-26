@@ -22,6 +22,7 @@ import numpy as np
 from . import fits as F
 from . import workclock
 from .boundary import undetermined
+from .gaps import WALL
 
 BSPLINE = "bspline"
 MAX_REFITS = 24  # analytic regions given a B-spline in one assembly
@@ -82,6 +83,8 @@ class Repair:
         self.freeform = freeform
         self.labels: np.ndarray | None = None
         self.n_refits = 0
+        self.failed: set[tuple[bytes, bool]] = set()  # triangles, and whether as a tube too
+        self.ctx: Any = None  # of the mesh, for the fits
 
     def dissolve(self, V, T, labels: np.ndarray, fits: dict, r: int) -> np.ndarray | None:
         surfaces = {q: f for q, f in fits.items() if q != r}
@@ -90,16 +93,25 @@ class Repair:
     def refit(self, labels: np.ndarray, r: int, tube: bool = False) -> tuple[str, dict] | None:
         """The production B-spline of region ``r`` (``groupspline.freeform_fit``: within the
         tolerance, facets consistent), not a wrapped one unless it closes to a ``tube``
-        (``groupspline.tube_fit``); at most ``MAX_REFITS``."""
+        (``groupspline.tube_fit``); at most ``MAX_REFITS``, and none twice."""
+        tris = np.flatnonzero(labels == r)
+        same = tris.tobytes()
+        if (not self.freeform or self.n_refits >= MAX_REFITS
+                or not self.failed.isdisjoint({(same, True), (same, tube)})):  # fmt: skip
+            return None
+        got = self._refit(tris, tube)
+        if got is None:
+            self.failed.add((same, tube))
+        return got
+
+    def _refit(self, tris: np.ndarray, tube: bool) -> tuple[str, dict] | None:
         from .groupspline import freeform_fit, tube_fit
         from .segment import SegParams, _Ctx
 
-        if not self.freeform or self.n_refits >= MAX_REFITS:
-            return None
         self.n_refits += 1
-        inside, tri = labels == r, self.table.tri
-        ce = np.flatnonzero(self.sharp & inside[tri[:, 0]] & inside[tri[:, 1]])
-        ctx, tris = _Ctx(self.table, self.cap), np.flatnonzero(inside)
+        ctx = self.ctx = self.ctx or _Ctx(self.table, self.cap)
+        inner = ctx.inner_edges(tris)
+        ce = inner[self.sharp[inner]]
         params = SegParams(tau_mm=self.tau, facet_cap_mm=self.cap)
         ff = freeform_fit(ctx, self.table, tris, ce, params)
         if ff is None and tube:
@@ -111,17 +123,23 @@ class Repair:
         return BSPLINE, ff[0].params
 
     def surface(self, labels: np.ndarray, r: int) -> tuple[str, dict] | None:
-        """One freeform surface of region ``r``: open, or closed to a tube."""
-        return self.refit(labels, r, tube=True)
+        """One freeform surface of region ``r``: open, or closed to a tube. Of a large wall
+        (``gaps.WALL``) none: its group was given one (``walls``), or none holds it."""
+        large = np.count_nonzero(labels == r) > WALL
+        return None if large else self.refit(labels, r, tube=True)
 
     def merge(self, V, T, labels: np.ndarray, fits: dict, r: int, allowed
               ) -> tuple[np.ndarray, tuple[str, dict], list[int]] | None:  # fmt: skip
         """Region ``r`` and the neighbours of ``allowed`` it has no determined boundary with
         (``boundary.undetermined``) as one B-spline: ``(labels, fit, neighbours merged)``. All
-        of them, else one after the other, the longest boundary first, while the fit holds."""
+        of them, else one after the other, the longest boundary first, while the fit holds. The
+        surface of a large wall (``gaps.WALL``) stays as it is."""
+        def wall(q: int) -> bool:
+            return fits[q][0] == BSPLINE and np.count_nonzero(labels == q) > WALL
+
         near = undetermined(V, T, labels, fits, r, self.tau)
-        order = sorted((q for q in near if q in allowed), key=lambda q: -near[q])
-        if not order:
+        order = sorted((q for q in near if q in allowed and not wall(q)), key=lambda q: -near[q])
+        if not order or wall(r):
             return None
 
         def joined(qs: list[int]):

@@ -33,7 +33,7 @@ from scipy.sparse.csgraph import connected_components
 from . import fits as F
 from .edges import SHARP
 from .meshctx import ROW_CREASE, strip_rows
-from .meshgraph import EdgeTable
+from .meshgraph import EdgeTable, members
 from .strips import CORNER_DEG, TURNED, find_strips
 
 #: Parameters of each analytic surface: a region's vertices beyond them test it.
@@ -104,9 +104,9 @@ def _closed_faces(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray, 
     without a confirmed crease and has as many vertices as vouch for one cylinder: 16 flat
     strips around an axis are a coarse cylinder as well as a bar of 16 sides (``strips`` finds
     such rows whatever their number of vertices, where the strips have a like width)."""
-    V, T = table.vertices, table.triangles
+    V, T, tris_of = table.vertices, table.triangles, members(labels, fits)
     exact = [r for r, (kind, g) in fits.items() if r not in vouched and kind in PARAMS and float(
-        np.abs(F.residuals(kind, g, V[np.unique(T[labels == r])])).max()
+        np.abs(F.residuals(kind, g, V[np.unique(T[tris_of[r]])])).max()
         ) <= F.EXACT_FRACTION * tol_mm]  # fmt: skip
     if not exact:
         return set()
@@ -134,10 +134,10 @@ def mesh_limit(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray,
     surfaces (``fits``) and the classified edges; ``closed``: they form a valid solid
     (``_closed_faces``). The strips of a round face vouch for nothing in either way."""
     V, T = table.vertices, table.triangles
-    m = len(T)
+    m, tris_of = len(T), members(labels, fits)
     strips = find_strips(table, edge_label, labels, fits, tol_mm)
     vouched = {r for r, (kind, g) in fits.items()
-               if evident(kind, g, V[np.unique(T[labels == r])], tol_mm)}  # fmt: skip
+               if evident(kind, g, V[np.unique(T[tris_of[r]])], tol_mm)}  # fmt: skip
     if closed:
         vouched |= _closed_faces(table, edge_label, labels, vouched, fits, tol_mm)
     vouched -= strips.doubtful
@@ -147,7 +147,7 @@ def mesh_limit(table: EdgeTable, edge_label: np.ndarray, labels: np.ndarray,
     centre = np.zeros(m)
     for r in sorted(vouched):
         kind, g = fits[r]
-        t = np.flatnonzero(labels == r)
+        t = tris_of[r]
         known[t] = True
         unsure[t] = kind in TURNED and coarse[t].sum() > 0.5 * table.tri_area[t].sum()
         X = V[T[t]]

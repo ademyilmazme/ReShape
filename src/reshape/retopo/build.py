@@ -54,7 +54,8 @@ from ..recon.checks import solid_checks
 from ..recon.edges import SHARP
 from ..recon.harmonize import harmonize
 from ..recon.network import Curve, Network, curves
-from ..recon.reconstruct import checked_solid, region_surfaces
+from ..recon.reconstruct import checked_solid
+from ..recon.regions import region_surfaces
 from ..recon.repair import Repair
 from ..recon.seamhold import held_tangent, normal_angles, surface_frames
 from ..surfnet.diagnose import assembly_stages, consistency

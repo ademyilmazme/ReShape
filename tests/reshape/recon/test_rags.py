@@ -164,7 +164,7 @@ def test_a_strip_that_closes_to_a_tube_gets_a_closed_surface():
         return "bspline", closed.params
 
     _l, out, info = sort_out(V, T, table, table.alpha > 1.0, labels, fits, tau_mm=0.05,
-                             cap_mm=0.1, join=join)  # fmt: skip
+                             cap_mm=0.1, sew_mm=0.01, join=join)  # fmt: skip
     assert asked == [(0, len(side))]
     assert info["closed"] == [0]
     assert out[0][1]["surface"].closed

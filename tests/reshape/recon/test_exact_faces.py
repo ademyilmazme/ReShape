@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -19,9 +20,9 @@ from scipy.spatial import cKDTree
 
 from reshape.kernel import ShapeHandle, analyzer_report, tessellate, vertex_positions
 from reshape.mesh.stl import read_stl
-from reshape.recon import workclock
+from reshape.recon import exactsplit, workclock
 from reshape.recon.exactsplit import LEVELS, LOOSE, _Search, exact_faces
-from reshape.recon.fits import fit_type
+from reshape.recon.fits import fit_type, residuals
 from reshape.recon.meshctx import MeshCtx, on_two_lines
 from reshape.recon.meshgraph import build_edge_table
 from reshape.recon.reconstruct import checked_solid
@@ -47,10 +48,10 @@ def _prism(profile: np.ndarray, rows: int, depth: float):
     return np.array(V, float), np.array(T), np.array(seg)
 
 
-def _rounded_bar(off: float):
+def _rounded_bar(off: float, seed: int = 4):
     """A bar with one edge rounded (radius 3, 12 steps); the fillet's vertices ``off`` mm away."""
     a = np.radians(np.linspace(0.0, 90.0, 13))
-    r = 3.0 + off * np.r_[0.0, np.random.default_rng(4).uniform(-1.0, 1.0, 11), 0.0]
+    r = 3.0 + off * np.r_[0.0, np.random.default_rng(seed).uniform(-1.0, 1.0, 11), 0.0]
     arc = np.column_stack([7.0 + r * np.cos(a), 7.0 + r * np.sin(a)])
     P = np.vstack([[[0.0, 0.0], [10.0, 0.0]], arc, [[0.0, 10.0]]])
     V, T, seg = _prism(P[::-1], 2, 30.0)
@@ -76,6 +77,17 @@ def test_a_fillet_whose_vertices_are_a_ten_thousandth_off_is_one_face():
     assert np.array_equal(np.sort(got["cylinder"]), np.flatnonzero(face == 1))
     assert np.allclose(band[face == 1], LOOSE * TAU)
     assert np.allclose(band[face == 0], LEVELS[0] * TAU)  # the planes beside it are exact
+
+
+@pytest.mark.parametrize("seed", [11, 13, 28])
+def test_two_lines_of_a_fillet_that_are_exact_make_no_plane_of_it(seed):
+    V, T, face = _rounded_bar(1e-4, seed)
+    faces, _left, _band = _exact(V, T)
+    for tris, kind, fit in faces:
+        off = np.abs(residuals(kind, fit.params, V[np.unique(T[tris])])).max()
+        assert off <= max(fit.max_resid, 1e-12)  # (what it says of all of its vertices)
+        assert off <= LOOSE * TAU
+        assert (kind == "plane") == (face[tris[0]] != 1)
 
 
 def test_an_exact_fillet_is_found_at_the_fine_band_as_before():
@@ -335,3 +347,38 @@ def test_a_slightly_conical_face_is_a_cone(degrees):
     assert sorted(kinds) == ["cone", "plane", "plane"]
     beta = next(f["beta"] for kind, f in r.fits.values() if kind == "cone")
     assert np.degrees(abs(beta)) == pytest.approx(degrees, abs=1e-3)
+
+
+def test_the_faces_of_a_rounded_box_are_found_in_a_large_mesh_as_well(tmp_path, monkeypatch):
+    """All of it is one smooth patch, and its largest triangles are on no curved face."""
+    V, T, of = _box((3.0, 3.0, 3.0), 0.2, tmp_path / "box.stl")
+    small = {(kind, tris.tobytes()) for tris, kind, _f in _exact(V, T)[0]}
+    monkeypatch.setattr(exactsplit, "LARGE_MESH", 100)
+    faces, left, _band = _exact(V, T)
+    assert {(kind, tris.tobytes()) for tris, kind, _f in faces} == small
+    assert len({int(of[tris[0]]) for tris, _k, _f in faces}) == 26
+    assert len(left) == 0
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_faces_smaller_than_their_seeds_do_not_keep_the_search_of_a_large_mesh_going(
+        monkeypatch, large):  # fmt: skip
+    """In the free-form skin of a blade every tenth seed found a slice of some facets: 200 of
+    them on 3000 of its 1.8 million triangles, in six minutes."""
+    a = np.radians(np.arange(0.0, 360.0, 1.0))
+    V, T, _seg = _prism(np.column_stack([10.0 * np.cos(a), 6.0 * np.sin(a)]), 2, 30.0)
+    table = build_edge_table(V, T)
+    monkeypatch.setattr(exactsplit, "LARGE_MESH", 100 if large else 10**6)
+    s = _Search(MeshCtx(table, 0.05), table, np.arange(len(T)),
+                SegParams(tau_mm=TAU, facet_cap_mm=0.05))  # fmt: skip
+    seeds = []
+    s.curved = lambda seed, *_a: (seeds.append(seed) or np.array([seed]),
+                                  SimpleNamespace(kind="cylinder"))  # fmt: skip
+    s.settle = lambda _tau: None
+    s.curved_faces(LEVELS[0] * TAU, 4, 4, np.random.default_rng(0), np.inf)
+    n = len(np.unique(s.facet))
+    assert n > 300
+    if large:
+        assert len(seeds) <= exactsplit.IDLE_ROUNDS * exactsplit.SEEDS
+    else:
+        assert len(seeds) == n

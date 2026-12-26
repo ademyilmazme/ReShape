@@ -28,9 +28,10 @@ from . import workclock
 from .absorb import reunite
 from .creases import confirm_creases
 from .edges import INTERIOR, SHARP, TANGENT, classify_ta
+from .gaps import WALL
 from .merge import TOLD
 from .meshctx import DOUBLY_CURVED, INNER
-from .meshgraph import EdgeTable, build_edge_table
+from .meshgraph import EdgeTable, build_edge_table, members
 from .misfit import PARAMETERS
 from .segment import (
     BSPLINE,
@@ -89,7 +90,7 @@ def _shown(ctx, f, tris: np.ndarray, tol: float):
 
 def _accepted(seg_fits: dict, types: dict, table: EdgeTable, labels: np.ndarray, tol: float,
               cap: float | None):  # fmt: skip
-    ctx = _Ctx(table, cap)
+    ctx, tris_of = _Ctx(table, cap), members(labels)
     fits: dict[int, tuple[str, dict]] = {}
     free: list[int] = []
     errors: dict[int, tuple[float, float]] = {}
@@ -98,8 +99,10 @@ def _accepted(seg_fits: dict, types: dict, table: EdgeTable, labels: np.ndarray,
         if kind == FREEFORM or f is None:
             free.append(r)
             continue
-        tris = np.flatnonzero(labels == r)
-        if not ctx.holds(f, tris, tol):
+        tris = tris_of[r]
+        # (each triangle of a large wall was tested when the wall took it: ``walls``, ``merge``)
+        told = kind == BSPLINE and len(tris) > WALL and not f.params["surface"].swept
+        if not told and not ctx.holds(f, tris, tol):
             _, P, FN, TC, VN = ctx.region_data(tris)
             W = ctx.weights(tris)
 
@@ -185,6 +188,28 @@ def region_rows(regions: Regions) -> list[dict[str, Any]]:
     return rows
 
 
+def region_surfaces(V: np.ndarray, T: np.ndarray, labels: np.ndarray,
+                    fits: dict) -> dict[str, Any]:  # fmt: skip
+    """What a network's regions are, and per type how far their vertices are from the surfaces."""
+    counts: dict[str, int] = {}
+    worst: dict[str, float] = {}
+    regions = members(labels)
+    for r, tris in regions.items():
+        k = fits[r][0] if r in fits else FREEFORM
+        counts[k] = counts.get(k, 0) + 1
+        if r in fits:
+            d = np.abs(F.residuals(*fits[r], V[np.unique(T[tris])]))
+            worst[k] = max(worst.get(k, 0.0), float(d.max()))
+    return {
+        "region_types": counts,
+        "freeform_regions": sum(r not in fits for r in regions),
+        "freeform_faces": sum(k == BSPLINE for k, _g in fits.values()),
+        "freeform_surfaces": [{"region": r, **g["surface"].to_dict()}
+                              for r, (k, g) in sorted(fits.items()) if k == BSPLINE],
+        "fit_max_residual_mm": worst,
+    }  # fmt: skip
+
+
 def edge_sets(regions: Regions) -> dict[str, np.ndarray]:
     """Mesh edges as ``(k, 2)`` vertex pairs: ``sharp`` and ``tangent`` (the classifier's
     feature edges) and ``boundary`` (between two regions)."""
@@ -219,4 +244,5 @@ __all__ = [
     "edge_sets",
     "find_regions",
     "region_rows",
+    "region_surfaces",
 ]

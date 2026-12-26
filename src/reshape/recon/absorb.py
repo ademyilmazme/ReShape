@@ -29,23 +29,33 @@ from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
 from . import workclock
+from .gaps import WALL
 from .meshctx import COPLANAR_RAD
-from .meshgraph import EdgeTable
+from .meshgraph import EdgeTable, members
 
 FREEFORM, BSPLINE = "freeform", "bspline"
 MAX_COMPONENT = 64  # unfitted regions fitted together at most
 FACE_EDGE_DEG = 30.0  # planes meeting at less may be the quads of a coarse curved strip
 
 
-def _adjacency(table: EdgeTable, labels: np.ndarray) -> dict[int, Counter]:
-    """Per region: its neighbouring regions and the number of edges shared (-1: outside)."""
-    a, b = labels[table.tri[:, 0]], labels[table.tri[:, 1]]
-    d = (a != b) & (a >= 0) & (b >= 0)
-    out: dict[int, Counter] = {}
-    for x, y in zip(a[d].tolist(), b[d].tolist(), strict=True):
-        out.setdefault(x, Counter())[y] += 1
-        out.setdefault(y, Counter())[x] += 1
-    return out
+class _Beside:
+    """Which regions of ``labels`` are beside a region, and over how many edges (-1: outside)."""
+
+    def __init__(self, pairs: np.ndarray, labels: np.ndarray) -> None:
+        a, b = labels[pairs].T
+        self.pairs = pairs[(a != b) & (a >= 0) & (b >= 0)]  # regions only grow together
+        self.rows = {r: e % max(len(self.pairs), 1)
+                     for r, e in members(labels[self.pairs].T.ravel()).items()}  # fmt: skip
+
+    def of(self, labels: np.ndarray, r: int) -> Counter:
+        q = labels[self.pairs[np.sort(self.rows.get(r, np.zeros(0, np.int64)))]]
+        q = np.where(q[:, 0] == r, q[:, 1], q[:, 0])
+        return Counter(q[q != r].tolist())
+
+    def join(self, r: int, other: int) -> None:
+        """Region ``other`` is a part of region ``r`` now."""
+        none = np.zeros(0, np.int64)
+        self.rows[r] = np.unique(np.r_[self.rows.get(r, none), self.rows.pop(other, none)])
 
 
 def _accept(ctx, f, tris: np.ndarray, tau: float, facet: bool) -> bool:
@@ -73,51 +83,57 @@ def _fit_union(ctx, table, tris: np.ndarray, params: Any, freeform_fit):
 
 
 def absorb_free(ctx, table: EdgeTable, labels: np.ndarray, kinds: dict, fits: dict,
-                params: Any, deadline: float, freeform_fit=None):  # fmt: skip
+                params: Any, deadline: float, freeform_fit=None, among=None):  # fmt: skip
     """Give the unfitted regions of ``labels`` (``kinds[r] == "freeform"``; label -1: not
-    part of this segmentation) a surface (module notes). Returns the labels (merged regions
-    take one label; the others are kept), kinds, fits and the number of regions absorbed."""
+    part of this segmentation, which is of the triangles ``among``) a surface (module notes).
+    Returns the labels (merged regions take one label; the others are kept), kinds, fits and the
+    number of regions absorbed."""
     labels = labels.copy()
     kinds, fits = dict(kinds), dict(fits)
     tau, facet = params.tau_mm, params.facet_check
     n = 0
-    members = {r: np.flatnonzero(labels == r) for r in kinds}
-    free = sorted((r for r, k in kinds.items() if k == FREEFORM), key=lambda r: len(members[r]))
-    adj = _adjacency(table, labels)
+    if among is None:
+        tris_of, pairs = members(labels), table.tri
+    else:
+        among = np.sort(among)
+        tris_of = {r: among[at] for r, at in members(labels[among]).items()}
+        pairs = table.tri[ctx.inner_edges(among)]
+    free = sorted((r for r, k in kinds.items() if k == FREEFORM), key=lambda r: len(tris_of[r]))
+    beside = _Beside(pairs, labels)
     for r in free:
         if kinds.get(r) != FREEFORM or workclock.now() > deadline:
             continue
         # 1. with the unfitted regions next to it
         comp, todo = {r}, [r]
         while todo and len(comp) < MAX_COMPONENT:
-            for nb in adj.get(todo.pop(), ()):
+            for nb in beside.of(labels, todo.pop()):
                 if nb not in comp and kinds.get(nb) == FREEFORM:
                     comp.add(nb)
                     todo.append(nb)
         if len(comp) > 1:
-            tris = np.concatenate([members[c] for c in comp])
+            tris = np.concatenate([tris_of[c] for c in comp])
             f = _fit_union(ctx, table, tris, params, freeform_fit)
             if f is not None:
                 for c in comp - {r}:
-                    labels[members[c]] = r
-                    members[r] = np.concatenate([members[r], members.pop(c)])
+                    labels[tris_of[c]] = r
+                    tris_of[r] = np.concatenate([tris_of[r], tris_of.pop(c)])
+                    beside.join(r, c)
                     kinds.pop(c)
                     fits.pop(c, None)
                     n += 1
                 kinds[r], fits[r] = f.kind, f
-                adj = _adjacency(table, labels)
                 continue
         # 2. into a neighbour whose surface holds it
-        for nb, _k in adj.get(r, Counter()).most_common():
+        for nb, _k in beside.of(labels, r).most_common():
             kind = kinds.get(nb)
             if kind is None or kind == FREEFORM:
                 continue
-            tris = np.concatenate([members[nb], members[r]])
+            tris = np.concatenate([tris_of[nb], tris_of[r]])
             if kind == BSPLINE:
                 g = fits[nb].params
-                P = ctx.V[np.unique(ctx.T[members[r]])]
+                P = ctx.V[np.unique(ctx.T[tris_of[r]])]
                 ok = np.abs(F.residuals(BSPLINE, g, P)).max() <= tau and (
-                    not facet or ctx.facet_ok(BSPLINE, g, members[r], tau).all()
+                    not facet or ctx.facet_ok(BSPLINE, g, tris_of[r], tau).all()
                 )
                 f = fits[nb]
             else:
@@ -125,14 +141,13 @@ def absorb_free(ctx, table: EdgeTable, labels: np.ndarray, kinds: dict, fits: di
                 f = F.fit_type(kind, P, FN, TC, VN, ctx.weights(tris))
                 ok = _accept(ctx, f, tris, tau, facet)
             if ok:
-                labels[members[r]] = nb
-                members[nb] = tris
-                members.pop(r)
+                labels[tris_of.pop(r)] = nb
+                tris_of[nb] = tris
+                beside.join(nb, r)
                 kinds.pop(r)
                 fits.pop(r, None)
                 fits[nb] = f
                 n += 1
-                adj = _adjacency(table, labels)
                 break
     return labels, kinds, fits, n
 
@@ -143,9 +158,7 @@ def planar_faces(ctx, table, tris: np.ndarray, params):
     meeting at ``FACE_EDGE_DEG`` or more. ``None`` unless that is all of it. (ABC 1496, 2062,
     2316: chamfer faces of two triangles at 45 to 60 degrees, below the classifier's crease
     angle and too few triangles for a seed.)"""
-    inside = np.zeros(ctx.m, bool)
-    inside[tris] = True
-    e = np.flatnonzero(inside[table.tri[:, 0]] & inside[table.tri[:, 1]])
+    e = ctx.inner_edges(tris)
     flat = table.alpha[e] <= COPLANAR_RAD
     if (table.alpha[e][~flat] < np.radians(FACE_EDGE_DEG)).any():
         return None
@@ -185,9 +198,10 @@ def absorb_parts(ctx, table, parts, params, deadline, freeform_fit):
     kinds, fits = {}, {}
     for k, (reg, kind, fit) in enumerate(parts):
         lab[reg], kinds[k], fits[k] = k, kind, fit
+    tris = np.sort(np.concatenate([reg for reg, *_rest in parts]))
     lab, kinds, fits, _n = absorb_free(ctx, table, lab, kinds, fits, params, deadline,
-                                       freeform_fit)  # fmt: skip
-    return [(np.flatnonzero(lab == k), kinds[k], fits[k]) for k in sorted(kinds)]
+                                       freeform_fit, tris)  # fmt: skip
+    return [(tris[at], kinds[k], fits[k]) for k, at in members(lab[tris]).items()]
 
 
 def absorb_regions(ctx, table, labels, types, fits, params, deadline, freeform_fit):
@@ -228,23 +242,26 @@ def reunite(ctx, table, labels, types, fits, params, sharp, smooth, freeform_fit
     a, b = table.tri[smooth].T
     g = sp.coo_matrix((np.ones(len(a)), (a, b)), shape=(ctx.m, ctx.m))
     group = connected_components(g, directed=False)[1]
+    of_group, tris_of = members(group), members(labels)
     free = np.isin(labels, [r for r, k in types.items() if k == FREEFORM])
     labels, types, fits, n = labels.copy(), dict(types), dict(fits), 0
     for q in np.unique(group[free]).tolist():
         if workclock.now() > deadline:
             break
-        regions = np.unique(labels[group == q]).tolist()
+        regions = np.unique(labels[of_group[q]]).tolist()
         if len(regions) < 2 - untried or any(r not in types for r in regions):
             continue  # one region: already fitted as it is, in vain; or in a group reunited
-        inside = np.isin(labels, regions)
-        crease = np.flatnonzero(sharp & inside[table.tri].all(axis=1))
-        ff = freeform_fit(ctx, table, np.flatnonzero(inside), crease, params)
+        tris = np.sort(np.concatenate([tris_of[r] for r in regions]))
+        if len(tris) > WALL:
+            continue  # a large wall is fitted once (``walls``)
+        inner = ctx.inner_edges(tris)
+        ff = freeform_fit(ctx, table, tris, inner[sharp[inner]], params)
         if ff is None or ff[1].split_u is not None:
             continue
         for r in regions:
             del types[r], fits[r]
         new = int(labels.max()) + 1
-        labels[inside], types[new], fits[new] = new, BSPLINE, ff[0]
+        labels[tris], types[new], fits[new], tris_of[new] = new, BSPLINE, ff[0], tris
         n += 1
     if not n:
         return labels, types, fits, 0

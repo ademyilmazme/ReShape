@@ -6,12 +6,14 @@ each facet's own chordal allowance, region data for the fits and the facet-consi
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
-from .meshgraph import EdgeTable
+from .meshgraph import EdgeTable, edges_of
 from .slices import CIRCLES, torus_circles
 
 LOCAL_SAG_DEG = 60.0  # adjacencies up to this dihedral bound a facet's own chordal error
@@ -124,6 +126,7 @@ class MeshCtx:
     def __init__(self, table: EdgeTable, facet_cap: float | None = None):
         self.V, self.T = table.vertices, table.triangles
         self.table, self._row_sag, self._wall_sag = table, None, None
+        self._pairs_of: Callable[[np.ndarray], np.ndarray] | None = None
         self.facet_cap = facet_cap
         self.m = len(self.T)
         self.fn = table.tri_normal
@@ -294,10 +297,33 @@ class MeshCtx:
     def own_sag(self, tris: np.ndarray, edge_sag: np.ndarray) -> float:
         """``ISOTROPIC_SAG`` times the largest chord error inside the region ``tris``, by the one
         at each edge: ``edge_sag`` or ``thin_sag``."""
+        return ISOTROPIC_SAG * float(edge_sag[self.inner_edges(tris)].max(initial=0.0))
+
+    def pairs_of(self, tris: np.ndarray) -> np.ndarray:
+        """The rows of ``tri_pairs`` with a triangle of ``tris`` (``meshgraph.edges_of``)."""
+        if self._pairs_of is None:
+            self._pairs_of = edges_of(self.tri_pairs, self.m)
+        return self._pairs_of(tris)
+
+    def inner_edges(self, tris: np.ndarray) -> np.ndarray:
+        """The rows of ``tri_pairs`` with both triangles in ``tris``, sorted."""
         inside = np.zeros(self.m, bool)
         inside[tris] = True
-        own = edge_sag[inside[self.tri_pairs[:, 0]] & inside[self.tri_pairs[:, 1]]]
-        return ISOTROPIC_SAG * float(own.max(initial=0.0))
+        e = self.pairs_of(tris)
+        # (such an edge is there twice, once for each of its triangles)
+        return np.unique(e[inside[self.tri_pairs[e]].all(axis=1)])
+
+    def pieces(self, tris: np.ndarray, across: np.ndarray | None = None) -> np.ndarray:
+        """Per triangle of ``tris`` the number of its connected piece among them (``across``: per
+        edge, whether it connects its two)."""
+        if not len(tris):
+            return np.zeros(0, np.int64)
+        at = np.full(self.m, -1)
+        at[tris] = np.arange(len(tris))
+        e = self.inner_edges(tris)
+        a, b = at[self.tri_pairs[e if across is None else e[across[e]]]].T
+        g = sp.coo_matrix((np.ones(len(a)), (a, b)), shape=(len(tris), len(tris)))
+        return connected_components(g, directed=False)[1]
 
     def facet_ids(self, tris: np.ndarray) -> np.ndarray:
         """Per triangle of ``tris``: its planar facet (connected coplanar triangles)."""
@@ -368,15 +394,14 @@ class MeshCtx:
     def region_data(self, tris: np.ndarray):
         """What ``fits.fit_type`` takes: the region's vertices (their numbers and positions), its
         facets' normals with the points they belong to (``middles``), its vertices' normals."""
-        vi = np.unique(self.T[tris])
+        vi, at = np.unique(self.T[tris], return_inverse=True)
         P = self.V[vi]
         FN = self.fn[tris]
         TC = self.mid[tris]
         w = self.area[tris][:, None] * FN
-        vn = np.zeros((len(self.V), 3))
-        for k in range(3):
-            np.add.at(vn, self.T[tris][:, k], w)
-        VN = vn[vi]
+        VN = np.zeros((len(vi), 3))
+        for corner in at.reshape(-1, 3).T:
+            np.add.at(VN, corner, w)
         nr = np.linalg.norm(VN, axis=1, keepdims=True)
         VN = np.divide(VN, nr, out=np.zeros_like(VN), where=nr > 0)
         return vi, P, FN, TC, VN

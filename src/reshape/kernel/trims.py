@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import numpy as np
 from OCC.Core.BRep import BRep_Builder, BRep_Tool
+from OCC.Core.gp import gp_Vec2d
 from OCC.Core.TopLoc import TopLoc_Location
 
 from ..geometry.bcurve import Curve
@@ -84,12 +85,16 @@ def trim_curve(fs, curve) -> Curve | None:
     return trim if off.max() <= FARTHER * gap_mm else None
 
 
-def add_trim(edge, surface, trim: Curve | None) -> None:
+def add_trim(edge, surface, trim: Curve | None, begin: float | None = None) -> None:
     """Give the new ``edge`` its trimming curve ``trim`` on ``surface``, the kernel's form of the
-    freeform surface it was made on."""
-    if trim is not None:
-        BRep_Builder().UpdateEdge(edge, trim_to_geom(trim), surface, TopLoc_Location(),
-                                  BRep_Tool.Tolerance(edge))  # fmt: skip
+    freeform surface it was made on, which may ``begin`` at another parameter of that."""
+    if trim is None:
+        return
+    curve = trim_to_geom(trim)
+    if begin is not None:
+        ends = curve.Value(curve.FirstParameter()).X(), curve.Value(curve.LastParameter()).X()
+        curve.Translate(gp_Vec2d(-begin - np.floor(0.5 * sum(ends) - begin), 0.0))
+    BRep_Builder().UpdateEdge(edge, curve, surface, TopLoc_Location(), BRep_Tool.Tolerance(edge))
 
 
 __all__ = ["add_trim", "trim_curve"]

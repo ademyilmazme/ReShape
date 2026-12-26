@@ -53,7 +53,7 @@ def test_a_needle_goes_to_the_face_it_is_on_and_not_to_the_plane_beside_it():
     needle = np.unique(T[region == 2])
     off = {r: np.abs(F.residuals(types[r], fits[r].params, V[needle])).max() for r in (0, 1)}
     assert off[1] < 1e-6 < off[0] < PARAMS.tau_mm  # both hold it
-    labels, new, _fits, n = merge_across(ctx, table, region, types, fits, PARAMS, np.inf, set())
+    labels, new, _fits, n = merge_across(ctx, table, region, types, fits, PARAMS, np.inf, {})
     assert n == 1
     where = labels[region == 2][0]
     assert new[where] == "cylinder"

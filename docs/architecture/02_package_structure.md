@@ -76,19 +76,20 @@ Inside a package, modules follow the stages of the methodology, e.g.
 past about 600 lines or two responsibilities is split. No module named `utils` or `helpers`:
 shared code moves to the package that owns the concept.
 
-### 2.2 Modules of the redesigned parts (reports 36, 37 and 39)
+### 2.2 Modules of the redesigned parts (reports 36, 37, 39 and 42)
 
 **Mode 1, `recon`:**
 
 | Step | Modules |
 |---|---|
 | mesh context, edges, creases | `meshgraph`, `meshctx`, `edges`, `creases` |
-| exact faces before any grouping | `exactsplit`, `slices` |
-| groups, growth and splitting, merging | `segment`, `absorb`, `partition`, `groupspline` |
-| fits | `fits`, `identify`; freeform: `freeform`, `bsurface`, `tube`, `sections`, `seamhold` |
+| exact faces before any grouping, accuracy of the mesh | `exactsplit`, `slices`, `precision` |
+| groups, growth and splitting, merging | `segment`, `absorb`, `partition`, `groupspline`; groups of more than 40 000 triangles: `gaps`, `walls` |
+| fits | `fits`, `identify`; freeform: `freeform`, `bsurface`, `tube`, `sections` (`slicing`, `anchors`), `seamhold` |
 | boundary evidence, selected network | `evidence`, `selection` |
 | regions and their network of curves | `regions`, `network`, `topology`, `boundary` |
-| assembly with feedback | `reconstruct`, `repair`; in `kernel`: `arrangement`, `build`, `buildface`, `edgecurve`, `seam`, `borders`, `tangency` |
+| regions that are no faces | `sortout`, `misfit`, `bands`, `narrow` |
+| assembly with feedback | `reconstruct`, `repair`; in `kernel`: `arrangement`, `build`, `fitsurface`, `buildface`, `edgecurve`, `seam`, `rims`, `borders`, `folds`, `wires`, `lines`, `tangency` |
 
 **S4, `validation`:** one engine, the subdivision of Bezier cells in `hullsep`. Only its exact
 steps can clear a face or a pair; samples look for a contact in what they leave open.

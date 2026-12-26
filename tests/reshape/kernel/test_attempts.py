@@ -37,6 +37,45 @@ def test_every_region_that_cannot_be_built_is_reported():
     assert info["failed_region"] == min(info["failed_regions"])
 
 
+def test_a_surface_that_cannot_be_made_is_its_regions_failure():
+    V, T, labels, fits = _cube()
+    fits[2] = ("cone", {"apex": np.zeros(3), "a": np.array([0.0, 0.0, 1.0]), "beta": 0.5,
+                        "side": 1.0})  # (its region lies on both sides of the apex)
+    solid, info = analytic_solid(V, T, labels, fits, sew_tolerance_mm=1e-4)
+    assert solid is None
+    assert set(info["failed_regions"]) == {2}
+    assert "surface of region 2" in info["failed"]
+
+
+def test_faces_that_were_made_wait_for_those_that_were_not(monkeypatch):
+    """An attempt that fails is not to spend its time on the faces of the one before."""
+    V, T, labels, fits = _cube()
+    real, made, fails = build.pick_face, [], [True]
+
+    def pick(surface, wires, inward, area, inside=None, region=None):
+        r = int(labels[np.flatnonzero((T == region[1][0]).all(axis=1))[0]])
+        made.append(r)
+        if r == 3 and fails[0]:
+            return None
+        return real(surface, wires, inward, area, inside=inside, region=region)
+
+    monkeypatch.setattr(build, "pick_face", pick)
+    moved = tangency.Moved()
+    solid, info = analytic_solid(V, T, labels, fits, sew_tolerance_mm=1e-4, moved=moved)
+    assert solid is None
+    assert info["failed_region"] == 3
+    # with plain edges beside region 3: the faces round it are others now, that across is not
+    assert sorted(made[:6]) == list(range(6))
+    across = next(r for r in fits if np.allclose(fits[r][1]["n"], -fits[3][1]["n"]))
+    assert across not in made[6:]
+    made.clear()
+    fails[0] = False
+    solid, info = analytic_solid(V, T, labels, fits, sew_tolerance_mm=1e-4, moved=moved)
+    assert solid is not None
+    assert made[0] == 3
+    assert sorted(made) == list(range(6))
+
+
 def test_the_next_attempt_moves_no_point_again(monkeypatch):
     V, T, labels, fits = _cube()
     calls = []

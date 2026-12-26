@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from scipy.interpolate import make_interp_spline
 
-from reshape.kernel import analyzer_report
+from reshape.kernel import analyzer_report, build
 from reshape.kernel.certify import boundary_spans
 from reshape.kernel.network import shape_edges
 from reshape.recon import fits as F
@@ -117,6 +117,19 @@ def test_the_face_follows_the_edge_the_vertices_tell_of():
     assert all(kept[r] is fits[r] for r in range(1, 6))
     P = mesh[0][np.unique(mesh[1][mesh[2] == 0])]
     assert np.abs(kept[0][1]["surface"].closest(P)[1]).max() < BUDGET
+
+
+@pytest.mark.parametrize(("off", "gap"), [(0.04, False), (0.16, True)])
+def test_a_large_network_is_built_again_only_for_a_gap(monkeypatch, off, gap):
+    mesh = block()
+    monkeypatch.setattr(build, "MANY", 0)
+    looked = []
+    real = RR.examine
+    monkeypatch.setattr(RR, "examine", lambda *a: looked.append(real(*a)) or looked[-1])
+    _handle, info, _kept, _free = solid(mesh, network(off, *mesh), most=0)
+    assert looked[0].failed is None
+    assert bool(looked[0].loose) is gap
+    assert ("followed" in info) is gap
 
 
 def test_a_face_within_its_budget_stays():

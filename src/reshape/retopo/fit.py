@@ -55,12 +55,17 @@ ANALYTIC = F.TYPE_ORDER
 SEEDED = "mode1-seeded.done"  # the session's cache holds Mode 1's own fits
 
 
-def tolerances(net: Network) -> tuple[float, float]:
-    """``(fit, sew)`` in mm for the network's target ``tol_mm``, as ``pipeline.mode1`` derives
-    them: the fit tolerance is the error budget's surface share of the target
-    (``ToleranceContext.surface_budget_mm``), the sewing tolerance a tenth of the target."""
-    target = float(net.tol_mm)
+def tolerances_at(target_mm: float) -> tuple[float, float]:
+    """``(fit, sew)`` in mm for a target, as ``pipeline.mode1`` derives them: the fit tolerance
+    is the error budget's surface share of the target (``ToleranceContext.surface_budget_mm``),
+    the sewing tolerance a tenth of the target."""
+    target = float(target_mm)
     return ErrorBudget().surface_share * target, max(1e-4, 0.1 * target)
+
+
+def tolerances(net: Network) -> tuple[float, float]:
+    """``tolerances_at`` the network's target ``tol_mm``."""
+    return tolerances_at(net.tol_mm)
 
 
 class MeshContext:
@@ -415,7 +420,7 @@ def _seed_mode1(net: Network, md: MeshContext, cache: Path, digest: str) -> None
     mark = cache / f"mode1-{digest[:32]}-{md.tol!r}.done"
     if mark.exists() or (cache / SEEDED).exists():  # once per session: later meshes are the
         return  # same surface refined along drawn curves
-    reg = mode1_regions(net.vertices, net.triangles, md.tol, md.facet_cap)
+    reg = mode1_regions(net.vertices, net.triangles, net.tol_mm, md.facet_cap)
     seed_segmentation(net, reg.labels, reg.fits, reg.errors, cache, digest)
     cache.mkdir(parents=True, exist_ok=True)
     mark.write_text(json.dumps({"regions": len(reg.types), "fits": len(reg.fits)}),

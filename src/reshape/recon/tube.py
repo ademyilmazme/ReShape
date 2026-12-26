@@ -8,7 +8,7 @@ tessellation's facet angles towards the hub) the region could not be parametrise
 Here:
 
 1. **Topology** (``tube_topology``): the region is connected, of genus 0, with two or more
-   boundary loops: the two longest are its ends, the others holes (on an airfoil: islands of a
+   boundary loops: its two ends (``_ends``), the others holes (on an airfoil: islands of a
    few triangles behind false creases; or real holes). A hole is filled with a fan of virtual
    triangles for the parametrisation only; its triangles are not data.
 2. **Cut** (``cut_path``): the shortest edge path from one end to the other through the
@@ -106,9 +106,52 @@ def _loop_length(P: np.ndarray, loop: np.ndarray) -> float:
     return float(np.linalg.norm(P[np.roll(loop, -1)] - P[loop], axis=1).sum())
 
 
+def _ends(P: np.ndarray, tri: np.ndarray, loops: list[np.ndarray]) -> list[int]:
+    """The loops in the order of their length, but the two ends first. They are the two longest,
+    unless a hole is longer (a slot along the wall, the ragged foot of a rib). An end encloses
+    the section of the tube and the wall beside it stands across that, the wall beside a hole
+    lies in its plane: where the two that enclose most, each counted as far as the wall stands
+    across it, are others, the pair is taken that has more of the wall between its centres."""
+    size = [_loop_length(P, lp) for lp in loops]
+    order = sorted(range(len(loops)), key=lambda k: -size[k])
+    if len(loops) == 2:
+        return order
+    t = P[tri]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    area = np.linalg.norm(n, axis=1)
+    n /= np.maximum(area, 1e-300)[:, None]
+    he = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]).astype(np.int64)
+    key = he[:, 0] * len(P) + he[:, 1]
+    at = np.argsort(key)
+    key = key[at]
+    across, centre = [], []
+    for lp, long in zip(loops, size, strict=True):
+        b = np.roll(lp, -1)
+        w = np.linalg.norm(P[b] - P[lp], axis=1)
+        c = (w[:, None] * (P[lp] + P[b])).sum(axis=0) / max(2.0 * long, 1e-300)
+        axis = np.cross(P[lp] - c, P[b] - c).sum(axis=0)
+        encloses = float(np.linalg.norm(axis))
+        axis /= max(encloses, 1e-300)
+        beside = n[at[np.searchsorted(key, lp * len(P) + b)] % len(tri)]
+        across.append(encloses * (1.0 - float(np.abs(beside @ axis) @ w) / max(long, 1e-300)))
+        centre.append(c)
+    other = sorted(range(len(loops)), key=lambda k: -across[k])[:2]
+    if set(other) == set(order[:2]):
+        return order
+
+    def between(pair: list[int]) -> float:
+        a, b = centre[pair[0]], centre[pair[1]]
+        s = (t.mean(axis=1) - a) @ (b - a)
+        return float(area[(s >= 0.0) & (s <= (b - a) @ (b - a))].sum())
+
+    if between(other) <= between(order[:2]):
+        return order
+    return other + [k for k in order if k not in other]
+
+
 def tube_topology(P: np.ndarray, tri: np.ndarray):
     """``(end_a, end_b, holes)`` of a region that is a tube (connected, genus 0, two or more
-    boundary loops; the two longest are the ends), else ``None``."""
+    boundary loops; ``_ends``), else ``None``."""
     loops = boundary_loops(tri)
     if loops is None or len(loops) < 2:
         return None
@@ -117,7 +160,7 @@ def tube_topology(P: np.ndarray, tri: np.ndarray):
     chi = len(np.unique(tri)) - len(e) + len(tri)
     if chi != 2 - len(loops):
         return None  # not genus 0 (or not connected)
-    order = sorted(range(len(loops)), key=lambda k: -_loop_length(P, loops[k]))
+    order = _ends(P, tri, loops)
     return loops[order[0]], loops[order[1]], [loops[k] for k in order[2:]]
 
 

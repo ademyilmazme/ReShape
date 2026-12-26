@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import numpy as np
 
+from reshape.recon import repair
 from reshape.recon.meshgraph import build_edge_table
 from reshape.recon.reconstruct import failure_class
-from reshape.recon.repair import dissolve
+from reshape.recon.repair import Repair, dissolve
 
 FLOOR = ("plane", {"n": np.array([0.0, 0, 1]), "d": 0.0})
 WALL = ("plane", {"n": np.array([1.0, 0, 0]), "d": 0.0})
@@ -137,3 +138,36 @@ def test_the_quadric_test_passes_the_quadrics_and_refuses_a_wave_and_a_torus():
     assert on_quadric(cone, 1e-6)
     assert not on_quadric(wave, 1e-4)
     assert not on_quadric(torus, 1e-5)
+
+
+def test_a_set_of_triangles_without_a_surface_is_not_tried_twice(monkeypatch):
+    changes, tried = Repair(None, None, TAU, None), []
+    monkeypatch.setattr(changes, "_refit", lambda tris, tube: tried.append((len(tris), tube)))
+    labels = np.repeat([0, 1], [60, 20])
+    for _again in range(2):
+        assert changes.refit(labels, 0) is None
+    assert tried == [(60, False)]
+    for _again in range(2):  # (closed round, it may have one)
+        assert changes.surface(labels, 0) is None
+    assert changes.refit(labels, 0) is None
+    assert tried == [(60, False), (60, True)]
+    labels[0] = 1  # what is taken out may be what was in the way
+    changes.refit(labels, 0)
+    labels[[0, 60]] = 0
+    changes.refit(labels, 0)
+    assert tried[2:] == [(59, False), (61, False)]
+
+
+def test_the_surface_of_a_wall_is_not_fitted_again_for_a_neighbour(monkeypatch):
+    changes, asked = Repair(None, None, TAU, None), []
+    labels = np.repeat([0, 1, 2], [3, 9, 9])
+    fits = {0: FLOOR, 1: ("bspline", {}), 2: ("cylinder", {})}
+    monkeypatch.setattr(repair, "WALL", 8)
+    monkeypatch.setattr(repair, "undetermined", lambda *_a: {1: 5.0, 2: 3.0})
+    monkeypatch.setattr(changes, "refit", lambda new, r: asked.append(np.bincount(new).tolist()))
+    assert changes.merge(None, None, labels, fits, 0, {1, 2}) is None
+    assert asked == [[12, 9]]  # (with the cylinder, as large as it is)
+    assert changes.merge(None, None, labels, fits, 1, {0, 2}) is None
+    assert len(asked) == 1
+    assert changes.surface(labels, 1) is None  # (nor is one looked for that its group had not)
+    assert len(asked) == 1

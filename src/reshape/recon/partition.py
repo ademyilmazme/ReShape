@@ -71,9 +71,10 @@ def refine(ctx, table, labels: np.ndarray, types: dict, fits: dict, params, cap:
         new[tt] = qq
         changed = set(np.unique(np.concatenate([labels[tt], qq])).tolist())
         ok_new: dict = {}
-        while True:  # refit; a region whose refit fails gets its moves back, then recheck all
-            ok_new, bad = {}, None
-            for reg in sorted(changed):
+        while True:  # refit; a region whose refit fails gets its moves back, then recheck those
+            # that this gives or takes triangles
+            bad = None
+            for reg in sorted(changed - set(ok_new)):
                 tris = np.flatnonzero(new == reg)
                 if len(tris) == 0:
                     continue
@@ -89,6 +90,8 @@ def refine(ctx, table, labels: np.ndarray, types: dict, fits: dict, params, cap:
             if bad is None:
                 break
             back = (new == bad) != (labels == bad)
+            for reg in np.unique(np.r_[new[back], labels[back]]).tolist():
+                ok_new.pop(reg, None)
             new[back] = labels[back]
             changed.discard(bad)
         n_moved = int((new != labels).sum())

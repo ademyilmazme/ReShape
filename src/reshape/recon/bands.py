@@ -22,6 +22,7 @@ import numpy as np
 
 from . import fits as F
 from .meshctx import CURVED
+from .meshgraph import members
 from .misfit import PARAMETERS, SOUND_MM, Misfit, misfit
 
 MOST = 0.5  # of the fit tolerance: farther from a surface a vertex is not on it, whatever the noise
@@ -38,10 +39,13 @@ def ends_given(mesh: Any, labels: np.ndarray, fits: Fits, tau_mm: float
     labels, fits, changed = labels.copy(), dict(fits), []
     m = misfit(mesh.V, mesh.T, labels, fits, tau_mm)
     near = min(m.accuracy, MOST * tau_mm)
-    pairs = np.concatenate([mesh.smooth, mesh.smooth[:, ::-1]])
+    tris_of = members(labels, fits)
     for r in sorted(r for r, (kind, _g) in fits.items() if kind in CURVED and m.sound(r)):
+        tris = tris_of[r]
+        e = mesh.ctx.pairs_of(tris)
+        pairs = mesh.pairs[e[mesh.open[e]]]
+        pairs = np.concatenate([pairs, pairs[:, ::-1]])  # those of region ``r``
         border = pairs[(labels[pairs[:, 0]] == r) & (labels[pairs[:, 1]] != r)]
-        tris = np.flatnonzero(labels == r)
         held = {q: mesh.on(fits[q], tris, near) for q in np.unique(labels[border[:, 1]]).tolist()
                 if q in fits and fits[q][0] in PARAMETERS and m.sound(q)}  # fmt: skip
         held = {q: d for q, d in held.items() if np.isfinite(d).any()}
@@ -57,6 +61,7 @@ def ends_given(mesh: Any, labels: np.ndarray, fits: Fits, tau_mm: float
         again = _refitted(mesh, new, fits, np.unique(new[tris[new[tris] != r]]).tolist(), r, m)
         if again is not None:
             labels, fits = new, {**fits, **again, r: got}
+            tris_of = members(labels, fits)
             changed.append(int(r))
     return labels, fits, changed
 

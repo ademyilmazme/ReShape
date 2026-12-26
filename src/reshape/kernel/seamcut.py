@@ -20,6 +20,7 @@ from .seam import turns
 
 N_FIRST = 257  # points of an edge that tell where it crosses the line
 N_NEXT, ROUNDS = 65, 7  # points between two of these, and so on: to 1e-15 of the edge
+ONE_CUT_MM = 1e-6  # two cuts of an edge closer than this are one (its seams met but for rounding)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,8 +77,13 @@ class SeamLine:
 
 def cut_edge(curve, at: list[float], v0, v1) -> list[Any]:
     """The edge on ``curve`` from the vertex ``v0`` to ``v1`` in the parts between the parameters
-    ``at``, each on the whole curve, as the kernel cuts an edge."""
-    t = [float(curve.FirstParameter()), *sorted(at), float(curve.LastParameter())]
+    ``at``, each on the whole curve, as the kernel cuts an edge. The seams of the walls on its two
+    sides may meet it at one place: the kernel makes no edge of the 1e-8 mm that lie between."""
+    t = [float(curve.FirstParameter())]
+    for x in sorted(at):
+        if curve.Value(x).Distance(curve.Value(t[-1])) > ONE_CUT_MM:
+            t.append(x)
+    t.append(float(curve.LastParameter()))
     ends = [v0, *(BRepBuilderAPI_MakeVertex(curve.Value(x)).Vertex() for x in t[1:-1]), v1]
     return [BRepBuilderAPI_MakeEdge(curve, ends[i], ends[i + 1], t[i], t[i + 1]).Edge()
             for i in range(len(t) - 1)]  # fmt: skip

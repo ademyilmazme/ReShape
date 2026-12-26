@@ -5,11 +5,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import trimesh
-from OCC.Core.Geom import Geom_CylindricalSurface, Geom_Plane
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+from OCC.Core.Geom import Geom_CylindricalSurface, Geom_Plane, Geom_ToroidalSurface
 from OCC.Core.gp import gp_Ax3, gp_Dir, gp_Pnt
 
 from reshape.kernel import ShapeHandle, build, buildface, tangency
 from reshape.kernel.build import analytic_solid
+from reshape.kernel.facearea import integral
 from reshape.recon.reconstruct import neighbour_regions
 
 
@@ -160,8 +162,6 @@ def test_a_large_network_with_a_gap_is_no_solid_and_names_the_faces_beside_it(mo
 
 def _patches(spans) -> list:
     """Pieces of cylinders of radius 1 and height 1, a span (radians) each, 10 mm apart."""
-    from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace
-
     return [BRepBuilderAPI_MakeFace(
         Geom_CylindricalSurface(gp_Ax3(gp_Pnt(10.0 * k, 0, 0), gp_Dir(0, 0, 1)), 1.0),
         a, b, 0.0, 1.0, 1e-7).Face() for k, (a, b) in enumerate(spans)]  # fmt: skip
@@ -177,6 +177,24 @@ def test_all_faces_that_the_repair_of_the_solid_turned_round_are_named():
     assert buildface.turned_faces(before, before[::-1]) == []
     assert buildface.changed_face(before, after) not in (None, 0, 2)
     assert buildface.turned_faces(before, after) == [0, 2]
+
+
+def test_of_two_walls_in_one_place_the_one_that_was_turned_round_is_named():
+    """The outer and the inner wall of a thin ring have one centre and nearly one area: when the
+    outer one is turned round, the inner one as it is now could stand for it as well."""
+
+    def wall(r: float, inner_half: bool, z: float = 0.0):
+        a = 0.5 * np.pi if inner_half else -0.5 * np.pi
+        torus = Geom_ToroidalSurface(gp_Ax3(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1)), 20.0, r)
+        return BRepBuilderAPI_MakeFace(torus, 0.0, 2.0 * np.pi, a, a + np.pi, 1e-7).Face()
+
+    outer, inner, moved = wall(5.0, True), wall(4.8, True, 1e-5), wall(4.8, True)
+    a, b = (abs(integral(f)) for f in (outer, inner))
+    assert 1.0 < a / b < 1.0 + buildface.AREA_REL
+    assert buildface.turned_faces([outer, inner], [moved, outer]) == []
+    # (the inner wall is a hair nearer to the place of the outer one than to its own)
+    assert buildface.turned_faces([outer, inner], [moved, wall(5.0, False)]) == [0]
+    assert buildface.turned_faces([inner, outer], [wall(5.0, False), moved]) == [1]
 
 
 @pytest.mark.parametrize("many", [False, True])

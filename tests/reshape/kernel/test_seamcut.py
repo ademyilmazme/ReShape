@@ -115,3 +115,12 @@ def test_the_parts_of_an_edge_keep_its_curve_and_share_their_vertices():
         brepgprop.LinearProperties(e, props)
         length.append(props.Mass())
     assert sum(length[:3]) == pytest.approx(length[3], rel=1e-9)
+
+
+def test_two_cuts_at_one_place_are_one():
+    """The seams of the walls on both sides of an edge may meet it at one place but for rounding."""
+    curve = _curve(_round_the_wall(np.linspace(0.0, 0.3, 13)))
+    ends = [BRepBuilderAPI_MakeVertex(curve.Value(x)).Vertex() for x in (0.0, 1.0)]
+    way = curve.DN(0.4, 1).Magnitude()
+    for apart, parts in ((3e-9, 2), (8e-8, 2), (1e-5, 3)):
+        assert len(cut_edge(curve, [0.4 + apart / way, 0.4], *ends)) == parts

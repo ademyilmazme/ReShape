@@ -52,16 +52,18 @@ def test_a_chain_starts_at_its_sharpest_turn():
 HIGH, N_RIM = 12.0, 48
 
 
-def _side(closure: str = PERIODIC) -> FreeformSurface:
+def _side(closure: str = PERIODIC, begin: float = 0.0, lean: float = 0.0) -> FreeformSurface:
     """An elliptic cylinder closed in u, sharpest at u = 0 and 0.5, from z = -1 to 13; smooth all
-    round, or with a crease at u = 0."""
-    x = np.arange(97) / 96
-    t = 2.0 * np.pi * x
-    t[-1] = 0.0
-    ring = make_interp_spline(x, np.c_[8.0 * np.cos(t), 4.0 * np.sin(t)], k=3,
-                              bc_type="periodic" if closure == PERIODIC else None)  # fmt: skip
-    z = np.linspace(-1.0, HIGH + 1.0, 4)
-    poles = np.stack([np.c_[ring.c, np.full(len(ring.c), h)] for h in z], axis=1)
+    round, or with a crease at u = 0. It begins at this share of the way round, and its lines go on
+    round it by ``lean`` of that per mm of height."""
+    x, z, rows = np.arange(97) / 96, np.linspace(-1.0, HIGH + 1.0, 4), []
+    for h in z:
+        t = 2.0 * np.pi * (x + begin + lean * h)
+        t[-1] = t[0]
+        ring = make_interp_spline(x, np.c_[8.0 * np.cos(t), 4.0 * np.sin(t)], k=3,
+                                  bc_type="periodic" if closure == PERIODIC else None)  # fmt: skip
+        rows.append(np.c_[ring.c, np.full(len(ring.c), h)])
+    poles = np.stack(rows, axis=1)
     kv = np.r_[np.zeros(4), np.ones(4)]
     uv = np.array([[u, v] for u in np.arange(96) / 96 for v in (0.0, 0.3, 0.6, 1.0)])
     bare = FreeformSurface(poles, ring.t, kv, np.zeros((1, 3)), np.zeros((1, 2)), "tube",
@@ -224,25 +226,33 @@ BOTH_ENDS = (((7.9, -5, 11), (9, 5, 13)), ((-9, -5, -1), (-2, 5, 1)), ((6, -1, 4
 ONE_END = (((-9, -5, -1), (-2, 5, 1)), ((-3, 3, 4), (-1, 5, 7)), ((-3, -5, 4), (-1, -3, 7)))
 
 
-def _slotted(cuts=BOTH_ENDS) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+def _slotted(cuts=BOTH_ENDS, slant: float = 0.0, at: float = 0.0, side=None
+             ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:  # fmt: skip
     """An elliptic bar without the boxes ``cuts``: with a step at both ends and a pocket under one
     of the steps, or with a step at one end and a pocket over each of its two sides. ``(V, T,
-    labels, fits)``, its side one surface that is closed at the pocket."""
+    labels, fits)``, its side one surface that is closed at the pocket. The boxes are turned by
+    ``slant`` about the x axis of the upper end, then by ``at`` about that of the bar (degrees)."""
     from OCC.Core.BRepAdaptor import BRepAdaptor_Surface
     from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
     from OCC.Core.BRepBuilderAPI import (
         BRepBuilderAPI_MakeEdge,
         BRepBuilderAPI_MakeFace,
         BRepBuilderAPI_MakeWire,
+        BRepBuilderAPI_Transform,
     )
     from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakePrism
-    from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Elips, gp_Pnt, gp_Vec
+    from OCC.Core.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Elips, gp_Pnt, gp_Trsf, gp_Vec
 
     ring = BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(gp_Pnt(), gp_Dir(0, 0, 1)), 8.0, 4.0)).Edge()
     face = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(ring).Wire()).Face()
     shape = BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, HIGH)).Shape()
+    lean, turn = gp_Trsf(), gp_Trsf()
+    lean.SetRotation(gp_Ax1(gp_Pnt(0, 0, HIGH), gp_Dir(1, 0, 0)), float(np.radians(slant)))
+    turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), float(np.radians(at)))
     for a, b in cuts:
-        shape = BRepAlgoAPI_Cut(shape, BRepPrimAPI_MakeBox(gp_Pnt(*a), gp_Pnt(*b)).Shape()).Shape()
+        box = BRepPrimAPI_MakeBox(gp_Pnt(*a), gp_Pnt(*b)).Shape()
+        box = BRepBuilderAPI_Transform(box, turn.Multiplied(lean)).Shape()
+        shape = BRepAlgoAPI_Cut(shape, box).Shape()
     handle = ShapeHandle.from_shape(shape, "slotted")
     m = tessellate(handle, 0.01, 0.1)
     V, T, labels = np.asarray(m.vertices), np.asarray(m.triangles), np.asarray(m.face_index)
@@ -253,7 +263,7 @@ def _slotted(cuts=BOTH_ENDS) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
         way = n[labels == r].sum(axis=0) / np.linalg.norm(n[labels == r].sum(axis=0))
         flat = BRepAdaptor_Surface(handle.index.face(handle.index.faces[r])).GetType() == 0
         fits[r] = (("plane", {"n": way, "d": float(way @ t[labels == r][0, 0])}) if flat
-                   else ("bspline", {"surface": _side()}))  # fmt: skip
+                   else ("bspline", {"surface": side or _side()}))  # fmt: skip
     return V, T, labels, fits
 
 
@@ -270,6 +280,52 @@ def test_a_side_whose_seam_would_cross_a_pocket_is_built_with_it_elsewhere(cuts,
     assert volume(solid) == pytest.approx(
         float(np.einsum("ij,ij->i", V[T[:, 0]], np.cross(V[T[:, 1]], V[T[:, 2]])).sum() / 6.0),
         rel=2e-3)  # fmt: skip
+
+
+@pytest.mark.parametrize(("slant", "at"), [(-15.0, 80.0), (-25.0, 160.0), (15.0, 240.0)])
+def test_the_edge_of_a_whole_end_begins_on_no_line_that_the_other_end_passes_twice(slant, at):
+    """A slanted slot in the upper end, over the corner nearest to the start of the lower edge. The
+    kernel closed the side there at once: 0.008 mm^2 of a wall of 3850 (a turbine blade)."""
+    V, T, labels, fits = _slotted((((1, -1, 9), (10, 1, 15)),), slant, at)
+    assert sorted(k for k, _g in fits.values()) == ["bspline"] + ["plane"] * 6
+    solid, info = analytic_solid(V, T, labels, fits, sew_tolerance_mm=0.01)
+    assert solid is not None, info
+    assert closure_report(solid).free_edges == ()
+    assert len(solid.index.faces) == 7
+    assert volume(solid) == pytest.approx(
+        float(np.einsum("ij,ij->i", V[T[:, 0]], np.cross(V[T[:, 1]], V[T[:, 2]])).sum() / 6.0),
+        rel=2e-3)  # fmt: skip
+
+
+@pytest.mark.parametrize("lean_mm", [-1e-6, -4e-6])
+def test_the_seam_of_a_side_does_not_run_along_that_of_a_straight_slot(lean_mm):
+    """The lines of the surface lean by so much over the 2.5 mm of the slot: the corner nearest to
+    the start had the other one of the same side nearly on its line, and no face was made."""
+    slot, girth = ((0.5, -1, -2.5), (12, 1, 2.5)), 2.0 * np.pi * np.sqrt(40.0)
+    side = _side(begin=0.6468, lean=lean_mm / 2.5 / girth)
+    V, T, labels, fits = _slotted((slot,), at=200.0, side=side)
+    solid, info = analytic_solid(V, T, labels, fits, sew_tolerance_mm=0.01)
+    assert solid is not None, info
+    assert closure_report(solid).free_edges == ()
+    assert analyzer_report(solid).valid
+    assert len(solid.index.faces) == 7
+
+
+@pytest.mark.parametrize(("beside", "chosen"), [(0.0, False), (2e-7, False), (2e-6, True),
+                                                (2e-4, True), (2e-3, False)])  # fmt: skip
+def test_the_seam_goes_on_no_line_that_passes_a_corner_of_the_other_end_closely(beside, chosen):
+    """The edge of a whole end begins so many turns beside the line of a corner: the solid was open
+    along that edge. Nearer than 1e-6 it is moved to the line (``rim_starts``)."""
+    t = 2.0 * np.pi * np.arange(72) / 72
+    low = np.c_[4.0 * np.cos(t), 4.0 * np.sin(t), 0.0 * t]
+    t = t + 2.0 * np.pi * beside
+    V = np.concatenate([low, np.c_[4.0 * np.cos(t), 4.0 * np.sin(t), 0.0 * t + 9.0]])
+    ring, top = [*range(72), 0], [72, *range(143, 71, -1)]
+    loops = {0: [[(ring[:31], 1), (ring[30:], 2)], [(top, 3)]]}
+    fits = {0: ("cylinder", {"p0": np.zeros(3), "a": np.array([0.0, 0, 1]), "R": 4.0})}
+    fits |= {r: ("plane", {}) for r in (1, 2, 3)}
+    out = seam_vertices(V, loops, fits, {}, {})
+    assert [v for v, _u in out.values()] == ([30] if chosen else [])
 
 
 def _tube_into_a_side() -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:

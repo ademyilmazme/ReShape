@@ -183,6 +183,7 @@ def _as_step(handle: ShapeHandle, origin: str) -> ShapeHandle:
 
 
 ANGLE_RAD = 0.2  # of the triangulation that a face whose edges cross has to have
+SEAM_ROUNDS = 5  # of choosing the places of the seams, at most
 MANY = 100_000  # vertices of all borders (counted from both sides). The mesh of a larger network is
 # far finer than the fits are close: its edges go through the vertices that they need to stay on it,
 # within its own chords (``edgecurve.through``), and it holds what the surfaces would tear
@@ -251,9 +252,13 @@ def _solid(
         if found := touching_ends(V, loops, fits, moved.feet):
             touch |= found
             loops = segments()
-        if seams := seam_vertices(V, loops, fits, moved.feet, moved.seams):
-            cut |= {v for v, _u in seams.values()}
-            turns -= {v for v, _u in seams.values()}
+        seams: dict[int, tuple[int, float]] = {}
+        for _ in range(SEAM_ROUNDS):  # (a vertex chosen for one wall is a corner of the next too)
+            found = seam_vertices(V, loops, fits, moved.feet, moved.seams)
+            at = {v for v, _u in found.values()}
+            if found.keys() == seams.keys() and at == {v for v, _u in seams.values()}:
+                break
+            seams, cut, turns = found, cut | at, turns - at
             loops = segments()
         begins = touch | seams
         fits = fits | {r: ("bspline", {**fits[r][1], "begin": u}) for r, (_v, u)
@@ -337,7 +342,7 @@ def _solid(
         lines = {r: SeamLine.through(v, vpos[v], *fits[r]) for r, (v, _u) in seams.items()}
         starts = {} if moved.kept_edges else rim_starts(V, loops, fits, surf, vpos, moved,
                                                         moved.feet)  # fmt: skip
-        tubes = {} if moved.kept_edges else tube_lines(V, loops, fits, vpos, starts)
+        tubes = {} if moved.kept_edges else tube_lines(V, loops, fits, vpos, starts, seams)
 
         def made(key: tuple[int, ...], a: int, b: int, c, v0, v1) -> bool:
             """The edge of a chain between regions ``a`` and ``b`` on its curve ``c``, with its

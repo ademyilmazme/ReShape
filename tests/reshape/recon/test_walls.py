@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
+from scipy.spatial import cKDTree
 
 from reshape.recon import gaps, segment, walls, workclock
 from reshape.recon.meshctx import MeshCtx
@@ -255,6 +258,21 @@ def test_a_wall_keeps_what_its_surface_holds():
     assert np.abs(fit.params["surface"].distance(V[np.unique(T[kept])])).max() <= 0.025
 
 
+@pytest.mark.parametrize(("out_mm", "left"), [(0.05, 0), (0.09, 6)])
+def test_a_wall_is_not_made_wavy_for_a_spot_that_its_surface_can_follow(out_mm, left):
+    """One vertex 0.09 mm out of the duct: with 82 x 17 poles the surface holds it as well, and
+    waves about it. With 19 x 11 it holds all but that. A spot that needs no more poles stays."""
+    V, T = _duct(80, 144)
+    k = 144 * 40 + 20
+    V[k, :2] *= 1.0 + out_mm / np.linalg.norm(V[k, :2])
+    table = build_edge_table(V, T)
+    kept, fit = walls.wall(MeshCtx(table, 0.03), np.arange(len(T)),
+                           SegParams(tau_mm=0.05, facet_cap_mm=0.03),
+                           np.ones(len(table.tri), bool), workclock.now() + 1e5)  # fmt: skip
+    assert len(kept) == len(T) - left
+    assert fit.params["surface"].poles[..., 0].size < 300
+
+
 def test_a_facet_that_bulges_out_of_a_wall_is_left_out_of_it(monkeypatch):
     """Also where others do not even hold their corners: the first test then stops there."""
     V, T = _duct(80, 144, spot=True)
@@ -265,6 +283,88 @@ def test_a_facet_that_bulges_out_of_a_wall_is_left_out_of_it(monkeypatch):
                             np.ones(len(table.tri), bool), workclock.now() + 1e5)  # fmt: skip
     assert len(kept) == len(T) - 7
     assert 5000 not in kept
+
+
+class _Given:
+    """A surface of so many poles, ``off`` the duct by this function of the place (mm)."""
+
+    swept = False
+
+    def __init__(self, poles: int, off):
+        self.poles, self.off = np.zeros((poles, 1, 3)), off
+
+    def distance(self, X, accept=None):
+        return self.off(X)
+
+
+def _wall_of(plan, monkeypatch):
+    """What a duct of 22 752 triangles gets if its fits give the surfaces of ``plan``, each with
+    the greatest distance of its own data: ``(kept share, poles, number of fits)``."""
+    V, T = _duct(80, 144)
+    table = build_edge_table(V, T)
+    ctx, made = MeshCtx(table, 0.03), []
+
+    def fit(_ctx, _data, _tau, _deadline):
+        surface, own_max = plan[len(made)]
+        made.append(surface)
+        return SimpleNamespace(surface=surface, max_resid=own_max), np.zeros((0, 3))
+
+    monkeypatch.setattr(walls, "_closest", fit)
+    got = walls.wall(ctx, np.arange(len(T)), SegParams(tau_mm=0.05, facet_cap_mm=0.03),
+                     np.ones(len(table.tri), bool))  # fmt: skip
+    if got is None:
+        return None, None, len(made)
+    kept, found = got
+    return (float(ctx.area[kept].sum() / ctx.area.sum()),
+            len(found.params["surface"].poles), len(made))  # fmt: skip
+
+
+def _spots(n: int, out: float, else_: float = 0.01):
+    """``n`` single vertices of the duct are so far off, the others ``else_``."""
+    V, _T = _duct(80, 144)
+    at = V[np.random.default_rng(3).choice(np.arange(5 * 144, 75 * 144), n, replace=False)]
+    return lambda X: np.where(cKDTree(at).query(X)[0] < 1e-6, out, else_)
+
+
+@pytest.mark.parametrize(("spots", "poles", "fits"), [(3, 300, 2), (80, 3000, 1)])
+def test_a_wall_is_fitted_again_only_where_a_few_places_pull(spots, poles, fits, monkeypatch):
+    """The noise of a scan pulls everywhere: a further fit had no fewer poles, or left holes."""
+    plan = [(_Given(3000, _spots(spots, 0.04)), 0.04), (_Given(300, _spots(spots, 0.06)), 0.01)]
+    share, found, made = _wall_of(plan, monkeypatch)
+    assert (found, made) == (poles, fits)
+    assert share > 0.99
+
+
+def test_a_simpler_surface_of_a_wall_has_to_hold_its_own_data(monkeypatch):
+    """With 1300 poles for 2900 it was up to 0.069 mm off a noisy wall: 27 regions for one."""
+    plan = [(_Given(3000, _spots(3, 0.04)), 0.04), (_Given(300, _spots(3, 0.069)), 0.069)]
+    assert _wall_of([*plan, plan[0]], monkeypatch)[:2] == (pytest.approx(1.0), 3000)
+
+
+def test_a_later_surface_of_a_wall_is_used_where_the_first_misses_facets(monkeypatch):
+    """The first holds every vertex, but not a ring of facets: two pieces, none of them a wall."""
+    real = MeshCtx.facet_ok
+
+    def facets(ctx, kind, g, tris, tau):
+        ring = np.abs(ctx.cen[tris][:, 2] - 15.0) < 0.5
+        return real(ctx, kind, g, tris, tau) & ~(ring & (len(g["surface"].poles) == 3000))
+
+    monkeypatch.setattr(MeshCtx, "facet_ok", facets)
+    plan = [(_Given(3000, _spots(3, 0.04)), 0.04), (_Given(3500, _spots(3, 0.01)), 0.01)]
+    assert _wall_of(plan, monkeypatch) == (pytest.approx(1.0), 3500, 2)
+
+
+@pytest.mark.parametrize(("first", "poles"), [(0.95, 3000), (0.80, None)])
+def test_no_surface_with_less_than_nine_tenths_of_a_wall_is_taken(first, poles, monkeypatch):
+    """The second holds its own data, but only 86 % of the wall; the third is simpler still."""
+    def up_to(share):
+        return lambda X: np.where(X[:, 2] > 30.0 * share, 1.0, 0.02)
+
+    plan = [(_Given(3000, up_to(first)), 1.0), (_Given(3000, up_to(min(first, 0.86))), 0.045),
+            (_Given(300, up_to(min(first, 0.855))), 0.02)]  # fmt: skip
+    share, found, _made = _wall_of(plan, monkeypatch)
+    assert found == poles
+    assert share is None or share > 0.9
 
 
 # -- the order of the work -----------------------------------------------------------------------

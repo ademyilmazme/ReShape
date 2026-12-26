@@ -11,10 +11,10 @@ from OCC.Core.BRepBuilderAPI import (
     BRepBuilderAPI_MakeVertex,
     BRepBuilderAPI_MakeWire,
 )
-from OCC.Core.Geom import Geom_CylindricalSurface
+from OCC.Core.Geom import Geom_Circle, Geom_CylindricalSurface
 from OCC.Core.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pnt
 from OCC.Core.TopAbs import TopAbs_EDGE
-from OCC.Core.TopExp import TopExp_Explorer
+from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopoDS import topods
 from scipy.interpolate import make_interp_spline
 
@@ -113,6 +113,32 @@ def test_a_wall_with_a_seam_gets_the_edges_back_that_it_was_made_on():
     assert integral(again) == pytest.approx(2.0 * np.pi * RADIUS * HIGH)
     # and one that has them already stays as it is
     assert on_own_edges(again, rims).IsSame(again)
+
+
+def _rim(z: float, starts, back: bool):
+    """The circle of the bar at ``z`` in arcs that begin at the angles ``starts`` (degrees)."""
+    circle = Geom_Circle(gp_Ax2(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1)), RADIUS)
+    a = np.radians([*starts, starts[0] + 360.0])
+    v = [BRepBuilderAPI_MakeVertex(circle.Value(t)).Vertex() for t in a[:-1].tolist()]
+    e = [BRepBuilderAPI_MakeEdge(circle, v[i], v[(i + 1) % len(v)], a[i], a[i + 1]).Edge()
+         for i in range(len(v))]  # fmt: skip
+    return closed_wire([topods.Edge(x.Reversed()) for x in e[::-1]] if back else e)
+
+
+@pytest.mark.parametrize("starts", [(20.0, 200.0), (0.0, 120.0, 240.0)])
+def test_the_edges_beside_one_that_the_seam_cuts_are_given_back_too(starts):
+    """The kernel puts new vertices at the ends of an edge that it cuts, and the whole edges beside
+    it end there."""
+    rims = [_rim(0.0, starts, False), _rim(HIGH, (10.0, 100.0, 190.0, 280.0), True)]
+    face = region_face(Geom_CylindricalSurface(gp_Ax3(), RADIUS), rims, False)
+    own = [e for w in rims for e in _edges(w)]
+    again = _edges(on_own_edges(face, rims))
+    cut = [o for o in own if not any(e.IsSame(o) for e in again)]
+    assert len(cut) == 1  # the seam begins at a corner of one rim and cuts an arc of the other
+    assert integral(on_own_edges(face, rims)) == pytest.approx(2.0 * np.pi * RADIUS * HIGH)
+    corners = {hash(v) for e in own for v in (topexp.FirstVertex(e), topexp.LastVertex(e))}
+    new = {hash(v) for e in again for v in (topexp.FirstVertex(e), topexp.LastVertex(e))} - corners
+    assert len(new) == 1  # where it cuts it
 
 
 def _tube(radius: float) -> FreeformSurface:

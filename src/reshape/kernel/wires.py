@@ -14,15 +14,16 @@ triangulation took more than 15 minutes instead of 6 seconds."""
 
 from __future__ import annotations
 
+import numpy as np
 from OCC.Core.BRep import BRep_Builder, BRep_Tool
 from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
 from OCC.Core.BRepTools import BRepTools_ReShape
-from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FORWARD
+from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FORWARD, TopAbs_VERTEX
 from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopLoc import TopLoc_Location
 from OCC.Core.TopoDS import TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Wire, topods
 
-SAME_MM = 1e-7  # the middle of a copy is that of its edge
+SAME_MM = 1e-7  # the middle of a copy is that of its edge, a vertex of one that of its vertex
 
 
 def closed_wire(edges: list) -> TopoDS_Wire | None:
@@ -44,6 +45,9 @@ def on_own_edges(face: TopoDS_Face, wires: list) -> TopoDS_Face:
     """``face`` with the edges of the ``wires`` it was made on, where it has copies of them. They
     get the trimming curves of the copies, which run in the turn of the surface that the seam needs.
     (An edge that was cut has no copy: sewing joins its parts.)"""
+    if not wires:  # (a whole sphere or torus)
+        return face
+    face = _on_own_vertices(face, wires)
     own: dict[int, list[TopoDS_Edge]] = {}
     for wire in wires:
         for e in _edges(wire):
@@ -62,6 +66,33 @@ def on_own_edges(face: TopoDS_Face, wires: list) -> TopoDS_Face:
                 change.Replace(e, o)
                 break
     return topods.Face(change.Apply(face))
+
+
+def _on_own_vertices(face: TopoDS_Face, wires: list) -> TopoDS_Face:
+    """``face`` with the vertices of the ``wires`` in place of others at the same points: an edge
+    that is cut gets such at its ends, and the edges beside it, which are whole, have them too."""
+    own = _vertices(wires)
+    at = np.array([BRep_Tool.Pnt(v).Coord() for v in own.values()])
+    change, new = BRepTools_ReShape(), {k: v for k, v in _vertices([face]).items() if k not in own}
+    for v in new.values():
+        d = np.linalg.norm(at - np.array(BRep_Tool.Pnt(v).Coord()), axis=1)
+        if d.min() <= SAME_MM:
+            o = list(own.values())[int(np.argmin(d))]
+            BRep_Builder().UpdateVertex(o, BRep_Tool.Tolerance(v))  # (never less than it had)
+            change.Replace(v, o)
+    return topods.Face(change.Apply(face)) if new else face
+
+
+def _vertices(shapes: list) -> dict:
+    """The vertices of the shapes, each once, by their hash."""
+    out = {}
+    for shape in shapes:
+        ex = TopExp_Explorer(shape, TopAbs_VERTEX)
+        while ex.More():
+            v = topods.Vertex(ex.Current().Oriented(TopAbs_FORWARD))
+            out[hash(v)] = v
+            ex.Next()
+    return out
 
 
 def _is_copy(e: TopoDS_Edge, o: TopoDS_Edge) -> bool:

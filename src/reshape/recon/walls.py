@@ -18,7 +18,12 @@ into regions it is a few hundred patches where the part has one face. So
   what lies beyond ``CLEAN`` of the tolerance from the last one, and a ``MARGIN`` round it. A
   smooth wall has nothing there (``sections`` refines the surface until its vertices are that
   close), so even a surface that folds shows what to leave out: what it does not hold, or, if it
-  follows all, what lies at its folds. Judged is always the whole group.
+  follows all, what lies at its folds. Judged is always the whole group;
+* a surface may also hold all of it at a price: a face of 0.3 mm^2 beside a cooling passage of
+  825 took 138 x 33 poles instead of 35 x 27, and the surface waved by 0.25 mm just outside the
+  wall, where its trimming curves pass. So where a few places pull at it (noise does everywhere)
+  this is fitted again in the same way, and a surface that is ``SIMPLER`` and leaves next to
+  nothing more of the wall (``DROPPED``) is taken instead.
 """
 
 from __future__ import annotations
@@ -39,6 +44,8 @@ MARGIN = 5.0  # tolerances round what is left out: a spline follows it as far as
 ROUNDS = 3  # fits of a wall, at most
 FOLD_DEG = 10.0  # a crease that turns by more is none of the classifier's errors in a smooth wall
 CHORDS = 2.0  # (one of each of the two facets at a crease)
+SIMPLER = 2.0  # so many times fewer poles are worth
+DROPPED = 0.01  # spots of this share of the wall's area
 
 
 def folds(table: EdgeTable, sharp: np.ndarray) -> np.ndarray:
@@ -105,10 +112,23 @@ def wall(ctx, tris: np.ndarray, params: Any, across: np.ndarray, deadline: float
     or ``None``. ``across``: per edge, it is none of the ``folds``."""
     if (swept := swept_fit(ctx, tris, params)) is not None:
         return tris, swept[0]
-    tau, least = params.tau_mm, (1.0 - SPOTS) * float(ctx.area[tris].sum())
+    tau, total = params.tau_mm, float(ctx.area[tris].sum())
     vi, corner = np.unique(ctx.T[tris], return_inverse=True)
     corner = corner.reshape(-1, 3)
-    data, found = tris, []  # (each surface without a fold, and which triangles' corners it holds)
+    # (each surface without a fold, which triangles' corners it holds, and if it holds its own data;
+    # the first that does and holds the wall, and its triangles)
+    data, found, best = tris, [], None
+
+    def kept(k: int, least: float) -> np.ndarray | None:
+        """What the surface ``found[k]`` holds in one piece, if that is so much of the wall."""
+        surface, on = found[k][0], found[k][1].copy()
+        if float(ctx.area[tris[on]].sum()) < least * total:
+            return None
+        on[on] = ctx.facet_ok(BSPLINE, {"surface": surface}, tris[on], tau)
+        on[on] = ctx.walls_ok(surface, tris[on], tau)  # (which that asks only when all pass)
+        part = _largest(ctx, tris, on, across)
+        return part if float(ctx.area[part].sum()) >= least * total else None
+
     for _round in range(ROUNDS):
         got = _closest(ctx, data, tau, deadline)
         if got is None:
@@ -117,8 +137,11 @@ def wall(ctx, tris: np.ndarray, params: Any, across: np.ndarray, deadline: float
         d = np.abs(res.surface.distance(ctx.V[vi], accept=CLEAN * tau))
         far = d[corner].max(axis=1)
         if not len(folds_at):
-            found.append((res.surface, far <= tau))
-            if res.max_resid <= tau:  # nothing pulls at it any longer
+            found.append((res.surface, far <= tau, res.max_resid <= tau))
+            if best is None and found[-1][2]:
+                part = kept(len(found) - 1, 1.0 - SPOTS)
+                best = None if part is None else (len(found) - 1, part)
+            if res.max_resid <= CLEAN * tau:  # nothing pulls at it any longer
                 break
         off, reach = far > CLEAN * tau, MARGIN * tau
         if off.any():
@@ -128,20 +151,27 @@ def wall(ctx, tris: np.ndarray, params: Any, across: np.ndarray, deadline: float
             reach = reach + np.linalg.norm(ctx.V[ctx.T[tris]] - ctx.cen[tris][:, None], axis=2
                                            ).max(axis=1)  # fmt: skip
         clean = _largest(ctx, tris, cKDTree(off).query(ctx.cen[tris])[0] > reach, across)
-        if 2.0 * float(ctx.area[clean].sum()) < least or len(clean) == len(data):
+        if 2.0 * float(ctx.area[clean].sum()) < (1.0 - SPOTS) * total or len(clean) == len(data):
+            break
+        gone = float(ctx.area[data].sum() - ctx.area[clean].sum())
+        if best is not None and not 0.0 < gone <= DROPPED * total:  # (noise pulls everywhere)
             break
         data = clean
-    for surface, on in reversed(found):  # the last one is of the cleanest data
-        if float(ctx.area[tris[on]].sum()) < least:
-            continue
-        g = {"surface": surface}
-        on[on] = ctx.facet_ok(BSPLINE, g, tris[on], tau)
-        on[on] = ctx.walls_ok(surface, tris[on], tau)  # (which that asks only when all pass)
-        kept = _largest(ctx, tris, on, across)
-        if float(ctx.area[kept].sum()) >= least:
-            r = np.abs(surface.distance(ctx.V[np.unique(ctx.T[kept])]))
-            return kept, F.Fit(BSPLINE, g, float(r.max()), float(np.sqrt(np.mean(r * r))))
-    return None
+    for k in reversed(range(len(found))):  # else the last one: it is of the cleanest data
+        if best is None and (part := kept(k, 1.0 - SPOTS)) is not None:
+            best = k, part
+    if best is None:
+        return None
+    k, part = best
+    poles = [surface.poles[..., 0].size for surface, _on, _own in found]
+    least = max(1.0 - SPOTS, float(ctx.area[part].sum()) / total - DROPPED)
+    for j in range(len(found) - 1, k, -1):
+        if found[j][2] and SIMPLER * poles[j] <= poles[k] and (less := kept(j, least)) is not None:
+            k, part = j, less
+            break
+    g = {"surface": found[k][0]}
+    r = np.abs(g["surface"].distance(ctx.V[np.unique(ctx.T[part])]))
+    return part, F.Fit(BSPLINE, g, float(r.max()), float(np.sqrt(np.mean(r * r))))
 
 
 __all__ = ["folds", "wall"]

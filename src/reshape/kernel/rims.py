@@ -23,6 +23,15 @@ The surface then begins somewhere else (``seam_vertices``). So does a wall round
 corners next to the start are where an end goes back on its way: of a film hole of the blade, a
 torus of 2.85 mm^2, the kernel cut off a splinter of 0.0009 mm^2 there and returned that. And so
 does a side with a crease none of whose corners is at it: the kernel takes the nearest there too.
+Where one end is a single closed edge, its first vertex is a corner like the others: every fifth
+round bar with slanted slots in one end got no face. Only on a smooth side the kernel prefers that
+vertex, and only if a corner of the other end is on one line with it to 1e-9: a wall of 3850 mm^2
+got a face of 0.008.
+
+Nor is there a place for it at two corners that are nearly on one line (``_twinned``): those of a
+slot's side that follows the axis, if the surface leans by a millionth of a millimetre as a fitted
+one does. From the lower one the seam ran along the side. The kernel made no face, or half of one,
+of every thirtieth such bar, and of every fourth one with two edges that lie on each other.
 
 Two ends that touch in a vertex are one border (``touching_ends``). The kernel puts no seam between
 borders with a common vertex: it made a face inside each of them, for two walls of film holes of
@@ -55,6 +64,7 @@ ON_MM = 1e-6  # a point of a parameter line this close to the other surface is o
 CLEAR = 1e-3  # of the way round: how far a line passes a hole
 AT_CORNER = 1e-2  # ... and one from a corner round an axis, taken before one from any other vertex
 ONE_LINE = 1e-6  # of the way round: corners of the two ends so close are on one line
+SAME = 1e-12  # ... and so close they are on it exactly
 TURNED = ("cylinder", "cone", "torus")  # surfaces that go round an axis, and have no pole there
 
 
@@ -162,9 +172,23 @@ def _ends_and_holes(V: np.ndarray, loops: list, around: Callable) -> tuple[list,
     return ends, holes
 
 
+def _to_other_end(u: np.ndarray, end: np.ndarray) -> np.ndarray:
+    """How far round the side each of the corners ``u`` is from the nearest one of the other end
+    (``end``: 0 or 1 for each)."""
+    out = np.ones(len(u))
+    for k in (0, 1):
+        mine, other = end == k, np.sort(u[end != k])
+        if len(other):
+            i = np.searchsorted(other, u[mine])
+            out[mine] = np.minimum(_apart(u[mine], other[i % len(other)]),
+                                   _apart(u[mine], other[i - 1]))  # fmt: skip
+    return out
+
+
 def _passed_twice(u: np.ndarray) -> list[tuple[float, float]]:
     """The ranges ``(first, length)`` in which a line meets a closed chain round a side more than
-    once: there it goes back on its way (a notch in the end of a wall)."""
+    once: there it goes back on its way (a notch in the end of a wall). The rounding along a side
+    of a notch that follows the axis is none (``ONE_LINE``)."""
     step = _round(u)
     way = np.sign(step.sum())
     w = way * (u[0] + np.r_[0.0, np.cumsum(np.tile(step, 2))])  # (twice: it goes on at its start)
@@ -173,8 +197,15 @@ def _passed_twice(u: np.ndarray) -> list[tuple[float, float]]:
     out = []
     for run in np.split(at, np.flatnonzero(np.diff(at) > 1) + 1) if len(at) else ():
         lo, hi = float(back[run].min()), float(far[run].max())
-        out.append((lo if way > 0 else -hi, hi - lo))
+        if hi - lo > ONE_LINE:
+            out.append((lo if way > 0 else -hi, hi - lo))
     return out
+
+
+def _taken(ends: list, holes: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The ranges round a side where it has no line for a seam: those of its holes, and those that
+    one of its ends passes twice."""
+    return holes + [twice for _loop, _P, u in ends for twice in _passed_twice(u)]
 
 
 def _room(u: np.ndarray, ranges: list[tuple[float, float]]) -> np.ndarray:
@@ -195,6 +226,29 @@ def _next_to_start(u: np.ndarray, corners: np.ndarray) -> np.ndarray:
     gap = np.diff(s, append=s[0] + 1.0)
     far = _apart(u, s[gap.argmax()] + 0.5 * gap.max())
     return np.flatnonzero(far <= far.min() + CLEAR)
+
+
+def _within(u: np.ndarray, places: np.ndarray, reach: float) -> np.ndarray:
+    """How many of the ``places`` round a side are so close to each of the parameters ``u``."""
+    s = np.sort(np.concatenate([places - 1.0, places, places + 1.0]))
+    return np.searchsorted(s, u + reach, "right") - np.searchsorted(s, u - reach, "left")
+
+
+def _twinned(u: np.ndarray, end: np.ndarray, at: np.ndarray) -> np.ndarray:
+    """Which of the corners ``at`` round a side (parameters ``u``, at the ``end`` 0 or 1 of it) have
+    a line that passes another one closely, but not through it: two corners of one end (those of a
+    side of a slot that follows the axis), or one of the other end beyond ``ONE_LINE``. A seam on
+    such a line runs along the slot, and the kernel makes no face, or a wrong one, of some walls."""
+    out = np.zeros(len(u), bool)
+    for k in (0, 1):
+        own = at[end[at] == k]
+        out[own] = _within(u[own], u[own], CLEAR) > _within(u[own], u[own], SAME)
+    two = at[out[at]]
+    for k in (0, 1):
+        own, other = at[end[at] == k], at[end[at] != k]
+        out[own] |= _within(u[own], u[other], CLEAR) > _within(u[own], u[other], ONE_LINE)
+        out[own] |= _within(u[own], u[two[end[two] != k]], CLEAR) > 0
+    return out
 
 
 def touching_ends(
@@ -235,6 +289,11 @@ def one_border(loops: list[list[tuple[list[int], int]]], v: int) -> list:
     return [out, *others]
 
 
+def _at_freeform(loop: list[tuple[list[int], int]], fits: dict[int, tuple[str, dict]]) -> bool:
+    """The border ``loop`` is one closed edge at a freeform wall."""
+    return len(loop) == 1 and fits.get(loop[0][1], ("",))[0] == "bspline"
+
+
 def seam_vertices(
     V: np.ndarray,
     loops: dict[int, list[list[tuple[list[int], int]]]],
@@ -242,16 +301,19 @@ def seam_vertices(
     feet: dict[tuple[int, bytes], np.ndarray],
     earlier: dict[int, int],
 ) -> dict[int, tuple[int, float]]:
-    """The closed sides whose seam cannot be where the kernel puts it (module notes): the corner
-    nearest to ``u = 0`` is on the line of a hole, or where an end goes back on its way; or, of a
-    smooth one, one end is one closed edge, and every corner of the other is on the line of a hole.
-    Of the walls round an axis those with corners at both ends, for the first two reasons.
-    ``{region: (vertex, parameter)}``: the seam starts at this vertex of an end with corners, the
-    one farthest round the side from all of these places and from the other corners (round an axis a
-    corner, if one is far enough); where corners of both ends are on one line, at such a pair (the
-    kernel prefers them). None where there is no such line. ``loops``: as for ``rim_starts``, which
-    starts the closed edge on this line; ``earlier``: the vertices of earlier calls by region, which
-    stay while their line is free."""
+    """The closed sides and the walls round an axis whose seam cannot be where the kernel puts it
+    (module notes): the corner nearest to the start of the surface is on the line of a hole, or
+    where an end goes back on its way (``_taken``), or its line passes another corner closely
+    (``_twinned``). Round an axis that is each of the two corners beside the largest gap, and also
+    any two on one line: where they are exactly, the kernel takes them. An end of one closed edge
+    has a corner where it begins: at the crease, or on the line of a corner of the other end that
+    has to be free (``rim_starts``). Two such ends have no corners. ``{region: (vertex,
+    parameter)}``: the seam starts at this vertex, the one farthest round the side from all of
+    these places and from the other corners (round an axis, or with one closed edge, a corner, if
+    one is far enough); where corners of both ends are on one line, at such a pair if one is far
+    enough (the kernel prefers them). None where there is no such line. ``loops``: as for
+    ``rim_starts``, which starts the closed edge on this line; ``earlier``: the vertices of earlier
+    calls by region, which stay while their line is free."""
     out: dict[int, tuple[int, float]] = {}
     sides = _closed_sides(fits)
     for r, (kind, g) in fits.items():
@@ -261,38 +323,48 @@ def seam_vertices(
         smooth = r in sides and sides[r].closure == "periodic"
         around = partial(_around, sides[r], feet=feet) if r in sides else partial(turns, kind, g)
         ends, holes = _ends_and_holes(V, loops[r], around)
-        whole = [len(loop) == 1 for loop, _P, _u in ends]  # (one edge: no corner of its own)
-        if len(ends) != 2 or (all if smooth else any)(whole):
+        whole = [len(loop) == 1 for loop, _P, _u in ends]  # (one closed edge)
+        if len(ends) != 2 or all(whole):
             continue
-        names, corner, taken = [], [], list(holes)
-        for loop, _P, u in ends:
-            taken += _passed_twice(u)
+        # (the closed edge at a freeform wall begins where it is told to: ``tube_lines``)
+        led = r not in sides and any(_at_freeform(loop, fits) for loop, _P, _u in ends)
+        names, corner, taken = [], [], _taken(ends, holes)
+        for loop, _P, _u in ends:
+            begins = len(loop) > 1 or r not in sides and not led
             for chain, nb in loop:  # (every vertex is a corner beside facets)
-                corner += [nb not in fits or i == 0 and len(loop) > 1
-                           for i in range(len(chain) - 1)]  # fmt: skip
+                corner += [nb not in fits or i == 0 and begins for i in range(len(chain) - 1)]
                 names += chain[:-1]
         u, names = np.concatenate([u for _loop, _P, u in ends]), np.array(names)
         end = np.repeat([0, 1], [len(u) for _loop, _P, u in ends])
         at = np.flatnonzero(corner)
+        twin = _twinned(u, end, at)
+        pair = at[_to_other_end(u[at], end[at]) < ONE_LINE]
         if r in sides:
-            own = at[_apart(u[at], 0.0).argmin()]
-            good = (_clear(u[at], holes).any() if any(whole)
-                    else _room(u[[own]], taken)[0] > ONE_LINE
-                    or not smooth and _apart(u[own], 0.0) <= CLEAR)  # fmt: skip
+            own = int(at[_apart(u[at], 0.0).argmin()])
+            at_crease = not smooth and (any(whole) or _apart(u[own], 0.0) <= CLEAR)
+            good = _room(np.array([0.0 if at_crease else u[own]]), taken)[0] > ONE_LINE
+            if not any(whole):
+                good = at_crease or good and not twin[own]
+            elif smooth:  # (the closed edge begins on the line of any of them: ``rim_starts``)
+                good &= _clear(u[at], taken).any() and not twin[at].any()
         else:
             first = around(V[[chain[0] for loop in loops[r] for chain, _nb in loop]])
-            good = _room(u[at[_next_to_start(u[at], first)]], taken).min() > ONE_LINE
+            to = np.r_[at[_next_to_start(u[at], first)], pair]
+            good = not led and _room(u[to], taken).min() > ONE_LINE and not twin[to].any()
         if good and r not in earlier:
             continue
-        apart = _apart(u[at][:, None], u[at])
-        pair = at[((apart < ONE_LINE) & (end[at][:, None] != end[at])).any(axis=1)]
-        free = pair if len(pair) else np.flatnonzero(~np.array(whole)[end])
-        room = _room(u[free], taken)
-        for c in at.tolist():
-            others = _apart(u[free], u[c]) > ONE_LINE if len(pair) else names[free] != names[c]
-            room = np.minimum(room, np.where(others, _apart(u[free], u[c]), 0.5))
+        pair = pair[~twin[pair]]
+        for free in (pair, np.flatnonzero(~np.array(whole)[end] | np.array(corner))):
+            room = _room(u[free], taken)
+            for c in at.tolist():
+                far = _apart(u[free], u[c])
+                others = far > ONE_LINE if free is pair else names[free] != names[c]
+                room = np.minimum(room, np.where(others, far, 0.5))
+            if (room > CLEAR).any():
+                break
         # (an edge is cut for another vertex)
-        first = room + (np.array(corner)[free] & (room > AT_CORNER) if r not in sides else 0.0)
+        few = r not in sides or any(whole)
+        first = room + (np.array(corner)[free] & (room > AT_CORNER) if few else 0.0)
         best = int(np.lexsort((names[free], -first))[0])
         if (was := np.flatnonzero(names[free] == earlier.get(r, -1))).size and room[was[0]] > CLEAR:
             best = int(was[0])
@@ -331,19 +403,26 @@ def tube_lines(
     fits: dict[int, tuple[str, dict]],
     corner: dict[int, np.ndarray],
     starts: dict[Chain, np.ndarray],
+    seams: dict[int, tuple[int, float]],
 ) -> dict[Chain, TubeLine]:
     """For the walls round an axis that end in one closed edge on both sides: the line on which an
     end at a freeform wall begins. It is that of the other end where this has its start already (one
     of ``starts``; between two other surfaces its first vertex, at ``corner``), else the one through
-    the sharpest turn of both ends that passes the holes of the wall."""
+    the sharpest turn of both ends that passes the holes of the wall. Where the other end has
+    corners it is the line of the seam (``seams``: ``seam_vertices``)."""
     out: dict[Chain, TubeLine] = {}
     for r, (kind, g) in fits.items():
         if kind not in TURNED or len(loops[r]) < 2:
             continue
         ends, holes = _ends_and_holes(V, loops[r], partial(turns, kind, g))
+        if r in seams:
+            at = float(turns(kind, g, corner[seams[r][0]][None])[0])
+            chains = [tuple(loop[0][0]) for loop, _P, _u in ends if _at_freeform(loop, fits)]
+            out |= {min(c, c[::-1]): TubeLine(kind, g, at) for c in chains}
+            continue
         if len(ends) != 2 or any(len(loop) > 1 or loop[0][1] not in fits for loop, _P, _u in ends):
             continue
-        free, given, sharp = [], [], []
+        free, given, sharp, taken = [], [], [], _taken(ends, holes)
         for loop, P, u in ends:
             chain, nb = loop[0]
             key = min(tuple(chain), tuple(reversed(chain)))
@@ -352,7 +431,7 @@ def tube_lines(
                 given.append(float(turns(kind, g, begun[None])[0]))
                 continue
             free.append(key)
-            turn, past = _turns(P), _clear(u, holes)
+            turn, past = _turns(P), _clear(u, taken)
             i = int(np.argmin(np.where(past, turn, 2.0) if past.any() else turn))
             sharp.append((float(turn[i]), float(u[i])))
         at = given[0] if given else min(sharp)[1]
@@ -371,7 +450,8 @@ def rim_starts(
     feet: dict[tuple[int, bytes], np.ndarray] | None = None,
 ) -> dict[Chain, np.ndarray]:
     """The start points of the closed edges round closed freeform surfaces, by vertex chain
-    (from either side). ``loops``: per region its borders as ``(chain, neighbour)`` segments;
+    (from either side): on the line where the surface begins, if that was chosen (``seam_vertices``:
+    ``begin`` of its fit). ``loops``: per region its borders as ``(chain, neighbour)`` segments;
     ``corner``: the vertices' places; ``moved(surf, regions, p)``: ``p`` on their surfaces;
     ``feet``: the parameters found by earlier calls (``tangency.Moved``)."""
     feet = {} if feet is None else feet
@@ -380,8 +460,10 @@ def rim_starts(
     of: dict[int, list[Chain]] = {r: [] for r in sides}
     seeds: list[tuple[float, Chain, np.ndarray]] = []  # (sharpness, edge, start)
     line = {r: 0.0 for r, fs in sides.items() if fs.closure == "c0"}
+    line |= {r: fits[r][1]["begin"] for r in sides if "begin" in fits[r][1]}
     for r, fs in sides.items():
         ends, holes = _ends_and_holes(V, loops[r], partial(_around, fs, feet=feet))
+        taken = _taken(ends, holes)
         sharp = None
         for loop, P, u in ends:
             (chain, nb), *more = loop
@@ -395,7 +477,8 @@ def rim_starts(
             of[r].append(key)
             sharp = min(sharp or (2.0, 0.0), (float(turn[i]), float(u[i])))
         at = [_u(fs, corner[chain[0]]) for loop, _, _ in ends if len(loop) > 1 for chain, _ in loop]
-        at = [u for u in at if _clear(u, holes)] or at
+        at = next((some for ranges in (taken, holes) if (some := [u for u in at
+                   if _clear(u, ranges)])), at)  # fmt: skip
         if at and sharp is not None and r not in line:
             line[r] = min(at, key=lambda u, s=sharp[1]: float(_apart(u, s)))
     starts: dict[Chain, np.ndarray] = {}

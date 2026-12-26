@@ -1,12 +1,20 @@
-# 42. A mesh of two million triangles: five causes and what was changed
+# 42. A mesh of two million triangles: why it gave no solid, and what was changed
 
 Mode 1 was tried on an internally cooled turbine blade: a public CAD part of 1542 faces (91 holes, 134 pins,
 239 through-openings), tessellated at 0.01 mm and 5 degrees into 1 900 166 triangles. The run was stopped at
 its limit of 45 minutes without a solid: 48 % of the area had no surface and stood as 753 083 flat triangles.
-The test named five causes. This report says what each of them was, what was changed, how it was checked, and
-what the blade gives now. The part itself is not in the repository; all tests use geometry of their own.
+The test named five causes. When they were corrected, the blade was run once more as a whole. All of its area had a
+surface then, but the assembly got stuck, and again no solid came out. The assembly was then followed stage by stage on
+saved states. That showed nine more causes, which are corrected too.
 
-## 1. The five causes
+With the final code a **rehearsal** ends in one closed solid, on fitted surfaces alone (section 7): every stage was run,
+one at a time, each from what the one before had saved. A complete run with the final code has not been made yet.
+Criterion S4 is undecided on that solid at four places, and NX does not accept it. This report says what each cause was,
+what was changed and how it was checked. The part itself is not in the repository; all tests use geometry of their own.
+
+## 1. The causes
+
+**The first run:**
 
 | Cause | What was seen | What was changed | Where |
 |---|---|---|---|
@@ -15,6 +23,20 @@ what the blade gives now. The part itself is not in the repository; all tests us
 | A wall was accepted only as a whole | The airfoil skin missed the tolerance at 1 to 2 % of its points, so all of its triangles stayed without a surface | A wall of more than 40 000 triangles keeps what one surface holds; the rest are groups of their own | `gaps`, `walls` |
 | The accuracy of the mesh was measured wrongly | 0.0047 mm instead of 0.00002 mm, so exact faces were not found exactly | The noise is read from the quietest quarter of the planar facets, not from the largest ones, which bend | `precision` |
 | Nothing stopped a hopeless assembly | Hours of work on a solid of 753 083 flat faces that no CAD system can use | Above 200 000 flat faces the run ends with `BREP.TOO_MANY_FLAT_FACES`, the regions found so far and the advice what to do | `facets`, `reconstruct`, `mode1` |
+
+**The second run and the rehearsals after it**, nearly all about how faces are made and joined:
+
+| Cause | Section | Where |
+|---|---|---|
+| Flat pieces of hardly curved faces were taken for planes | 2 | `meshctx`, `exactsplit` |
+| Trimming curves of closed walls ran away, and the area of such a face took hours to compute | 4, 5 | `buildface`, `facearea` |
+| The seam of a round hole began at a corner where its border turns back | 4 | `rims` |
+| The seam of a wall with a crease began at a corner that is not on the crease | 4 | `rims` |
+| A seam cut the edge of its neighbour for one of the two faces alone | 4 | `seamcut` |
+| When two faces came out wrong, another one was blamed and changed | 4 | `buildface` |
+| Sewing replaced trimming curves by worse ones, some with loops | 4 | `wires` |
+| The seam of a wall with a single closed edge at one end was not looked at | 4 | `rims` |
+| The surface of a wall was made wavy to hold a tiny face beside it | 3 | `walls` |
 
 ## 2. Exact faces of a large mesh
 
@@ -28,6 +50,26 @@ edges: its first start is on a plane, and says nothing about the rest). On a fre
 every tenth start finds a slice of a few facets that happens to be a cylinder. A round of starts whose faces
 are smaller than its starts therefore counts as one without a face. On the blade that is 18 s instead of
 355 s, and 200 slices fewer in its skin.
+
+**Flat pieces of a face that is hardly curved** (`MeshCtx.find_flats`, for every exact mesh). Triangles that lie in one
+plane and have five or more corners, not all on two lines, are a plane of the part. No cylinder is looked for there, and
+none takes them over later. But a piece 0.2 mm wide of a cylinder of radius 250 mm is flat to 0.00002 mm too, which is
+as close as an STL file can tell. At the edges of holes a mesh has many such pieces: 10 417 on the curved faces of the
+blade, 326 of them on four large cylinders, which therefore stayed in 12, 9, 9 and 15 regions. The corners next to
+such a piece tell more. If one slightly curved surface goes through the piece and through them, the piece may be a part
+of that surface, and is no longer called a plane. A plate of radius 250 mm with one hole now has 7 faces instead of 12,
+with fifteen holes 21 instead of 24.
+
+The corners alone would also turn true planes into curved faces. Next to a small rounding or on a shallow flat, they lie
+on such a surface as well. A piece therefore remains a plane if one of three signs says so:
+
+- Its corners are those of a round disc, all the way round. The end of a pin is one. With the first row of a rounding of
+  0.1 mm beside it, all of them lie exactly on a sphere.
+- The surface would bulge too far over it: more than the chord error of the mesh allows, and more than four times as far
+  as over the facets beside it. On large shafts with a shallow flat it is 14 times and more. Over the 8916 pieces of
+  curved faces of the blade it is 1.3 times at most.
+- Every fold along its border turns too far for a face that goes on over a facet so wide. That tells the end of a pin
+  with a straight side and a small rounding all round.
 
 ## 3. Walls
 
@@ -67,6 +109,15 @@ kernel, and proven to be a crossing by criterion S4. The poles about such a plea
 through their neighbours, if no vertex gets farther from the surface than it was and than half the tolerance. Here 16
 poles move by at most 0.03 mm, and the same check then proves the surface free of crossings.
 
+**One wall was made wavy for a tiny face beside it.** The surface of the largest cooling passage (825 mm²) can also hold a
+face of 0.3 mm² next to it, within the tolerance. But that took 138 by 33 poles instead of 35 by 27, and just outside
+the wall the surface waved by 0.25 mm. Two borders of the wall pass there. Their trimming curves crossed the wave and
+were up to 0.16 mm from their edges, which is more than the target allows. A surface that holds all of a wall, but some
+vertices only barely, is now fitted once more without those. If the new one needs less than half as many poles and leaves
+no more than another hundredth of the wall, it is taken, and what it leaves gets faces of its own. This is done only where
+a few places pull at the surface, a hundredth of the wall with all that is beside them. The noise of a scan pulls
+everywhere. There further fits took three times as long, and some left holes in the wall.
+
 ## 4. The assembly of a very fine, exact mesh
 
 With surfaces everywhere, 145 of about 1100 faces could still not be built. Their causes were general, not
@@ -93,10 +144,50 @@ corners are made as before.
   surface with another start: the face has 827.22 mm². One of the two ends of the wall may have corners. The line
   has to be free in the wall beside it as well, but only where the common edge is an end of that wall too: a tube
   that opens into the side of a wall says nothing about the wall's seam.
+- **The seam began where a border turns back** (for every mesh). At the corner nearest to the start an end of the wall
+  may go back on its way for a moment. On a round film hole of 2.85 mm² the kernel closed the face there at once and
+  returned a splinter of 0.0009 mm². On a spline wall with a crease, none of whose corners is on the crease, it cut a
+  piece off, and the solid stayed open at 4 edges. The surface now begins at a corner whose line is free, and is passed
+  by both ends only once. Two corners, one of each end, may lie on one line. The kernel puts the seam there wherever the
+  start is, so these are looked at first. If none of them is free, another vertex is taken. A vertex chosen for one wall
+  is a new corner of the wall beside it, which is therefore looked at once more.
+- **The same, where one end of the wall is a single closed edge** (for every mesh). Such an end has one corner too, the
+  point where the edge begins, and the rule above did not look at such walls. It takes no turbine blade: of round pins
+  with one slanted slot in one end 32 of 144 got no face or half of one, and of oval ones with a free-form side 32 of 72.
+  A wall of 3850 mm² of the blade once came out with 0.008 mm². The corner now counts like the others. A closed edge on
+  a free-form surface can begin anywhere, and now begins on the line of the seam. All of these bodies are made at the
+  first try.
+- **The seam ran along the side of a slot** (for every mesh; found by a review, not on the blade). The sides of a straight
+  slot follow the axis of its pin, so the two corners of a side are on one line of the wall. A fitted surface leans a
+  little, and they are a millionth of a millimetre beside it. When the kernel put the seam at the lower corner, it ran
+  along the whole side. Of 793 slotted bars whose surface leans by up to 0.001 mm 26 got no solid. Of 339 more that
+  counted as right 85 had two edges closer than 0.002 mm to each other all along the slot, which another CAD system may
+  refuse. The seam now begins on no line that passes another corner closely but not exactly. All such bars are made at the
+  first try, and none has a seam beside a slot. The price is one or two edges more on some pins with slots in both ends:
+  a seam that begins between two corners cuts the edges there.
+- **A seam cut the edge of its neighbour for one face alone** (for every mesh). Where both ends of a wall have several
+  edges, the seam starts at a corner of one end and meets an edge of the other between two corners. The kernel cuts this
+  edge for the wall, and puts the new vertex on the wall's surface. On a film hole of the blade that was 0.0235 mm beside
+  the edge. Sewing looks no farther than 0.01 mm, so the solid was open at 3 edges. Where ReShape chooses the line of the
+  seam, the place is known before any face is made. The edge is now cut there for both faces, at a vertex on it. The
+  seams of the walls on its two sides may meet it at one place but for rounding, which is one cut.
 - **A wall whose two ends touch in one point was filled at both ends** (for every mesh). Two film-hole walls of the
   blade are like that: a hole cut at a slant leaves nothing of them on one side. The kernel puts no seam between
   two borders with a common vertex, but makes a face inside each. From the common vertex on the two borders are now
   one, and the surface begins there.
+- **Trimming curves of a closed wall ran away** (for every mesh). The kernel's repair adds the seam to such a face, and
+  the seam's trimming curve has to be made to match. ReShape had the kernel do that for all edges of the face, to
+  1e-7 mm. The edges of the blade's longest inner wall are up to 0.05 mm off its surface, and two of their 572 curves
+  ended up at -19 597 in a range from 0 to 1. The kernel gave the face an area of 1e29 mm², so neither side of the borders
+  could be the right one. Now only the seam's curve is made again; the other edges keep theirs.
+- **Sewing replaced good trimming curves** (for every mesh). The same repair copies all edges of the face. Sewing has to
+  join each copy with the edge of the neighbour, and there it makes the trimming curve anew: 544 of the 1964 on the spline
+  faces of the blade. 14 of the new ones had loops, and the outline of the longest inner wall crossed itself at 5 places.
+  The kernel calls such a solid valid. But the mesher takes another way for a face whose outline crosses itself, one whose
+  time grows with the third power of the number of points: more than 15 minutes for this face. A face now gets the
+  neighbours' edges back before sewing, with the trimming curves it was made with (`wires.on_own_edges`), also those
+  beside an edge that the kernel has cut. Sewing then changes none of the 674 curves of that wall, and its triangulation
+  takes 6 s.
 - **A closed spline did not begin where it was told to** (for every mesh) when the place was the very end of its
   period: it began a knot earlier, and all trimming curves of the face were off by up to 0.35 mm.
 - **A cut rim came back wrong from the STEP file** (for every mesh). A hole through two free-form walls has a closed
@@ -169,7 +260,7 @@ nothing else is now accepted if the mesh has more than 200 000 triangles. A smal
 before. The report says so (`BREP.SKIN_LEFT_OUT`: where, how large, how thick), and the run is at best a success with
 warnings. The distance measured there, 0.8 mm, counts like any other.
 
-**Three kinds of wrong blame** are gone, the first two in a large network:
+**Four kinds of wrong blame** are gone, all but the third in a large network:
 
 - An edge has a 3D curve and a trimming curve on each face, and states how far apart they are. The kernel measures
   this at 23 points of the edge. When the edge is cut later (by the seam of the face beside it, or by sewing) the
@@ -183,6 +274,11 @@ warnings. The distance measured there, 0.8 mm, counts like any other.
   All its faces were sampled again all the same, with an allowance added to the distances. On the blade that took two
   minutes, and a wall of 470 000 triangles was given up although it was within its limit. The regions of the triangles
   answer now.
+- The kernel's repair of the finished solid can turn a face round, so that it covers something else. Such a face was looked
+  for by comparing the areas before and after, in their order. When one of 0.06 mm² had become one of 97 mm², this named a
+  correct cone whose area lies between the two, and the cone was changed in vain. Each face is now compared with the one in
+  its own place, and all that changed are named in one attempt. The two walls of a thin ring have one place, and there the
+  areas tell them apart.
 
 The repair loop also treats a wall differently: it is not dissolved into its neighbours (that took minutes and
 never helped), and it is given up last, when nothing beside it can be changed any more. An attempt does not count
@@ -211,6 +307,12 @@ Many steps went over the whole mesh once per region, which is quadratic for a pa
 They now look at the region's own triangles. The results are the same by construction and were compared where
 that was possible: the borders of 26 regions of the blade are identical, 1.5 s instead of 32 s.
 
+Where the two integrals of the kernel disagree on the area of a face, ReShape integrates it itself, round its borders
+(report 39). To each of the points on them, 66 000 at first and up to a million, the integral across the wall was
+computed anew. For the blade's inner wall with 306 borders that would have taken about two hours. Across each of the 45 spans
+of the surface these integrals follow a smooth curve, so eight of them give all the others. That takes 6 s, and the area
+is the same to seven digits. Faces with fewer points are computed as before.
+
 A triangulation of the whole blade takes three minutes. When a face has none, larger angles and smaller distances are
 tried. That was done with the whole solid each time, five to eight times, also when nothing helps the one face. Now the
 faces without triangles are asked alone first, the simplest of them before the others.
@@ -221,35 +323,62 @@ faces without triangles are asked alone first, the simplest of them before the o
 
 | What | Cases | Result |
 |---|---|---|
-| Search for exact faces | all 114 meshes of the benchmark | the same faces on all 113 that can be built; 1074 s before, 834 s now |
-| Segmentation | the same 114 | 109 the same; 4 better (below); 1 cannot be built, before and now |
+| Search for exact faces, before the rule for flat pieces (section 2) | all 114 meshes of the benchmark | the same faces on all 113 that can be built; 1074 s before, 834 s now |
+| Segmentation | the same 114 | 108 the same; 5 better (below); 1 cannot be built, before and now |
+| Segmentation with the last rule for walls (section 3) | the six meshes that have walls | the same as without it |
 | Whole Mode 1 | 15, among them the known failures and passing controls | all 15 the same: status, surfaces, distances, the checks S1 to S6; most in two thirds of the time |
 | Criterion S4 | 108 solids of an earlier benchmark run | the same: all 108 free of crossings, before and now |
 
-The four better ones have less area without a surface: SimJEB 148 from 5989 to 2552 mm², SimJEB 166 from 1968 to
-1899 mm², the combustor from 23 625 to 3246 mm² (coarse) and from 39 262 to 2658 mm² (medium).
+Four of the better ones have less area without a surface: SimJEB 148 from 5989 to 799 mm², SimJEB 166 from 1968 to
+1899 mm², the combustor from 23 625 to 3246 mm² (coarse) and from 39 262 to 118 mm² (medium). The fifth, ABC 2562 (fine),
+has one more of its true cylinders.
 
-**Tests:** 3569 pass (kernel 931, reconstruction 687, pipeline 214, morph and edit 515, validation and geometry
-526, adapters, benchmarks and release 342, all others 354). One of them compares two results of a morphed edge bit for
-bit, and fails at random in about one of a hundred runs, by 1e-16 mm, with the released code too. Each rule of sections
-2 to 4 has tests of its own on constructed geometry. Before the assembly rules were finished, the change was also
-reviewed independently. Ten defects were found and corrected.
+**Tests:** 3664 pass (kernel 1001, reconstruction 712, pipeline 214, morph and edit 515, validation and geometry 526,
+adapters, benchmarks and release 342, all others 354). One of them compares two results of a morphed edge bit for bit, and
+fails at random in about one of a hundred runs, by 1e-16 mm, with the released code too. Each rule of sections 2 to 4 has
+tests of its own on constructed geometry.
+
+**Bodies made at random.** The rules for seams were also tried on pins, cones and oval bars with slots, laps, holes and
+pockets at random places, with surfaces that are up to 0.02 mm off or lean a little. All of about 2560 bodies are made with
+the final code but five, in which two neighbouring faces lie in one plane. In a mesh ReShape finds these as one face.
+
+**Reviews.** The change was reviewed independently three times. In the last two reviews a second reviewer tried to refute
+each finding. The first found ten defects, the second ten more, all in the corrections made after the second run. The third
+looked at the last two rules, for walls with one closed edge and for simple surfaces of walls. It found that the second of
+them made noisy walls worse, which no mesh of the benchmark shows, and that a seam can run along a slot. All this is
+corrected. One proposed correction was left out, because it made SimJEB 166 worse, and one finding is a limit (section 8).
 
 ## 7. The blade
 
-The parts of the run up to the assembly, on the same mesh and the same computer:
+Two complete runs, on the same mesh and the same computer:
 
-| | First run | Now |
+| | First run | Second run, after the first five causes |
 |---|---|---|
 | Area without a surface | 48 % | none |
 | Triangles without a surface | 753 083 | none |
-| Regions with a surface | 1326 | 1036 |
-| Time to find the regions (`group_regions`) | 1120 s | 752 s |
-| Time to join and to sort them | 1519 s | 290 s |
+| Regions with a surface | 1326 | 1317 |
+| Time to find the regions (`group_regions`) | 1120 s | 619 s |
+| Time to join and to sort them | 1519 s | 322 s |
+| Assembly | stopped after 107 s, at the limit of 45 minutes | stopped after 1439 s, in the area of one wall |
+| Result | no solid | no solid |
 
-The assembly: of these faces 145 could not be built at first. With the rules of section 4 the third network is one
-closed solid of 1032 faces, all of them on fitted surfaces, which the final check accepts. The film holes (91) and pins
-(134) are all there. The blade is run again as a whole after this change; its result is added here.
+**The rehearsal with the final code.** Every stage was run, one at a time, each from what the one before had saved. The
+first attempt failed at one small plane, the second at two faces that the kernel had turned round. The third was built,
+and the final check accepts it:
+
+| | Original | Rehearsal |
+|---|---|---|
+| Solids, faces | 1, 1542 | 1, 1039: 568 planes, 432 cylinders, cones, tori, spheres and surfaces of revolution, 39 splines |
+| Flat triangles | | none |
+| Holes, pins, through-openings | 91, 134, 239 | 91, 134, 239 |
+| Volume | 17 218.96 mm³ | 17 217.85 mm³ |
+| Distance from the original | | RMS 0.012 mm, P99 0.022 mm; 0.06 % of the area above 0.10 mm, all of it at the skin (section 4); elsewhere at most 0.073 mm |
+| S1 to S3, STEP round trip with S5 and S6 | | pass |
+| S4 | | undecided at four places: two wedges thinner than the accuracy of the result, two faces less than 0.001 mm apart, one pair of faces that takes more work than allowed |
+| NX 2506 | | refuses the body: in its judgement 64 faces and edges cross themselves, and 7 faces have no area |
+
+1401 of the 1542 faces of the original are covered by one face. The shank wall, one spline in the original, still has
+95. Because of S4 a complete run would end as inconclusive.
 
 ## 8. Limits
 
@@ -257,8 +386,15 @@ closed solid of 1032 faces, all of them on fitted surfaces, which the final chec
   triangles was built from it, which no CAD system could use.
 - The rules for a large network hold only for a mesh whose vertices are the part's own points. A scanned part of a
   million triangles is assembled as before.
-- Two million triangles still take the greater part of an hour: about 18 minutes until the regions are found, and
-  the assembly makes the whole network again for every change of a region.
+- Two million triangles still take the greater part of an hour. The stages of the blade add up to about 50 minutes: 20
+  until the regions are found and sorted, 15 for the assembly in three attempts, the rest for the checks, the STEP file
+  and the distances.
+- NX does not accept the blade's solid yet. In the solid of an earlier rehearsal it named 18 faces. On 17 of them the edges
+  were compared with each other, on the surface: they do not cross in ReShape's solid, but for one crossing of 0.0008 mm.
+  So the crossings arise when NX reads the file. Why is open.
 - An edge along the mesh's own lines is a polyline. It is as close to the part as the mesh is, but not smooth.
+- Where two tangent surfaces, those of a pin and its fillet, miss each other by 0.02 mm or more, most constructed bodies
+  get no solid, before and now. Surfaces that ReShape fitted itself are nearly always closer, but one body fails with
+  them too.
 - The kernel's own check does not see every border that crosses itself. In a constructed case it called a border
   with six small loops valid.

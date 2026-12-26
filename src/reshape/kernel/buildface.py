@@ -391,16 +391,17 @@ def turned_faces(before: list, after: list) -> list[int]:
 
 def _not_in_place(before: list, after: list) -> tuple[list[int], list[int]]:
     """The faces of ``before`` whose area no face of ``after`` has in their place (no farther than
-    the face is large; the nearest pairs first: a part has many faces of one size), and the faces
-    of ``after`` that are none of ``before``."""
+    the face is large), and the faces of ``after`` that are none of ``before``. The pairs nearest in
+    place and area first: a part has many faces of one size, and both walls of a ring one place."""
     area, place = _measured(after)
     pairs = []
     for i, (a, c) in enumerate(zip(*_measured(before), strict=True)):
         far = np.linalg.norm(place - c, axis=1)
         no = (np.abs(area - a) > AREA_REL * a) | (far > np.sqrt(a))
-        pairs += [(far[j], i, j) for j in np.flatnonzero(~no)]
+        off = far + np.abs(area - a) / max(np.sqrt(a), 1e-300)
+        pairs += [(off[j], i, j) for j in np.flatnonzero(~no)]
     kept, used = set(), set()
-    for _far, i, j in sorted(pairs):
+    for _off, i, j in sorted(pairs):
         if i not in kept and j not in used:
             kept.add(i)
             used.add(j)

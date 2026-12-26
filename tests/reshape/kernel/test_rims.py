@@ -16,7 +16,7 @@ from reshape.kernel.rims import from_point, from_sharpest, rim_starts, seam_vert
 from reshape.kernel.shapes import ShapeHandle
 from reshape.kernel.tangency import Moved, on_surfaces
 from reshape.kernel.tessellate import tessellate
-from reshape.recon.bsurface import PERIODIC, FreeformSurface
+from reshape.recon.bsurface import C0, PERIODIC, FreeformSurface
 
 
 def _ring(n: int = 24, a: float = 5.0, b: float = 3.0) -> np.ndarray:
@@ -52,19 +52,21 @@ def test_a_chain_starts_at_its_sharpest_turn():
 HIGH, N_RIM = 12.0, 48
 
 
-def _side() -> FreeformSurface:
-    """An elliptic cylinder closed in u, sharpest at u = 0 and 0.5, from z = -1 to 13."""
+def _side(closure: str = PERIODIC) -> FreeformSurface:
+    """An elliptic cylinder closed in u, sharpest at u = 0 and 0.5, from z = -1 to 13; smooth all
+    round, or with a crease at u = 0."""
     x = np.arange(97) / 96
     t = 2.0 * np.pi * x
     t[-1] = 0.0
-    ring = make_interp_spline(x, np.c_[8.0 * np.cos(t), 4.0 * np.sin(t)], k=3, bc_type="periodic")
+    ring = make_interp_spline(x, np.c_[8.0 * np.cos(t), 4.0 * np.sin(t)], k=3,
+                              bc_type="periodic" if closure == PERIODIC else None)  # fmt: skip
     z = np.linspace(-1.0, HIGH + 1.0, 4)
     poles = np.stack([np.c_[ring.c, np.full(len(ring.c), h)] for h in z], axis=1)
     kv = np.r_[np.zeros(4), np.ones(4)]
     uv = np.array([[u, v] for u in np.arange(96) / 96 for v in (0.0, 0.3, 0.6, 1.0)])
     bare = FreeformSurface(poles, ring.t, kv, np.zeros((1, 3)), np.zeros((1, 2)), "tube",
-                           closure=PERIODIC)  # fmt: skip
-    return FreeformSurface(poles, ring.t, kv, bare.evaluate(*uv.T), uv, "tube", closure=PERIODIC)
+                           closure=closure)  # fmt: skip
+    return FreeformSurface(poles, ring.t, kv, bare.evaluate(*uv.T), uv, "tube", closure=closure)
 
 
 @pytest.mark.parametrize("wide", [0.0, 0.06])
@@ -99,9 +101,10 @@ def test_the_seam_goes_past_the_holes_of_a_side(wide):
         assert beside.max() < 1e-3
 
 
+@pytest.mark.parametrize("closure", [PERIODIC, C0])
 @pytest.mark.parametrize("begin", [0.0, 0.25, 0.31234, 1.0])
-def test_a_closed_surface_that_begins_elsewhere_is_the_same_surface(begin):
-    fs = _side()
+def test_a_closed_surface_that_begins_elsewhere_is_the_same_surface(begin, closure):
+    fs = _side(closure)
     surf = bspline_surface(fs, begin=begin)
     assert surf.IsUPeriodic()
     assert surf.Bounds()[:2] == pytest.approx((0.0, 1.0))
@@ -110,10 +113,11 @@ def test_a_closed_surface_that_begins_elsewhere_is_the_same_surface(begin):
     assert np.abs(got - fs.evaluate(np.mod(u + begin, 1.0), v)).max() < 1e-9
 
 
-def _between(way, hole: float) -> tuple[FreeformSurface, np.ndarray, dict]:
+def _between(way, hole: float, closure: str = PERIODIC
+             ) -> tuple[FreeformSurface, np.ndarray, dict]:  # fmt: skip
     """A side between two ends with four corners each, the lower one at the parameters ``way``, and
     a hole of the half width ``hole`` over the line u = 0."""
-    fs, u = _side(), np.arange(N_RIM) / N_RIM
+    fs, u = _side(closure), np.arange(N_RIM) / N_RIM
     a = 2.0 * np.pi * np.arange(16) / 16
     V = np.concatenate([
         fs.evaluate(np.mod(way, 1.0), np.full(len(way), 1.0 / 14.0)),
@@ -161,6 +165,31 @@ def test_the_seam_between_ends_with_corners_meets_each_of_them_once():
     fs, V, loops = _between(way, 0.001)
     (_v, u), = seam_vertices(V, loops, _fits(fs), {}, {}).values()
     assert 0.05 < u < 0.92
+
+
+@pytest.mark.parametrize(("first", "moves"), [(0.01, True), (0.0, False)])
+def test_a_crease_has_the_seam_only_where_a_corner_is_at_it(first, moves):
+    """The lower end goes back over the corner nearest to the crease. With that corner beside it
+    the kernel cut a piece off a wall of a film hole (a turbine blade)."""
+    way = np.arange(N_RIM) / N_RIM + first
+    way[1:6] = first + np.array([0.03, -0.01, -0.05, -0.01, 0.04])
+    way[-1] = first + 0.92
+    fs, V, loops = _between(way, 0.001, C0)
+    found = seam_vertices(V, loops, _fits(fs), {}, {})
+    assert bool(found) == moves
+    for _v, u in found.values():
+        assert 0.05 < u < 0.92
+
+
+def test_a_corner_where_an_end_turns_back_is_no_place_for_the_seam():
+    """The line touches the end there, and crosses it once more beside the corner."""
+    way = np.arange(N_RIM) / N_RIM
+    way[1:4] = [-0.01, -0.02, 0.01]
+    way[-1] = -0.03
+    for closure in (PERIODIC, C0):
+        fs, V, loops = _between(way + 0.01, 0.0001, closure)
+        (_v, u), = seam_vertices(V, loops, _fits(fs), {}, {}).values()
+        assert 0.02 < u < 0.98
 
 
 def _one_whole_end(lines) -> tuple[FreeformSurface, np.ndarray, dict]:

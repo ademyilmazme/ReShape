@@ -62,14 +62,21 @@ def _closed_bspline(surface) -> bool:
 
 def _same_range(face) -> None:
     """The seam ``ShapeFix_Face`` adds to a face bounded by two loops round a closed surface
-    has its 3D and parameter ranges unequal (BRepCheck ``InvalidSameRangeFlag``): set them."""
+    has its 3D and parameter ranges unequal (BRepCheck ``InvalidSameRangeFlag``): set them. Its
+    other edges have their trimming curves, and the parts of those it cut state their gaps
+    (``state_gaps``). Curves made anew for edges 0.05 mm off the wall of a cooled blade ran to
+    u = -19597 on two of 572 edges, and its area to 1e29 mm^2."""
     from OCC.Core.BRepLib import breplib
 
     ex = TopExp_Explorer(face, TopAbs_EDGE)
     while ex.More():
-        breplib.SameRange(topods.Edge(ex.Current()))
+        edge = topods.Edge(ex.Current())
         ex.Next()
-    breplib.SameParameter(face, 1e-7, True)
+        if not (BRep_Tool.SameRange(edge) and BRep_Tool.SameParameter(edge)):
+            breplib.SameRange(edge)
+            BRep_Builder().SameParameter(edge, False)
+            breplib.SameParameter(edge, 1e-7)
+    state_gaps(face, SEAM_GAP_MM)
 
 
 def encloses(face) -> bool:
@@ -105,6 +112,7 @@ def same_area(before: list, after: list) -> tuple[float, float] | None:
     return want, got
 
 
+SEAM_GAP_MM = 0.01  # that the parts of an edge cut by a seam may state, or twice what they do
 ORIENTATION_FAULTS = frozenset({"BadOrientationOfSubshape", "BadOrientation",
                                 "UnorientableShape"})  # fmt: skip
 
@@ -361,11 +369,30 @@ def lost_faces(before: list, after: list) -> list[int]:
     """Indices in ``before`` (as they are after sewing: it settles the flags of single edges) of
     the faces that are not in ``after`` as they were: ShapeFix cuts a face whose wires cross into
     several (the leading edge of a coarse airfoil). Those that were not valid, else those whose
-    area no face of ``after`` has in their place (no farther than the face is large; the nearest
-    pairs first: a part has many faces of one size)."""
-    bad = [i for i, f in enumerate(before) if face_status(f)]
-    if bad:
-        return bad
+    area no face of ``after`` has in their place (``_not_in_place``)."""
+    return [i for i, f in enumerate(before) if face_status(f)] or _not_in_place(before, after)[0]
+
+
+def turned_faces(before: list, after: list) -> list[int]:
+    """All the faces that the solid's fix changed (``changed_face`` compares areas in their order
+    alone, so it names one, and where a small face became a large one another of a size between
+    them): indices in ``before`` of those whose area no face of ``after`` has in their place,
+    neither by the kernel's integral nor by ``face_area``."""
+    left, others = _not_in_place(before, after)
+    now = [(face_area(after[j]), _centroid(after[j])) for j in others]
+    out = []
+    for i in left:
+        want, at = face_area(before[i]), _centroid(before[i])
+        if not any(abs(area - want) <= AREA_REL * want and np.linalg.norm(c - at) <= np.sqrt(want)
+                   for area, c in now):  # fmt: skip
+            out.append(i)
+    return out
+
+
+def _not_in_place(before: list, after: list) -> tuple[list[int], list[int]]:
+    """The faces of ``before`` whose area no face of ``after`` has in their place (no farther than
+    the face is large; the nearest pairs first: a part has many faces of one size), and the faces
+    of ``after`` that are none of ``before``."""
     area, place = _measured(after)
     pairs = []
     for i, (a, c) in enumerate(zip(*_measured(before), strict=True)):
@@ -377,7 +404,8 @@ def lost_faces(before: list, after: list) -> list[int]:
         if i not in kept and j not in used:
             kept.add(i)
             used.add(j)
-    return [i for i in range(len(before)) if i not in kept]
+    return ([i for i in range(len(before)) if i not in kept],
+            [j for j in range(len(after)) if j not in used])  # fmt: skip
 
 
 def _measured(faces: list) -> tuple[np.ndarray, np.ndarray]:
@@ -530,6 +558,7 @@ __all__ = [
     "same_faces",
     "settle_gaps",
     "state_gaps",
+    "turned_faces",
     "rim_axis",
     "triangle_area",
 ]

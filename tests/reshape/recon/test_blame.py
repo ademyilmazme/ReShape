@@ -183,6 +183,26 @@ def test_the_attempts_of_one_part_are_limited(monkeypatch):
     assert info["stopped"].startswith("work budget: 3 attempts")
 
 
+def test_all_faces_that_changed_in_the_solid_are_changed_in_one_attempt(monkeypatch):
+    from reshape.recon import reconstruct as R
+
+    V, T, labels = _mesh(_box())
+    fits = {r: ("plane", _plane(V, T, labels, r)) for r in range(6)}
+    n = [f[1]["n"] for f in fits.values()]
+    a, b = next((a, b) for a in range(6) for b in range(a) if n[a] @ n[b] < -0.5)  # (apart)
+    built = []
+
+    def refuse(_V, _T, _labels, fits_, **_kw):
+        built.append(set(fits_))
+        return None, {"labels": {"failed": "no", "failed_region": min(a, b),
+                                 "changed_regions": {a: "no", b: "no"}}}  # fmt: skip
+
+    monkeypatch.setattr(R, "arrangement_solid", refuse)
+    monkeypatch.setattr(R, "ATTEMPTS", (2, 2))
+    R.checked_solid(V, T, labels, fits, [], fit_tol_mm=TAU, sew_tol_mm=0.02)
+    assert built == [set(range(6)), set(range(6)) - {a, b}]
+
+
 @pytest.mark.parametrize(("many", "tries"), [(False, 2), (True, 5)])
 def test_an_attempt_that_fails_for_a_few_triangles_counts_only_in_a_small_network(
     monkeypatch, many, tries

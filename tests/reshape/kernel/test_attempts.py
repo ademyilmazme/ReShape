@@ -158,6 +158,47 @@ def test_a_large_network_with_a_gap_is_no_solid_and_names_the_faces_beside_it(mo
     assert {up, right} <= set(info["failed_regions"]) < set(fits)
 
 
+def _patches(spans) -> list:
+    """Pieces of cylinders of radius 1 and height 1, a span (radians) each, 10 mm apart."""
+    from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+
+    return [BRepBuilderAPI_MakeFace(
+        Geom_CylindricalSurface(gp_Ax3(gp_Pnt(10.0 * k, 0, 0), gp_Dir(0, 0, 1)), 1.0),
+        a, b, 0.0, 1.0, 1e-7).Face() for k, (a, b) in enumerate(spans)]  # fmt: skip
+
+
+def test_all_faces_that_the_repair_of_the_solid_turned_round_are_named():
+    """Two small faces become the rest of their cylinders. By their areas in order alone another
+    one is named, of a size between."""
+    size = [0.5, 0.52, 0.54, 0.56, 0.58, 3.0]
+    before = _patches([(0.0, a) for a in size])
+    after = _patches([(a, 2.0 * np.pi) if k in (0, 2) else (0.0, a) for k, a in enumerate(size)])
+    assert buildface.changed_face(before, before[::-1]) is None
+    assert buildface.turned_faces(before, before[::-1]) == []
+    assert buildface.changed_face(before, after) not in (None, 0, 2)
+    assert buildface.turned_faces(before, after) == [0, 2]
+
+
+@pytest.mark.parametrize("many", [False, True])
+def test_the_faces_that_changed_in_the_solid_are_named_all_at_once_in_a_large_network(
+    monkeypatch, many
+):
+    V, T, labels, fits = _cube()
+    if many:
+        monkeypatch.setattr(build, "MANY", 0)
+    # (the first call is that of the solid's repair)
+    monkeypatch.setattr(build, "changed_face", lambda before, after: 3)
+    monkeypatch.setattr(build, "turned_faces", lambda before, after: [1, 4])
+    moved = tangency.Moved()
+    moved.sagitta_mm = 1e-3
+    solid, info = analytic_solid(V, T, labels, fits, sew_tolerance_mm=1e-3, moved=moved)
+    assert solid is None
+    assert set(info["changed_regions"]) == ({1, 4} if many else {3})
+    assert info["failed_region"] == min(info["changed_regions"])
+    assert info["failed"] == info["changed_regions"][info["failed_region"]]
+    assert "failed_regions" not in info  # (their edges are not made anew for it)
+
+
 def test_neighbour_regions():
     _V, T, labels, fits = _cube()
     beside = neighbour_regions(T, labels)

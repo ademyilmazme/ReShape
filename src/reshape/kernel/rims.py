@@ -19,7 +19,10 @@ Where both ends have several edges each, the kernel takes the corner nearest to 
 whatever else is on its line. On a passage wall of a turbine blade seven of thirteen slots were, and
 its face had 0.03 mm^2 of 827. And where one end has corners, all of them may be on the lines of
 holes: the blade's skin has ten slots along its trailing edge, and its end lay on it in 64 pieces.
-The surface then begins somewhere else (``seam_vertices``).
+The surface then begins somewhere else (``seam_vertices``). So does a wall round an axis whose
+corners next to the start are where an end goes back on its way: of a film hole of the blade, a
+torus of 2.85 mm^2, the kernel cut off a splinter of 0.0009 mm^2 there and returned that. And so
+does a side with a crease none of whose corners is at it: the kernel takes the nearest there too.
 
 Two ends that touch in a vertex are one border (``touching_ends``). The kernel puts no seam between
 borders with a common vertex: it made a face inside each of them, for two walls of film holes of
@@ -50,6 +53,7 @@ SECANT_STEPS = 60
 AT_POINT = 0.3  # a start closer to a point of the chain than this share of a step replaces it
 ON_MM = 1e-6  # a point of a parameter line this close to the other surface is on it
 CLEAR = 1e-3  # of the way round: how far a line passes a hole
+AT_CORNER = 1e-2  # ... and one from a corner round an axis, taken before one from any other vertex
 ONE_LINE = 1e-6  # of the way round: corners of the two ends so close are on one line
 TURNED = ("cylinder", "cone", "torus")  # surfaces that go round an axis, and have no pole there
 
@@ -183,6 +187,16 @@ def _room(u: np.ndarray, ranges: list[tuple[float, float]]) -> np.ndarray:
     return out
 
 
+def _next_to_start(u: np.ndarray, corners: np.ndarray) -> np.ndarray:
+    """Which of the places ``u`` round an axis the kernel puts the seam at: the nearest to the
+    middle of the largest gap between all ``corners`` (``seam.seam_direction``). That is as near to
+    the two beside it, and either may be taken."""
+    s = np.sort(corners)
+    gap = np.diff(s, append=s[0] + 1.0)
+    far = _apart(u, s[gap.argmax()] + 0.5 * gap.max())
+    return np.flatnonzero(far <= far.min() + CLEAR)
+
+
 def touching_ends(
     V: np.ndarray,
     loops: dict[int, list[list[tuple[list[int], int]]]],
@@ -228,21 +242,27 @@ def seam_vertices(
     feet: dict[tuple[int, bytes], np.ndarray],
     earlier: dict[int, int],
 ) -> dict[int, tuple[int, float]]:
-    """The smooth closed sides whose seam cannot be where the kernel puts it (module notes): the
-    corner nearest to ``u = 0`` is on the line of a hole, or where an end goes back on its way; or
-    one end is one closed edge, and every corner of the other is on the line of a hole.
+    """The closed sides whose seam cannot be where the kernel puts it (module notes): the corner
+    nearest to ``u = 0`` is on the line of a hole, or where an end goes back on its way; or, of a
+    smooth one, one end is one closed edge, and every corner of the other is on the line of a hole.
+    Of the walls round an axis those with corners at both ends, for the first two reasons.
     ``{region: (vertex, parameter)}``: the seam starts at this vertex of an end with corners, the
-    one farthest round the side from all of these places and from the other corners; where corners
-    of both ends are on one line, at such a pair (the kernel prefers them). None where there is no
-    such line. ``loops``: as for ``rim_starts``, which starts the closed edge on this line;
-    ``earlier``: the vertices of earlier calls by region, which stay while their line is free."""
+    one farthest round the side from all of these places and from the other corners (round an axis a
+    corner, if one is far enough); where corners of both ends are on one line, at such a pair (the
+    kernel prefers them). None where there is no such line. ``loops``: as for ``rim_starts``, which
+    starts the closed edge on this line; ``earlier``: the vertices of earlier calls by region, which
+    stay while their line is free."""
     out: dict[int, tuple[int, float]] = {}
-    for r, fs in _closed_sides(fits).items():
-        if fs.closure != "periodic" or all(len(loop) == 1 for loop in loops[r]):
+    sides = _closed_sides(fits)
+    for r, (kind, g) in fits.items():
+        if (r not in sides and (kind not in TURNED or len(loops[r]) < 2)
+                or all(len(loop) == 1 for loop in loops[r])):  # fmt: skip
             continue
-        ends, holes = _ends_and_holes(V, loops[r], partial(_around, fs, feet=feet))
+        smooth = r in sides and sides[r].closure == "periodic"
+        around = partial(_around, sides[r], feet=feet) if r in sides else partial(turns, kind, g)
+        ends, holes = _ends_and_holes(V, loops[r], around)
         whole = [len(loop) == 1 for loop, _P, _u in ends]  # (one edge: no corner of its own)
-        if len(ends) != 2 or all(whole):
+        if len(ends) != 2 or (all if smooth else any)(whole):
             continue
         names, corner, taken = [], [], list(holes)
         for loop, _P, u in ends:
@@ -254,8 +274,14 @@ def seam_vertices(
         u, names = np.concatenate([u for _loop, _P, u in ends]), np.array(names)
         end = np.repeat([0, 1], [len(u) for _loop, _P, u in ends])
         at = np.flatnonzero(corner)
-        own = at[_apart(u[at], 0.0).argmin()]
-        good = _clear(u[at], holes).any() if any(whole) else _room(u[[own]], taken)[0] >= 0.0
+        if r in sides:
+            own = at[_apart(u[at], 0.0).argmin()]
+            good = (_clear(u[at], holes).any() if any(whole)
+                    else _room(u[[own]], taken)[0] > ONE_LINE
+                    or not smooth and _apart(u[own], 0.0) <= CLEAR)  # fmt: skip
+        else:
+            first = around(V[[chain[0] for loop in loops[r] for chain, _nb in loop]])
+            good = _room(u[at[_next_to_start(u[at], first)]], taken).min() > ONE_LINE
         if good and r not in earlier:
             continue
         apart = _apart(u[at][:, None], u[at])
@@ -265,7 +291,9 @@ def seam_vertices(
         for c in at.tolist():
             others = _apart(u[free], u[c]) > ONE_LINE if len(pair) else names[free] != names[c]
             room = np.minimum(room, np.where(others, _apart(u[free], u[c]), 0.5))
-        best = int(np.lexsort((names[free], -room))[0])
+        # (an edge is cut for another vertex)
+        first = room + (np.array(corner)[free] & (room > AT_CORNER) if r not in sides else 0.0)
+        best = int(np.lexsort((names[free], -first))[0])
         if (was := np.flatnonzero(names[free] == earlier.get(r, -1))).size and room[was[0]] > CLEAR:
             best = int(was[0])
         if room[best] > CLEAR:

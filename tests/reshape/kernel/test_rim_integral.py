@@ -37,7 +37,7 @@ from OCC.Core.TopoDS import TopoDS_Wire, topods
 
 from reshape.geometry.bspline import Patch
 from reshape.kernel import facearea
-from reshape.kernel.convert import patch_to_geom
+from reshape.kernel.convert import geom_to_patch, patch_to_geom
 from reshape.kernel.facearea import face_area, rim_integral
 
 AX = gp_Ax3(gp_Pnt(3.0, -2.0, 5.0), gp_Dir(1.0, 2.0, 2.0))
@@ -229,6 +229,55 @@ def test_a_ring_on_a_surface_that_is_folded_in_its_hole():
     maker.Add(wires[1])
     assert rim_integral(maker.Face()) == pytest.approx(area, rel=1e-4)
     assert face_area(maker.Face()) == pytest.approx(area, rel=1e-4)  # (the kernel's: 8 % off)
+
+
+@pytest.mark.parametrize("turns", [None, 3.0])
+def test_the_integrals_of_many_points_come_from_polynomials(turns, monkeypatch):
+    """The wall of a cooled blade has 306 openings, 66 000 points on its wires and 122 x 45 spans:
+    the integral to each of them alone took two hours."""
+    if turns is None:
+        patch, periods = _uneven(30), (None, None)
+    else:  # a vase, closed round
+        whole = Geom_SurfaceOfRevolution(_profile(30, 3)[0], Z)
+        s = geomconvert.SurfaceToBSplineSurface(whole)
+        assert s.IsUPeriodic()
+        patch, periods = geom_to_patch(s)
+        assert periods[0] is not None
+    rng = np.random.default_rng(1)
+    (a, b), (c, d) = patch.u_range, patch.v_range
+    u = a + (b - a) * (turns or 1.0) * rng.uniform(0.0, 1.0, 3000)
+    v = np.r_[c + (d - c) * rng.uniform(0.0, 1.0, 3000 - 30), np.linspace(c, d, 30)]
+    each = facearea._running(patch, periods, u, v, 3, 3)
+    monkeypatch.setattr(facearea, "AT_MOST", 0.0)
+    many = facearea._running(patch, periods, u, v, 3, 3)
+    off = np.abs(many - each) / np.abs(each).max()
+    assert 0.0 < np.median(off) < 1e-7
+    assert off.max() < facearea.SAME  # (at folds of the first, sharp bends of the second)
+
+
+@pytest.mark.parametrize("start", [0.2, 2.7, -1.4])
+def test_the_area_of_a_closed_wall_with_many_points(start, monkeypatch):
+    monkeypatch.setattr(facearea, "AT_MOST", 0.0)
+    test_a_face_in_any_period_of_a_closed_spline(start)
+
+
+def test_a_round_that_takes_too_long_is_not_made(monkeypatch):
+    patch = _uneven(30)
+    face = BRepBuilderAPI_MakeFace(patch_to_geom(patch), 1e-9).Face()
+    rounds, running = [], facearea._running
+
+    def counted(*args):
+        rounds.append(args[-2:])
+        return running(*args)
+
+    monkeypatch.setattr(facearea, "_running", counted)
+    monkeypatch.setattr(facearea, "SAME", 0.0)
+    assert rim_integral(face) == pytest.approx(100.0, rel=1e-2)
+    assert rounds == list(facearea.ROUNDS)
+    rounds.clear()
+    monkeypatch.setattr(facearea, "MOST", facearea._effort(patch, 10**9, *facearea.ROUNDS[1]))
+    assert rim_integral(face) == pytest.approx(100.0, rel=1e-2)
+    assert rounds == list(facearea.ROUNDS[:2])
 
 
 def test_it_decides_where_the_kernels_integrals_disagree(monkeypatch):

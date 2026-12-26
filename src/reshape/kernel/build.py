@@ -62,6 +62,7 @@ from .buildface import (
     same_area,
     same_faces,
     settle_gaps,
+    turned_faces,
 )
 from .checks import analyzer_report, closure_report
 from .crossing import crossed, crossings, past_apex, whose
@@ -85,13 +86,14 @@ from .rims import (
     tube_lines,
 )
 from .seam import open_seam, seam_direction, surface_axis
+from .seamcut import SeamLine, cut_edge
 from .shapes import ShapeHandle
 from .shells import joined_shell, largest_shells, mesh_shells
 from .splitline import clip_at_iso, iso_edge, split_chains
 from .tangency import Moved, on_surfaces, ordered_points
 from .tessellate import triangulable
 from .trims import add_trim, trim_curve
-from .wires import closed_wire
+from .wires import closed_wire, on_own_edges
 
 
 def _faces_of(shape) -> list:
@@ -253,8 +255,9 @@ def _solid(
             cut |= {v for v, _u in seams.values()}
             turns -= {v for v, _u in seams.values()}
             loops = segments()
+        begins = touch | seams
         fits = fits | {r: ("bspline", {**fits[r][1], "begin": u}) for r, (_v, u)
-                       in (touch | seams).items() if fits[r][0] == "bspline"}  # fmt: skip
+                       in begins.items() if fits[r][0] == "bspline"}  # fmt: skip
         fits = {r: (k, {**g, "axis": _rim_axis(g, V, loops[r])}) if k == "sphere" else (k, g)
                 for r, (k, g) in fits.items()}  # fmt: skip
         surf = {}
@@ -323,13 +326,15 @@ def _solid(
                 continue
             xdir = open_seam(ax[0], ax[1], V, T[tris_of[r]])
             pts = [vpos[v] for v in corners_of[r]]
-            if r in touch:
-                xdir = vpos[touch[r][0]] - ax[0]
+            if r in begins:
+                xdir = vpos[begins[r][0]] - ax[0]
             elif xdir is None and pts:
                 xdir = seam_direction(ax[0], ax[1], pts)
             if xdir is not None:
                 surf[r] = make_surface(k, g, pts_of[r], xdir)
         edges: dict[tuple, Any] = {}
+        parts: dict[tuple, list] = {}  # those of the edges that a chosen seam cuts
+        lines = {r: SeamLine.through(v, vpos[v], *fits[r]) for r, (v, _u) in seams.items()}
         starts = {} if moved.kept_edges else rim_starts(V, loops, fits, surf, vpos, moved,
                                                         moved.feet)  # fmt: skip
         tubes = {} if moved.kept_edges else tube_lines(V, loops, fits, vpos, starts)
@@ -342,16 +347,19 @@ def _solid(
             if not (mk and mk.IsDone()):
                 return False
             edges[key], moved.edges[key] = mk.Edge(), c
-            for r in {a, b}:
-                if key in moved.lines:
-                    add_trim(edges[key], surf[r], line_trim(*fits[r], surf[r], c),
-                             fits[r][1].get("begin"))  # fmt: skip
-                elif fits[r][0] == "bspline":
-                    trim = moved.trim(r, c, partial(trim_curve, fits[r][1]["surface"], c))
-                    add_trim(edges[key], surf[r], trim, fits[r][1].get("begin"))
+            trims = {r: line_trim(*fits[r], surf[r], c) if key in moved.lines
+                     else moved.trim(r, c, partial(trim_curve, fits[r][1]["surface"], c))
+                     for r in {a, b} if key in moved.lines or fits[r][0] == "bspline"}  # fmt: skip
+            at = {lines[r].meets(key, c, trims.get(r), sew_tolerance_mm)
+                  for r in lines.keys() & {a, b}} - {None}  # fmt: skip
+            if at:
+                parts[key] = cut_edge(c, sorted(at), v0, v1)
+            for e in (edges[key], *parts.get(key, ())):
+                for r, trim in trims.items():
+                    add_trim(e, surf[r], trim, fits[r][1].get("begin"))
             return True
 
-        def edge(chain: list[int], a: int, b: int):
+        def edge(chain: list[int], a: int, b: int) -> list:
             a, b = sorted((a, b))  # (whichever of its two regions asks for it first)
             fwd = tuple(chain)
             rev = tuple(reversed(chain))
@@ -413,14 +421,14 @@ def _solid(
                 c = moved.curve((a, b), q, (closed, free, len(place)), make)
                 if not made(key, a, b, c, v0, v1) and not raws:
                     raise ValueError("edge interpolation failed")
-            e = edges[key]
-            return e if fwd == key else e.Reversed()
+            es = parts.get(key, [edges[key]])
+            return es if fwd == key else [e.Reversed() for e in reversed(es)]
 
         def region_wire(r, loop):
             ring = []
             for chain, nb in loop:
                 if nb in fits:
-                    ring.append(topods.Edge(edge(chain, r, nb)))
+                    ring += [topods.Edge(e) for e in edge(chain, r, nb)]
                     continue
                 for v in chain[1:-1]:  # on the fitted surface, then shared with the facets
                     facets.vertex(int(v), moved(surf, (r,), V[v]))
@@ -457,6 +465,7 @@ def _solid(
             try:
                 face = pick_face(surf[r], wires, inward, mesh_area, inside=t.mean(axis=0),
                                  region=(V, T[tri]))  # fmt: skip
+                face = face and on_own_edges(face, wires)
             except (ValueError, RuntimeError, IndexError) as exc:  # OpenCascade raised
                 face, bad[r] = None, f"face of region {r}: {type(exc).__name__}: {exc}"
             if face is None:
@@ -533,11 +542,14 @@ def _solid(
                 moved.ask(r, chains(r))
             return None, {**info, "failed": why, "failed_regions": {
                 r: f"{why}: that of region {r} was cut or left out" for r in lost}}  # fmt: skip
-        i = changed_face(faces[:n_fitted], [built.index.face(e) for e in built.index.faces])
+        now = [built.index.face(e) for e in built.index.faces]
+        i = changed_face(faces[:n_fitted], now)
         if i is not None:  # one face per fitted region, in the order of sorted(fits)
-            r = sorted(fits)[i]
-            return None, {**info, "failed": f"face of region {r}: its area changed in the solid",
-                          "failed_region": r}  # fmt: skip
+            of = (many and turned_faces(faces[:n_fitted], now)) or [i]
+            why = {r: f"face of region {r}: its area changed in the solid"
+                   for r in (sorted(fits)[i] for i in of)}  # fmt: skip
+            r = min(why)
+            return None, {**info, "failed": why[r], "failed_region": r, "changed_regions": why}
         if off := same_area(faces, [built.index.face(e) for e in built.index.faces]):
             why = f"solid area {off[1]:.6g} is not its faces' {off[0]:.6g}"
             return None, {**info, "failed": why}

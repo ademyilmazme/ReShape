@@ -55,10 +55,10 @@ beyond a face's smooth end is cut off (``borrowed``).
 **Flats.** A planar facet with five vertices or more that do not lie on two lines is a plane of the
 part and no facet of a curved face: a strip of a cylinder or cone has its vertices on two of its
 lines, a facet of a doubly curved face has three or four. It is left out of the search for curved
-faces, and no curved face takes it over later (``MeshCtx.flat``). The round disc at the end of a
-rounded pin and the first row of the fillet round it have their vertices on two circles, and those
-are exactly on a sphere; the disc's own are exactly on the fillet as well (ABC 2556). Only on an
-exact mesh: with noise in the vertices three facets of a cone in five hundred are as flat.
+faces, and no curved face takes it over later (``MeshCtx.flat``), unless it is too small for its
+corners to show a curvature such as its border has. The round disc at the end of a rounded pin and
+the first row of the fillet round it are exactly on a sphere, the disc is on the fillet as well
+(ABC 2556). Only on an exact mesh: with noise three facets of a cone in five hundred are as flat.
 One of as many vertices as a well supported face has (``EXCESS``) is a face whatever is beside it,
 if it has an end (``JUMP``): where a slightly curved wall is finely meshed, round the feet of pins,
 thirty triangles are as flat.
@@ -446,7 +446,7 @@ class _Search:
             t = np.flatnonzero(to == q)
             reg, kind, fit = self.faces[q]
             self.faces[q] = (np.sort(np.r_[reg, t]), kind, fit)
-            self.assigned[t], self.ctx.flat[t] = True, False
+            self.assigned[t], self.ctx.flat[t], self.ctx.planar[t] = True, False, False
 
     def cut_ears(self, tau: float) -> None:
         """Triangles beyond the smooth ends of the curved faces (``borrowed``)."""
@@ -497,9 +497,9 @@ class _Search:
         return np.flatnonzero((held >= PLANE_RIM * rim) & (rim > 0))
 
     def sure_planes(self) -> np.ndarray:
-        """The flats left of as many vertices as a well supported face."""
+        """The planar facets left of as many vertices as a well supported face."""
         ctx = self.ctx
-        t = np.flatnonzero(ctx.flat & self.mask & ~self.assigned)
+        t = np.flatnonzero(ctx.planar & self.mask & ~self.assigned)
         pairs = np.unique(np.column_stack([np.repeat(self.facet[t], 3), ctx.T[t].ravel()]), axis=0)
         ids, n = np.unique(pairs[:, 0], return_counts=True)
         return ids[n >= DOF["plane"] + EXCESS[0]]

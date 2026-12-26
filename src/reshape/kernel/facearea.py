@@ -14,7 +14,11 @@ surface, whatever period the face lies in, and on every knot span along ``u``. S
 taken until that changes the area by less than a hundredth of what the checks allow it (``ROUNDS``:
 in the hole of a ring a surface may be folded: SimJEB 220, F869). On all surfaces but splines
 ``|S_u x S_v|`` is constant along one parameter, and ``A`` a product; along the other one that of an
-extrusion or a revolution changes from knot to knot of its profile."""
+extrusion or a revolution changes from knot to knot of its profile.
+
+The integrals over whole spans are asked for at every point of the wires. Of a face with many (the
+wall of a cooled blade has 306 openings and 122 x 45 spans: two hours) they are taken from their
+polynomial on every span along ``v`` (``NODES``)."""
 
 from __future__ import annotations
 
@@ -49,6 +53,9 @@ ROUNDS = ((1, 3), (3, 3), (9, 3), (9, 5))  # parts of every piece (by thirds: th
 # surface is folded on the way, 3 and 5 of them agreed to 0.08 % and were 8.6 % off
 SAME = 1e-3  # the integral is right once the next round changes it by less than this share
 AT_ONCE = 500  # points of the wires whose inner integrals are held at a time
+AT_MOST = 2e7  # points of the surface looked at for them all, some seconds: for more
+NODES = 8  # the integrals come from polynomials along ``v`` with so many nodes
+MOST = 5e8  # points of the surface for one round, minutes: no further one is made that takes more
 _SAME_U = {
     "Geom_Plane",
     "Geom_CylindricalSurface",
@@ -84,6 +91,22 @@ def _gauss(ends: np.ndarray, points: int) -> tuple[np.ndarray, np.ndarray]:
     return mid[:, None] + half[:, None] * x, half[:, None] * w
 
 
+def _refined(ends: np.ndarray, parts: int) -> np.ndarray:
+    """The ends of ``parts`` equal pieces of each of the intervals between ``ends``."""
+    return np.interp(np.arange((len(ends) - 1) * parts + 1) / parts, np.arange(len(ends)), ends)
+
+
+def _nodes(ends: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``NODES`` nodes on each of the intervals between ``ends``, and what those of its own
+    interval count for the value of their polynomial at each ``x``, ``(len(x), NODES)``."""
+    legendre = np.polynomial.legendre
+    t = legendre.leggauss(NODES)[0]
+    k = np.clip(np.searchsorted(ends, x, side="right") - 1, 0, len(ends) - 2)
+    own = 2.0 * (x - ends[k]) / (ends[k + 1] - ends[k]) - 1.0
+    share = legendre.legvander(own, NODES - 1) @ np.linalg.inv(legendre.legvander(t, NODES - 1))
+    return _gauss(ends, NODES)[0].ravel(), share
+
+
 def _smooth(count, intervals) -> np.ndarray:
     """The ends of the smooth pieces an adaptor of the kernel tells by these two methods."""
     knots = TColStd_Array1OfReal(1, count(GeomAbs_CN) + 1)
@@ -117,8 +140,7 @@ def _rim(face, axis: int, lines: np.ndarray, cut: int, points: int) -> np.ndarra
         if form is not None and (form := form.over(a, b)) is not None:
             t = np.array(form.crossings(axis, lines, a, b))
             ends = np.union1d(ends, t[(t > a) & (t < b)])
-        parts = cut * math.ceil(PIECES / (len(ends) - 1))
-        ends = np.interp(np.arange((len(ends) - 1) * parts + 1) / parts, np.arange(len(ends)), ends)
+        ends = _refined(ends, cut * math.ceil(PIECES / (len(ends) - 1)))
         side = -1.0 if edge.Orientation() == TopAbs_REVERSED else 1.0
         for t, w in zip(*(x.ravel().tolist() for x in _gauss(ends, points)), strict=True):
             c.D1(t, p, d)
@@ -159,26 +181,45 @@ def _running(
         v = v - np.floor((v - patch.v_range[0]) / periods[1]) * periods[1]
     u, v = patch.clip_uv(u - turns * (periods[0] or 0.0), v)
     middle = float(np.median(u))
-    ends = distinct_spans(patch.uknots, a, b)
-    ends = np.interp(np.arange((len(ends) - 1) * cut + 1) / cut, np.arange(len(ends)), ends)
-    ends = np.union1d(ends, middle)
+    ends = np.union1d(_refined(distinct_spans(patch.uknots, a, b), cut), middle)
     x, w = _gauss(ends, points)
     k = np.clip(np.searchsorted(ends, u, side="right") - 1, 0, len(ends) - 2)
     k += u < middle  # the end of its span towards the middle
     start = int(np.searchsorted(ends, middle))
     Bu = _basis(x.ravel(), patch.uknots, patch.p)
+
+    def upto(v: np.ndarray) -> np.ndarray:
+        """The integrals from the first of the ends to each, ``(ends, len(v))``."""
+        grid = _stretch(H, Bu, _basis(v, patch.vknots, patch.q)).reshape(*x.shape, -1)
+        whole = np.einsum("sgi,sg->si", grid, w)
+        return np.vstack([np.zeros(whole.shape[1]), np.cumsum(whole, axis=0)])
+
     out = np.empty(len(u))
-    for i in range(0, len(u), AT_ONCE):
-        at = slice(i, i + AT_ONCE)
-        Bv = _basis(v[at], patch.vknots, patch.q)
-        whole = np.einsum("sgi,sg->si", _stretch(H, Bu, Bv).reshape(*x.shape, -1), w)
-        upto = np.vstack([np.zeros(whole.shape[1]), np.cumsum(whole, axis=0)])
-        out[at] = upto[k[at], np.arange(upto.shape[1])] + turns[at] * upto[-1] - upto[start]
+    far = _refined(distinct_spans(patch.vknots, *patch.v_range), cut)
+    if len(u) * x.size > AT_MOST and len(u) > NODES * (len(far) - 1):
+        at_v, share = _nodes(far, v)
+        known = np.hstack([upto(p) for p in np.split(at_v, range(AT_ONCE, len(at_v), AT_ONCE))])
+        first = np.clip(np.searchsorted(far, v, side="right") - 1, 0, len(far) - 2) * NODES
+        out[:] = 0.0
+        for n in range(NODES):
+            c = first + n
+            out += share[:, n] * (known[k, c] + turns * known[-1, c] - known[start, c])
+    else:
+        for i in range(0, len(u), AT_ONCE):
+            at = slice(i, i + AT_ONCE)
+            got = upto(v[at])
+            out[at] = got[k[at], np.arange(got.shape[1])] + turns[at] * got[-1] - got[start]
     x, w = np.polynomial.legendre.leggauss(points)  # and from there to the point
     half = 0.5 * (u - ends[k])
     at = (ends[k] + half)[:, None] + half[:, None] * x
     _, su, sv = patch.derivatives(at.ravel(), np.repeat(v, points))
     return out + half * (np.linalg.norm(np.cross(su, sv), axis=1).reshape(-1, points) @ w)
+
+
+def _effort(patch: Patch, count: int, cut: int, points: int) -> int:
+    """Points of the surface at which ``_running`` looks for ``count`` points of the wires."""
+    across, along = patch.spans
+    return across * cut * points * min(count, NODES * along * cut)
 
 
 def _product(surface, axis: int, rim: np.ndarray) -> float:
@@ -210,6 +251,8 @@ def rim_integral(face) -> float:
             rim, before = _rim(face, axis, lines, *how), area
             if patch is None:
                 area = _product(surface, axis, rim)
+            elif math.isfinite(area) and _effort(patch, len(rim), *how) > MOST:
+                break
             else:
                 area = float(_running(patch, periods, rim[:, 0], rim[:, 1], *how) @ rim[:, 3])
             if abs(area - before) <= SAME * abs(area):

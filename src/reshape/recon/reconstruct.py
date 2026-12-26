@@ -433,7 +433,7 @@ def checked_solid(
             binfo = {"failed": f"{flat} triangles without a surface", "flat_faces": flat}
             break
         handle, binfo = build(fits)
-        failing = dict(binfo.get("failed_regions") or {})
+        failing = dict(binfo.get("failed_regions") or binfo.get("changed_regions") or {})
         if handle is None and not failing and binfo.get("failed_region") is not None:
             failing = {int(binfo["failed_region"]): binfo.get("failed", "")}
         # (two regions fail for one edge between them: the smaller one is changed for it)

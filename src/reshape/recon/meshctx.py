@@ -30,6 +30,11 @@ INNER = 2  # vertices inside a region that show both curvatures: a strip between
 COPLANAR_RAD = np.radians(0.05)  # triangles of one planar facet (STL rounding)
 MIN_FACETS = 3  # planar facets of a curved face: more than any three lines hold
 FLAT_VERTICES = 5  # of a planar facet that is a plane of the part (``find_flats``)
+BENT_OFF = 4.0  # bands: ... unless a curved face may hold its vertices as closely as this,
+BENT_SHARE = 0.2  # those beyond its border to a share of their height above it,
+BENT_FOLD = np.radians(15.0)  # across the folds below this angle (a crease says nothing of it),
+BENT_FOLDS = 64  # of which so many are looked at
+BENT_TURNS = 4  # corrections of the direction it is curved in
 # the strips of a round face in 12 to 24 steps (``strip_rows``)
 ROW_FOLD = (np.radians(14.5), np.radians(30.5))
 ROW_CREASE = np.radians(15.02)  # from here ``mesh.stl``'s estimate takes their folds for creases
@@ -159,7 +164,8 @@ class MeshCtx:
         # per triangle of a face found at the mesh's own precision (``exactsplit``): how close
         # its vertices are to the face. A surface that takes it over has to be as exact there
         self.exact_mm = np.full(self.m, np.inf)
-        self.flat = np.zeros(self.m, bool)  # per triangle: on a plane of the part (``find_flats``)
+        # per triangle, ``find_flats``: on a planar facet of many corners; on a plane of the part
+        self.planar, self.flat = np.zeros(self.m, bool), np.zeros(self.m, bool)
         self.local_sag = np.zeros(self.m)
         np.maximum.at(self.local_sag, t[:, 0], sag)
         np.maximum.at(self.local_sag, t[:, 1], sag)
@@ -344,9 +350,9 @@ class MeshCtx:
         self.local_sag[tris] = own[facet]
 
     def find_flats(self, tris: np.ndarray, band_mm: float) -> None:
-        """Marks (``flat``) the triangles of ``tris`` on planar facets that no curved face has:
-        five vertices or more, within ``band_mm`` of one plane and not on two lines
-        (``exactsplit``)."""
+        """Marks (``planar``) the triangles of ``tris`` on planar facets of five vertices or more,
+        within ``band_mm`` of one plane and not on two lines, and of these (``flat``) the ones that
+        no curved face has, as far as the mesh can tell (``may_be_bent``; ``exactsplit``)."""
         ids = self.facet_ids(tris)
         order = np.argsort(ids, kind="stable")
         bounds = np.searchsorted(ids[order], np.arange(int(ids.max(initial=-1)) + 2))
@@ -355,7 +361,51 @@ class MeshCtx:
             P = self.V[np.unique(self.T[reg])]
             if len(P) >= FLAT_VERTICES and not on_two_lines(P, band_mm):
                 f = F.fit_plane(P)
-                self.flat[reg] = f is not None and f.max_resid <= band_mm
+                if f is not None and f.max_resid <= band_mm:
+                    self.planar[reg] = True
+                    self.flat[reg] = not self.may_be_bent(reg, P, f.params["n"],
+                                                          BENT_OFF * band_mm)  # fmt: skip
+
+    def may_be_bent(self, reg: np.ndarray, P: np.ndarray, n: np.ndarray, off_mm: float) -> bool:
+        """May the planar facet ``reg`` (vertices ``P``, normal ``n``) be one of a curved face? One
+        parabolic cylinder holds its vertices, within ``off_mm``, and those beyond the folds
+        along its border, or a surface so little curved that it is that flat all over the facet.
+
+        A patch 0.2 mm wide of a cylinder of radius 250 mm is within 2.5e-5 mm of a plane, and so
+        is a triangle of it with a corner cut off by a hole, wherever its five corners are. Taken
+        for planes of the part, such facets left the top of a plate with one hole in six faces."""
+        e, count = np.unique(self.pairs_of(reg), return_counts=True)
+        e = e[(count == 1) & (self.table.alpha[e] < BENT_FOLD)]
+        if not len(e):  # creases all round
+            return False
+        e = e[:: max(len(e) // BENT_FOLDS, 1)]
+        pair = self.tri_pairs[e]
+        beyond = np.where(np.isin(pair[:, 0], reg), pair[:, 1], pair[:, 0])
+        apex = np.unique(self.T[beyond].sum(axis=1) - self.table.edges[e].sum(axis=1))
+        X = np.vstack([P, self.V[apex]]) - P.mean(axis=0)
+        x, z = X @ np.linalg.svd(X[: len(P)], full_matrices=False)[2][:2].T, X @ n
+        x /= max(float(np.abs(x[: len(P)]).max()), 1e-300)
+        # each point by what it may be off; those beyond by a share of their height as well
+        w = 1.0 / (off_mm + np.r_[np.zeros(len(P)), BENT_SHARE * np.abs(z[len(P) :])])
+
+        def fitted(*bent: np.ndarray) -> tuple[np.ndarray, bool]:
+            B = np.column_stack([np.ones(len(x)), x, *bent])
+            c = np.linalg.lstsq(B * w[:, None], z * w, rcond=None)[0]
+            return c[3:], bool((np.abs(z - B @ c) * w <= 1.0).all())
+
+        (a, b, c), good = fitted(x[:, 0] ** 2, x[:, 0] * x[:, 1], x[:, 1] ** 2)
+        bend, axes = np.linalg.eigh([[a, 0.5 * b], [0.5 * b, c]])
+        if not good or np.abs(bend).max() <= off_mm:
+            return good
+        d = axes[:, np.argmax(np.abs(bend))]
+        for _ in range(BENT_TURNS):
+            s, t = x @ d, x @ np.array([-d[1], d[0]])
+            if fitted(s * s)[1]:
+                return True
+            (a, b), _good = fitted(s * s, s * t)
+            turn = np.arctan2(b, 2.0 * a)
+            d = np.cos(turn) * d + np.sin(turn) * np.array([-d[1], d[0]])
+        return False
 
     def shows(self, kind: str, tris: np.ndarray) -> bool:
         """May a surface of this kind take over the exact faces among ``tris``? A curved one

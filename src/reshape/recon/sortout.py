@@ -9,6 +9,9 @@ enough to tell (``misfit``) such regions stand out, and ``sort_out`` changes the
 
 1. a triangle that lies on the sound surface next to it, as exactly as that surface's own
    triangles, goes to it (``_give``): the neighbour explains it better by orders of magnitude;
+   so does a stray, a triangle that its own surface misses, of whatever kind the two are
+   (``_strays``, report 44: nine triangles of a blade's skin at the mouth of a film hole made its
+   rim a hook, 0.03 mm off the hole);
 2. what is left falls into **pieces**, connected without a sharp edge. A piece that one analytic
    type holds at the accuracy of the sound surfaces is a face of the part (the strip above is a
    plane again);
@@ -17,8 +20,8 @@ enough to tell (``misfit``) such regions stand out, and ``sort_out`` changes the
    exactly a plane (``Misfit.told``);
 4. everything else keeps the surface it had, which still holds its triangles within the tolerance.
 
-No triangle loses a surface by it. Sound regions only grow, and a mesh whose noise is not well
-below the tolerance is left alone.
+No triangle loses a surface by it. Sound regions only grow, but for their strays, and a mesh whose
+noise is not well below the tolerance is left alone.
 
 On every mesh a wall that was taken for a curved face together with the strips beside it is a wall
 again (``bands``). On a large one a strip without a width goes to the surface beside it, and so do
@@ -33,7 +36,15 @@ On every mesh a region is one piece, connected across its edges (``one_piece``):
 the rest of their region in a vertex only are a face of their own on the same surface (or, when
 that cannot be built, go to the faces beside them: ``repair.dissolve``). On a blade 0.4 mm thick at
 its edge two such pairs of triangles made the wires of the largest region unusable, and three
-good surfaces were given up for them."""
+good surfaces were given up for them.
+
+On every mesh a freeform region that one plane holds within a tenth of the tolerance gets that plane
+(``_flat``; report 41, 6.1: no surface moves by more). A flat side of a blade's shank, 98 mm^2, and
+the first row of the rounding beside it had become one extruded surface of 41 by 4 poles, 0.001 mm
+off the plane.
+
+On a fine mesh of exact points the freeform surfaces of the final regions are then fitted once more
+where they leave their facets (``closer``)."""
 
 from __future__ import annotations
 
@@ -46,6 +57,7 @@ from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
 from .bands import ends_given
+from .closer import closer
 from .exactsplit import LARGE_MESH
 from .gaps import WALL
 from .meshctx import MeshCtx
@@ -58,6 +70,9 @@ NOISE_SHARE = 0.5  # of the tolerance: the accuracy of sound surfaces has to be 
 NEAR_MM = 1e-4  # a vertex this close to a sound surface is on it, however exact its own ones
 ALIKE = 1.1  # surfaces whose facets are off by at most this many times the least are as close
 JOINS = 12  # pieces fitted as one freeform surface, the largest first
+ENOUGH = 2000  # vertices of a region tell how far they are off its surface as a rule
+FLAT = 0.1  # of the tolerance: how far a plane may be from the vertices of a freeform region
+ONE_WAY = 0.98  # the mean normal of triangles that all face about the same way is this long
 LEAP = 2.5  # the image of a border edge's parameters is at most this many times as long as the edge
 
 
@@ -140,6 +155,47 @@ def _give(mesh: _Mesh, labels: np.ndarray, fits: dict, m: Misfit) -> tuple[np.nd
         n += len(best)
 
 
+def _strays(mesh: _Mesh, labels: np.ndarray, fits: dict, m: Misfit, tau: float
+            ) -> tuple[np.ndarray, int]:  # fmt: skip
+    """``labels`` with every stray at the surface next to it, and how many there were: its own
+    misses it by ``OUTLIER`` times what its vertices are off as a rule, and by as many times what
+    the other one does, which is a freeform one (they only approximate) or sound."""
+    labels, V, T = labels.copy(), mesh.V, mesh.T
+    e = np.concatenate([mesh.smooth, mesh.smooth[:, ::-1]])
+    own, n, usual = np.full(len(T), np.nan), 0, {}
+    for r, tris in members(labels).items():
+        if r in fits:
+            v = np.unique(T[tris])
+            d = np.abs(F.residuals(*fits[r], V[v[:: -(-len(v) // ENOUGH)]]))
+            usual[r] = max(1.4826 * float(np.median(d)), m.noise)  # (a standard deviation)
+    to = {r for r, x in usual.items() if x <= m.accuracy or fits[r][0] == BSPLINE}
+    while True:
+        front = e[labels[e[:, 0]] != labels[e[:, 1]]]
+        new = np.unique(front[:, 0])
+        new = new[np.isnan(own[new])]  # (one that has moved keeps its number, and stays)
+        for r, at in members(labels[new]).items():
+            d = 0.0
+            if r in fits:
+                d = np.abs(F.residuals(*fits[r], V[T[new[at]]].reshape(-1, 3)))
+                d = d.reshape(-1, 3).max(axis=1)
+                d[d <= max(OUTLIER * usual[r], SOUND_MM)] = 0.0
+            own[new[at]] = d
+        front = front[own[front[:, 0]] > 0.0]
+        best: dict[int, tuple[float, int]] = {}
+        for q, at in members(labels[front[:, 1]]).items():
+            if q in to:
+                tris = np.unique(front[at, 0])
+                d = mesh.on(fits[q], tris, tau / OUTLIER)
+                for k in np.flatnonzero(OUTLIER * d <= own[tris]).tolist():
+                    t = int(tris[k])
+                    best[t] = min(best.get(t, (np.inf, -1)), (float(d[k]), q))
+        if not best:
+            return labels, n
+        for t, (_d, q) in best.items():
+            labels[t], own[t] = q, 0.0
+        n += len(best)
+
+
 def torn(V: np.ndarray, T: np.ndarray, g: dict) -> bool:
     """Do the border edges of the triangles ``T`` leave the open freeform surface ``g`` at one end
     to come back at the other? The straight line between the parameters of an edge's ends is then
@@ -186,6 +242,24 @@ def one_piece(mesh: _Mesh, labels: np.ndarray, fits: dict
     return labels, fits
 
 
+def _flat(mesh: _Mesh, tris_of: dict[int, np.ndarray], fits: dict[int, tuple[str, dict]],
+          tau_mm: float) -> list[int]:  # fmt: skip
+    """The freeform regions that one plane holds (the module notes): ``fits`` gets it. The plane is
+    that of the area, not of the vertices, most of which are in the rounding beside a flat side."""
+    ctx, done = mesh.ctx, []
+    for r in sorted(r for r, (kind, g) in fits.items() if kind == BSPLINE and "split" not in g):
+        tris = tris_of[r]
+        area = ctx.area[tris]
+        if np.linalg.norm(area @ ctx.fn[tris]) < ONE_WAY * area.sum():
+            continue
+        vid, at = np.unique(mesh.T[tris], return_inverse=True)
+        plane = F.fit_plane(mesh.V[vid], np.bincount(at.ravel(), np.repeat(area, 3)))
+        if plane is not None and plane.max_resid <= FLAT * tau_mm:
+            fits[r] = "plane", plane.params
+            done.append(r)
+    return done
+
+
 def sort_out(
     V: np.ndarray,
     T: np.ndarray,
@@ -224,6 +298,10 @@ def sort_out(
             if got is not None:
                 fits[r] = got
                 info["closed"].append(r)
+    info["flat"] = _flat(mesh, tris_of, fits, tau_mm)
+    info["closer"] = []
+    if info["exact"]:
+        fits, info["closer"] = closer(V, T, labels, fits, tau_mm=tau_mm, cap_mm=cap_mm)
     return labels, fits, info
 
 
@@ -232,14 +310,18 @@ def _sorted(mesh: _Mesh, labels: np.ndarray, fits: dict[int, tuple[str, dict]], 
     """The four steps."""
     V, T = mesh.V, mesh.T
     m = misfit(V, T, labels, fits, tau_mm)
-    info: dict[str, Any] = {"noise_mm": m.noise, "unsound": 0, "triangles_given": 0,
-                            "exact_faces": 0, "joined": []}  # fmt: skip
+    info: dict[str, Any] = {"noise_mm": m.noise, "exact": m.exact, "unsound": 0, "strays": 0,
+                            "triangles_given": 0, "exact_faces": 0, "joined": []}  # fmt: skip
     odd = {int(r) for r in np.unique(labels) if not m.sound(int(r))}
     odd = {r for r in odd if r not in fits or fits[r][0] in PARAMETERS}
     info["unsound"] = len(odd)
-    if not odd or m.accuracy > NOISE_SHARE * tau_mm:
+    if m.accuracy > NOISE_SHARE * tau_mm:
         return labels, fits, info
-    labels, info["triangles_given"] = _give(mesh, labels, fits, m)
+    if odd:
+        labels, info["triangles_given"] = _give(mesh, labels, fits, m)
+    labels, info["strays"] = _strays(mesh, labels, fits, m, tau_mm)
+    if not odd:
+        return labels, fits, info
     out = dict(fits)
     nxt = max(int(labels.max()), *out) + 1
     joins = 0

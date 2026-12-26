@@ -93,6 +93,32 @@ def test_a_face_narrower_than_the_sewing_tolerance_goes_to_one_of_those_beside_i
     assert set(out[step].tolist()) in ({WALL}, {OTHER})
 
 
+@pytest.mark.parametrize(("off", "goes"), [(0.0, False), (0.04, True)])
+def test_the_pointed_end_of_a_face_between_two_others_is_its_own(off, goes):
+    """A corner of 30 degrees between the wall and another face, cut into a fan of slivers: every
+    one is thinner than the sewing tolerance, together they are 0.03 mm wide. The wall gets it only
+    when its own surface holds it no better."""
+    a, way = (0, 0.17, 0), np.array([np.cos(np.radians(30)), np.sin(np.radians(30))])
+    side = [(0, *(t * way)) for t in np.linspace(0.0, 0.06, 7)]
+    top = (0, *way)
+    faces = [
+        (WALL, [(-1, 0, 0), side[0], a, (0, 1, 0), (-1, 1, 0)]),
+        (FRONT, [(-1, 0, 0), *side, top, (-1, *way)]),
+        (CUT, [side[-1], a, (0, 1, 0), top]),
+        (CUT, [a, *side]),
+    ]
+    V, T, labels = _mesh(faces)
+    end = np.arange(len(T)) >= len(T) - 6
+    fits = {
+        WALL: ("plane", {"n": np.array([0.0, 0, 1]), "d": 0.0}),
+        FRONT: ("plane", {"n": np.array([0.0, -way[1], way[0]]), "d": 0.0}),
+        CUT: ("plane", {"n": np.array([1.0, 0, 0]), "d": off}),
+    }
+    out, n = _run(V, T, labels, fits)
+    assert n == int(goes)
+    assert np.array_equal(out, np.where(goes & end, WALL, labels))
+
+
 @pytest.mark.parametrize(("wide", "goes"), [(0.005, True), (0.04, False)])
 def test_a_strip_that_lies_along_the_wall_is_a_face_unless_it_is_thin(wide, goes):
     """A band of another surface in the wall, not across it: both of its borders are the wall's."""

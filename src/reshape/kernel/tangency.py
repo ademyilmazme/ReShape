@@ -503,21 +503,26 @@ def ordered_points(pts: np.ndarray, closed: bool) -> np.ndarray:
     that zigzags across a tangent junction keep their zigzag along the curve, and an exact
     interpolation through them makes loops. What steps back lies on the curve all the same: where
     the points left out do not, the edge has a corner, and its two sides are put in order by
-    themselves."""
+    themselves.
+
+    The ends are given, so what lies beyond them goes, however many points it is. A border that
+    runs to a point 0.05 mm long and back, with one smooth wall on both sides, is no curve of two
+    surfaces: theirs cuts it off, and the vertices went past the corner there and came back."""
     pts = np.asarray(pts, float)
     if len(pts) < 3:
         return pts
     seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
     tiny = 1e-3 * max(float(seg.sum()) / len(seg), 1e-9)
-    keep = [0]
-    for i in range(1, len(pts) - 1):
+    keep, some = [0], range(1 + _past(pts), len(pts) - 1 - _past(pts[::-1]))
+    for i in some:
         step = pts[i] - pts[keep[-1]]
         if np.linalg.norm(step) <= tiny:
             continue
-        ahead = pts[i + 1] - pts[i]
+        after = pts[i + 1] if i + 1 in some else pts[-1]
+        ahead = after - pts[i]
         if len(keep) > 1 and _reverses(pts[keep[-1]] - pts[keep[-2]], step):
             continue
-        if _reverses(step, ahead) and np.linalg.norm(pts[i + 1] - pts[keep[-1]]) > tiny:
+        if _reverses(step, ahead) and np.linalg.norm(after - pts[keep[-1]]) > tiny:
             continue  # this one sticks out: the next one is further along from the last kept
         keep.append(i)
     keep.append(len(pts) - 1)
@@ -528,6 +533,15 @@ def ordered_points(pts: np.ndarray, closed: bool) -> np.ndarray:
     if len(keep) < (4 if closed and np.array_equal(pts[0], pts[-1]) else 2):
         return pts
     return pts[keep]
+
+
+def _past(pts: np.ndarray) -> int:
+    """How many points of the chain ``pts`` lie beyond its first one: it goes out, comes back and
+    passes where it began."""
+    a, b = pts[1:-1] - pts[0], pts[2:] - pts[0]
+    back = np.einsum("ij,ij->i", a, b) < (
+        REVERSES * np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1))  # fmt: skip
+    return int(np.flatnonzero(back)[-1]) + 1 if back.any() else 0
 
 
 def _reverses(a: np.ndarray, b: np.ndarray) -> bool:

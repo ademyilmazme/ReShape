@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from reshape.recon import fits as F
-from reshape.recon.borrowed import between, ears, own_facets, shared_rows
+from reshape.recon.borrowed import between, ears, own_facets, shared_rows, whole_planes
 from reshape.recon.meshctx import MeshCtx
 from reshape.recon.meshgraph import build_edge_table
 
@@ -183,3 +183,48 @@ def test_an_ear_goes_to_a_face_only_if_it_lies_on_it():
     assert ears(ctx, table, near, owner, FINE)[24] == 1
     plane = [far[0], (far[1][0], "plane", F.Fit("plane", {"n": AXIS, "d": 8.0}, 0.0, 0.0))]
     assert np.array_equal(ears(ctx, table, plane, owner, FINE), owner)
+
+
+def test_a_plane_takes_its_slivers_and_what_lies_on_it_behind_them():
+    """A sliver 0.001 mm wide at the rim of a plane: its normal is half a degree off, its corners
+    are not. The wall that goes up behind another one, and a triangle that is not free, stay."""
+    low = [[x, y, 0.0] for x in range(4) for y in range(2)]  # three squares
+    V = np.array([*low, [0.5, 1.001, 8e-6], [0.5, 2.0, 0.0],  # beyond the first: a sliver, a square
+                  [1.5, 1.001, 8e-6], [1.5, 1.0, 1.0], [2.5, 1.5, 0.0]], float)  # fmt: skip
+    T = [[2 * k, 2 * k + 2, 2 * k + 3] for k in range(3)] + [[2 * k, 2 * k + 3, 2 * k + 1]
+                                                           for k in range(3)]  # fmt: skip
+    T += [[1, 3, 8], [1, 8, 9], [8, 3, 9]]  # 6: the sliver, 7 and 8 behind it
+    T += [[3, 5, 10], [3, 10, 11], [10, 5, 11]]  # 9: a sliver, 10 and 11: a wall that goes up
+    T += [[5, 7, 12]]  # 12: on the plane, but another face's already
+    ctx = MeshCtx(build_edge_table(V, np.array(T)), 0.05)
+    floor = np.arange(6)
+    faces = [(floor, "plane", _fit(ctx, "plane", floor))]
+    free = np.ones(ctx.m, bool)
+    free[[*range(6), 12]] = False
+    facet = ctx.facet_ids(np.arange(ctx.m))
+    assert facet[6] != facet[0]  # (no planar facet has them all)
+    got = whole_planes(ctx, faces, free, 2.5e-5)
+    assert got[0][0].tolist() == [*range(6), 6, 7, 8, 9]
+    assert got[0][1:] == faces[0][1:]
+    assert len(faces[0][0]) == 6  # (the argument is left alone)
+    assert whole_planes(ctx, faces, free, 1e-6)[0][0].tolist() == list(range(6))
+
+
+def test_a_sliver_between_two_planes_goes_to_the_nearer_one():
+    a = 1e-3
+    V = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0], [0.5, -a, 9e-6],
+                  [0.5, -1.0, 1e-5]], float)  # fmt: skip
+    T = np.array([[0, 1, 2], [0, 3, 1], [0, 4, 3], [3, 4, 1]])
+    ctx = MeshCtx(build_edge_table(V, T), 0.05)
+
+    def plane(z: float) -> F.Fit:
+        return F.Fit("plane", {"n": AXIS, "d": z}, 0.0, 0.0)
+
+    free = np.array([False, True, False, False])
+    faces = [(np.array([0]), "plane", plane(0.0)), (np.array([2, 3]), "plane", plane(1e-5))]
+    assert [r.tolist() for r, _k, _f in whole_planes(ctx, faces, free, FINE)] == [[0, 1], [2, 3]]
+    faces[0] = (np.array([0]), "plane", plane(-1e-5))
+    assert [r.tolist() for r, _k, _f in whole_planes(ctx, faces, free, FINE)] == [[0], [1, 2, 3]]
+    # a curved face takes none: the two rims of a cylinder are on many planes, and cylinders
+    faces = [(np.array([0]), "cylinder", F.Fit("cylinder", {}, 0.0, 0.0))]
+    assert whole_planes(ctx, faces, free, FINE) == faces

@@ -16,6 +16,15 @@ vouches for stays as it is:
   circle needs that it has there (``MORE``);
 * exact surfaces that go over into each other tangentially: walls and the fillets between them, of
   two facets each. Pieces of a bent face meet at an angle, half the turn from facet to facet.
+
+One region alone may be such a face under another's name (report 44): the slots of a turbine blade
+have ends whose vertices miss a cylinder by 0.002 to 0.015 mm, and one profile holds them to 0.0005.
+A cylinder within the tolerance is no exact surface, so what came next, looking for those
+(``sortout``), took each of these faces apart again: the flat pairs of triangles, a cone by chance.
+A region whose surface misses most of its vertices by more than a face of the part does (``LOOSE``)
+gets the swept one it shows (``_Pieces.alone``). Otherwise a simple surface stays, though a profile
+of a dozen poles is always closer still: the cylinders and planes of a finite-element mesh miss
+their vertices by 0.0001 to 0.0006 mm, and a few at their borders by 0.03 mm.
 """
 
 from __future__ import annotations
@@ -29,6 +38,7 @@ from scipy.sparse.csgraph import connected_components
 from . import fits as F
 from . import workclock
 from .bsurface import TURNED
+from .exactsplit import LOOSE
 from .gaps import WALL
 from .groupspline import BSPLINE, swept_fit
 from .meshctx import COPLANAR_RAD, on_two_lines
@@ -70,6 +80,17 @@ class _Pieces:
         if not self.exact(k) or self.fits[k].kind != "plane":
             return False
         return not on_two_lines(self.ctx.V[np.unique(self.ctx.T[self.tris[k]])], self.band_mm)
+
+    def alone(self, k: int) -> F.Fit | None:
+        """The swept face that region ``k`` is by itself, though a simple surface within the
+        tolerance was taken for it."""
+        f = self.fits[k]
+        if f is None or f.kind == BSPLINE:
+            return None
+        if self.ctx.median_resid(self.tris[k], f) <= LOOSE * self.params.tau_mm:
+            return None
+        got = swept_fit(self.ctx, self.tris[k], self.params, steady=True)
+        return None if got is None or got[0].max_resid >= f.max_resid else got[0]
 
     def free(self, k: int) -> bool:
         """A large wall with a surface that is not swept (``walls``): its own vertices show that."""
@@ -174,8 +195,8 @@ class _Pieces:
 
 def join_swept(ctx, table: EdgeTable, labels: np.ndarray, types: dict, fits: dict, params: Any,
                deadline: float):  # fmt: skip
-    """The segmentation with the pieces of swept faces joined (module docstring): its labels
-    (numbered without gaps), types, fits and the number of faces joined."""
+    """The segmentation with the pieces of swept faces joined, and those of one piece known
+    (module docstring): its labels (numbered without gaps), types, fits and the number of faces."""
     if not params.freeform_fit or not np.isfinite(ctx.exact_mm).any():  # noise shows no profile
         return labels, types, fits, 0
     pieces = _Pieces(ctx, table, labels, types, fits, params)
@@ -199,6 +220,9 @@ def join_swept(ctx, table: EdgeTable, labels: np.ndarray, types: dict, fits: dic
         if face is not None:
             joined.append(face)
             todo += pieces.groups([k for k in group if k not in face[0]])
+    for k in sorted(set(types) - {k for regions, _fit in joined for k in regions}):
+        if workclock.now() < deadline and (fit := pieces.alone(k)) is not None:
+            joined.append(([k], fit))
     if not joined:
         return labels, types, fits, 0
     labels, types, fits = labels.copy(), dict(types), dict(fits)

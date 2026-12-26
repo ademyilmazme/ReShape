@@ -64,6 +64,23 @@ def test_edge_points_that_step_back_are_dropped():
     assert out[-1, 0] == 4.0
 
 
+@pytest.mark.parametrize("beyond", [[0.002], [0.003, 0.001], [0.001, 0.003], [0.001, 0.003, 0.002]])
+def test_edge_points_beyond_the_ends_are_dropped_however_many_they_are(beyond):
+    """With two of them the edge ended in a hook 0.001 mm long, and S4 could not be decided."""
+    way = np.r_[0.0, np.arange(1.0, 4.0), 4.0 + np.array(beyond), 4.0]
+    for t in (way, 4.0 - way[::-1]):  # at the end, at the start
+        for lean in (0.0, 0.3):  # (they lie on the curve but for what a move onto it leaves)
+            side = np.where((t > 4.0) | (t < 0.0), lean * 1e-3, 0.0)
+            out = ordered_points(np.c_[t, side, np.zeros(len(t))], closed=False)
+            np.testing.assert_allclose(out[:, 0], np.arange(5.0))
+
+
+def test_a_corner_beyond_the_end_of_an_edge_stays():
+    t = np.array([0.0, 1.0, 2.0, 3.0, 4.0, 4.5, 3.5])
+    pts = np.c_[t, np.r_[np.zeros(6), 0.2], np.zeros(len(t))]
+    np.testing.assert_allclose(ordered_points(pts, closed=False), pts)
+
+
 def _circle_wire(radius: float, z: float, reverse: bool):
     t = np.linspace(0, 2 * np.pi, 64, endpoint=False)
     t = t[::-1] if reverse else t

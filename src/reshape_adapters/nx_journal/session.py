@@ -6,6 +6,7 @@ be read and a part that could not be opened are all reported by a return value, 
 a line in a log file. Every function here looks for that and raises ``Fail`` instead."""
 
 import json
+import math
 import os
 import time
 
@@ -46,6 +47,10 @@ class Job:
     def working(self):
         """Seconds since then."""
         return time.time() - self.t1
+
+    def left(self):
+        """Seconds until the session is stopped from outside."""
+        return self.q.get("until", math.inf) - time.time()
 
     def stage(self, name, detail=""):
         """What is being done, with how far it is (``detail``); ``times``: when it first began."""

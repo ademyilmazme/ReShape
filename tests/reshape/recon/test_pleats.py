@@ -110,7 +110,7 @@ def test_a_fit_is_ironed_only_as_far_as_its_vertices_allow(target, taken):
     a, b = (x.ravel() for x in np.meshgrid(u, v))
     P, tri = surf.evaluate(a, b), np.arange(3 * (len(a) // 3)).reshape(-1, 3)
     res = FreeformResult(surf, 1e-9, 1e-9, (50, 8), None, np.zeros((len(tri), 2)))
-    got = sections._without_pleats(res, P, tri, target, 0.0, 1.0)
+    got = sections._without_pleats(res, P, tri, np.arange(len(P)), target, 0.0, 1.0)
     assert (got is not res) is taken
     if taken:
         assert not len(pleats(got.surface, 0.0, 1.0)[0])
@@ -128,7 +128,7 @@ def test_a_wall_by_sections_is_delivered_without_its_pleats(monkeypatch):
         x, y, np.full(len(x), 8.0 * h)])  # fmt: skip
     seen = []
 
-    def watch(res, P, tri, target, v0, v1):
+    def watch(res, P, tri, _firm, target, v0, v1):
         seen.append((target, v0, v1))
         return res
 

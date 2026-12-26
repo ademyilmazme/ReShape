@@ -8,9 +8,8 @@ by far more than that, so neither creases nor smooth groups are needed to stop i
 classifier's false tangent edges cut the fillets of Fusion 124815 into pieces too small to
 recognise). What it leaves goes through the segmentation as before.
 
-There every region that outgrows what its surface needs is a face of the part, not one of
-several competing guesses, so each round keeps **all** the disjoint regions its seeds find; the
-sequential splitter keeps one and grows the others again.
+There every region that outgrows what its surface needs is a face of the part, so each round keeps
+**all** the disjoint regions its seeds find; the sequential splitter keeps one.
 
 What a curved face needs (``supported``):
 
@@ -49,8 +48,8 @@ it is a face only between creases and other faces, not beside smooth facets that
 (``open_rows``; all of ABC 302, 1349 and 2238 are, of the false ones none was).
 
 **Borrowed.** A few facets, or a whole row, that a face has from its neighbours are taken from it
-before it is judged, a facet between two curved faces is divided among them, and a triangle
-beyond a face's smooth end is cut off (``borrowed``).
+before it is judged, a facet between two curved faces is divided among them, a triangle beyond a
+face's smooth end is cut off, and the slivers left of a plane go to it (``borrowed``).
 
 **Flats.** A planar facet with five vertices or more that do not lie on two lines is a plane of the
 part and no facet of a curved face: a strip of a cylinder or cone has its vertices on two of its
@@ -83,7 +82,7 @@ from scipy.sparse.csgraph import connected_components
 
 from . import fits as F
 from . import workclock
-from .borrowed import between, ears, own_facets, shared_rows
+from .borrowed import between, ears, own_facets, shared_rows, whole_planes
 from .identify import DOF, flattened, on_quadric
 from .merge import merge_regions
 from .meshctx import DOUBLY_CURVED, INNER, MIN_FACETS
@@ -590,11 +589,12 @@ def exact_faces(ctx, table, tris: np.ndarray, params, deadline):
     if len(faces) > 1:
         faces = merge_regions(ctx, faces, dataclasses.replace(
             params, tau_mm=QUIET * F.EXACT_FRACTION * params.tau_mm), deadline)  # fmt: skip
+    faces = whole_planes(ctx, faces, s.mask & ~s.assigned, QUIET * fine) if exact else faces
     band = np.full(ctx.m, np.inf)
     for reg, _kind, fit in faces:
         band[reg] = (coarse if not exact else
                      fine if fit.max_resid <= QUIET * fine else LOOSE * params.tau_mm)  # fmt: skip
-    return faces, np.flatnonzero(s.mask & ~s.assigned), band
+    return faces, np.flatnonzero(s.mask & np.isinf(band)), band
 
 
 __all__ = ["LARGE_MESH", "exact_faces"]

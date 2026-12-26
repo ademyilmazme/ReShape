@@ -6,7 +6,10 @@ rules of ``merge_across``. A few triangles beside several regions that hold them
 tolerance go to the one they are closest to: a needle at the border of a freeform face that is
 tangent to a plane is cut off its face by the turn of its normal (64 degrees at 0.014 mm width), and
 the plane, 0.029 mm from its tip, made a spike of it 0.4 mm long in an outline that was exact
-everywhere else (a box with edge radii 3, 3 and 2 mm)."""
+everywhere else (a box with edge radii 3, 3 and 2 mm). What is not on an exact face, however many
+triangles, does not go to it where another neighbour holds it as well as its own ones: 21 slivers of
+a wall 0.0012 mm off the plane that meets it at 3 degrees made a notch of 0.02 mm in their common
+edge, and NX called both faces self-intersecting (report 44)."""
 
 from __future__ import annotations
 
@@ -146,18 +149,24 @@ def merge_across(ctx: MeshCtx, table: EdgeTable, labels, types, fits, params: An
     def nearest(r: int, q: int) -> bool:
         """Is no other neighbour of the few triangles of ``r`` much closer to them than ``q``? A
         needle at the border of a freeform face, cut off it by the turn of its normal, is also
-        within tau of the plane that face is tangent to."""
+        within tau of the plane that face is tangent to. For what is not on the exact face ``q`` a
+        neighbour is close enough that holds it as well as its own triangles."""
         tris = tris_of[r]
         P = ctx.V[np.unique(ctx.T[tris])]
-        if len(P) >= PARAMETERS[types[r]] + TOLD or np.isfinite(ctx.exact_mm[tris]).all():
-            return True
 
         def far(k: int) -> float:
             return float(np.abs(F.residuals(types[k], cur[k].params, P)).max())
 
+        if np.isfinite(ctx.exact_mm[tris]).all():
+            return True
+        band = float(ctx.exact_mm[tris_of[q]].max())
+        off = np.isfinite(band) and far(q) > band
+        if not off and len(P) >= PARAMETERS[types[r]] + TOLD:
+            return True
         limit = GAIN * far(q)
         beside = {root(int(k)) for k in pairs[(pairs == r).any(axis=1)].ravel()} - {r, q}
-        return not any(cur[k] is not None and far(k) < limit
+        return not any(cur[k] is not None
+                       and far(k) < max(limit, cur[k].max_resid if off else 0.0)
                        and ctx.facet_ok(types[k], cur[k].params, tris, params.tau_mm).all()
                        for k in beside)  # fmt: skip
 

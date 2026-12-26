@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import glob
 import os
+import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -183,6 +184,7 @@ def prepare(job: NxJob, source: Path, on_stage: Tell, cancelled: Ask):
 def run_nx(job: NxJob, exe: Path, request: Mapping[str, Any], timeout_s: float, on_stage: Tell,
            cancelled: Ask) -> NxResult:  # fmt: skip
     on_stage(f"{STAGES['start']} ({START_TAKES})")
+    request = {**request, "until": time.time() + timeout_s}  # NX has the same clock
     return job.run(exe, script(), request, timeout_s=timeout_s, cancelled=cancelled,
                    stages=STAGES, on_stage=lambda stage, _: on_stage(stage))  # fmt: skip
 

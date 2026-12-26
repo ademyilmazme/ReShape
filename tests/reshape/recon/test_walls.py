@@ -297,16 +297,19 @@ class _Given:
         return self.off(X)
 
 
-def _wall_of(plan, monkeypatch):
+def _wall_of(plan, monkeypatch, mesh=None, asked=None):
     """What a duct of 22 752 triangles gets if its fits give the surfaces of ``plan``, each with
-    the greatest distance of its own data: ``(kept share, poles, number of fits)``."""
-    V, T = _duct(80, 144)
+    the greatest distance of its own data: ``(kept share, poles, number of fits)``. ``asked``: a
+    list for the triangles that each fit is to hold."""
+    V, T = _duct(80, 144) if mesh is None else mesh
     table = build_edge_table(V, T)
     ctx, made = MeshCtx(table, 0.03), []
 
-    def fit(_ctx, _data, _tau, _deadline):
+    def fit(_ctx, data, sure, _tau, _deadline):
         surface, own_max = plan[len(made)]
         made.append(surface)
+        if asked is not None:
+            asked.append(data[sure])
         return SimpleNamespace(surface=surface, max_resid=own_max), np.zeros((0, 3))
 
     monkeypatch.setattr(walls, "_closest", fit)
@@ -365,6 +368,113 @@ def test_no_surface_with_less_than_nine_tenths_of_a_wall_is_taken(first, poles, 
     share, found, _made = _wall_of(plan, monkeypatch)
     assert found == poles
     assert share is None or share > 0.9
+
+
+def test_a_surface_is_fitted_again_to_what_it_holds_where_it_had_no_data(monkeypatch):
+    """Between two spots: nothing pulls at the surface that leaves them out with a margin about
+    them, but it is 0.04 mm off the wall there, which it holds; a third has all but the spots."""
+    def off(wall: float):
+        def d(X):
+            at = np.minimum(np.abs(X[:, 2] - 14.0), np.abs(X[:, 2] - 16.0)) < 0.2
+            between = np.where(np.abs(X[:, 2] - 15.0) < 1.5, wall, 0.01)
+            return np.where(at & (X[:, 0] > 5.0), 1.0, between)
+        return d
+
+    asked: list[np.ndarray] = []
+    plan = [(_Given(300, off(wall)), own) for wall, own in (
+        (0.045, 0.2), (0.04, 0.02), (0.012, 0.02))]  # fmt: skip
+    share, _poles, made = _wall_of(plan, monkeypatch, asked=asked)
+    assert made == 3
+    assert len(asked[1]) < len(asked[2]) < len(asked[0])
+    assert 0.98 < share < 1.0
+    # where the third one is none the second stays
+    worse = [*plan[:2], (_Given(400, off(0.012)), 0.06)]
+    assert _wall_of(worse, monkeypatch)[1:] == (300, 3)
+
+
+# -- planes that run out into a wall -------------------------------------------------------------
+def _floors(deep: float, count: int, rows: int = 50, around: int = 100):
+    """A duct with ``count`` flats, four squares high and as wide as a plane so ``deep`` below the
+    wall cuts it, and per triangle the flat it is on (-1: none)."""
+    V, T = _duct(rows, around)
+    R, on = V.reshape(rows, around, 3).copy(), np.full((rows, around), -1)
+    for k in range(count):
+        i, j = 4 + (k * (rows - 12)) // max(count - 1, 1), (37 * k + 10) % around
+        mid = R[i + 2, j].copy()
+        n = np.cross(R[i + 2, (j + 1) % around] - R[i + 2, j - 1], R[i + 4, j] - R[i, j])
+        n *= np.sign(n[:2] @ mid[:2]) / np.linalg.norm(n)
+        X = R[i : i + 5]
+        d = (X - mid) @ n + deep
+        cut = (d > 0.0) & (np.linalg.norm(X - mid, axis=2) < 4.0)
+        way = X * [1.0, 1.0, 0.0]
+        X[cut] -= (d[cut] / (way[cut] @ n))[:, None] * way[cut]
+        on[i : i + 5][cut] = k
+    corners = on.reshape(-1)[T]
+    return R.reshape(-1, 3), T, np.where((corners == corners[:, :1]).all(axis=1), corners[:, 0], -1)
+
+
+def test_shallow_floors_that_run_out_into_a_wall_are_none_of_it():
+    """Eight flats of 0.2 mm meet the duct at up to 15 degrees, for the mesh a smooth wall with
+    them; fitted to all of it a surface held them too, waved, and lost parts of the wall."""
+    V, T, floor = _floors(0.2, 8)
+    table = build_edge_table(V, T)
+    kept, fit = walls.wall(MeshCtx(table, 0.03), np.arange(len(T)),
+                           SegParams(tau_mm=0.05, facet_cap_mm=0.03),
+                           np.ones(len(table.tri), bool), workclock.now() + 1e5)  # fmt: skip
+    on = np.isin(np.arange(len(T)), kept)
+    assert on[floor < 0].all()
+    assert on[floor >= 0].mean() < 0.25
+    assert fit.max_resid <= 0.0255
+
+
+def test_every_surface_judges_the_floors_anew(monkeypatch):
+    """The first is off a planar facet of the wall because of something else that pulls at it."""
+    V, T, floor = _floors(0.2, 3)
+    own, other = (np.unique(T[floor == k]) for k in (1, 2))
+
+    def off(first: bool):
+        def d(X):
+            near = cKDTree(V[own]).query(X)[0] < 1.0
+            return np.where(cKDTree(V[other]).query(X)[0] < 1e-6, 0.1,
+                            np.where(near & first, 0.18, 0.01))  # fmt: skip
+        return d
+
+    asked: list[np.ndarray] = []
+    plan = [(_Given(3000, off(True)), 0.18), (_Given(300, off(False)), 0.01)]
+    share, poles, made = _wall_of([*plan, plan[1]], monkeypatch, (V, T), asked)
+    assert (poles, made) == (300, 2)
+    area = MeshCtx(build_edge_table(V, T), 0.03).area
+    on = np.isin(T, other).any(axis=1)
+    assert share == pytest.approx(1.0 - area[on].sum() / area.sum())
+    # (the first fit is to what is no planar facet)
+    assert not np.isin(np.flatnonzero(floor >= 0), asked[0]).any()
+
+
+def test_the_shallow_end_of_a_floor_goes_with_it():
+    """Three strips of a floor: the surface is off the middle of it only. Beside each other they
+    turn by half a degree, and at the ends by three into the wall, on which there are facets too."""
+    turn = np.radians([0.0, 0.0, 3.0, 0.5, 0.5, 3.0, 0.0, 0.0])
+    slope = np.cumsum(turn * [1, 1, -1, 1, 1, -1, 1, 1])
+    x = np.r_[0.0, np.cumsum(np.cos(slope))]
+    z = np.r_[0.0, np.cumsum(np.sin(slope))]
+    V, T = _sheet(8, 2)
+    V[:, 0], V[:, 2] = np.repeat(x, 3), np.repeat(z, 3)
+    ctx = MeshCtx(build_edge_table(V, T), CAP)
+    strip = np.arange(len(T)) // 4
+    piece = np.array([0, 0, 1, 2, 3, 4, 4, 4])[strip]
+    off = strip == 3
+    assert np.unique(strip[walls._others(ctx, np.arange(len(T)), piece, off)]).tolist() == [2, 3, 4]
+    assert not walls._others(ctx, np.arange(len(T)), piece, np.zeros(len(T), bool)).any()
+    assert not walls._others(ctx, np.arange(len(T)), np.full(len(T), -1), off).any()
+
+
+def test_planar_facets_tell_nothing_on_a_wall_that_is_made_of_them():
+    V, T = _sheet(12, 6, lambda x, y: 0.2 * np.maximum(y - 5.0, 0.0))
+    assert (walls._facets(MeshCtx(build_edge_table(V, T), CAP), np.arange(len(T))) == -1).all()
+    V, T, floor = _floors(0.2, 3)
+    got = walls._facets(MeshCtx(build_edge_table(V, T), CAP), np.arange(len(T)))
+    assert (got[floor >= 0] >= 0).all()
+    assert (got[floor < 0] >= 0).mean() < 0.01
 
 
 # -- the order of the work -----------------------------------------------------------------------

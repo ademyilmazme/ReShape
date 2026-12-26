@@ -481,6 +481,15 @@ class MeshCtx:
         return np.bincount(inv.reshape(-1), weights=np.repeat(self.area[tris] / 3.0, 3),
                            minlength=len(vi))  # fmt: skip
 
+    def median_resid(self, tris: np.ndarray, fit: F.Fit) -> float:
+        """Median distance of the vertices of ``tris`` from the surface, by their ``weights`` (a
+        fine band of a neighbour weighs its area)."""
+        r = np.abs(F.residuals(fit.kind, fit.params, self.V[np.unique(self.T[tris])]))
+        w = self.weights(tris)
+        order = np.argsort(r)
+        cw = np.cumsum(w[order])
+        return float(r[order][np.searchsorted(cw, 0.5 * cw[-1])])
+
     def region_data(self, tris: np.ndarray):
         """What ``fits.fit_type`` takes: the region's vertices (their numbers and positions), its
         facets' normals with the points they belong to (``middles``), its vertices' normals."""

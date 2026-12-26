@@ -3,9 +3,9 @@
 Where a wall turns sharply the knots of its surface are close together, closer than the vertices
 of the mesh. At a slight corner beside the nose of a cooling passage the poles went back and forth
 in steps of 0.01 mm. That made a pleat 0.2 mm long and 0.02 mm wide: within the tolerance of every
-vertex, but the solid crossed itself there. The test for folds (``sections._folds``: a tangent that
-turns back from one sample to the next) missed it by one degree, and a fit that folds is given up,
-the whole wall for 16 poles.
+vertex, but the solid crossed itself there. The test for folds (``sections.folded_at``: a tangent
+that turns back from one sample to the next) missed it by one degree, and a fit that folds is given
+up, the whole wall for 16 poles.
 
 A pleat turns the normal over and back again within a knot span or two, a nose turns it once. The
 poles about a pleat are moved towards the lines through their neighbours along u, a few hundredths

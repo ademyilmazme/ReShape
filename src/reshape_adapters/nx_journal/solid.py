@@ -23,6 +23,8 @@ from .session import (
 )
 
 SAME_REL = 1e-6  # of volume and area: a part before it was saved and after it was opened again
+#: one more form, and then to save the best one and measure it again: as many times the slowest form
+ONE_MORE = 2.5
 
 
 def attempt_form(job, k, form, points, edge_points):
@@ -44,13 +46,17 @@ def attempt_form(job, k, form, points, edge_points):
 
 def import_solid(job):
     """The best form as the displayed part, with its account. Stops at the first that is the same
-    solid; one that is merely near is kept while the next is tried, if there is time."""
+    solid; one that is merely near, or about which something is open, is kept while the next is
+    tried, if there is time: a good part must not be lost over a better one."""
     q = job.q
     points, edge_points = (read_points(q["reference"][k]) for k in ("points", "edge_points"))
     job.r["attempts"] = []
     best = row = None
+    slowest = 0.0
     for k, form in enumerate(q["forms"]):
+        begun = time.time()
         part, now = attempt_form(job, k, form, points, edge_points)
+        slowest = max(slowest, time.time() - begun)
         if row is None or better(now["measure"], row["measure"]):
             if best is not None:
                 close(best)
@@ -59,6 +65,8 @@ def import_solid(job):
             close(part)
         verdict = row["measure"]["verdict"]
         if verdict == "same" or verdict == "near" and job.working() > q.get("settle_seconds", 60.0):
+            break
+        if verdict != "wrong" and job.left() < ONE_MORE * slowest:
             break
     show(best)
     return best, row

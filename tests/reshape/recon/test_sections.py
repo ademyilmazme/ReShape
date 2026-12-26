@@ -12,14 +12,8 @@ from rsbench.synth.naca import section_points
 from reshape.recon.anchors import chord_turning
 from reshape.recon.bsurface import C0, PERIODIC
 from reshape.recon.sections import fit_sections
-from reshape.recon.slicing import (
-    cut_sections,
-    edge_table,
-    ruled_axis,
-    slice_loop,
-    span_axis,
-    tube_body,
-)
+from reshape.recon.slicing import RULED, cut_sections, edge_table, slice_loop, tube_body
+from reshape.recon.spanaxis import ruled_axis, span_axis
 from reshape.recon.tube import tube_topology
 
 
@@ -238,7 +232,7 @@ def test_a_short_duct_between_slanted_ends_is_cut_along_its_span_axis():
     assert (P[topo[0]][:, 2]).max() > (P[topo[1]][:, 2]).min()
     assert ruled_axis(P, tri, *topo[:2]) is None
     assert tube_body(P, tri, *topo) is not None
-    assert tube_body(P, tri, *topo, ruled=True) is None
+    assert tube_body(P, tri, *topo, RULED) is None
     res = fit_sections(P, tri, *topo, 0.05)
     assert res is not None
     assert res.max_resid <= 0.05
@@ -261,7 +255,7 @@ def test_a_wall_with_a_deep_window_at_one_end_is_cut_along_its_rulings(wide, dra
     topo = tube_topology(P, tri)
     assert abs(ruled_axis(P, tri, *topo[:2])[2]) > 0.999
     assert (tube_body(P, tri, *topo) is None) == (wide > 0.4)
-    assert tube_body(P, tri, *topo, ruled=True) is not None
+    assert tube_body(P, tri, *topo, RULED) is not None
     res = fit_sections(P, tri, *topo, 0.05)
     assert res is not None
     assert res.max_resid <= 0.025

@@ -98,6 +98,29 @@ def test_an_exact_fillet_is_found_at_the_fine_band_as_before():
     assert sorted(k for _t, k, _f in faces) == ["cylinder"] + ["plane"] * 6
 
 
+def test_the_slivers_of_a_plane_are_on_it():
+    """At its rim, a thousandth of a millimetre wide: the rounding of the corners turns them by half
+    a degree, no planar facet has them, and they were left over, or hung on the face beside."""
+    V, T, _face = _rounded_bar(0.0)
+    end = np.flatnonzero((np.abs(V[T][:, :, 1]) < 1e-9).all(axis=1))
+    k = next(int(t) for t in end if np.ptp(V[T[t]], axis=0).max() > 5.0)
+    a, b, c = V[T[k]]
+    e = (b - a) / np.linalg.norm(b - a)
+    way = (c - a) - ((c - a) @ e) * e
+    p = 0.5 * (a + b) + 1e-3 * way / np.linalg.norm(way) + [0.0, 8e-6, 0.0]
+    i, n = T[k], len(V)
+    V = np.vstack([V, p])
+    T = np.vstack([np.delete(T, k, axis=0), [[i[0], i[1], n], [i[1], i[2], n], [i[2], i[0], n]]])
+    assert MeshCtx(build_edge_table(V, T), 0.05).facet_ids(np.arange(len(T)))[-3] not in (
+        MeshCtx(build_edge_table(V, T), 0.05).facet_ids(np.arange(len(T)))[:-3])  # fmt: skip
+    faces, left, band = _exact(V, T)
+    assert not len(left)
+    assert np.isfinite(band).all()
+    whole = [tris for tris, kind, _f in faces if len(T) - 3 in tris and kind == "plane"]
+    assert len(whole) == 1
+    assert len(whole[0]) == len(end) + 2
+
+
 def test_the_crest_of_a_wave_is_no_loosely_exact_cylinder():
     """Eight strips where an extruded curve is bent most are within 2e-4 mm of a cylinder. Taken
     for a face they cut the wall in two (test_a_freeform_face_becomes_a_bspline_face)."""

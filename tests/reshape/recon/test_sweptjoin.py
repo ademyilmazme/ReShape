@@ -9,10 +9,12 @@ import numpy as np
 import pytest
 from scipy.interpolate import BSpline, CubicSpline, make_interp_spline
 
+from reshape.recon import fits as F
 from reshape.recon import profiles, sweptjoin
 from reshape.recon.meshctx import MeshCtx
 from reshape.recon.meshgraph import build_edge_table
 from reshape.recon.regions import find_regions
+from reshape.recon.segment import SegParams
 
 TOL = 0.05
 
@@ -204,6 +206,52 @@ def test_a_cylinder_with_points_to_spare_stays_beside_a_wave():
     assert kinds["bspline"] == 1
     of = np.unique(r.labels[face == 1])
     assert any(r.fits[k][0] == "cylinder" for k in of.tolist())
+
+
+@pytest.mark.parametrize("thinner", [0.03, 0.06])
+def test_the_end_of_a_slot_is_no_cylinder_that_misses_it(thinner):
+    """Half an ellipse 1 mm wide: its vertices are up to 0.01 or 0.02 mm off a cylinder, which is
+    within the tolerance. (``sortout`` then made planes and cylinders of two or four triangles.)"""
+    t = np.linspace(np.pi, 0.0, 15)
+    V, T, face = _prism(0.5 * np.c_[np.cos(t), (1.0 - thinner) * np.sin(t)], [0] * 14,
+                        height=0.8, deep=2.0)  # fmt: skip
+    r, kinds = _regions(V, T, 0.004)
+    assert kinds == {"plane": 5, "bspline": 1}
+    assert _is_partition(r.labels, face)
+    k = next(k for k, (kind, _g) in r.fits.items() if kind == "bspline")
+    surface = r.fits[k][1]["surface"]
+    assert surface.method == "extruded"
+    assert np.abs(surface.distance(V[np.unique(T[r.labels == k])])).max() < 1e-3
+
+
+def test_a_cylinder_of_a_finite_element_mesh_stays_one():
+    """Its nodes are some 0.0003 mm off, those at one end 0.004 mm. A profile of a dozen poles is
+    closer to them, but that is no reason to give up the cylinder."""
+    t = np.linspace(np.pi, 0.0, 31)
+    r = 10.0 + 3e-4 * np.sin(5.0 * t)
+    r[-3:] += 0.004
+    V, T, face = _prism(np.c_[r * np.cos(t), r * np.sin(t)], [0] * 30)
+    ctx, params = MeshCtx(build_edge_table(V, T), 0.05), SegParams(tau_mm=TOL)
+    types, fits = {k: "plane" if k else "cylinder" for k in range(6)}, {}
+    for k, kind in types.items():
+        tris = np.flatnonzero(face == k)
+        _, P, FN, TC, VN = ctx.region_data(tris)
+        fits[k] = F.fit_type(kind, P, FN, TC, VN, ctx.weights(tris))
+    ctx.exact_mm[face > 0] = 1e-4
+    profile, _res = sweptjoin.swept_fit(ctx, np.flatnonzero(face == 0), params, steady=True)
+    assert profile.max_resid < 0.5 * fits[0].max_resid
+    _labels, kinds, _fits, joined = sweptjoin.join_swept(ctx, ctx.table, face, types, fits, params,
+                                                         np.inf)  # fmt: skip
+    assert joined == 0
+    assert kinds == types
+
+
+def test_a_round_end_stays_a_cylinder():
+    t = np.linspace(np.pi, 0.0, 15)
+    V, T, face = _prism(0.5 * np.c_[np.cos(t), np.sin(t)], [0] * 14, height=0.8, deep=2.0)
+    r, kinds = _regions(V, T, 0.004)
+    assert kinds == {"plane": 5, "cylinder": 1}
+    assert _is_partition(r.labels, face)
 
 
 @pytest.mark.parametrize("seed", range(4))

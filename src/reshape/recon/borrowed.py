@@ -25,6 +25,12 @@ arc: on a box with edge radii 3, 2 and 1.5 mm those of the two smaller radii had
 and the box built with them was up to 0.10 mm off. A triangle beyond a smooth border goes where
 the border is shorter without it (``ears``). At a true corner that is where it is: the side across
 the corner is the longer one.
+
+**Slivers.** The normal of a triangle some thousandths of a millimetre wide is off by the rounding
+of its corners. So it is no part of the planar facet beside it, and what lies behind it is none
+either; but its corners are on that plane like all others. Such triangles go to the plane
+(``whole_planes``). Of the 500 planes of a cooled turbine blade 9800 triangles, 49 mm^2, had been
+left; they hung on the walls beside them, or were faces of their own, down to 0.003 mm^2.
 """
 
 from __future__ import annotations
@@ -149,4 +155,32 @@ def ears(ctx, table, faces: list, owner: np.ndarray, tau: float) -> np.ndarray:
     return owner
 
 
-__all__ = ["between", "ears", "own_facets", "shared_rows"]
+def whole_planes(ctx, faces: list, free: np.ndarray, band: float) -> list:
+    """``faces`` with those of the ``free`` triangles (per triangle of the mesh) that lie on the
+    plane of one beside them, all corners within ``band``, and what lies on it behind these."""
+    of, n, d = np.full(ctx.m, -1), np.zeros((len(faces), 3)), np.zeros(len(faces))
+    for q, (reg, kind, fit) in enumerate(faces):
+        if kind == "plane":
+            of[reg], n[q], d[q] = q, fit.params["n"], fit.params["d"]
+    before = of.copy()
+    i, j = np.concatenate([ctx.tri_pairs, ctx.tri_pairs[:, ::-1]]).T
+    i, j = i[free[j]], j[free[j]]
+    while True:
+        k = np.flatnonzero((of[i] >= 0) & (of[j] < 0))
+        q, t = of[i[k]], j[k]
+        off = np.abs((ctx.V[ctx.T[t]] * n[q, None]).sum(axis=2) - d[q, None]).max(axis=1)
+        k = np.flatnonzero(off <= band)
+        if not len(k):
+            break
+        k = k[np.argsort(-off[k], kind="stable")]  # (of two planes the nearer one is the last)
+        of[t[k]] = q[k]
+    new = np.flatnonzero(of != before)
+    new = new[np.argsort(of[new], kind="stable")]
+    out = list(faces)
+    for t in np.split(new, np.flatnonzero(np.diff(of[new])) + 1) if len(new) else ():
+        reg, kind, fit = faces[of[t[0]]]
+        out[of[t[0]]] = np.sort(np.r_[reg, t]), kind, fit
+    return out
+
+
+__all__ = ["between", "ears", "own_facets", "shared_rows", "whole_planes"]

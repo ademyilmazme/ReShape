@@ -33,7 +33,7 @@ from scipy.sparse.csgraph import connected_components
 from . import fits as F
 from . import workclock
 from .absorb import absorb_parts, absorb_regions, leftover_splines, planar_faces
-from .exactsplit import LARGE_MESH, exact_faces
+from .exactsplit import LARGE_MESH, LEVELS, LOOSE, exact_faces
 from .gaps import WALL, smooth_groups
 from .groupspline import freeform_fit as _freeform
 from .groupspline import freeform_regions as _freeform_regions
@@ -45,10 +45,11 @@ from .meshgraph import EdgeTable
 from .misfit import PARAMETERS
 from .partition import compact
 from .partition import refine as refine_partition
+from .precision import ALONG
 from .sweptjoin import join_swept
 from .walls import folds, wall
 
-WORK_BUDGET = 15000.0  # segmentation work (``workclock`` units; ~55-100 per second) per mesh, or
+WORK_BUDGET = 16500.0  # segmentation work (``workclock`` units; ~55-100 per second) per mesh, or
 # per ``LARGE_MESH`` triangles of a larger one: it has more faces
 
 
@@ -206,34 +207,41 @@ def _components(ctx, tris: np.ndarray) -> list[np.ndarray]:
 
 
 MEDIAN_SLACK = 1.5  # an analytic region within this times the B-spline's median is a primitive
+SHOWN = 12  # spare vertices of a face that shows how exact the vertices of the mesh are
 
 
-def primitive_median(spline_median: float, tau: float) -> float:
+def primitive_median(spline_median: float, tau: float, exact: bool = False) -> float:
     """Median vertex distance below which an analytic region of a group that one B-spline fits
     is a primitive of the part: exact (``fits.EXACT_FRACTION * tau``, a CAD tessellation) or no
     farther from its points than the B-spline is (``MEDIAN_SLACK`` times: the noise of a scanned
     mesh). A region that grew until its distance reached tau on a freeform surface has its
     distances spread up to tau, and a continuously varying curvature must not make new faces.
     The median, not the RMS: a few band triangles of a tangent neighbour, taken while growing,
-    raise a primitive's RMS but not its median."""
-    return max(F.EXACT_FRACTION * tau, MEDIAN_SLACK * spline_median)
+    raise a primitive's RMS but not its median.
+
+    ``exact``: the mesh shows faces that its vertices lie on (``shows_exact``). A primitive of the
+    part is then as exact (``exactsplit.LOOSE``): cylinders and planes with a median of 0.005 mm
+    were three to eleven pieces of a film hole 1 mm wide, and one surface held it to 0.0001."""
+    return max((LOOSE if exact else F.EXACT_FRACTION) * tau, MEDIAN_SLACK * spline_median)
 
 
-def _median_resid(ctx: _Ctx, tris: np.ndarray, fit: F.Fit) -> float:
-    """Area-weighted median vertex distance (a fine band of a neighbour weighs its area)."""
-    P = ctx.V[np.unique(ctx.T[tris])]
-    r = np.abs(F.residuals(fit.kind, fit.params, P))
-    w = ctx.weights(tris)
-    order = np.argsort(r)
-    cw = np.cumsum(w[order])
-    return float(r[order][np.searchsorted(cw, 0.5 * cw[-1])])
+def shows_exact(ctx: _Ctx, faces, tau: float) -> bool:
+    """Do the exact ``faces`` of a mesh show that its vertices lie on the part: has one of them
+    ``SHOWN`` more than it needs, all within the narrowest band (``exactsplit.LEVELS``)? In the
+    noise of a scan a few are in one plane by chance; and a plane along two coordinate axes is
+    flat however the coordinates were rounded."""
+    return any(fit.max_resid <= LEVELS[0] * tau
+               and len(np.unique(ctx.T[reg])) >= PARAMETERS[kind] + SHOWN
+               and not (kind == "plane" and np.abs(fit.params["n"]).max() >= ALONG)
+               for reg, kind, fit in faces)  # fmt: skip
 
 
-def _split_group(ctx, tris, params, rng, deadline, max_regions=None, exact_median=None):
+def _split_group(ctx, tris, params, rng, deadline, max_regions=None, exact_median=None, rest=0.0):
     """Regions of one group by seeded growing of analytic fits. ``exact_median``: the group has
-    a B-spline fit; splitting stops (``None``) at the first region whose median vertex distance
-    exceeds it (not a primitive of the part but a patch of a freeform surface,
-    ``primitive_median``)."""
+    a B-spline fit; splitting stops (``None``) as soon as the regions whose median vertex distance
+    exceeds it (no primitives of the part but patches of a freeform surface, ``primitive_median``)
+    hold more than the share ``rest`` of its area."""
+    room = rest * float(ctx.area[tris].sum())
     max_regions = params.max_regions_per_group if max_regions is None else max_regions
     group_mask = np.zeros(ctx.m, bool)
     group_mask[tris] = True
@@ -254,7 +262,7 @@ def _split_group(ctx, tris, params, rng, deadline, max_regions=None, exact_media
             reg, fit = _grow(ctx, patch, group_mask, assigned, fit, tau, params)
             # with a group B-spline, a region that fits like a primitive comes before a larger
             # one that does not (a seed on a corner of two fillets takes a cone across both)
-            exact = exact_median is None or _median_resid(ctx, reg, fit) <= exact_median
+            exact = exact_median is None or ctx.median_resid(reg, fit) <= exact_median
             key = (exact, ctx.area[reg].sum())
             if best is None or key > best[0]:
                 best = (key, reg, fit)
@@ -264,15 +272,16 @@ def _split_group(ctx, tris, params, rng, deadline, max_regions=None, exact_media
                 continue
             break
         _, reg, fit = best
-        if exact_median is not None and _median_resid(ctx, reg, fit) > exact_median:
+        if exact_median is not None and ctx.median_resid(reg, fit) > exact_median:
             # a seed on a fillet torus takes the simpler cylinder or plane that fits it locally;
             # on the grown region the right type fits exactly: choose again, grow again
             f2, ok2 = _simplest(ctx, reg, params)
-            if not ok2 or _median_resid(ctx, reg, f2) > exact_median:
-                return None
-            reg, fit = _grow(ctx, reg, group_mask, assigned, f2, tau, params)
-            if _median_resid(ctx, reg, fit) > exact_median:
-                return None
+            if ok2 and ctx.median_resid(reg, f2) <= exact_median:
+                reg, fit = _grow(ctx, reg, group_mask, assigned, f2, tau, params)
+            if ctx.median_resid(reg, fit) > exact_median:
+                room -= float(ctx.area[reg].sum())
+                if room < 0.0:
+                    return None
         assigned[reg] = True
         regions.append((reg, fit.kind, fit))
         n_min = params.seed_min_tri
@@ -283,13 +292,32 @@ def _split_group(ctx, tris, params, rng, deadline, max_regions=None, exact_media
     return merge_regions(ctx, regions, params, deadline)
 
 
-PRIMITIVE_SHARE = 0.5  # exact primitives over this share of a tube's area: no closed surface
+PRIMITIVE_SHARE = 0.5  # exact primitives over this share of a group's area: no freeform surface
 
 
 def _exact_area(ctx, parts, exact: float) -> float:
     """Area of the analytic regions among ``parts`` whose median distance is within ``exact``."""
     return sum(float(ctx.area[r].sum()) for r, k, f in parts
-               if k in F.TYPE_ORDER and _median_resid(ctx, r, f) <= exact)  # fmt: skip
+               if k in F.TYPE_ORDER and ctx.median_resid(r, f) <= exact)  # fmt: skip
+
+
+def _primitives(ctx, tris, params, rng, deadline, ff, told, rest=0.0):
+    """The analytic regions of a group that the freeform surface ``ff`` holds, ``None`` when that
+    surface is its face: they count only when they are the part's primitives (each as close as the
+    B-spline, or exact: a stricter test on an exact mesh, that may fail over the share ``rest`` of
+    the area), or when one of them holds the group as closely as the B-spline."""
+    exact = primitive_median(ff[1].median_resid, params.tau_mm, told)
+    parts = _split_group(ctx, tris, params, rng, deadline, params.split_max_regions,
+                         exact_median=exact, rest=rest)
+    if parts is None and told:
+        fit, ok = _simplest(ctx, tris, params)
+        if ok and fit.max_resid <= ff[0].max_resid:
+            return [(tris, fit.kind, fit)]
+    # (a triangle left over is no region that counts)
+    if (parts is None or sum(len(r) > 1 for r, _k, _f in parts) >= params.split_max_regions
+            or any(k == FREEFORM for _r, k, _f in parts)):  # fmt: skip
+        return None
+    return parts
 
 
 def _cover(ctx, table, parts, params, deadline):
@@ -328,6 +356,7 @@ def group_regions(table: EdgeTable, cut: np.ndarray, params: SegParams, seed: in
     for k, (reg, kind, _fit) in enumerate(known):
         labels[reg] = k
         chance[reg] = len(np.unique(ctx.T[reg])) - PARAMETERS[kind] < TOLD
+    told = shows_exact(ctx, known, params.tau_mm)
     glab = smooth_groups(table, cut, labels < 0, ctx.facet_cap, ctx.pairs_of)
     n_groups = int(glab.max()) + 1
     types: dict[int, str] = {}
@@ -369,6 +398,7 @@ def group_regions(table: EdgeTable, cut: np.ndarray, params: SegParams, seed: in
         todo.extend(rest[piece == k] for k in range(int(piece.max(initial=-1)) + 1))
         n_groups = int(glab.max()) + 1
     deadline += workclock.now() - start
+    loose = []  # groups whose one surface is not as close as a face of the part
     for tris, fit in groups:
         if fit is not None or workclock.now() > deadline:
             timed_out |= fit is None
@@ -388,28 +418,27 @@ def group_regions(table: EdgeTable, cut: np.ndarray, params: SegParams, seed: in
             # its primitives when every region is one (the faces of a rounded box's side band,
             # however many); else the split of a group without a surface (1.2: analytic regions,
             # leftovers one B-spline each) when that covers it (a noisy band, whose primitives
-            # are not exact) or exact primitives hold most of it (the closed surface would
-            # swallow a part's fillets); else the closed surface (an airfoil: its split is
-            # patches of cylinders and leftovers, which left it faceted)
-            exact = primitive_median(tube[1].median_resid, params.tau_mm)
+            # are not exact; on an exact mesh they are none) or exact primitives hold most of it
+            # (the closed surface would swallow a part's fillets); else the closed surface (an
+            # airfoil: its split is patches of cylinders and leftovers, which left it faceted)
+            exact = primitive_median(tube[1].median_resid, params.tau_mm, told)
             parts = _split_group(ctx, tris, params, rng, deadline, exact_median=exact)
             if parts is None or any(k == FREEFORM for _r, k, _f in parts):
                 parts = _cover(ctx, table, _split_group(ctx, tris, params, rng, deadline),
                                params, deadline)  # fmt: skip
-                if (any(k == FREEFORM for _r, k, _f in parts) and _exact_area(ctx, parts, exact)
+                if ((told or any(k == FREEFORM for _r, k, _f in parts))
+                        and _exact_area(ctx, parts, exact)
                         < PRIMITIVE_SHARE * float(ctx.area[tris].sum())):  # fmt: skip
                     parts = [(tris, BSPLINE, tube[0])]
                     n_freeform_groups += 1
         elif ff is not None:
-            # the group is one smooth surface within tau: analytic regions only when they are
-            # the part's primitives (each as close as the B-spline, or exact), else that surface
-            exact = primitive_median(ff[1].median_resid, params.tau_mm)
-            parts = _split_group(ctx, tris, params, rng, deadline, params.split_max_regions,
-                                 exact_median=exact)  # fmt: skip
-            if (parts is None or len(parts) >= params.split_max_regions
-                    or any(k == FREEFORM for _r, k, _f in parts)):  # fmt: skip
+            # the group is one smooth surface within tau: its primitives, else that surface
+            parts = _primitives(ctx, tris, params, rng, deadline, ff, told)
+            if parts is None:
                 parts = _freeform_regions(tris, ff[0], ff[1], nxt)
                 n_freeform_groups += 1
+                if told and ff[0].max_resid > LOOSE * params.tau_mm:
+                    loose.append((tris, ff))
         else:
             parts = _split_group(ctx, tris, params, rng, deadline)
             whole = None
@@ -420,7 +449,7 @@ def group_regions(table: EdgeTable, cut: np.ndarray, params: SegParams, seed: in
                 _freeform(ctx, table, whole, np.zeros(0, int), params)
                 or _tube(ctx, table, whole, params, deadline))  # fmt: skip
             if one is not None:
-                exact = primitive_median(one[1].median_resid, params.tau_mm)
+                exact = primitive_median(one[1].median_resid, params.tau_mm, told)
             if one is not None and (_exact_area(ctx, parts, exact)
                                     < PRIMITIVE_SHARE * float(ctx.area[tris].sum())):  # fmt: skip
                 parts = [(whole, BSPLINE, one[0])]
@@ -434,6 +463,19 @@ def group_regions(table: EdgeTable, cut: np.ndarray, params: SegParams, seed: in
                 types[nxt] = kind
                 fits[nxt] = fit
                 nxt += 1
+    # exact primitives of most of such a group's area are its faces (a surface 0.015 mm off had
+    # swallowed two exact cylinders and a plane for the small tori between them). To look for them
+    # takes the work of many groups: when each has its surface, half of what is left
+    until = 0.5 * (workclock.now() + deadline)
+    for tris, ff in loose:
+        if workclock.now() >= until:
+            break
+        parts = _primitives(ctx, tris, params, rng, until, ff, told, 1.0 - PRIMITIVE_SHARE)
+        n_freeform_groups -= parts is not None
+        for reg, kind, fit in parts or ():
+            labels[reg] = nxt
+            types[nxt], fits[nxt] = kind, fit
+            nxt += 1
     labels, types, fits = compact(labels, types, fits)  # (scraps may have been exact faces)
     info = {"n_groups": int(n_groups), "n_groups_split": n_split, "n_exact_faces": len(known),
             "n_groups_freeform": n_freeform_groups, "timed_out": timed_out}  # fmt: skip

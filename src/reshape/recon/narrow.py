@@ -13,6 +13,13 @@ to the one that all of its corners are on and that it stands across, and a strip
 sewing tolerance, within which two edges are one, to any. All borders together get shorter by it. A
 narrow face between two others stays.
 
+The two borders are one line where the same surface is on both sides of the strip, or where the
+strip as a whole is that narrow. The end of a face that runs to a point between two others has
+neither, though every triangle of a fan there is a sliver: on the blade 32 such ends went to a wall
+that was 0.01 to 0.05 mm off them, while their own planes and cylinders held them to 1e-5 mm. The
+common edge then made a hook of that size, and NX called the faces beside it self-intersecting
+(report 44). So they stay, unless their own surface holds them no better.
+
 What is left over in single triangles is no face either: slivers of 1e-7 mm^2 inside a wall, and the
 pieces that are cut off a region when its neighbours have taken what was between. All their corners
 are the wall's, whose surface holds them; a face made of one has edges that lie on each other or
@@ -32,6 +39,7 @@ from .meshgraph import members
 
 BACK = 1.5  # the border of a strip is so much longer than its root: it goes on and comes back
 ACROSS = 0.866  # the cosine between a step and the wall it is in (one along it is a face beside it)
+BOTH = 0.7  # of the way round a strip is beside the wall that is on both of its sides
 STEP_MM = 1e-3  # for the normal of an analytic surface by differences of its distance
 
 
@@ -86,6 +94,17 @@ def _narrow(V: np.ndarray, T: np.ndarray, t: np.ndarray, q: np.ndarray, fits: di
             ok[ok] = F.facet_ok(*fits[r], V, T[tris[ok]], tau, cap=cap)
         way = side[np.arange(len(tris)), k] / long[:, None]
         out[at[ok]] = np.c_[way, off][ok]
+    return out
+
+
+def _off_own(V: np.ndarray, T: np.ndarray, labels: np.ndarray, t: np.ndarray, fits: dict
+             ) -> np.ndarray:  # fmt: skip
+    """Per triangle of ``t``: how far its corners are off the surface of its region."""
+    out = np.full(len(t), np.inf)
+    for r, at in members(labels[t]).items():
+        if r in fits:
+            d = np.abs(F.residuals(*fits[r], V[T[t[at]]].reshape(-1, 3)))
+            out[at] = d.reshape(-1, 3).max(axis=1)
     return out
 
 
@@ -146,6 +165,12 @@ def _strips(
     root, border = np.bincount(at, size * end, k), np.bincount(at, size * ~same, k)
     good = (border >= BACK * root) & (border - root > 2.0 * wide)
     good &= np.bincount(at, long * (labels[b] == q[c]), k) > np.bincount(at, long * end, k)
+    far, own, round_ = np.zeros(k), np.zeros(k), border + root  # (once along it and once back)
+    np.maximum.at(far, part, off)
+    np.maximum.at(own, part, _off_own(V, T, labels, t, fits))
+    one_line = np.bincount(at, size * (labels[b] == q[c]), k) >= BOTH * round_
+    one_line |= (far <= wide) & (2.0 * np.bincount(part, table.tri_area[t], k) <= wide * round_)
+    good &= one_line | (far <= own)
     beside = members(at)
     out = [(float(off[rows].max()), int(q[rows[0]]), t[rows], b[beside[p]])
            for p, rows in members(part).items() if good[p]]  # fmt: skip

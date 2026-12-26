@@ -17,6 +17,8 @@ ReShape's own solid. Nothing is written into the part. Measured in NX 2506 and r
 - ``AskMassProps3d`` can be wrong about a body that is right, with an error estimate of 3e-6: a
   groove of 246 mm2 on a bent shaft counted 0.05 mm2. NX's own triangulation of the body
   (``PutSolidInStlFile``) had the right volume, so it is asked where the integral disagrees.
+  It is asked as well where the integral decides nothing: for a turbine blade with 91 holes and
+  134 pins NX called its own volume uncertain by 1 % after 30 s, though it was right to 3e-7.
 """
 
 import math
@@ -333,7 +335,8 @@ def measure(part, reference, points, edge_points, limits=None, budget_s=20.0):
         off = abs(m[key] - want)
         m[key + "_rel_diff"], m[key + "_unsure_rel"] = off / abs(want), unsure / abs(want)
         what = f"the {key} is {m[key]:.7g} {unit} instead of {want:.7g}"
-        allowed = max(lim[key + "_rel"] * abs(want), vague[key]) + unsure
+        limit = max(lim[key + "_rel"] * abs(want), vague[key])
+        allowed = limit + unsure
         if off > allowed:
             if triangles_agree(key, want, allowed):
                 near.append(f"NX computes the {key} of this body wrongly, {m[key]:.7g} {unit}: "
@@ -343,7 +346,12 @@ def measure(part, reference, points, edge_points, limits=None, budget_s=20.0):
         elif off > lim[key + "_rel"] * abs(want) + unsure:
             near.append(what)
         elif unsure > lim["resolved_rel"] * abs(want):
-            undecided.append(f"the {key} is known only to {100.0 * unsure / abs(want):.2g} %")
+            what = f"NX's integral gives the {key} only to {100.0 * unsure / abs(want):.2g} %"
+            if triangles_agree(key, want, limit + abs(reference.get(key + "_error", 0.0))):
+                r["remarks"].append(f"{what}; its own triangles have {r['mesh'][key]:.7g} {unit}, "
+                                    f"the solid {want:.7g}")
+            else:
+                undecided.append(what)
     x = step("nx_checks", examine, part, bodies)
     if x.get("faults"):
         why.append("NX finds " + ", ".join(f"{c} ({n})" for c, n in x["faults"].items()))

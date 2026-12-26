@@ -5,10 +5,12 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from reshape.recon import fits as F
+from reshape.recon.freeform import fit_freeform
 from reshape.recon.meshgraph import build_edge_table
-from reshape.recon.sortout import _Mesh, one_piece, sort_out
+from reshape.recon.sortout import _flat, _Mesh, one_piece, sort_out
 
 TAU, ROWS, DEPTH = 0.05, 4, 6.0
 
@@ -68,6 +70,35 @@ def test_a_region_across_two_faces_is_taken_apart():
     assert np.array_equal(got, TRUE[seg])
     assert sorted(out) == [0, 1, 2]
     assert out[1] is fits[1]  # a sound surface does not change
+
+
+@pytest.mark.parametrize("beside", ["bspline", "plane"])
+@pytest.mark.parametrize(("off", "goes"), [(0.0, True), (0.01, False)])
+def test_a_stray_goes_to_the_surface_next_to_it(beside, off, goes):
+    """Four triangles of the face behind an edge of 40 degrees, in the region in front of it. Its
+    surface is up to 0.026 mm off them, within the tolerance, and so its border made a hook."""
+    x, s = np.linspace(-6.0, 0.0, 13), np.array([0.02, 0.04, 0.06, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0])
+    slope = np.radians(40.0)
+    bent = 0.03 * s**2 if beside == "bspline" else 0.0
+    V, T, seg = _swept(np.vstack([np.column_stack([x, 0.1 * np.sin(0.8 * x)]),
+                                  np.column_stack([s * np.cos(slope), s * np.sin(slope) + bent])]))
+    true = (seg >= 12).astype(int)
+    fits = {}
+    for r in (0, 1):
+        tris = T[true == r]
+        at, local = np.unique(tris, return_inverse=True)
+        surface = fit_freeform(V[at], local.reshape(-1, 3), 1e-3).surface
+        fits[r] = ("bspline", {"surface": surface})
+    if beside == "plane":
+        fits[1] = _fit("plane", V, T, true == 1)
+    # the other face is a little beside its surface
+    V[np.unique(T[true == 1])] += off * np.array([-np.sin(slope), 0.0, np.cos(slope)])
+    labels = true.copy()
+    middle = np.arange(len(T)) // (2 * (seg.max() + 1)) == 1  # the second of three rows
+    labels[middle & ((seg == 12) | (seg == 13))] = 0
+    got, _out, info = _run(V, T, labels, fits)
+    assert info["strays"] == (4 if goes else 0)
+    assert np.array_equal(got, true if goes else labels)
 
 
 def test_what_no_neighbour_holds_is_a_face_of_its_own():
@@ -211,3 +242,30 @@ def test_the_halves_of_a_wrapped_surface_are_not_parted():
     out, fits = _pieces(V, T, labels, {0: half, 1: (k, g)})
     assert np.array_equal(out, labels)
     assert fits[0] is half
+
+
+@pytest.mark.parametrize(("height", "flat"), [(0.003, True), (0.008, False)])
+def test_a_flat_side_with_the_first_row_of_a_rounding_is_a_plane(height, flat):
+    # the flat 4 mm wide goes over into a rounding of radius 1, which rises by ``height`` here
+    x = np.linspace(0.0, np.sqrt(2.0 * height), 9)
+    profile = np.r_[[[y, 0.0] for y in np.linspace(-4.0, 0.0, 9)], np.c_[x, x**2 / 2.0][1:]]
+    V, T, _seg = _swept(profile)
+    labels = np.zeros(len(T), np.int64)
+    fits = {0: ("bspline", {"surface": fit_freeform(V, T, 0.05).surface})}
+    _labels, out, info = _run(V, T, labels, fits)
+    assert info["flat"] == [0] * flat
+    assert out[0][0] == ("plane" if flat else "bspline")
+    if flat:  # the plane is that of the flat, however many vertices are in the rounding
+        assert abs(out[0][1]["n"][2]) > 1.0 - 1e-9
+        assert F.residuals(*out[0], V).max() < 1.05 * height
+
+
+def test_a_sheet_folded_onto_itself_is_no_plane():
+    # two sides 0.002 mm apart, joined round the edge: one plane holds the vertices, no face on it
+    profile = np.array([[-4.0, 0.0], [-2.0, 0.0], [0.0, 0.0], [0.001, 0.001], [0.0, 0.002],
+                        [-2.0, 0.002], [-4.0, 0.002]])  # fmt: skip
+    V, T, _seg = _swept(profile)
+    table = build_edge_table(V, T)
+    fits = {0: ("bspline", {"surface": None})}
+    assert _flat(_Mesh(table, np.zeros(len(table.edges), bool), None), {0: np.arange(len(T))},
+                 fits, 0.05) == []  # fmt: skip

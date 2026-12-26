@@ -6,6 +6,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,14 @@ from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
 import reshape_adapters.__main__ as cli
 from reshape.kernel import write_step
 from reshape_adapters import export_to_nx
-from reshape_adapters.nx import ACCEPT_MM, LEAST_BACK, forms_of, judge, size_problem
+from reshape_adapters.nx import (
+    ACCEPT_MM,
+    LEAST_BACK,
+    TIMEOUT_S,
+    forms_of,
+    judge,
+    size_problem,
+)
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="NX runs on Windows")
 
@@ -45,6 +53,12 @@ def test_a_part_that_is_the_solid_is_published_and_verified(nx):
     assert "1 solid, 3 faces" in out.message
     assert (out.code, out.hint, out.log_folder) == ("", "", None)
     assert stages[:2] == ["preparing the solid", "starting NX (half a minute to 1.5 minutes)"]
+
+
+def test_nx_is_told_how_long_it_has(simulated, step):
+    before = time.time()
+    simulated(export_to_nx, step)
+    assert before + TIMEOUT_S <= simulated.request()["until"] <= time.time() + TIMEOUT_S
 
 
 @pytest.mark.parametrize(

@@ -161,13 +161,18 @@ def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
       sharpest end (a corner of the section where there is one), lofted, refitted on the
       vertices and the sections; c0 along the anchors when most sections have a corner there
       (then periodic), else periodic. Its parameters come from the sections, so it does not
-      fold where the map does (a thin trailing edge beside a crooked cut).
+      fold where the map does (a thin trailing edge beside a crooked cut). Where these have no
+      anchor in common the parameter round them is a harmonic function (``recon.harmonic``).
 
     Of the two routes' accepted fits the one with the smaller largest vertex distance is kept
-    (the map's on a tie). A group of more than ``sections.MOST_DATA`` vertices is fitted by its
-    sections alone: these are as good with a tenth of the data, the map would take minutes. ``None``
-    when the group is no tube or no closed surface holds it."""
-    from .sections import MOST_DATA, fit_sections
+    (the map's on a tie), but a map's that folds (``sections.folded_at``) only for want of another:
+    over the slanted ends of three film holes it lay in pleats 0.03 mm^2 large, 0.001 mm from every
+    vertex, and no trimming curve could follow the hole's rim on it. A group of more than
+    ``sections.MOST_DATA`` vertices is fitted by its sections alone: these are as good with a tenth
+    of the data, the map would take minutes. ``None`` when the group is no tube or no closed
+    surface holds it."""
+    from .sections import MOST_DATA, fit_sections, folded_at
+    from .slicing import ROUND, RULED, SPAN
 
     if (got := swept_fit(ctx, tris, params)) is not None:
         return got
@@ -183,15 +188,20 @@ def tube_fit(ctx, table: EdgeTable, tris: np.ndarray, params: Any,
     best = None
     if len(P) <= MOST_DATA:
         best = _map_tube(ctx, table, tris, params, deadline, vi, un, P, lt, topo, accepted)
+    least = np.inf  # (a fold counts as no fit: the ends of the map are the region's)
+    if best is not None and not len(folded_at(best.surface, 0.0, 1.0)):
+        least = best.max_resid
 
     def better(res) -> bool:
-        nonlocal best
-        got = accepted(res) if best is None or res.max_resid < best.max_resid else None
-        best = best if got is None else got
+        nonlocal best, least
+        got = accepted(res) if res.max_resid < least else None
+        if got is not None:
+            best, least = got, got.max_resid
         return got is not None
 
     if deadline is None or workclock.now() <= deadline:
-        fit_sections(P, lt, *topo, params.tau_mm, deadline=deadline, accept=better)
+        axes = (SPAN,) if np.isfinite(least) else (SPAN, RULED, ROUND)  # (a map holds it)
+        fit_sections(P, lt, *topo, params.tau_mm, deadline=deadline, accept=better, along=axes)
     if best is None:
         return None
     return F.Fit(BSPLINE, {"surface": best.surface}, best.max_resid, best.rms), best

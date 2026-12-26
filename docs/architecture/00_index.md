@@ -47,6 +47,7 @@ reported in [19](19_phase4_report.md).
 | [40 Siemens NX](40_nx_export.md) | why exports failed, hand-over to other CAD systems, feature history from the solid, native features built, measured and tried out in NX 2506 | after 1.4 |
 | [41 Surface consolidation](41_surface_consolidation.md) | research: which faces are needless and which are needed, sets of possible surfaces, proofs, rule for joins, joint replacement, consolidated reference before the morph, exact faces at the noise of a mesh, algorithm and order of work; defects found | after 1.4 |
 | [42 Large exact meshes](42_large_exact_meshes.md) | Mode 1 on a cooled turbine blade of 1.9 million triangles: why it gave no solid, in two runs; budget by mesh size, walls by sections, accuracy of a fine mesh, assembly of exact fine meshes (seams, shared edges, trimming curves), early stop; state of the blade and what is open | after 1.4 |
+| [44 The blade in NX](44_blade_in_nx.md) | what NX found wrong in a solid that OpenCascade accepts, traced to needless faces; whole faces on exact fine meshes, closer surfaces, the export's own faults; one complete run of the blade, clean in NX 2506 | after 1.4 |
 
 Feasibility probes (isolated research code, `research/prototypes/`):
 

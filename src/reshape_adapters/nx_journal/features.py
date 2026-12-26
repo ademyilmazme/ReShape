@@ -197,6 +197,7 @@ def extrude(part, step, account, on_face=True):
 def revolve(part, step, account, on_face=False):
     sketch = profile(part, step, account, on_face)
     b = part.Features.CreateRevolveBuilder(NXOpen.Features.Feature.Null)
+    b.Tolerance = 0.01  # it is 0 in batch, and NX then never opens the feature for editing again
     b.Section = section_of(part, sketch)
     b.Axis = axis(part, step["axis_point"], step["axis_direction"])
     b.Limits.StartExtend.Value.RightHandSide = "0"

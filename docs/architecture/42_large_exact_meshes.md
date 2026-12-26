@@ -9,7 +9,8 @@ saved states. That showed nine more causes, which are corrected too.
 
 With the final code a **rehearsal** ends in one closed solid, on fitted surfaces alone (section 7): every stage was run,
 one at a time, each from what the one before had saved. A complete run with the final code has not been made yet.
-Criterion S4 is undecided on that solid at four places, and NX does not accept it. This report says what each cause was,
+Criterion S4 is undecided on that solid at four places, and NX does not accept it. (Both are solved since, and the complete run is made:
+[report 44](44_blade_in_nx.md).) This report says what each cause was,
 what was changed and how it was checked. The part itself is not in the repository; all tests use geometry of their own.
 
 ## 1. The causes
@@ -393,7 +394,7 @@ and the final check accepts it:
 - NX does not accept the blade's solid yet, and the corrections of the last rehearsal did not help: it finds 64 faces and
   edges that cross themselves, after 62 in the solid of an earlier one. In that one it named 18 faces. On 17 of them the
   edges were compared with each other, on the surface: they do not cross in ReShape's solid, but for one crossing of
-  0.0008 mm. So the crossings arise when NX reads the file. Why is open.
+  0.0008 mm. So the crossings arise when NX reads the file. Why was open here; report 44 has the answer.
 - An edge along the mesh's own lines is a polyline. It is as close to the part as the mesh is, but not smooth.
 - Where two tangent surfaces, those of a pin and its fillet, miss each other by 0.02 mm or more, most constructed bodies
   get no solid, before and now. Surfaces that ReShape fitted itself are nearly always closer, but one body fails with

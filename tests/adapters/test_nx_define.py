@@ -279,3 +279,15 @@ def test_a_profile_seen_from_another_frame(journal):
     assert now["radius"] == pytest.approx(1.0)
     p = journal["in_space"](turned, now["mid"])
     assert p == pytest.approx([math.sqrt(0.5), math.sqrt(0.5), 0.0])
+
+
+def test_a_revolved_feature_is_given_a_tolerance(journal):
+    """In batch NX has zero there, and never opens such a feature for editing again."""
+    part, seen = MagicMock(), []
+    for name in ("profile", "section_of", "axis", "combine"):
+        journal[name] = MagicMock()
+    journal["finish"] = lambda b, _name: seen.append(b.Tolerance)
+    step = {"axis_point": [0, 0, 0], "axis_direction": [0, 0, 1], "angle_deg": 360.0,
+            "operation": "new", "name": "Base"}  # fmt: skip
+    journal["revolve"](part, step, None)
+    assert seen == [0.01]

@@ -35,6 +35,7 @@ class RunRecord:
     # 0 is the run's own result (its BREP as the workspace numbers it), ``edit_pos`` the current
     edits: list[dict[str, Any]] = dataclasses.field(default_factory=list)  # (``field`` is taken)
     edit_pos: int = 0
+    nx_history: dict[str, str] = dataclasses.field(default_factory=dict)  # summary, part, report, state
 
     @classmethod
     def of(cls, index: int, request: JobRequest, project: Project) -> RunRecord:

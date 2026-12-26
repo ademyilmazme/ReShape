@@ -39,7 +39,8 @@ DIRECT_EDGES: dict[str, set[str]] = {
     "pipeline": {"recon", "features", "reference", "morph"},
     "edit": {"recon", "reference"},  # the CAD repair workspace (report 31)
     "retopo": {"recon"},  # the Retopology workspace on Mode 1's segmentation (report 34)
-    "api": {"pipeline", "edit", "retopo"},
+    "native": {"kernel", "validation", "morph"},  # editing a native feature history (report 43)
+    "api": {"pipeline", "edit", "retopo", "native"},
     "cli": {"pipeline", "api"},
     "root": {"cli"},  # reshape/__init__.py and __main__.py
 }
@@ -63,6 +64,7 @@ THIRD_PARTY: dict[str, set[str]] = {
     "pipeline": set(),
     "edit": {"numpy"},
     "retopo": {"numpy", "scipy"},
+    "native": {"numpy", "scipy"},
     "api": set(),
     "cli": set(),
     "root": set(),

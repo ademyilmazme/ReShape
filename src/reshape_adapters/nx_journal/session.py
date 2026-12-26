@@ -183,5 +183,5 @@ def open_part(name):
     if part is None or status.NumberUnloadedParts:
         code = status.GetStatus(0)
         text = status.GetStatusDescription(0)
-        raise Fail(f"the saved part does not open: {text}", "part_damaged", code)
+        raise Fail(f"the part does not open: {text}", "part_damaged", code)
     return part

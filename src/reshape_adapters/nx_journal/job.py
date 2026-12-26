@@ -3,11 +3,12 @@
 import sys
 import traceback
 
+from .serve import serve_job
 from .session import Fail, Job, reason, the_session
 from .solid import solid_job
 from .tree import features_job
 
-JOBS = {"solid": solid_job, "features": features_job}
+JOBS = {"solid": solid_job, "features": features_job, "serve": serve_job}
 
 
 def main(path):

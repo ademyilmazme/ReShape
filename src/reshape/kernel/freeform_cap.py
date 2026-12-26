@@ -19,7 +19,6 @@ from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCC.Core.Geom import Geom_BSplineSurface
-from OCC.Core.GeomLib import geomlib
 from OCC.Core.gp import gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 from OCC.Core.TopAbs import TopAbs_SOLID
 from OCC.Core.TopExp import TopExp_Explorer
@@ -31,10 +30,10 @@ from .facepoints import SolidPoints, solid_points
 from .guard import occ_guard
 from .ownperiod import uv_bounds
 from .shapes import ShapeHandle
+from .wider import led_on
 
 LEAN = 0.25  # of the tolerance: how far a wall may lean over its height
 STEEP = 0.1  # the face looks at least so much along the direction (a cosine) everywhere
-WIDER = 0.1  # of the size of the face: how far the surface reaches beyond it
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -92,14 +91,7 @@ def _whole(face) -> ShapeHandle | None:
     s = Geom_BSplineSurface.DownCast(splines.untrimmed(BRep_Tool.Surface(face)).Copy())
     if s is None or s.IsUPeriodic() or s.IsVPeriodic():
         return None
-    ends, used = s.Bounds(), uv_bounds(face)
-    corner = [np.array(s.Value(u, v).Coord()) for u in ends[:2] for v in ends[2:]]
-    for way, (a, b) in enumerate(((0, 1), (2, 3))):
-        length = np.linalg.norm(corner[2 - way] - corner[0]) + 1e-9
-        for after, (end, last) in enumerate(((ends[a], used[a]), (ends[b], used[b]))):
-            if abs(end - last) < WIDER * abs(ends[b] - ends[a]):
-                s = geomlib.ExtendSurfByLength(s, WIDER * length, 2, way == 0, bool(after))
-                s = Geom_BSplineSurface.DownCast(s)
+    s = led_on(s, uv_bounds(face))
     return ShapeHandle.from_shape(BRepBuilderAPI_MakeFace(s, 1e-7).Face(), "freeform cap")
 
 

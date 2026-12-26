@@ -16,14 +16,18 @@ OF_NX = {
     "Modeling": {
         "AskEdgeTolerance",
         "AskFaceData",
+        "AskFaceParm",
         "AskFaceProps",
         "AskFaceUvMinmax",
         "AskMassProps3d",
         "AskMinimumDist3",
         "AskPointContainment",
+        "UpdateAllFeatures",
         "ValidateBody",
     },
     "ModlGeneral": {"AskBoundingBox", "AskCurveProps", "CreateSpline"},
+    "So": {"AskParents"},
+    "Tag": {"AskHandleOfTag"},
     "Uf": {"GetFailMessage"},
 }
 
@@ -94,7 +98,7 @@ def _low_level_calls(function: ast.FunctionDef) -> set[tuple[str, str]]:
 
 
 def test_every_low_level_function_is_asked_of_the_class_that_has_it():
-    functions = [n for n in ast.parse(script()).body if isinstance(n, ast.FunctionDef)]
+    functions = [n for n in ast.walk(ast.parse(script())) if isinstance(n, ast.FunctionDef)]
     asked = set().union(*map(_low_level_calls, functions))
     assert asked == {(of, name) for of, names in OF_NX.items() for name in names}
 

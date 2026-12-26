@@ -590,3 +590,8 @@ __all__ += ["retopo"]
 __all__ += ["EDIT_OPERATIONS", "cad_topology", "check_cad", "edit_cad", "select_extra_edges",
             "select_fillets", "select_similar", "select_small_faces",
             "select_tangent_faces"]  # fmt: skip
+
+# -- Editing a native feature history (report 45): implemented in ``reshape.native.facade`` ------
+from .native.facade import HISTORY_LEVELS, edit_native_history  # noqa: E402
+
+__all__ += ["HISTORY_LEVELS", "edit_native_history"]

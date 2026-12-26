@@ -38,6 +38,7 @@ class SolidPoints:
     normals: np.ndarray  # (n, 3) of the faces there, outwards
     faces: np.ndarray  # (n,) 0-based
     edge_points: np.ndarray  # (m, 3) along the edges, their ends among them
+    edges: np.ndarray  # (m,) 0-based
     bare: tuple[int, ...] = ()  # faces without a point (none could be found inside)
 
     @property
@@ -96,11 +97,12 @@ def solid_points(
         rows = [_on_face(f, int(w), rng) for f, w in zip(faces, want, strict=True)]
     of = np.repeat(np.arange(len(faces)), [len(r) for r in rows])
     on = np.concatenate([np.zeros((0, 6)), *rows])
-    return SolidPoints(on[:, :3], on[:, 3:], of, _along_edges(handle, max(1, n // 10)),
+    return SolidPoints(on[:, :3], on[:, 3:], of, *_along_edges(handle, max(1, n // 10)),
                        tuple(k for k, r in enumerate(rows) if not len(r)))  # fmt: skip
 
 
-def _along_edges(handle: ShapeHandle, n: int) -> np.ndarray:
+def _along_edges(handle: ShapeHandle, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Points along the edges, and the edge of each."""
     idx = handle.index
     own = [e for e in range(len(idx.edges)) if not BRep_Tool.Degenerated(idx.edge(idx.edges[e]))]
     few = [edge_points(handle, e, 9)[1] for e in own]
@@ -108,7 +110,8 @@ def _along_edges(handle: ShapeHandle, n: int) -> np.ndarray:
     many = np.rint(n * length / max(length.sum(), 1e-300)).astype(int)
     out = [p[::4] if m <= 3 else p if m <= 9 else edge_points(handle, e, m)[1]
            for e, p, m in zip(own, few, many.tolist(), strict=True)]  # fmt: skip
-    return np.concatenate([np.zeros((0, 3)), *out])
+    return (np.concatenate([np.zeros((0, 3)), *out]),
+            np.repeat(np.array(own, int), [len(p) for p in out]))  # fmt: skip
 
 
 __all__ = ["SolidPoints", "solid_points"]

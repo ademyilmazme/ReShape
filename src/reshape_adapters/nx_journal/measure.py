@@ -127,9 +127,10 @@ def along_edges(face, parts=(0.25, 0.5, 0.75)):
     return out
 
 
-def sample_faces(bodies, total=1500, least=2, most=200, budget_s=20.0):
+def sample_faces(bodies, total=1500, least=2, most=200, budget_s=20.0, begin=0):
     """Points strictly inside the faces of NX's own bodies, more on larger faces: rows (face, x,
-    y, z), and the faces on which none was found: of those, points on the edges."""
+    y, z), and the faces on which none was found: of those, points on the edges. Another ``begin``
+    gives other points."""
     t, ask = time.time(), uf().Modeling
     faces = [f for b in bodies for f in b.GetFaces()]
     areas = [a for a, _ in face_areas(faces)]
@@ -138,7 +139,7 @@ def sample_faces(bodies, total=1500, least=2, most=200, budget_s=20.0):
         want, got = min(most, max(least, round(total * areas[k] / whole))), 0
         try:
             u0, u1, v0, v1 = ask.AskFaceUvMinmax(f.Tag)
-            for i in range(1, 40 * want):  # a sequence that covers a square evenly
+            for i in range(begin + 1, begin + 40 * want):  # a sequence that covers a square evenly
                 x, y = (0.5 + i * 0.7548776662) % 1.0, (0.5 + i * 0.5698402910) % 1.0
                 q = ask.AskFaceProps(f.Tag, [u0 + x * (u1 - u0), v0 + y * (v1 - v0)])[0]
                 if ask.AskPointContainment(q, f.Tag) == 1:

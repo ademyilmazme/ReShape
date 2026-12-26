@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -67,7 +68,8 @@ class NxOutcome:
     state: str = "failed"
 
 
-def _payload(text: str) -> dict[str, Any] | None:
+def payload(text: str) -> dict[str, Any] | None:
+    """The adapter's JSON record in what it wrote."""
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         return None
@@ -154,7 +156,7 @@ def nx_outcome(code: int | None, text: str, *, features: bool) -> NxOutcome:
         reason = text.split(":", 1)[0] if text else "stopped"
         state = "cancelled" if reason == "cancelled" else "failed"
         return NxOutcome(False, "", f"NX export {reason}", text[-2000:], state=state)
-    data = _payload(text)
+    data = payload(text)
     if data is None:
         return NxOutcome(False, "", "NX export failed: the adapter wrote no result", text[-2000:])
     if not data.get("prt"):
@@ -162,21 +164,18 @@ def nx_outcome(code: int | None, text: str, *, features: bool) -> NxOutcome:
     return _feature_tree(data) if features else _imported_solid(data)
 
 
-class NxExportThread(QThread):
+class NxThread(QThread):
     """Runs the NX adapter in a subprocess with a hard timeout. ``cancel`` asks it to end NX and
     to remove its files, and ends the process tree if it does not. ``stage``: what the adapter
-    said last about what it is doing. Signals ``finished_export(NxOutcome)``."""
+    said last about what it is doing. ``read``: makes the outcome of its exit code and what it
+    wrote. Signals ``finished_export(NxOutcome)``."""
 
     finished_export = Signal(object)
 
-    def __init__(self, step: str, out: str, *, features: bool = False, feature_graph: str | None = None,
-                 tier: str = "standard", timeout_s: float = NX_TIMEOUT_S, parent: Any = None) -> None:  # fmt: skip
+    def __init__(self, command: list[str], read: Callable[[int | None, str], NxOutcome],
+                 timeout_s: float, parent: Any = None) -> None:  # fmt: skip
         super().__init__(parent)
-        self.step, self.out, self.features = step, out, features
-        self._command = nx_command(
-            step, out, features=features, feature_graph=feature_graph, tier=tier
-        )
-        self._timeout_s = timeout_s
+        self._command, self._read, self._timeout_s = command, read, timeout_s
         self._cancelled = False
         self.stage = ""
 
@@ -211,11 +210,18 @@ class NxExportThread(QThread):
                 code, text = run_command([*self._command, "--cancel-file", str(wish)], self._timeout_s,
                                          give_up, env=adapter_env(), on_line=self._line)  # fmt: skip
             except OSError as exc:
-                self.finished_export.emit(
-                    NxOutcome(False, "", f"cannot start the NX export: {exc}", str(exc))
-                )
+                self.finished_export.emit(NxOutcome(False, "", f"cannot start the NX adapter: {exc}", str(exc)))
                 return
-        self.finished_export.emit(nx_outcome(code, text, features=self.features))
+        self.finished_export.emit(self._read(code, text))
 
 
-__all__ = ["NX_TIMEOUT_S", "NxExportThread", "NxOutcome", "nx_command", "nx_outcome"]
+class NxExportThread(NxThread):
+    """An NX part of a result: the imported solid, or with ``features`` its features."""
+
+    def __init__(self, step: str, out: str, *, features: bool = False, feature_graph: str | None = None,
+                 tier: str = "standard", timeout_s: float = NX_TIMEOUT_S, parent: Any = None) -> None:  # fmt: skip
+        command = nx_command(step, out, features=features, feature_graph=feature_graph, tier=tier)
+        super().__init__(command, lambda code, text: nx_outcome(code, text, features=features), timeout_s, parent)
+
+
+__all__ = ["NX_TIMEOUT_S", "NxExportThread", "NxOutcome", "NxThread", "nx_command", "nx_outcome", "payload"]

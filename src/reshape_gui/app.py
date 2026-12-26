@@ -43,8 +43,9 @@ import reshape.api as api
 
 from . import icons, scene
 from .bottom import STRIP_HEIGHT, BottomPanel
-from .exports import NxExportThread, NxOutcome
+from .exports import NxExportThread, NxOutcome, NxThread
 from .jobs import FieldThread, JobRequest, JobThread, SegmentationThread
+from .nxhistory import HistoryDialog, HistoryRequest, NxHistoryThread, report_of
 from .project import (
     INPUT_TITLES,
     MESH_UNITS,
@@ -111,7 +112,7 @@ class MainWindow(QMainWindow):
         self._seg_key: tuple | None = None  # what the shown segmentation was computed from
         self._seg_pending: tuple | None = None  # what the running one is computed from
         self._seg_info: dict[str, Any] = {}
-        self._nx_thread: NxExportThread | None = None
+        self._nx_thread: NxThread | None = None
         self._cache: dict[tuple[str, str, float], Any] = {}
         self._viewer_keys: dict[str, tuple[str, str, float] | None] = {}
         self._face_rows: list[tuple[str, str]] = []
@@ -120,6 +121,7 @@ class MainWindow(QMainWindow):
         self._links: dict[str, str] = {}  # geometry node -> viewer object ("": not displayed)
         self._nx_started = 0.0
         self._nx_label = ""
+        self._nx_record: RunRecord | None = None  # the run whose history edit is running
         self._nx_tmp: str | None = None
         self._nx_timer = QTimer(self)
         self._nx_timer.setInterval(1000)
@@ -301,6 +303,10 @@ class MainWindow(QMainWindow):
             "Export to NX (&feature tree)...", lambda: self.export_nx(features=True), "export_nx", None,
             "the ReShape feature history built as native NX features and verified; reported as an "
             "editable feature tree only when its base is a sketch feature")  # fmt: skip
+        self.nx_history_action = self._act(
+            "Edit the original NX part's feature &history...", lambda: self.edit_nx_history(), "export_nx", None,
+            "Mode 3: change the numbers, sketches and, where needed, single faces of the original hot NX part until it "
+            "is this cold shape, and save it as another part with its feature history kept")  # fmt: skip
         self.show_all_action = self._act("Show &all objects", self.viewer.show_all, "show", None,
                                          "show every object in the 3D view")  # fmt: skip
         self.report_action = self._act(
@@ -335,7 +341,7 @@ class MainWindow(QMainWindow):
         for a in (self.export_step_action, self.export_brep_action):
             self.export_menu.addAction(a)
         self.export_menu.addSeparator()
-        for a in (self.export_nx_action, self.export_nx_features_action):
+        for a in (self.export_nx_action, self.export_nx_features_action, self.nx_history_action):
             self.export_menu.addAction(a)
         file_menu.addMenu(self.export_menu)
         file_menu.addAction(self.viewer.actions["screenshot"])
@@ -496,6 +502,10 @@ class MainWindow(QMainWindow):
         nx_ok = has_step and self.nx_path is not None and not self.nx_busy
         self.export_nx_action.setEnabled(nx_ok)
         self.export_nx_features_action.setEnabled(nx_ok)
+        problem = NX_MISSING_TIP if self.nx_path is None else self._history_problem(rec)
+        self.nx_history_action.setEnabled(not problem and not self.nx_busy)
+        self.nx_history_action.setToolTip("Edit the original NX part's feature history: "
+                                          + (f"disabled. {problem}" if problem else self.nx_history_action.statusTip()))  # fmt: skip
         self.tree.nx_available = self.nx_path is not None
         for a, what in (
             (self.export_nx_action, "imported solid"),
@@ -868,12 +878,19 @@ class MainWindow(QMainWindow):
     def _export_buttons(self, node_id: str) -> list[tuple]:
         nx_ok = self.nx_path is not None and not self.nx_busy
         nx_tip = "" if self.nx_path is not None else f" (disabled: {NX_MISSING_TIP})"
+        record = self._record(node_id)
+        history = []
+        if record is not None and record.request.mode == 3 and "#" not in node_id:
+            problem = self._history_problem(record)
+            history = [("NX history...", f"export:nx_history:{node_id}", nx_ok and not problem,
+                        "the original NX part's own feature history, edited to this shape"
+                        + (nx_tip or (f" (disabled: {problem})" if problem else "")))]  # fmt: skip
         return [("STEP...", f"export:step:{node_id}", True, "write this result or body to a STEP file"),
                 ("BREP...", f"export:brep:{node_id}", True, "write this result or body to a BREP file"),
                 ("NX solid...", f"export:nx:{node_id}", nx_ok,
                  "NX part with the imported solid (B-Rep, not parametric)" + nx_tip),
                 ("NX features...", f"export:nx_features:{node_id}", nx_ok,
-                 "the feature history as native NX features, verified" + nx_tip)]  # fmt: skip
+                 "the feature history as native NX features, verified" + nx_tip), *history]  # fmt: skip
 
     def _show_solid(self, record: RunRecord, node_id: str) -> None:
         if "#" in node_id:
@@ -1053,12 +1070,16 @@ class MainWindow(QMainWindow):
             fmt, node = name[len("export:") :].split(":", 1)
             if fmt in ("step", "brep"):
                 self.export_result(fmt, nodes=[node])
+            elif fmt == "nx_history":
+                self.edit_nx_history(record=self._record(node))
             else:
                 self.export_nx(features=fmt == "nx_features", nodes=[node])
         elif name.startswith("open:"):
             self.open_input(name[5:])
         elif name == "open_report":
             self.open_report()
+        elif name == "open_history_report":
+            self.open_history_report()
         elif name == "open_folder":
             self.open_output_folder()
         elif name == "export_step":
@@ -1162,8 +1183,8 @@ class MainWindow(QMainWindow):
             self.set_state_text("Cancelling...", "cancelled")
             self._thread.cancel()  # type: ignore[union-attr]
         elif self.nx_busy:
-            self.bottom.append_log("NX export: cancel requested (ending the NX process)")
-            self.set_state_text("Cancelling the NX export...", "cancelled")
+            self.bottom.append_log(f"{self._nx_label}: cancel requested (ending the NX process)")
+            self.set_state_text(f"Cancelling: {self._nx_label}...", "cancelled")
             self._nx_thread.cancel()  # type: ignore[union-attr]
         elif self._seg_thread is not None and self._seg_thread.isRunning():
             self.bottom.append_log("segmentation: cancel requested")
@@ -1399,27 +1420,60 @@ class MainWindow(QMainWindow):
         graph = record.result.outputs.get("feature_graph") if own else None
         thread = NxExportThread(step, out, features=features, feature_graph=str(graph) if graph else None,
                                 tier=record.request.tier, parent=self)  # fmt: skip
+        self._run_nx(thread, f"NX export ({'feature tree' if features else 'imported solid'})", out)
+        return True
+
+    @staticmethod
+    def _history_problem(record: RunRecord | None) -> str:
+        """Why the history of an NX part cannot be edited to this result; empty: it can."""
+        if record is None or record.request.mode != 3:
+            return "It needs the result of a Mode 3 run."
+        if record.edited:
+            return "It needs the run's own result, not one edited in the repair workspace."
+        if record.report_json is None or record.step is None:
+            return "The run has no result."
+        return ""
+
+    def edit_nx_history(self, request: HistoryRequest | None = None, *,
+                        record: RunRecord | None = None) -> bool:  # fmt: skip
+        """Edit the feature history of the original hot NX part until the part is the cold shape of
+        a Mode 3 result (report 45). Without ``request`` the user is asked. Runs in the background;
+        the Cancel action stops it. The Mode 3 result and the original part are only read."""
+        record = record or self.active_record()
+        if self.nx_path is None or self.nx_busy or self._history_problem(record):
+            return False
+        if request is None:
+            default = str(Path(record.request.reference).with_name(f"{Path(record.request.reference).stem}_cold.prt"))
+            dialog = HistoryDialog(default, self)
+            if dialog.exec() != HistoryDialog.DialogCode.Accepted:
+                return False
+            request = dialog.request()
+        if problem := request.problem():
+            self.set_state_text(problem, "failed")
+            return False
+        thread = NxHistoryThread(request, str(record.report_json.parent), record.request.reference,
+                                 record.request.data_file, self)  # fmt: skip
+        self._nx_record = record
+        self._run_nx(thread, "NX feature history", request.out)
+        return True
+
+    def _run_nx(self, thread: NxThread, label: str, out: str) -> None:
         thread.finished_export.connect(self._on_nx_done)
         thread.finished.connect(self._on_nx_finished)
-        self._nx_thread = thread
-        self._nx_label = "feature tree" if features else "imported solid"
-        self._nx_started = time.monotonic()
-        self.bottom.append_log(f"NX export ({self._nx_label}) started: {out}")
-        self.bottom.set_busy(f"NX export ({self._nx_label}): starting NX...")
+        self._nx_thread, self._nx_label, self._nx_started = thread, label, time.monotonic()
+        self.bottom.append_log(f"{label} started: {out}")
+        self.bottom.set_busy(f"{label}: starting NX...")
         self.bottom.set_stage_colour("running")
-        self.set_state_text(
-            f"Exporting to NX ({self._nx_label})... Cancel (Shift+F5) stops it", "running"
-        )
+        self.set_state_text(f"{label}... Cancel (Shift+F5) stops it", "running")
         thread.start()
         self._nx_timer.start()
         self.update_state()
-        return True
 
     def _nx_tick(self) -> None:
         if self.nx_busy:
             elapsed = time.monotonic() - self._nx_started
             stage = "ending NX" if self._nx_thread.cancelled else self._nx_thread.stage  # type: ignore[union-attr]
-            self.bottom.set_busy(f"NX export ({self._nx_label}): {stage or 'starting'}, {elapsed:.0f} s")
+            self.bottom.set_busy(f"{self._nx_label}: {stage or 'starting'}, {elapsed:.0f} s")
 
     def _on_nx_done(self, outcome: NxOutcome) -> None:
         cancelled = outcome.state == "cancelled"
@@ -1427,7 +1481,13 @@ class MainWindow(QMainWindow):
         key = outcome.state
         self.bottom.set_idle(outcome.summary, 1.0 if outcome.ok else 0.0)
         self.bottom.set_stage_colour(key)
-        self.set_state_text("NX export cancelled" if cancelled else outcome.summary, key)
+        self.set_state_text(outcome.summary, key)
+        if self._nx_record is not None:
+            self._nx_record.nx_history = {"summary": outcome.summary, "part": outcome.prt or "",
+                                          "report": report_of(outcome.detail), "state": key}  # fmt: skip
+            self._nx_record = None
+            self.bottom.show_view("messages")
+            self._show_node(self.tree.current_id)
         if not outcome.ok and not cancelled:
             self.bottom.show_view("messages")
             if self._confirm:
@@ -1442,6 +1502,12 @@ class MainWindow(QMainWindow):
             shutil.rmtree(self._nx_tmp, ignore_errors=True)
             self._nx_tmp = None
         self.update_state()
+
+    def open_history_report(self) -> None:
+        record = self.active_record()
+        path = Path((record.nx_history if record else {}).get("report") or "") / "report.md"
+        if path.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def open_report(self) -> None:
         record = self.active_record()

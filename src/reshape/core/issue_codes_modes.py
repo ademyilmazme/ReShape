@@ -1,5 +1,5 @@
-"""Issue codes of Modes 1 and 2 and of the acceptance policy shared by all modes (registered
-with ``core.issues``; split off for module size)."""
+"""Issue codes of Modes 1 and 2, of the acceptance policy shared by all modes and of the editing of
+native feature histories (registered with ``core.issues``; split off for module size)."""
 
 from __future__ import annotations
 
@@ -168,4 +168,19 @@ _register(
     "some faces cannot follow their shared edges and vertices within the network's budgets",
     "The report section 'network_consistency' names the first stage and the faces; the entity "
     "tolerances state what is left (S6 judges them).",
+)
+_register(
+    "INPUT.NOT_A_MODE3_RESULT",
+    "the folder does not hold a finished Mode 3 result",
+    "Give the job folder of a Mode 3 run that ended with success; it holds report.json.",
+)
+_register(
+    "INPUT.OTHER_FILE",
+    "a file is not the one that the Mode 3 result was made from",
+    "Give the same reference and node files as for the Mode 3 run; their checksums are compared.",
+)
+_register(
+    "INPUT.NATIVE_HISTORY_FORMAT",
+    "the record of a feature history has another format or version",
+    "The CAD adapter and ReShape have to be of the same version.",
 )

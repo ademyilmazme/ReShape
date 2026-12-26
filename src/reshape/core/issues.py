@@ -597,4 +597,4 @@ class DiagnosticsSink:
         return tuple(i for i in self._issues if i.code == code)
 
 
-from . import issue_codes_modes  # noqa: E402, F401  (Mode 1 and 2 codes)
+from . import issue_codes_modes  # noqa: E402, F401  (codes of the modes)

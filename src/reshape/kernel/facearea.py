@@ -42,7 +42,9 @@ from ..geometry.bspline import Patch, basis_ders, distinct_spans
 from . import splines
 from .certify import pcurve_form
 from .convert import geom_to_patch
+from .guard import occ_guard
 from .ownperiod import uv_bounds
+from .shapes import ShapeHandle
 
 ADAPTIVE = 1e-3  # relative error asked of the adaptive integral
 AGREE = 1e-3  # two integrals farther apart than this share leave the area to ``rim_integral``: a
@@ -271,4 +273,10 @@ def face_area(face) -> float:
     return own if math.isfinite(own) else max(known, default=math.inf)
 
 
-__all__ = ["ADAPTIVE", "face_area", "integral", "rim_integral", "triangle_area"]
+def face_areas(handle: ShapeHandle) -> np.ndarray:
+    """The area of every face of a shape (mm^2)."""
+    with occ_guard("face_areas"):
+        return np.array([face_area(handle.index.face(name)) for name in handle.index.faces])
+
+
+__all__ = ["ADAPTIVE", "face_area", "face_areas", "integral", "rim_integral", "triangle_area"]

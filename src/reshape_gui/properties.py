@@ -481,8 +481,14 @@ class PropertyPanel(QFrame):
         self._section(lay, "Run", [("Setup", f"mode {record.request.mode}, tier {record.request.tier}"),
                                    ("Issues", str(len(record.issues)))])  # fmt: skip
         self._deviation_section(lay, record)
+        if known := record.nx_history:
+            self._section(lay, "Feature history of the NX part", [
+                ("Outcome", known["summary"]), ("Part", known["part"] or "none")],
+                {"Outcome": STATUS_COLOURS.get(known["state"], STATUS_COLOURS["failed"])})  # fmt: skip
         self._buttons(lay, [("Open report", "open_report", record.report_md is not None),
-                            ("Open folder", "open_folder", record.folder is not None)])  # fmt: skip
+                            ("Open folder", "open_folder", record.folder is not None),
+                            *([("Open history report", "open_history_report", True)]
+                              if record.nx_history.get("report") else [])])  # fmt: skip
         self._finish(lay)
 
     def _deviation_section(self, lay: QVBoxLayout, record: RunRecord) -> None:

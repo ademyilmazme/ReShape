@@ -18,7 +18,7 @@ desktop GUI (`ReShape.exe` on Windows, `run.bat` or `reshape-gui` from source):
   and a verified feature history that `reshape-adapters nx --features` builds as native,
   editable NX features.
 
-**Results.** The benchmark has 199 cases at the default target of 0.10 mm, run once with the released code
+**Results.** The benchmark has 199 cases at the default target of 0.10 mm, run once with the code of 24 December 2026
 ([report 39](docs/architecture/39_surface_network.md), section 13):
 
 | Mode | Cases | Success | With warnings | Inconclusive | Mesh too coarse to tell | Failed |
@@ -28,6 +28,8 @@ desktop GUI (`ReShape.exe` on Windows, `run.bat` or `reshape-gui` from source):
 | 3, CAD with FE displacements (SimJEB) | 32 | 32 | 0 | 0 | 0 | 0 |
 
 - ReShape was developed with these cases. Parts it has never seen may do worse.
+- The 32 cases of Mode 3 were run again with the code of 1.4.0: 32 successes. Mode 1 has changed since for exact fine meshes. 15 of its
+  cases were run again: 13 gave the same result, 2 a closer one. Mode 2 was not run again.
 - Mode 1 returns a valid solid for 108 of the 114 meshes. 104 of them are complete CAD solids, the other four
   keep facets where no surface was found.
 - "Mesh too coarse to tell" does not mean that the solid is wrong: 30 of the 33 are within 0.10 mm of the

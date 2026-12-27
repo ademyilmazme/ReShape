@@ -23,7 +23,10 @@ the command line (`run.bat mode1 ...`, `run.bat adapters nx ...`).
 
 ### Windows executable
 
-`packaging/build.ps1` builds `dist\ReShape\` with `ReShape.exe` (the GUI; a project file
+The finished program is on the [release page](https://github.com/ademyilmazme/ReShape/releases). Download the zip, unpack it and
+start `ReShape.exe`. It is not signed, so Windows may warn at the first start.
+
+To build it yourself: `packaging/build.ps1` builds `dist\ReShape\` with `ReShape.exe` (the GUI; a project file
 given on its command line is opened) and `reshape-cli.exe` (the command line:
 `reshape-cli.exe mode1 ...`, `reshape-cli.exe adapters nx ...`). The folder needs no Python or
 Conda. `reshape-cli.exe --self-test FOLDER` runs one job of each mode on the bundled samples

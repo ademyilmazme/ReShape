@@ -47,6 +47,7 @@ reshape mode1 --mesh scan.stl --design-intent --out job1f    # with relations an
 reshape-gui
 reshape-adapters nx --step job1/outputs/result.step --out part.prt
 reshape-adapters nx --step job1/outputs/result.step --out part.prt --features   # native NX features
+reshape-adapters nx-history --part hot.prt --result job3 --reference hot.step --nodes field.csv --out cold.prt
 ```
 
 - **Tiers.** `ultra` 0.001, `high` 0.005, `engineering` 0.010, `standard` 0.050, `coarse`
@@ -414,6 +415,48 @@ the solid, checks that rebuilding them gives the solid within the tolerance (`--
   more than the noise is made regular, if the solid then still agrees within the tolerance: a line that is almost
   horizontal or vertical becomes so, lines that almost meet end to end lie on one line, radii that are almost equal are equal.
   In a part with exact sizes nothing is averaged: fillets of 1.98 and 2 mm stay two features.
+
+### Edit the feature history of the original part
+
+After Mode 3, if you have the NX part that the hot reference was exported from. ReShape changes its features until
+the part is the cold shape: the same sketches, constraints, expressions and features, with other values. This step
+is optional. The Mode 3 result is its target and stays as it is, whatever happens here.
+
+In the GUI: *Export > Edit the original NX part's feature history*, or *NX history...* at a Mode 3 result. On the
+command line:
+
+```
+reshape-adapters nx-history --part hot.prt --result job3 --reference hot.step --nodes field.csv --out cold.prt
+```
+
+What may be edited, in this order (`--levels`, or the three check boxes):
+
+1. **Numbers.** The values of free expressions. A formula stays a formula, and what it gives follows.
+2. **Definitions**, where the numbers are not enough: curves of sketches with their constraints kept, splines, sketch
+   planes, directions, axes, tapers. The features stay the same objects.
+3. **Single faces**, where nothing else comes near enough, for example a plane that has become wavy: the face takes its
+   cold surface from the Mode 3 result (*Replace Face*). The numbers that drove it no longer move that face; the report
+   names them and the share of the surface. At most half of the surface is replaced, otherwise there is no part.
+
+- **What must stay** (`--protect NAME`, once for each number or feature): it is not edited, has to keep its value, and has
+  to do in the end what it did before. `--range NAME=LOW:HIGH` limits a number. Locked expressions are not edited either.
+- **Your part is only read.** The edited part is a new file. The original is never overwritten, not even when it is named
+  as the target.
+- **What is checked.** All edits are made once more on an untouched copy, which is saved and opened in a second NX session.
+  There the part must update without a fault, pass NX's own checks, and be within 0.10 mm of the cold shape in both
+  directions and at the nodes, in the coordinates of the files (nothing is moved to fit). Features, dependencies, formulas,
+  constraints and dimensions are compared with the original one by one. Every number is changed up and down, and the faces
+  have to follow as they did in the original. Otherwise there is no part, and the message gives the reason.
+- **Beside the part**, in `<name>_history`: `report.md`, `report.json` and the two feature histories. Without a part, the
+  report says for every face that is still off whether no plane or cylinder at all can follow it, or only the numbers
+  and definitions of this part cannot.
+- **`--edits fewest`** changes as few numbers as the 0.10 mm allow, instead of bringing each to its best value.
+- **Exit codes:** 0 verified, 1 no part, 3 NX is missing or the part was saved beside a locked one. It takes 1 to 5 minutes.
+- **Limits.** One part in mm that stands alone: assemblies, linked parts and inch parts are refused. Splines outside of
+  sketches are not edited. Two reference faces that are one face in NX, or the reverse, cannot be replaced.
+  The distances are measured at some 10 000 points; they are not proved bounds.
+
+[Report 45](architecture/45_native_history_editing.md) has the measurements.
 
 ## What ReShape does not do
 

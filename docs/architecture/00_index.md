@@ -49,6 +49,7 @@ reported in [19](19_phase4_report.md).
 | [42 Large exact meshes](42_large_exact_meshes.md) | Mode 1 on a cooled turbine blade of 1.9 million triangles: why it gave no solid, in two runs; budget by mesh size, walls by sections, accuracy of a fine mesh, assembly of exact fine meshes (seams, shared edges, trimming curves), early stop; state of the blade and what is open | after 1.4 |
 | [43 Feature-history morphing](43_feature_history_morphing.md) | research: how the feature history of the original CAD part can be kept while the part takes the cold shape of Mode 3; what NX, CATIA and SolidWorks give access to, three levels of editing, what counts as preserved, a staged plan |
 | [44 The blade in NX](44_blade_in_nx.md) | what NX found wrong in a solid that OpenCascade accepts, traced to needless faces; whole faces on exact fine meshes, closer surfaces, the export's own faults; one complete run of the blade, clean in NX 2506 | after 1.4 |
+| [45 The original's feature history](45_native_history_editing.md) | the NX part that the hot reference came from is edited to the cold shape of Mode 3: numbers, definitions, single faces; what is checked, sixteen cases in NX 2506, what was preserved, what is refused, cost, limits | after 1.4 |
 
 Feasibility probes (isolated research code, `research/prototypes/`):
 

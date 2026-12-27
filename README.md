@@ -51,6 +51,15 @@ solid, saved, opened again and measured the other way round.
   benchmark 79 have a native base, 3 native features on an imported body, 26 none; of 36 unseen CAD models 25, 6 and 5.
 - Turbine vanes, castings, bent pipes and other bodies without extruded or turned parts stay imported solids.
 
+**Your own NX part, brought to the cold shape** ([report 45](docs/architecture/45_native_history_editing.md)). If you have
+the NX part that the hot reference came from, *NX history...* in the GUI or `reshape-adapters nx-history` edits its features
+after Mode 3 until it is the cold shape. Sketches, constraints, formulas and features stay the same objects.
+
+- It changes numbers first, then curves, splines, planes and directions, and last, if you allow it, single faces.
+- A copy is edited, never your file. The new part is opened in a second NX session and compared with the original, feature
+  by feature, and with the cold shape. If it is not within 0.10 mm, there is no part, and the Mode 3 result stays as it is.
+- 15 of 16 test cases end with a verified part; the last, a bent shaft, is refused. They are small parts made for this test.
+
 1.4: Mode 3 follows Gaun et al. (2014) B-spline morphing (edge curves first, then faces with
 their shared boundaries as constraints; accuracy by Gaun's Eq. 21), the default target is
 0.10 mm in all modes, and valid results with local deviations are delivered with warnings
@@ -339,7 +348,7 @@ thermal or structural analysis. Phases 6–11 were approved in advance (2026-12-
 | 7 | Mode 1 As-Is (valid B-Rep, analytic recovery) | done (report 22) |
 | 8 | Mode 1 Design Intent (constraints, features) | done (report 22) |
 | 9 | GUI (PySide6 + OpenCascade viewer) | done (`python -m reshape_gui`, report 22) |
-| 10 | Siemens NX and CATIA adapters | done (NX: report 40; CATIA untested, report 22) |
+| 10 | Siemens NX and CATIA adapters | done (NX: reports 40 and 45; CATIA untested, report 22) |
 | 11 | release hardening (packaging, user guide, end-to-end tests) | done (v1.0.0) |
 | 1.1 | exact S4 hull test, Mode 1 freeform faces, Mode 2 coarse meshes, NX feature tree, GUI redesign, Windows executable | done (report 24) |
 

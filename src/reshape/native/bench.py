@@ -1,10 +1,8 @@
-"""A native part as a function of its controls: trials, residuals, slopes (report 43, 8, 12, 13).
+"""A native part as a function of its controls: trials and residuals (report 43, 8 and 12).
 
 A trial applies edits to the open part, updates it, reads the feet of the anchors on the part's own
 faces and takes everything back. The residual of an anchor is the way from it to its foot along the
-face's normal, so that sliding within the face does not count. Slopes are differences of real
-updates. Controls that reach no face in common are tried together; whether the parts of a mixed
-trial add up is checked on one more, and where they do not, every control is tried alone."""
+face's normal, so that sliding within the face does not count."""
 
 from __future__ import annotations
 
@@ -22,8 +20,6 @@ from .workpart import Session
 
 QUIET_MM = 1e-6  # an answer smaller than this, and than ten times the noise, is none
 WRONG_WAY = 0.0  # a foot whose normal looks away from the target's is on the other side of a wall
-AGREES = 0.1  # a mixed trial may differ from the sum of its parts by this share of it
-AGREES_MM = 2e-4  # or by so much
 
 
 class OutOfBudget(Exception):
@@ -55,6 +51,16 @@ class Reading:
         return np.concatenate([self.r, self.held])
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class Answer:
+    """What the part as it is kept says to one control: ``slope`` (mm of every row for a unit),
+    ``why`` it cannot be used, and ``side`` -1 when it goes backwards only."""
+
+    slope: np.ndarray
+    why: str | None = None
+    side: int | None = None
+
+
 class Tally:
     """What the search cost so far."""
 
@@ -67,22 +73,6 @@ class Tally:
 
     def to_dict(self) -> dict[str, Any]:
         return {name: round(getattr(self, name), 3) for name in self.__slots__}
-
-
-def colours(reach: Sequence[frozenset[int]], places: Sequence[frozenset[int]]) -> list[list[int]]:
-    """Groups of controls of which no two reach the same place (a place: the features that own the
-    faces of some anchors). The controls with the widest reach come first."""
-    rows = [frozenset(k for k, p in enumerate(places) if p & r) for r in reach]
-    groups: list[tuple[list[int], set[int]]] = []
-    for j in sorted(range(len(reach)), key=lambda j: (-len(rows[j]), j)):
-        for members, taken in groups:
-            if not taken & rows[j]:
-                members.append(j)
-                taken |= rows[j]
-                break
-        else:
-            groups.append(([j], set(rows[j])))
-    return [sorted(members) for members, _ in groups]
 
 
 class Bench:
@@ -100,6 +90,8 @@ class Bench:
         self.begun = clock()
         self.noise = 0.0
         self.sides: dict[str, int] = {}  # controls that only go one way from here, by their keys
+        self.shares: dict[str, float] = {}  # of its step that a control was accepted with, if not 1
+        self.answers: dict[str, Answer] = {}  # of the part as it is kept, by the controls' keys
         self.set_anchors(anchors)
 
     def rebind(self, groups: Sequence[Sequence[str]], owners: Mapping[str, frozenset[int]],
@@ -122,6 +114,7 @@ class Bench:
         self.places += [frozenset({-1 - k}) for k in range(len(self.held))]
         self.of = np.concatenate([a.face, len(self.groups) + np.arange(len(self.held))])
         self.now = Reading(True, self._misses(got["rows"]), self._moved(got))
+        self.answers = {}
         again = self.trial([])
         self.noise = float(np.nanmax(np.abs(again.r - self.now.r), initial=0.0))
 
@@ -166,99 +159,13 @@ class Bench:
             return Reading(False, out.r, out.held, ("a face is gone or on another wall",),
                            out.same_faces, out.kept)  # fmt: skip
         if out.kept:
-            self.now = out
+            self.now, self.answers = out, {}
         return out
-
-    # -- slopes --
-    def slopes(self, controls: Sequence[Control], edits: Callable[[np.ndarray], list],
-               at: np.ndarray, here: Reading, *, compress: bool = True,
-               ) -> tuple[np.ndarray, dict[int, str]]:  # fmt: skip
-        """(mm of every anchor, and the change of every protected value, for a unit of each control;
-        why some controls cannot be used). ``edits`` turns the values of the controls into edits;
-        ``here``: the reading at ``at``."""
-        jac, bad = np.zeros((len(here.all), len(controls))), {}
-        groups = colours([c.reach for c in controls], self.places) if compress else \
-            [[j] for j in range(len(controls))]
-        self.tally.controls_probed += len(controls)
-        steps = np.array([c.step for c in controls])
-        for members in groups:
-            got = self._probe(members, controls, edits, at, here, steps)
-            if got is None:  # one of them is refused: which?
-                self.tally.split += len(members) > 1
-                for j in members:
-                    one = self._alone(j, controls, edits, at, here, steps)
-                    if isinstance(one, str):
-                        bad[j] = one
-                    else:
-                        jac[:, j] = one
-                continue
-            for j in members:
-                rows = self.rows_of(controls[j]) if len(members) > 1 else slice(None)
-                jac[rows, j] = got[rows] / steps[j]
-        many = [m for m in groups if len(m) > 1]
-        if many and not self._adds_up(jac, bad, controls, edits, at, here, steps):
-            self.tally.split += len(many)
-            for j in (j for m in many for j in m if j not in bad):
-                one = self._alone(j, controls, edits, at, here, steps)
-                if isinstance(one, str):
-                    bad[j], jac[:, j] = one, 0.0
-                else:
-                    jac[:, j] = one
-        quiet = np.abs(jac * steps).max(axis=0, initial=0.0) <= max(QUIET_MM, 10.0 * self.noise)
-        jac[:, quiet] = 0.0
-        for j in np.flatnonzero(quiet):
-            bad.setdefault(int(j), "no effect on the shape")
-        return np.nan_to_num(jac), bad
 
     def rows_of(self, c: Control) -> np.ndarray:
         """Which rows a control can change, by the structure of the part."""
         reached = np.array([bool(p & c.reach) for p in self.places], bool)
         return reached[self.of]
-
-    def _probe(self, members, controls, edits, at, here, steps) -> np.ndarray | None:
-        x = at.copy()
-        x[members] += steps[members]
-        if any(not controls[j].low <= x[j] <= controls[j].high for j in members):
-            return None
-        self.tally.probes += 1
-        got = self.trial(edits(x))
-        return got.all - here.all if got.ok and got.same_faces else None
-
-    def _alone(self, j, controls, edits, at, here, steps) -> np.ndarray | str:
-        """The slope of one control: forwards, else backwards, else with a smaller step. A way that
-        was refused is noted in ``sides``."""
-        why = "the part cannot be built with a small change of it"
-        self.sides.pop(controls[j].key, None)
-        for share in (1.0, -1.0, 0.1, -0.1):
-            x = at.copy()
-            x[j] += share * steps[j]
-            if not controls[j].low <= x[j] <= controls[j].high:
-                continue
-            self.tally.probes += 1
-            got = self.trial(edits(x))
-            if got.ok and got.same_faces:
-                if share < 0.0 and at[j] + steps[j] <= controls[j].high:
-                    self.sides[controls[j].key] = -1
-                return (got.all - here.all) / (share * steps[j])
-            if got.ok:
-                why = "a small change of it changes which faces the part has"
-            elif got.errors:
-                why = got.errors[0]
-        return why
-
-    def _adds_up(self, jac, bad, controls, edits, at, here, steps) -> bool:
-        """Whether a mixed trial of all controls does what their slopes say together."""
-        rng = np.random.default_rng(self.policy.seed + self.tally.audits)
-        dx = 0.5 * steps * rng.choice([-1.0, 1.0], len(steps))
-        dx[list(bad)] = 0.0
-        low, high = (np.array([getattr(c, k) for c in controls]) for k in ("low", "high"))
-        dx = np.where((at + dx < low) | (at + dx > high), -dx, dx)
-        self.tally.audits += 1
-        got = self.trial(edits(at + dx))
-        if not got.ok:
-            return False
-        told, seen = np.nan_to_num(jac @ dx), np.nan_to_num(got.all - here.all)
-        return bool(np.all(np.abs(seen - told) <= AGREES * np.abs(told) + AGREES_MM))
 
 
 def places_of(history: NativeHistory, faces: Sequence[Mapping[str, Any]]) -> dict[str, frozenset]:
@@ -271,4 +178,4 @@ def places_of(history: NativeHistory, faces: Sequence[Mapping[str, Any]]) -> dic
     return out
 
 
-__all__ = ["Bench", "OutOfBudget", "Reading", "Tally", "colours", "places_of"]
+__all__ = ["Answer", "Bench", "OutOfBudget", "Reading", "Tally", "places_of"]

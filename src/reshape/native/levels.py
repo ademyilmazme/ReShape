@@ -19,6 +19,7 @@ from .blocks import Block, Model, blocks_for, choose
 from .controls import Control, Policy, free_numbers, protected_values, reaching
 from .fit import certified, misfits
 from .gates import Closeness, closeness
+from .probing import slopes
 from .records import NativeHistory
 from .search import Found, Search, least_possible
 from .targets import Target, anchors_of
@@ -210,7 +211,7 @@ class Levels:
         policy = replace(self.policy, protected=())
         model = Model(self.now.history, free_numbers(self.now.history, policy,
                                                      self.target.size_mm)[0])  # fmt: skip
-        jac, _ = self.bench.slopes(model.controls, model.edits, model.at, self.bench.now)
+        jac, _ = slopes(self.bench, model.controls, model.edits, model.at, self.bench.now)
         out = np.zeros((self.target.n_faces, len(model.controls)))
         np.maximum.at(out, self.bench.anchors.face,
                       np.abs(np.nan_to_num(jac[: len(self.bench.now.r)])))  # fmt: skip

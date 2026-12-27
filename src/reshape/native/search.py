@@ -18,6 +18,7 @@ import numpy as np
 from .bench import Bench, Reading
 from .controls import Control, Policy, digits_for, text_of
 from .fit import Linear, fewest, least_maximum, linear, merit, solve, without_idle
+from .probing import Slopes, slopes
 
 GAIN_MM = 1e-4  # a step that promises less than this is not made
 WORTH = 0.2  # of a limit: a larger miss is worth new slopes before the search ends
@@ -72,6 +73,7 @@ class Search:
         self.low = np.array([c.low for c in controls], float)
         self.high = np.array([c.high for c in controls], float)
         self.share = policy.working_mm / policy.target_mm
+        self.known: Slopes | None = None  # those tried last
         self.support = np.stack([bench.rows_of(c) for c in controls], 1) if controls else \
             np.zeros((len(bench.now.all), 0), bool)
 
@@ -91,7 +93,8 @@ class Search:
     def slopes(self, x: np.ndarray, here: Reading) -> tuple[np.ndarray, dict[int, str]]:
         """The slopes at ``x`` and which controls cannot be used. One that the part refuses even a
         small step forwards goes no further that way from now on."""
-        got = self.bench.slopes(self.controls, self.edits, x, here, compress=self.compress)
+        got = self.known = slopes(self.bench, self.controls, self.edits, x, here,
+                                  compress=self.compress, known=self.known)  # fmt: skip
         for j, c in enumerate(self.controls):
             if self.bench.sides.get(c.key) == -1:
                 self.high[j] = min(self.high[j], x[j])
@@ -144,7 +147,7 @@ class Search:
                     fresh, refreshed = True, refreshed + 1
                 continue
             if self.compress and np.any(np.abs(off[~self.support.any(1)]) > UNEXPLAINED_MM):
-                self.compress = False  # something moves that no control should reach
+                self.compress, self.known = False, None  # it moves what no control should reach
                 self.support = np.ones_like(self.support)
             x, here, fresh = x + step, got, False
             jac = secant(jac, step, seen, m.scale, self.support)

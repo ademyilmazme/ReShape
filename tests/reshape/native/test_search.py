@@ -6,10 +6,11 @@ import numpy as np
 import pytest
 from toycad import Flange, on_faces
 
-from reshape.native.bench import Bench, OutOfBudget, colours, places_of
+from reshape.native.bench import Bench, OutOfBudget, places_of
 from reshape.native.blocks import Model
 from reshape.native.controls import Policy, free_numbers, protected_values, reaching
 from reshape.native.fit import certified
+from reshape.native.probing import colours, slopes
 from reshape.native.records import NativeHistory
 from reshape.native.search import Search, least_possible
 from reshape.native.targets import Anchors
@@ -66,6 +67,84 @@ def test_controls_without_a_face_in_common_are_probed_together():
     together, alone = (Case(GROWN, protected=("e",), compress=c) for c in (True, False))
     assert together.run() == alone.run()
     assert together.bench.tally.probes <= alone.bench.tally.probes
+
+
+def _slopes(case, **more):
+    return slopes(case.bench, case.model.controls, case.model.edits, case.model.at,
+                  case.bench.now, **more)  # fmt: skip
+
+
+def _foretold(monkeypatch, swap=()):
+    """A structure of the part that says exactly what each number moves, but takes the two in
+    ``swap`` for each other. Gives the slopes from single trials and how many those were."""
+    case = Case(GROWN)
+    jac, bad = _slopes(case, compress=False)
+    moves = {c.label: np.abs(jac[:, j]) > 1e-9 for j, c in enumerate(case.model.controls)}
+    if swap:
+        moves[swap[0]], moves[swap[1]] = moves[swap[1]], moves[swap[0]]
+    monkeypatch.setattr(Bench, "rows_of", lambda _, c: moves[c.label])
+    return jac, bad, case.bench.tally.probes
+
+
+def test_mixed_trials_give_the_slopes_of_single_ones(monkeypatch):
+    alone, unusable, probes = _foretold(monkeypatch)
+    case = Case(GROWN)
+    jac, bad = _slopes(case)
+    assert np.abs(jac - alone).max() <= 1e-9
+    assert bad == unusable
+    assert (case.bench.tally.audits, case.bench.tally.split) == (3, 0)  # one group of five
+    assert (first := case.bench.tally.probes) < probes
+    case.bench.answers = {}
+    jac, bad = _slopes(case, known=(jac, bad))  # now it is known what each of them moves
+    assert np.abs(jac - alone).max() <= 1e-9
+    assert bad == unusable
+    assert case.bench.tally.probes - first == 4
+
+
+def test_an_answer_given_to_the_wrong_control_is_found(monkeypatch):
+    alone, unusable, _ = _foretold(monkeypatch, swap=("T", "H"))
+    case = Case(GROWN)
+    jac, bad = _slopes(case)
+    assert np.abs(jac - alone).max() <= 1e-9
+    assert bad == unusable
+    assert case.bench.tally.split == 1
+
+
+def test_a_refused_mixed_trial_is_made_again_by_halves(monkeypatch):
+    """A part that can become lower but not higher."""
+    alone, unusable, _ = _foretold(monkeypatch)
+    case = Case(GROWN)
+    trial = Flange.trial
+
+    def refuse(self, edits, keep=False):
+        values = {e["name"]: float(e["text"]) for e in edits if e["kind"] == "value"}
+        if values.get("H", 0.0) > 25.0:
+            return {"ok": False, "errors": ["no higher"], "kept": False}
+        return trial(self, edits, keep)
+
+    monkeypatch.setattr(Flange, "trial", refuse)
+    jac, bad = _slopes(case)
+    assert np.abs(jac - alone).max() <= 1e-9
+    assert bad == unusable
+    key = next(c.key for c in case.model.controls if c.label == "H")
+    assert case.bench.sides == {key: -1}
+    assert case.bench.shares == {key: -1.0}
+    split = case.bench.tally.split
+    case.bench.answers = {}
+    _slopes(case, known=(jac, bad))
+    assert case.bench.tally.split == split  # it is known that it only goes backwards
+
+
+def test_nothing_is_tried_twice_on_the_same_part():
+    case = Case(GROWN)
+    first, trials = _slopes(case), case.bench.tally.trials
+    again = _slopes(case)
+    assert case.bench.tally.trials == trials
+    assert np.array_equal(first[0], again[0])
+    assert first[1] == again[1]
+    case.run()  # the part is another one now
+    _slopes(case)
+    assert case.bench.tally.trials > trials
 
 
 def test_all_free_numbers_at_once():
@@ -127,9 +206,9 @@ def test_what_the_part_refuses_ends_with_a_smaller_step():
 
 
 def test_groups_share_no_place():
-    reach = [frozenset(r) for r in ({1}, {2}, {1, 2}, {3}, {1, 3})]
-    places = [frozenset(p) for p in ({1}, {2}, {3})]
-    groups = colours(reach, places)
+    moves = np.array([[1, 0, 1, 0, 1], [0, 1, 1, 0, 0], [0, 0, 0, 1, 1]], bool)
+    groups = colours(moves, [0, 1, 2, 3, 4])
     assert sorted(j for g in groups for j in g) == [0, 1, 2, 3, 4]
+    assert len(groups) == 3
     for g in groups:
-        assert sum(len(reach[j]) for j in g) == len(frozenset().union(*(reach[j] for j in g)))
+        assert moves[:, g].sum(axis=1).max() == 1

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import copy
 
+import numpy as np
 import pytest
-from toycad import KEYS, Flange
+from toycad import KEYS, Flange, on_faces
 
 from reshape.native.controls import Policy
 from reshape.native.preserve import changes, count_kept, failures
@@ -92,6 +93,28 @@ def test_a_deleted_relation_is_a_fault_even_if_the_curves_agree(row):
     before, after = _both(row, lambda r: r["sketches"][0]["dimensions"].pop())
     assert "lost, sketch dimension: PROFILE: Horizontal Ro Driving of c1" in \
         failures(before, after, [], Policy())  # fmt: skip
+
+
+def test_a_seed_one_pitch_off_is_a_fault_although_the_shape_is_the_same(row):
+    """The third decision of report 43, section 28: no distance can tell, the record does."""
+    turned = Flange({"Phase": "60"})
+    feet = [f for _, f in turned.faces(turned.values(turned.formulas)).values()]
+    off = [min(np.linalg.norm(foot(p)[0] - p) for foot in feet) for p in on_faces(Flange())[0]]
+    assert max(off) < 1e-9
+
+    def turn(r):
+        _number(r, "Phase").update(formula="60", value=60.0)
+
+    def select(r, instance=1):
+        next(f for f in r["features"] if f["name"] == "HOLES")["rules"] = [["hole", str(instance)]]
+
+    select(row, 0)
+    before, after = _both(row, turn)
+    assert failures(before, after, [], Policy()) == \
+        ["the number Phase was changed from 0 to 60 without an edit"]
+    before, after = _both(row, select)
+    assert [s for s in failures(before, after, [], Policy()) if "selection rule" in s and
+            "HOLES" in s]  # fmt: skip
 
 
 def test_a_curve_that_moved_by_itself_is_a_fault_but_not_with_its_number(row):

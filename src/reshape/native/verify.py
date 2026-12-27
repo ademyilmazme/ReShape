@@ -8,6 +8,7 @@ STEP export, and its numbers are tried one by one against the original part."""
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,14 +54,40 @@ class Before:
     locked: tuple[str, ...] = ()  # names of numbers that nobody can edit and nothing tries
 
 
+def kinds(back, target: Target) -> tuple[tuple[str, ...], list[str]]:
+    """The kinds of the faces of the solid read back, as they are compared with the hot reference,
+    and those that are of another kind. That is allowed where the cold shape has left the kind as
+    well: a cylinder that is a cone now counts as the cylinder only if it is none there either."""
+    hot, cold = target.reference.index.surface_types, target.shape.index.surface_types
+    was = Counter(zip(hot, topology_signature(target.reference).face_wires, strict=True))
+    now = list(zip(back.index.surface_types, topology_signature(back).face_wires, strict=True))
+    free = Counter(h for h, c in zip(hot, cold, strict=True) if h != c)
+    lost, new = was - Counter(now), Counter(now) - was
+    out, said = [kind for kind, _ in now], []
+    for (kind, wires), n in lost.items():
+        for _ in range(min(n, free[kind])):
+            other = next((k for k, w in new if w == wires and new[k, w]), None)
+            if other is None:
+                break
+            new[other, wires] -= 1
+            at = next(i for i, one in enumerate(now) if one == (other, wires) and out[i] == other)
+            out[at] = kind
+            free[kind] -= 1
+            said.append(f"{kind} -> {other}")
+    return tuple(out), said
+
+
 def _strict(back, target: Target, patched: set[int]) -> dict[str, Any]:
     """The strict criteria on the solid read back from STEP. S5 compares its faces and edges with
     those of the hot reference; with a replaced face only their numbers are compared, for that face
     may be of another kind."""
     criteria = CRITERIA[:-1] if patched else CRITERIA
-    report = evaluate_strict(back, target.reference, criteria=criteria, ordered_topology=False)
+    types, others = kinds(back, target)
+    report = evaluate_strict(back, target.reference, criteria=criteria, ordered_topology=False,
+                             surface_types=types)  # fmt: skip
     counts = [topology_signature(h).counts for h in (back, target.reference)]
-    return {**report.to_dict(), "counts": counts[0], "counts_of_the_reference": counts[1]}
+    return {**report.to_dict(), "counts": counts[0], "counts_of_the_reference": counts[1],
+            "other_kinds": others}  # fmt: skip
 
 
 def _both_ways(back, target: Target, limit_mm: float) -> dict[str, Any]:
@@ -158,6 +185,8 @@ def verify(session: Session, target: Target, before: Before,
     if out["strict"]["counts"] != out["strict"]["counts_of_the_reference"]:
         remarks.append("the exported solid has other numbers of faces, edges or vertices than the "
                        "reference")  # fmt: skip
+    remarks += [f"a face is of another kind than in the hot part, as in the cold shape: {k}"
+                for k in out["strict"]["other_kinds"]]  # fmt: skip
     wrong += [f"the exported solid fails {c['id']}: {c['name']}" for c in out["strict"]["criteria"]
               if c["status"] == "fail"]  # fmt: skip
     remarks += [f"{c['id']} of the exported solid could not be decided"
@@ -184,4 +213,4 @@ def verify(session: Session, target: Target, before: Before,
     return out
 
 
-__all__ = ["Before", "verify"]
+__all__ = ["Before", "kinds", "verify"]

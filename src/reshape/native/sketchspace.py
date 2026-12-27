@@ -6,13 +6,18 @@ curves' own numbers. What they say now stays as it is: a relation keeps the valu
 solution has, which also settles on which side of an axis a point lies. The null space of the
 equations gives the free motions, each of one free number and of whatever has to follow it; larger
 motions are put back onto the equations by Newton steps. Curves that take part in a relation that
-is not known here do not move at all."""
+is not known here do not move at all.
+
+A profile often shows more than its relations say: a rim that is upright, a joint that is smooth.
+The motions that keep all of that come first, those that give some of it up are motions of their
+own. So a search that leaves out what it does not need leaves the rim a cylinder."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -130,9 +135,43 @@ class SketchSpace:
         for d in sketch.dimensions:
             if d.state not in IDLE_STATES:
                 self._take(d.kind, list(d.of))
+        self.shown = self._shown()
         self.motions, self.leads = self._null_space()
 
     # -- equations --
+    def _shown(self) -> list[Equation]:
+        """What the curves show although no relation says it: level and upright lines, right angles
+        and smooth joints, equal radii and common centres."""
+        kinds = {k: p.curve.kind for k, p in self.parts.items()}
+        asked: list[tuple[str, tuple[str, ...]]] = []
+        ends: dict[tuple[float, float], list[str]] = {}
+        for k, part in self.parts.items():
+            if kinds[k] == "line":
+                asked += [("Horizontal", (k,)), ("Vertical", (k,))]
+            if kinds[k] != "point" and not part.closed:
+                for w in ("StartVertex", "EndVertex"):
+                    u, v = self._point(k, w)(self.x0.__getitem__)
+                    ends.setdefault((round(float(u), 5), round(float(v), 5)), []).append(k)
+        for its in ends.values():
+            asked += [(kind, pair) for pair in pairwise(its) if pair[0] != pair[1]
+                      for kind in ("Perpendicular", "Tangent")]  # fmt: skip
+        arcs = [k for k in self.parts if kinds[k] == "arc"]
+        for kind, size in (("EqualRadius", slice(2, 3)), ("Concentric", slice(0, 2))):
+            same: dict[tuple[float, ...], list[str]] = {}
+            for k in arcs:
+                own = self.x0[self.parts[k].first :][size]
+                same.setdefault(tuple(np.round(own, 5).tolist()), []).append(k)
+            asked += [(kind, pair) for its in same.values() for pair in pairwise(its)]
+        out: list[Equation] = []
+        for kind, keys in asked:
+            try:
+                new = self._relation(kind, [(k, "", 0) for k in keys])
+            except (UnknownRelation, KeyError, IndexError):
+                continue
+            if all(abs(f(self.x0.__getitem__)) <= SAME_MM for f in new):
+                out += new
+        return out
+
     def _take(self, kind: str, of: Sequence[tuple[str, str, Any]]) -> None:
         keys = [k for k, *_ in of]
         try:
@@ -346,17 +385,18 @@ class SketchSpace:
         return None
 
     # -- motions --
-    def _values(self, x: np.ndarray) -> np.ndarray:
+    def _values(self, x: np.ndarray, equations: Sequence[Equation] | None = None) -> np.ndarray:
         """The equations at ``x`` (..., n)."""
         def get(i):
             return x[..., i]
 
-        rows = [np.broadcast_to(np.asarray(f(get)), x.shape[:-1]) for f in self.equations]
+        rows = [np.broadcast_to(np.asarray(f(get)), x.shape[:-1])
+                for f in (self.equations if equations is None else equations)]  # fmt: skip
         return np.stack(rows, -1) if rows else np.zeros((*x.shape[:-1], 0))
 
-    def _slopes(self, x: np.ndarray) -> np.ndarray:
+    def _slopes(self, x: np.ndarray, equations: Sequence[Equation] | None = None) -> np.ndarray:
         steps = x.astype(complex) + 1j * H * np.eye(len(x))
-        return (self._values(steps).imag / H).T
+        return (self._values(steps, equations).imag / H).T
 
     @property
     def _still(self) -> np.ndarray:
@@ -371,48 +411,28 @@ class SketchSpace:
 
     def _null_space(self) -> tuple[np.ndarray, list[tuple[str, int]]]:
         """(motions as columns, (curve, its number) that leads each): reduced echelon form, in which
-        poles inside splines and points lead before the ends of lines do."""
+        poles inside splines and points lead before the ends of lines do. First the motions that
+        keep what the curves show, then one for everything that can be given up of it."""
         n, still = len(self.x0), self._still
-        a = self._slopes(self.x0) if n else np.zeros((0, 0))
-        a = a[:, ~still]
-        a = a / np.maximum(np.abs(a).max(axis=1, initial=0.0, keepdims=True), 1e-300)
-        a = a[np.abs(a).max(axis=1, initial=0.0) > SMALL] if len(a) else a
-        order = np.array([self._late(i) for i in np.flatnonzero(~still)], int)
-        pivots: list[int] = []
-        row = 0
-        while row < len(a):
-            size = np.abs(a[row:]).copy()
-            size[:, pivots] = 0.0
-            best = size.max(axis=0, initial=0.0)
-            for late in (0, 1):  # what may lead becomes a pivot only when nothing else is left
-                ok = np.flatnonzero((order == late) & (best > 1e-6))
-                if len(ok):
-                    break
-            else:
-                break
-            j = int(ok[np.argmax(best[ok])])
-            k = row + int(np.argmax(size[:, j]))
-            a[[row, k]] = a[[k, row]]
-            a[row] /= a[row, j]
-            others = np.arange(len(a)) != row
-            a[others] -= np.outer(a[others, j], a[row])
-            pivots.append(j)
-            row += 1
-        free = [j for j in range(a.shape[1]) if j not in pivots] if len(a) else \
-            list(range(int((~still).sum())))
-        moves = np.zeros((int((~still).sum()), len(free)))
-        for k, j in enumerate(free):
-            moves[j, k] = 1.0
-            for i, p in enumerate(pivots):
-                moves[p, k] = -a[i, j]
-        out = np.zeros((n, len(free)))
-        out[~still] = moves
         index = np.flatnonzero(~still)
-        leads = [self._owner(int(index[j])) for j in free]
-        far = np.array([self._far(out[:, k]) for k in range(len(free))])
+        order = np.array([self._late(i) for i in index], int)
+        said, pivots = _echelon(self._rows(self.equations, still), order, [])
+        both, more = _echelon(np.vstack([said, self._rows(self.shown, still)]), order, pivots)
+        free = [j for j in range(len(index)) if j not in more]
+        broken = more[len(pivots) :]
+        out = np.zeros((n, len(free) + len(broken)))
+        out[~still] = np.hstack([_motions(both, more, free), _motions(said, pivots, broken)])
+        leads = [self._owner(int(index[j])) for j in (*free, *broken)]
+        far = np.array([self._far(motion) for motion in out.T])
         use = far > SMALL
         return out[:, use] / np.where(use, far, 1.0)[use], [w for w, u in zip(leads, use,
                                                                             strict=True) if u]
+
+    def _rows(self, equations: Sequence[Equation], still: np.ndarray) -> np.ndarray:
+        """The slopes of equations, each scaled to a largest entry of one."""
+        a = self._slopes(self.x0, equations)[:, ~still] if len(self.x0) else np.zeros((0, 0))
+        top = np.abs(a).max(axis=1, initial=0.0)
+        return a[top > SMALL] / top[top > SMALL, None]
 
     def _owner(self, i: int) -> tuple[str, int]:
         return next((k, i - p.first) for k, p in self.parts.items() if p.first <= i < p.first + p.n)
@@ -480,6 +500,44 @@ class SketchSpace:
                 beside = (h[1:] * own[:-2] + h[:-1] * own[2:]) / (h[1:] + h[:-1])
                 rows.append(2.0 * (own[1:-1] - beside).reshape(-1, self.size))
         return np.vstack(rows) if rows else np.zeros((0, self.size))
+
+
+def _echelon(a: np.ndarray, order: np.ndarray, done: Sequence[int],
+             ) -> tuple[np.ndarray, list[int]]:  # fmt: skip
+    """(the rows in reduced echelon form, their pivots); the first rows have the pivots ``done``
+    already. What is late in ``order`` becomes a pivot only when nothing else is left."""
+    a, pivots = a.copy(), list(done)
+    for k, p in enumerate(pivots):  # the new rows without what the first ones settle
+        a[len(pivots) :] -= np.outer(a[len(pivots) :, p], a[k])
+    row = len(pivots)
+    while row < len(a):
+        size = np.abs(a[row:]).copy()
+        size[:, pivots] = 0.0
+        best = size.max(axis=0, initial=0.0)
+        for late in (0, 1):
+            ok = np.flatnonzero((order == late) & (best > 1e-6))
+            if len(ok):
+                break
+        else:
+            break
+        j = int(ok[np.argmax(best[ok])])
+        k = row + int(np.argmax(size[:, j]))
+        a[[row, k]] = a[[k, row]]
+        a[row] /= a[row, j]
+        others = np.arange(len(a)) != row
+        a[others] -= np.outer(a[others, j], a[row])
+        pivots.append(j)
+        row += 1
+    return a[: len(pivots)], pivots
+
+
+def _motions(a: np.ndarray, pivots: Sequence[int], leads: Sequence[int]) -> np.ndarray:
+    """One column for every number that leads: itself, and what follows it by the rows ``a``."""
+    out = np.zeros((a.shape[1], len(leads)))
+    out[list(leads), range(len(leads))] = 1.0
+    if len(pivots):
+        out[list(pivots)] = -a[:, list(leads)]
+    return out
 
 
 def _shape(part: _Part, own: np.ndarray) -> Mapping[str, Any]:

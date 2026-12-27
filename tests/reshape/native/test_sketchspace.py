@@ -27,6 +27,39 @@ def test_the_free_motions_are_all_there_are_and_keep_every_relation():
     assert {key for key, _ in space.leads} >= {"s"}  # the poles inside the spline lead
 
 
+def test_what_the_curves_show_is_given_up_only_by_motions_of_its_own():
+    """The rounded plate without the relations that make it upright and smooth."""
+    chain = [r for r in plate().relations if r.kind == "Coincident"]
+    space = SketchSpace(plate(relations=chain, dimensions=()))
+    slopes = space._slopes(space.x0)
+    assert space.size == len(space.x0) - np.linalg.matrix_rank(slopes, 1e-9)
+    assert np.linalg.matrix_rank(space.motions, 1e-9) == space.size  # nothing is lost by the split
+    assert np.abs(slopes @ space.motions).max() <= 1e-12
+    shown = np.abs(space._slopes(space.x0, space.shown) @ space.motions).max(axis=0) > 1e-9
+    n = int((~shown).sum())
+    assert shown.tolist() == [False] * n + [True] * (space.size - n)
+    # a, b, d are level or upright, and the arc is tangent to b and d
+    assert space.size - n == 5
+    # the motions that come first widen the plate and leave it a rounded rectangle
+    amounts = np.zeros(space.size)
+    amounts[:n] = 0.3
+    got = _shapes(space, amounts)
+    assert got["b"]["start"][0] == pytest.approx(got["b"]["end"][0], abs=1e-9)
+    assert got["d"]["start"][1] == pytest.approx(got["d"]["end"][1], abs=1e-9)
+
+
+def test_equal_radii_and_common_centres_are_seen():
+    def arc(key, center, radius, first, last):
+        return Curve(key, "arc", {"center": center, "radius": radius, "first": first, "last": last,
+                                  "x_axis": [1.0, 0.0], "y_axis": [0.0, 1.0]})  # fmt: skip
+
+    curves = (arc("a", [0.0, 0.0], 3.0, 0.0, 1.0), arc("b", [9.0, 0.0], 3.0, 0.0, 1.0),
+              arc("c", [9.0, 0.0], 4.0, 0.0, 1.0))  # fmt: skip
+    space = SketchSpace(plate(curves=curves, relations=(), dimensions=()))
+    assert len(space.shown) == 3  # one radius, two numbers of a centre
+    assert space.size == 15
+
+
 def test_a_large_motion_is_put_back_onto_the_relations():
     space = SketchSpace(plate())
     got = _shapes(space, np.full(space.size, 0.7))

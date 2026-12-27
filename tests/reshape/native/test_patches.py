@@ -39,6 +39,14 @@ def test_the_face_that_stands_against_the_others_is_named():
     assert misfits(m, np.array([0, 0, 1, 2]), 0.8) == [2]
 
 
+def test_no_more_faces_are_given_up_than_needed():
+    """Six holes that one number moves alike, three wanted out and three in: three have to go, all
+    of one kind, whichever was given up first."""
+    m = _model([[1.0]] * 7, [0.12, -0.12, 0.12, -0.12, 0.12, -0.12, -0.05])
+    got = misfits(m, np.array([0, 1, 2, 3, 4, 5, 5]), 0.8)
+    assert sorted(got) in ([0, 2, 4], [1, 3, 5])
+
+
 def test_no_face_is_given_up_where_one_change_does_for_all():
     m = _model([[1.0], [1.0]], [0.3, 0.3])
     assert misfits(m, np.array([0, 1]), 0.8) == []

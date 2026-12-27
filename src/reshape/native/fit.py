@@ -146,7 +146,8 @@ def certified(m: Linear, v: np.ndarray, open_share: float | np.ndarray = 0.0) ->
 def misfits(m: Linear, of: np.ndarray, share: float) -> list[int]:
     """Which groups of places (``of``) have to be given up for all others to come within ``share``
     of what is allowed, by the linear model: one after the other, always the one without which the
-    rest comes nearest. Only a group with a weight in the proof can be one."""
+    rest comes nearest. Only a group with a weight in the proof can be one. What was given up early
+    and turns out to be needless is taken back."""
     keep, out = np.ones(len(m.r), bool), []
 
     def without(rows: np.ndarray) -> tuple[float, np.ndarray]:
@@ -165,6 +166,10 @@ def misfits(m: Linear, of: np.ndarray, share: float) -> list[int]:
             break
         out.append(best := min(ways, key=lambda f: ways[f]))
         keep &= of != best
+    for f in out[:-1]:
+        if without(keep | (of == f))[0] <= share:
+            keep |= of == f
+            out.remove(f)
     return out
 
 
